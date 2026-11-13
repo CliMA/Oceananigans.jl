@@ -5,6 +5,7 @@ export
     conjure_time_step_wizard!,
     Simulation,
     AutomaticDifferentiation,
+    StoppingCriterion,
     run!,
     Callback,
     add_callback!,
