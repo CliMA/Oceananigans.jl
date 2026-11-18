@@ -16,8 +16,11 @@
 #####
 
 # The callbacks at a callsite, as a Tuple so the loop over them unrolls at trace time and each
-# callback keeps its own concrete type.
-callbacks_at(sim, Callsite) = Tuple(cb for cb in values(sim.callbacks) if cb.callsite isa Callsite)
+# callback keeps its own concrete type.  StoppingCriterion callbacks are excluded: their
+# predicates are lifted into the @trace while condition by stopping_criterion_predicate(),
+# and their callable uses a plain `if` that cannot accept a TracedRNumber{Bool}.
+callbacks_at(sim, Callsite) = Tuple(cb for cb in values(sim.callbacks)
+                                    if cb.callsite isa Callsite && !(cb.func isa StoppingCriterion))
 
 # Invoke a callback from inside a traced `if` through this plain function, never as `callback(sim)`
 # directly. `@trace if` collects the variables its branch captures with ExpressionExplorer, which
