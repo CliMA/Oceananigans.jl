@@ -3,7 +3,9 @@ steps:
   agents:
     queue: Oceananigans-nautilus
   timeout_in_minutes: 20
-  commands: 'echo A663-V100-BEGIN
+  commands: 'set +e
+
+    echo A663-V100-BEGIN
 
     echo A663-S1-BEGIN
 
@@ -35,21 +37,21 @@ steps:
 
     echo A663-LIBCUDA
 
-    ldconfig -p 2>/dev/null | grep -E ''libcuda|libcudart''
+    ldconfig -p 2>/dev/null | grep -E ''libcuda|libcudart'' || true
 
     if ! command -v ldconfig >/dev/null 2>&1; then echo A663-NO-LDCONFIG; fi
 
     find /usr /opt -maxdepth 6 \( -name ''libcuda.so*'' -o -name ''libcudart.so*''
-    \) 2>/dev/null | head -5
+    \) 2>/dev/null | head -5 || true
 
     echo A663-PCI
 
-    lspci -nn 2>/dev/null | grep -i -E ''nvidia|\[10de''
+    lspci -nn 2>/dev/null | grep -i -E ''nvidia|\[10de'' || true
 
     echo A663-SYSFS-10DE
 
     for f in /sys/bus/pci/devices/*/vendor; do v=$(cat "$f" 2>/dev/null); if [ "$v"
-    = "0x10de" ]; then echo "A663-NVIDIA-PCI $f $v"; fi; done
+    = "0x10de" ]; then echo "A663-NVIDIA-PCI $f $v"; fi; done || true
 
     echo A663-IDENT
 
@@ -83,7 +85,7 @@ steps:
 
     ls -l /dev/nvidia* 2>&1
 
-    ldconfig -p 2>/dev/null | grep -E ''libcuda|libcudart''
+    ldconfig -p 2>/dev/null | grep -E ''libcuda|libcudart'' || true
 
     echo A663-S2-END
 
