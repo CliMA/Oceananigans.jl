@@ -1,94 +1,53 @@
 steps:
-- label: ':campaign: a663-battery-v100'
+- label: ':campaign: a663-pci-evidence'
   agents:
     queue: Oceananigans-nautilus
-  timeout_in_minutes: 20
+  timeout_in_minutes: 10
   commands: 'set +e
 
-    echo A663-V100-BEGIN
+    echo A663-PCI2-BEGIN
 
-    echo A663-S1-BEGIN
+    echo A663-PCI2-LSPCI-CHECK
 
-    nvidia-smi -L
+    command -v lspci || echo A663-LSPCI-NOT-INSTALLED
 
-    nvidia-smi --query-gpu=uuid,name,memory.total,memory.free,driver_version,utilization.gpu
-    --format=csv,noheader
+    echo A663-PCI2-SYSFS-LIST
 
-    echo "A663-COMPUTE-APPS-COUNT=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader
-    | wc -l)"
+    ls -l /sys/bus/pci/devices 2>&1 | head -5
 
-    nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader
+    echo A663-PCI2-SYSFS-COUNT
 
-    echo A663-ARGV-1-L
+    ls /sys/bus/pci/devices/ 2>/dev/null | wc -l
 
-    nvidia-smi -L
+    echo A663-PCI2-SYSFS-VENDORS
 
-    echo A663-ARGV-2-HELP
+    for f in /sys/bus/pci/devices/*/vendor; do v=$(cat "$f" 2>/dev/null); echo "A663-VENDOR
+    $f $v"; done 2>&1 | head -20
 
-    nvidia-smi --help 2>&1 | head -3
+    echo A663-PCI2-PROCDRV-LIST
 
-    echo A663-ARGV-3-UUID
+    ls -l /proc/driver/nvidia 2>&1 | head -5
 
-    nvidia-smi --query-gpu=uuid --format=csv,noheader
+    echo A663-PCI2-PROCDRV-VERSION
 
-    echo A663-DEV
+    cat /proc/driver/nvidia/version 2>&1
 
-    ls -l /dev/nvidia* 2>&1
+    echo A663-PCI2-PROCDRV-GPUS
 
-    echo A663-LIBCUDA
+    ls /proc/driver/nvidia/gpus 2>&1
 
-    ldconfig -p 2>/dev/null | grep -E ''libcuda|libcudart'' || true
+    for d in /proc/driver/nvidia/gpus/*; do echo "A663-GPUINFO $d"; cat "$d/information"
+    2>&1; done
 
-    if ! command -v ldconfig >/dev/null 2>&1; then echo A663-NO-LDCONFIG; fi
+    echo A663-PCI2-NVSMI-PCI
 
-    find /usr /opt -maxdepth 6 \( -name ''libcuda.so*'' -o -name ''libcudart.so*''
-    \) 2>/dev/null | head -5 || true
+    nvidia-smi --query-gpu=pci.bus_id,pci.device_id,pci.sub_device_id --format=csv,noheader
+    2>&1
 
-    echo A663-PCI
+    echo A663-PCI2-NVSMI-HEAD
 
-    lspci -nn 2>/dev/null | grep -i -E ''nvidia|\[10de'' || true
+    nvidia-smi -q 2>&1 | head -25
 
-    echo A663-SYSFS-10DE
-
-    for f in /sys/bus/pci/devices/*/vendor; do v=$(cat "$f" 2>/dev/null); if [ "$v"
-    = "0x10de" ]; then echo "A663-NVIDIA-PCI $f $v"; fi; done || true
-
-    echo A663-IDENT
-
-    id
-
-    hostname
-
-    uname -a
-
-    nproc
-
-    cat /proc/1/cgroup 2>/dev/null | head -3
-
-    echo A663-S1-END
-
-    echo A663-SLEEP-250
-
-    sleep 250
-
-    echo A663-S2-BEGIN
-
-    nvidia-smi -L
-
-    nvidia-smi --query-gpu=uuid,name,memory.total,memory.free,driver_version,utilization.gpu
-    --format=csv,noheader
-
-    echo "A663-COMPUTE-APPS-COUNT=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader
-    | wc -l)"
-
-    nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader
-
-    ls -l /dev/nvidia* 2>&1
-
-    ldconfig -p 2>/dev/null | grep -E ''libcuda|libcudart'' || true
-
-    echo A663-S2-END
-
-    echo A663-V100-DONE
+    echo A663-PCI2-END
 
     '
