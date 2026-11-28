@@ -1,319 +1,92 @@
-env:
-  JULIA_VERSION: "1.13.2"
-  JULIA_VERSION_ENZYME: "1.13.1"
-  BUILDKITE_HOME: "/var/lib/buildkite-agent"
-  JULIA_DEPOT_PATH: "$BUILDKITE_HOME/.julia:"
-  JULIA_PKG_SERVER_REGISTRY_PREFERENCE: eager
-  XLA_REACTANT_GPU_PREALLOCATE: false
-  OCEANANIGANS_DIR: "$HOME/Oceananigans.jl-$BUILDKITE_BUILD_NUMBER"
-  JULIA_CUDA_USE_COMPAT: false
-agents:
-  queue: "Oceananigans"
-with:
-  coverage: false
-
-# Path groups for `if_changed`
-paths:
-  buildkite:     &buildkite_paths      ".buildkite/{pipeline.yml,hooks/**}"
-  code:          &code_paths           "{ext,src}/**"
-  project:       &project_paths        "Project.toml"
-  tests:         &test_paths           "test/**"
-  no_tests:      &no_test_paths        "{ext/OceananigansMetalExt.jl,test/{ProjectDistributed.toml,amdgpu/**,distributed/**,convergence/**,makie/**,manual/**,metal/**,mpi/**,oneapi/**,sharding/**}}"
-  docs:          &docs_paths           "{docs,examples}/**"
-  agents:        &agents_paths         "AGENTS.md"
-
 steps:
-  - label: "🏕️ initialize general environment"
-    concurrency_group: gate
-    concurrency: 6
-    key: "init"
-    agents:
-      queue: "Oceananigans-nautilus"
-    env:
-      TEST_GROUP: "init"
-    timeout_in_minutes: 60
-    if_changed:
-      include: [*buildkite_paths, *code_paths, *project_paths, *test_paths, *docs_paths, *agents_paths]
-      exclude: *no_test_paths
-    command: |
-      juliaup add $JULIA_VERSION
+- label: ':campaign: a663-battery-v100'
+  agents:
+    queue: Oceananigans-nautilus
+  timeout_in_minutes: 20
+  commands: 'echo A663-V100-BEGIN
 
-      mkdir -p "$OCEANANIGANS_DIR"
-      rsync -a . "$OCEANANIGANS_DIR/"
-      cd "$OCEANANIGANS_DIR"
+    echo A663-S1-BEGIN
 
-      # On Nautilus we have old GPUs which require CUDA toolkit v12, can't
-      # use v13.
-      echo -e '[CUDA_Runtime_jll]\nversion = "12.9"' > test/LocalPreferences.toml
+    nvidia-smi -L
 
-      julia +$JULIA_VERSION --color=yes --project=test --check-bounds=yes -e 'using Pkg; Pkg.instantiate()'
-      # After we have instantiated the general environment, move manifest to the
-      # version-specific filename, not to clash with the manifest for Enzyme.
-      mv -v test/Manifest.toml test/Manifest-v$(echo "${JULIA_VERSION}" | cut -d. -f1-2).toml
-    retry:
-      automatic:
-        - exit_status: 1
-          limit: 1
+    nvidia-smi --query-gpu=uuid,name,memory.total,memory.free,driver_version,utilization.gpu
+    --format=csv,noheader
 
-  - label: "🏕️ initialize enzyme environment"
-    concurrency_group: gate
-    concurrency: 6
-    key: "init_enzyme"
-    depends_on: "init"
-    agents:
-      queue: "Oceananigans-nautilus"
-    env:
-      TEST_GROUP: "init"
-    timeout_in_minutes: 60
-    if_changed:
-      include: [*buildkite_paths, *code_paths, *project_paths, *test_paths]
-      exclude: *no_test_paths
-    command: |
-      juliaup add $JULIA_VERSION_ENZYME
-      cd "$OCEANANIGANS_DIR"
+    echo "A663-COMPUTE-APPS-COUNT=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader
+    | wc -l)"
 
-      # On Nautilus we have old GPUs which require CUDA toolkit v12, can't
-      # use v13.
-      echo -e '[CUDA_Runtime_jll]\nversion = "12.9"' > test/LocalPreferences.toml
+    nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader
 
-      julia +$JULIA_VERSION_ENZYME --color=yes --project=test --check-bounds=auto -e 'using Pkg; Pkg.instantiate()' # Use --check-bounds=yes when https://github.com/EnzymeAD/Reactant.jl/issues/2347 is fixed
-      # After we have instantiated the Enzyme environment, move manifest to the
-      # version-specific filename, not to clash with the general manifest.
-      # mv -v Manifest.toml Manifest-v$(echo "${JULIA_VERSION_ENZYME}" | cut -d. -f1-2).toml
-    retry:
-      automatic:
-        - exit_status: 1
-          limit: 1
+    echo A663-ARGV-1-L
 
-  - label: "🦉 documentation"
-    concurrency_group: gate
-    concurrency: 6
-    depends_on: "init"
-    agents:
-      queue: "Oceananigans-nautilus"
-    env:
-      CUDA_VISIBLE_DEVICES: "0" # GPU for docs
-    timeout_in_minutes: 120
-    if_changed: [*buildkite_paths, *code_paths, *project_paths, *docs_paths, *agents_paths]
-    command: |
-      cd "$OCEANANIGANS_DIR"
+    nvidia-smi -L
 
-      # On Nautilus we have old GPUs which require CUDA toolkit v12, can't
-      # use v13.
-      echo -e '[CUDA_Runtime_jll]\nversion = "12.9"' > docs/LocalPreferences.toml
+    echo A663-ARGV-2-HELP
 
-      # `docs/Manifest.toml` is ignored and may persist in the agent checkout
-      # across builds. Resolve the docs environment from `docs/Project.toml`.
-      rm -f docs/Manifest.toml
+    nvidia-smi --help 2>&1 | head -3
 
-      julia +$JULIA_VERSION --color=yes --project=docs/ -e \
-        'using Pkg; Pkg.instantiate()'
-      # Expensive examples are built only on main, tags, or PRs labeled "build all examples"
-      if [[ "$BUILDKITE_BRANCH" == "main" || -n "$BUILDKITE_TAG" || "$BUILDKITE_PULL_REQUEST_LABELS" == *"build all examples"* ]]; then
-        export OCEANANIGANS_BUILD_ALL_EXAMPLES=true
-      fi
+    echo A663-ARGV-3-UUID
 
-      julia +$JULIA_VERSION --color=yes --project=docs/ docs/make.jl
+    nvidia-smi --query-gpu=uuid --format=csv,noheader
 
-      tar czf docs/docs-build.tar.gz docs/build
-    artifact_paths:
-      - "$OCEANANIGANS_DIR/docs/docs-build.tar.gz"
+    echo A663-DEV
 
-  - label: "🧪 {{ matrix.architecture }} - all tests"
-    concurrency_group: gate
-    concurrency: 6
-    key: "tests"
-    depends_on: "init"
-    agents:
-      queue: "Oceananigans-nautilus"
-    env:
-      JULIA_CPU_THREADS: "6"
-    timeout_in_minutes: 150
-    if_changed:
-      include: [*buildkite_paths, *code_paths, *project_paths, *test_paths, "docs/src/**"] # docs/src for the doctests
-      exclude: [*no_test_paths, "test/{enzyme,reactant}/**"]
-    command: |
-      # Add matrix-specific environment variables
-      if [[ "{{ matrix.architecture }}" == "CPU" ]]; then
-        export CUDA_VISIBLE_DEVICES="-1"
-        export TEST_ARCHITECTURE="CPU"
-      else
-        export CUDA_VISIBLE_DEVICES="0"
-        export TEST_ARCHITECTURE="GPU"
-      fi
+    ls -l /dev/nvidia* 2>&1
 
-      # On Nautilus we have old GPUs which require CUDA toolkit v12, can't
-      # use v13.
-      echo -e '[CUDA_Runtime_jll]\nversion = "12.9"' > test/LocalPreferences.toml
+    echo A663-LIBCUDA
 
-      # Use multi-threaded garbage collector
-      export JULIA_NUM_GC_THREADS="4,1"
+    ldconfig -p 2>/dev/null | grep -E ''libcuda|libcudart''
 
-      # Run tests (but don't exit immediately so we can upload coverage even if tests fail)
-      set +e
-      julia +$JULIA_VERSION -O0 --color=yes --project -e \
-        'using Pkg;
-         Pkg.test("Oceananigans";
-           coverage=true,
-           julia_args=["--check-bounds=yes"],
-           test_args=`--verbose --quickfail unit abstract_operations coriolis tripolar_grid poisson_solvers general_solvers turbulence_closures time_stepping regression hydrostatic_free_surface vertical_coordinate shallow_water simulation lagrangian_particles multi_region conservative_regridding scripts memory_allocation`)
-        '
-      test_status=$$?
-      set -e
+    if ! command -v ldconfig >/dev/null 2>&1; then echo A663-NO-LDCONFIG; fi
 
-      # Sanity check: did we actually produce coverage?
-      echo "PWD:"; pwd
-      echo "Coverage files produced:" `find . -type f -name "*.cov" | wc -l`
-      find . -type f -name "*.cov" | head -n 20 || true
+    find /usr /opt -maxdepth 6 \( -name ''libcuda.so*'' -o -name ''libcudart.so*''
+    \) 2>/dev/null | head -5
 
-      tarball="coverage-${BUILDKITE_BUILD_NUMBER}-${BUILDKITE_JOB_ID}-{{ matrix.architecture }}-all.tgz"
+    echo A663-PCI
 
+    lspci -nn 2>/dev/null | grep -i -E ''nvidia|\[10de''
 
-      find . -type f -name "*.cov" > cov_list.txt
-      echo "Coverage files found:" `wc -l < cov_list.txt`
+    echo A663-SYSFS-10DE
 
-      tar -czf "$$tarball" -T cov_list.txt
-      ls -lh "$$tarball"
+    for f in /sys/bus/pci/devices/*/vendor; do v=$(cat "$f" 2>/dev/null); if [ "$v"
+    = "0x10de" ]; then echo "A663-NVIDIA-PCI $f $v"; fi; done
 
-      buildkite-agent artifact upload "$$tarball"
+    echo A663-IDENT
 
-      # Preserve the original test result for Buildkite
-      exit "$${test_status}"
+    id
 
-    matrix:
-      setup:
-        architecture:
-          - "GPU"
-          - "CPU"
+    hostname
 
-  - label: "☣ {{ matrix.architecture }} - Enzyme/Reactant tests"
-    concurrency_group: gate
-    concurrency: 6
-    key: "tests_enzyme_reactant"
-    depends_on: "init_enzyme"
-    agents:
-      queue: "Oceananigans-nautilus"
-    env:
-      JULIA_CPU_THREADS: "4"
-    timeout_in_minutes: 45
-    if_changed:
-      include: [*buildkite_paths, *code_paths, *project_paths, *test_paths]
-      exclude: *no_test_paths
-    command: |
-      # Add matrix-specific environment variables
-      if [[ "{{ matrix.architecture }}" == "CPU" ]]; then
-        export CUDA_VISIBLE_DEVICES="-1"
-        export TEST_ARCHITECTURE="CPU"
-      else
-        export CUDA_VISIBLE_DEVICES="0"
-        export TEST_ARCHITECTURE="GPU"
-      fi
+    uname -a
 
-      # On Nautilus we have old GPUs which require CUDA toolkit v12, can't
-      # use v13.
-      echo -e '[CUDA_Runtime_jll]\nversion = "12.9"' > test/LocalPreferences.toml
+    nproc
 
-      # Use multi-threaded garbage collector
-      export JULIA_NUM_GC_THREADS="4,1"
+    cat /proc/1/cgroup 2>/dev/null | head -3
 
-      # Run tests (but don't exit immediately so we can upload coverage even if tests fail)
-      set +e
-      # Remove --check-bounds=auto when https://github.com/EnzymeAD/Reactant.jl/issues/2347 is fixed
-      julia +$JULIA_VERSION_ENZYME -O0 --color=yes --project -e \
-        'using Pkg;
-         Pkg.test("Oceananigans";
-           coverage=true,
-           julia_args=["--check-bounds=auto"],
-           test_args=`--verbose --quickfail enzyme reactant`)
-        '
-      test_status=$$?
-      set -e
+    echo A663-S1-END
 
-      # Sanity check: did we actually produce coverage?
-      echo "PWD:"; pwd
-      echo "Coverage files produced:" `find . -type f -name "*.cov" | wc -l`
-      find . -type f -name "*.cov" | head -n 20 || true
+    echo A663-SLEEP-250
 
-      tarball="coverage-${BUILDKITE_BUILD_NUMBER}-${BUILDKITE_JOB_ID}-{{ matrix.architecture }}-enzyme.tgz"
+    sleep 250
 
-      find . -type f -name "*.cov" > cov_list.txt
-      echo "Coverage files found:" `wc -l < cov_list.txt`
+    echo A663-S2-BEGIN
 
-      tar -czf "$$tarball" -T cov_list.txt
-      ls -lh "$$tarball"
+    nvidia-smi -L
 
-      buildkite-agent artifact upload "$$tarball"
+    nvidia-smi --query-gpu=uuid,name,memory.total,memory.free,driver_version,utilization.gpu
+    --format=csv,noheader
 
-      # Preserve the original test result for Buildkite
-      exit "$${test_status}"
+    echo "A663-COMPUTE-APPS-COUNT=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader
+    | wc -l)"
 
-    matrix:
-      setup:
-        architecture:
-          - "CPU"
-          - "GPU"
+    nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader
 
-  #####
-  ##### Blocking wait on tests and documentation
-  #####
+    ls -l /dev/nvidia* 2>&1
 
-  - wait: ~
-    continue_on_failure: true
+    ldconfig -p 2>/dev/null | grep -E ''libcuda|libcudart''
 
-  #####
-  ##### Upload to Codecov
-  #####
+    echo A663-S2-END
 
-  - label: "📊 Upload coverage to Codecov"
-    agents:
-      queue: "Oceananigans-nautilus"
-    timeout_in_minutes: 20
-    command: |
-      set -e
+    echo A663-V100-DONE
 
-      mkdir -p coverage_artifacts
-
-      buildkite-agent artifact download "coverage-*.tgz" coverage_artifacts/ || {
-        echo "No coverage tarballs were uploaded by test steps."
-        exit 0
-      }
-
-      # Extract .cov files alongside the real source tree
-      for f in coverage_artifacts/coverage-*.tgz; do
-        tar -xzf "$$f" -C .
-      done
-
-      echo "Found .cov files in checkout:" $$(find . -name "*.cov" | wc -l)
-      find . -name "*.cov" | head -n 20 || true
-
-      # Convert Julia .cov -> lcov.info (temp env so we don't edit Project/Manifest)
-      julia --color=yes --project -e "import Pkg; Pkg.activate(; temp=true); Pkg.add(\"Coverage\"); using Coverage; cov = vcat(process_folder(\"src\"), process_folder(\"ext\")); LCOV.writefile(\"lcov.info\", cov)"
-
-      echo "Generated lcov.info:"
-      ls -lh lcov.info
-      test -s lcov.info
-
-      # Upload LCOV to Codecov
-      curl -s https://codecov.io/bash | bash -s -- \
-        -f lcov.info \
-        -F buildkite \
-        -F julia
-
-  #####
-  ##### Blocking wait on Codecov upload
-  #####
-
-  - wait: ~
-    continue_on_failure: true
-
-  #####
-  ##### Clean up
-  #####
-
-  - label: "🧹 clean up environment"
-    agents:
-      queue: "Oceananigans-nautilus"
-    commands:
-      - "test -d $OCEANANIGANS_DIR && du -hs $OCEANANIGANS_DIR || true"
-      - "test -d $OCEANANIGANS_DIR && rm -rf $OCEANANIGANS_DIR || true"
-      - julia +$JULIA_VERSION --color=yes -e 'using Pkg; try Pkg.gc(); catch err @error "Pkg.gc failed" err; end'
+    '
