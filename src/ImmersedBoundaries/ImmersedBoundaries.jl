@@ -34,10 +34,12 @@ include("top_load.jl")
 include("grid_fitted_bottom.jl")
 include("partial_cell_bottom.jl")
 include("immersed_top_nodes.jl")
+include("set_top_height.jl")
 include("immersed_boundary_condition.jl")
 include("conditional_differences.jl")
 include("mask_immersed_field.jl")
 include("immersed_reductions.jl")
 include("mutable_immersed_grid.jl")
+include("vertical_remapping.jl")
 
 end # module

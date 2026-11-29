@@ -36,7 +36,7 @@ using Oceananigans.OutputWriters: OutputWriters, checkpointer_address
 using Oceananigans.Solvers: Solvers
 using Oceananigans.TimeSteppers: TimeSteppers, Clock, reset!
 using Oceananigans.Units: Time
-using Oceananigans.Utils: @apply_regionally, TYPEDSIGNATURES
+using Oceananigans.Utils: @apply_regionally, SIGNATURES, TYPEDSIGNATURES
 
 # A prototype interface for AbstractModel.
 #
@@ -263,6 +263,7 @@ include("boundary_condition_operation.jl")
 include("forcing_operation.jl")
 include("set_model.jl")
 include("top_load_potential.jl")
+include("remesh_immersed_top.jl")
 
 # Implementation of the diagnostic for computing the dissipation rate
 include("VarianceDissipationComputations/VarianceDissipationComputations.jl")

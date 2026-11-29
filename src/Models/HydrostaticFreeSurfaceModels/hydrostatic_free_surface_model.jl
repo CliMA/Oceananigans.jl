@@ -464,6 +464,7 @@ function Oceananigans.restore_prognostic_state!(restored::HydrostaticFreeSurface
     restore_prognostic_state!(restored.auxiliary_fields, from.auxiliary_fields)
     restore_prognostic_state!(restored.vertical_coordinate, restored.grid, from.vertical_coordinate)
     restore_prognostic_state!(restored.biogeochemistry, from.biogeochemistry)
+    match_free_surface_grid!(restored.free_surface, restored.grid)
     return restored
 end
 

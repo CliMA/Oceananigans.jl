@@ -3,7 +3,7 @@
 const mpi_groups = Dict(
     "distributed"                           => ["mpi/architectures", "mpi/models", "mpi/boundary_transport", "mpi/distributed_communication"],
     "distributed_solvers"                   => ["mpi/transpose", "mpi/poisson_solvers", "mpi/conjugate_gradient_solver"],
-    "distributed_hydrostatic_model"         => ["mpi/hydrostatic_model", "mpi/split_explicit_boundaries"],
+    "distributed_hydrostatic_model"         => ["mpi/hydrostatic_model", "mpi/split_explicit_boundaries", "mpi/immersed_top_remeshing"],
     "distributed_hydrostatic_regression"    => ["regression/hydrostatic"],
     "distributed_nonhydrostatic_regression" => ["regression/nonhydrostatic"],
     "distributed_memory_allocation"         => ["memory_allocation/memory_allocation"],
