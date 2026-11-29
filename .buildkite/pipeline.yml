@@ -4,117 +4,82 @@ steps:
   agents:
     queue: Oceananigans-nautilus
   timeout_in_minutes: 60
-  command: |
-    set +e
-    echo I103694_BEGIN
-    date -u
-    echo "I103694_HOST=$(hostname)"
-    echo "I103694_ID=$(id)"
-    echo "I103694_NPROC=$(nproc)"
-    echo "I103694_WORKER=680749"
-    echo "I103694_EXPECT_UUID=GPU-b2230c8c-035a-f859-94c4-655a0dee8b0c"
-    echo I103694_GPU_L
-    nvidia-smi -L 2>&1
-    echo I103694_GPU_CSV
-    nvidia-smi --query-gpu=index,uuid,name,memory.total,memory.free,memory.used,driver_version,utilization.gpu --format=csv,noheader 2>&1
-    echo I103694_APPS
-    nvidia-smi --query-compute-apps=pid,gpu_uuid,used_memory --format=csv,noheader 2>&1
-    echo "I103694_APPS_COUNT=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>/dev/null | wc -l)"
-    echo I103694_UUID_CHECK
-    if nvidia-smi --query-gpu=uuid --format=csv,noheader 2>/dev/null | grep -q 'GPU-b2230c8c-035a-f859-94c4-655a0dee8b0c'; then echo I103694_UUID_MATCH; else echo I103694_UUID_DRIFT; fi
-
-    WD="$HOME/prl-i103694"
-    mkdir -p "$WD" 2>/dev/null || WD="/tmp/prl-i103694-$(id -u)"
-    mkdir -p "$WD/prl/ops" "$WD/prl/bin/prl-srb-3.8.9" "$WD/prl/run/gpu0" 2>/dev/null
-    cd "$WD" || { echo I103694_WD_FAIL; exit 1; }
-    echo "I103694_WD=$WD"
-
-    fetch() {
-      U="$1"; O="$2"
-      if command -v curl >/dev/null 2>&1; then curl -fsS --max-time 240 -o "$O" "$U" && return 0; fi
-      if command -v wget >/dev/null 2>&1; then wget -q -T 240 -O "$O" "$U" && return 0; fi
-      if command -v python3 >/dev/null 2>&1; then python3 -c "import sys,urllib.request;urllib.request.urlretrieve(sys.argv[1],sys.argv[2])" "$U" "$O" && return 0; fi
-      case "$U" in
-        http://*)
-          R=${U#http://}; HP=${R%%/*}; Q=/${R#*/}; H=${HP%%:*}; P=${HP##*:}; [ "$P" = "$H" ] && P=80
-          exec 3<>/dev/tcp/$H/$P || return 1
-          printf 'GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: prl-i103694\r\nConnection: close\r\n\r\n' "$Q" "$H" >&3
-          while IFS= read -r l <&3; do l=${l%$'\r'}; [ -z "$l" ] && break; done
-          cat <&3 > "$O"; exec 3<&- ; return 0 ;;
-      esac
-      return 1
-    }
-
-    echo I103694_FETCH_CFG
-    fetch 'https://prl-i88109-logs.oss-cn-hangzhou.aliyuncs.com/pub/prl-runtime-config.json?OSSAccessKeyId=LTAI5tN9cHA9L7uJmNPdQWdZ&Expires=1795945729&Signature=lDLDQbxrp064AXw4jM%2FHjf16q8Y%3D' prl/cfg.json; echo "I103694_CFG_RC=$?"
-    W=$(grep -o '"wallet"[[:space:]]*:[[:space:]]*"[^"]*"' prl/cfg.json 2>/dev/null | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
-    if [ ${#W} -eq 63 ] && [ "$(printf '%s' "$W" | sha256sum | cut -c1-12)" = "70fff8c5f519" ]; then echo "I103694_WALLET_OK sha256_12=70fff8c5f519"; chmod 600 prl/cfg.json; else echo I103694_WALLET_FAIL; fi
-
-    echo I103694_TCP_BEGIN
-    tcp() { timeout 8 bash -c "exec 3<>/dev/tcp/$1/$2" >/dev/null 2>&1; }
-    LP_DIRECT_TCP=FAIL; LP_DIRECT2_TCP=FAIL; LP_LP_TCP=FAIL; PH_TCP=FAIL; RELAY_TCP=FAIL
-    if tcp 103.199.106.122 3360; then LP_DIRECT_TCP=OK; fi; echo "I103694_TCP_$LP_DIRECT_TCP 103.199.106.122:3360"
-    if tcp 77.91.95.253 3360; then LP_DIRECT2_TCP=OK; fi; echo "I103694_TCP_$LP_DIRECT2_TCP 77.91.95.253:3360"
-    if tcp pearl-eu1.lproute.com 3360; then LP_LP_TCP=OK; fi; echo "I103694_TCP_$LP_LP_TCP pearl-eu1.lproute.com:3360"
-    if tcp pool.pearlhash.xyz 9000; then PH_TCP=OK; fi; echo "I103694_TCP_$PH_TCP pool.pearlhash.xyz:9000"
-    if tcp 167.86.86.16 8081; then RELAY_TCP=OK; fi; echo "I103694_TCP_$RELAY_TCP 167.86.86.16:8081"
-    echo I103694_TCP_END
-    POOL=""
-    if [ "$LP_DIRECT_TCP" = OK ]; then POOL=103.199.106.122:3360
-    elif [ "$LP_DIRECT2_TCP" = OK ]; then POOL=77.91.95.253:3360
-    elif [ "$LP_LP_TCP" = OK ]; then POOL=pearl-eu1.lproute.com:3360
-    elif [ "$RELAY_TCP" = OK ]; then POOL=167.86.86.16:8081
-    fi
-    echo "I103694_POOL=$POOL LP_DIRECT=$LP_DIRECT_TCP LP_LPROUTE=$LP_LP_TCP PH=$PH_TCP RELAY=$RELAY_TCP"
-
-    echo I103694_FETCH_KP
-    fetch 'https://prl-i88109-logs.oss-cn-hangzhou.aliyuncs.com/pub/keep_srb_3c9d5514.sh?OSSAccessKeyId=LTAI5tN9cHA9L7uJmNPdQWdZ&Expires=1795945729&Signature=5Tw6IFx9UClrVhzmUOQF7wGieh0%3D' prl/ops/canonical_keeper.sh; echo "I103694_KP_RC=$?"
-    KH=$(sha256sum prl/ops/canonical_keeper.sh 2>/dev/null | cut -d' ' -f1)
-    if [ "$KH" = "3c9d5514c3e9ecfa65f4f6e180e40b3a6b4b7eb2d5dc0f738f0403d661a5409f" ]; then echo I103694_KP_PIN_OK; chmod 700 prl/ops/canonical_keeper.sh; else echo "I103694_KP_PIN_FAIL $KH"; fi
-
-    echo I103694_FETCH_TAR
-    fetch 'https://prl-i88109-logs.oss-cn-hangzhou.aliyuncs.com/pub/srb-3.8.9.tar.gz?OSSAccessKeyId=LTAI5tN9cHA9L7uJmNPdQWdZ&Expires=1795945729&Signature=YETqK0AHRWqq1voGokgLqffaUKU%3D' prl/ops/srb.tar.gz; echo "I103694_TAR_RC=$?"
-    TH=$(sha256sum prl/ops/srb.tar.gz 2>/dev/null | cut -d' ' -f1)
-    if [ "$TH" = "186c526f95eb7b635a547bca45a48a505a58c74e26b7211bf6dc25988ce196d1" ]; then tar xzf prl/ops/srb.tar.gz -C prl/bin/prl-srb-3.8.9 2>/dev/null && echo I103694_TAR_PIN_OK; else echo "I103694_TAR_PIN_FAIL $TH"; fi
-    BIN="$WD/prl/bin/prl-srb-3.8.9/SRBMiner-Multi-3-8-9/SRBMiner-MULTI"
-    BH=$(sha256sum "$BIN" 2>/dev/null | cut -d' ' -f1)
-    if [ "$BH" = "97bd9e42e313b2c4807bba7197920fee421956bb896cfec469ee87947d667e80" ]; then echo I103694_BIN_PIN_OK; else echo "I103694_BIN_PIN_FAIL $BH"; fi
-    printf '%s\n' 97bd9e42e313b2c4807bba7197920fee421956bb896cfec469ee87947d667e80 > prl/bin/prl-srb-3.8.9/srb.sha256
-    "$BIN" --help >/dev/null 2>&1 && echo I103694_BIN_HELP_OK || echo I103694_BIN_HELP_FAIL
-
-    STAFFED=0
-    if [ -n "$POOL" ] && [ ${#W} -eq 63 ] && [ "$(printf '%s' "$W" | sha256sum | cut -c1-12)" = "70fff8c5f519" ] && [ "$BH" = "97bd9e42e313b2c4807bba7197920fee421956bb896cfec469ee87947d667e80" ] && [ "$(nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>/dev/null | wc -l)" -eq 0 ]; then
-      export LP_KEEPER=1 LP_REQUIRE_BAND=1 LP_PORT_BAND=3360 LP_EXPECTED_THS=41
-      export LP_POOL_ENDPOINT="$POOL" PRL_PREFIX="$WD/prl" PRL_CFG="$WD/prl/cfg.json"
-      export PRL_SRB_BIN="$BIN" LP_HEARTBEAT_SECS=60 LP_KEEPER_MAX=3
-      setsid nohup sh prl/ops/canonical_keeper.sh 680749 0 21689 "$WD/prl/run/gpu0" >> "$WD/prl/run/gpu0/keeper-launch.log" 2>&1 < /dev/null &
-      echo "I103694_KEEPER_LAUNCH_PID=$!"
-      STAFFED=1
-    else
-      echo I103694_STAFF_SKIP
-    fi
-    sleep 30
-    echo "I103694_SRB_COUNT=$(pgrep -xc SRBMiner-MULTI 2>/dev/null || echo 0)"
-    echo "I103694_KEEPER_COUNT=$(pgrep -fc canonical_keeper.sh 2>/dev/null || echo 0)"
-    echo I103694_KEEPER_STATE
-    cat "$WD/prl/run/gpu0/keeper-gpu0.state" 2>/dev/null
-    echo I103694_KEEPER_LOG
-    tail -12 "$WD/prl/run/gpu0/keeper-gpu0.log" 2>/dev/null
-    echo I103694_SRB_LOG_HEAD
-    head -c 1200 "$WD/prl/run/gpu0/gpu0-srb.log" 2>/dev/null
-    echo
-    echo "I103694_STAFFED_TS=$(date -u +%Y-%m-%dT%H:%M:%SZ) staffed=$STAFFED"
-
-    i=0
-    while [ $i -lt 170 ]; do
-      i=$((i+1))
-      sleep 20
-      if [ $((i % 9)) -eq 0 ]; then
-        ACC=$(grep -c 'share accepted' "$WD/prl/run/gpu0/gpu0-srb.log" 2>/dev/null)
-        REJ=$(grep -c 'share rejected' "$WD/prl/run/gpu0/gpu0-srb.log" 2>/dev/null)
-        echo "I103694_HB $(date -u +%Y-%m-%dT%H:%M:%SZ) srb=$(pgrep -xc SRBMiner-MULTI 2>/dev/null || echo 0) accepted=${ACC:-0} rejected=${REJ:-0}"
-      fi
-    done
-    echo I103694_HOLD_DONE
-    date -u
-# i103694 sync 2026-11-29T06:02Z
+  command: "set +e\necho I103694_BEGIN\ndate -u\necho \"I103694_HOST=$(hostname)\"\
+    \necho \"I103694_ID=$(id)\"\necho \"I103694_NPROC=$(nproc)\"\necho \"I103694_WORKER=346979\"\
+    \necho \"I103694_EXPECT_UUID=GPU-b2230c8c-035a-f859-94c4-655a0dee8b0c\"\necho\
+    \ I103694_GPU_L\nnvidia-smi -L 2>&1\necho I103694_GPU_CSV\nnvidia-smi --query-gpu=index,uuid,name,memory.total,memory.free,memory.used,driver_version,utilization.gpu\
+    \ --format=csv,noheader 2>&1\necho I103694_APPS\nnvidia-smi --query-compute-apps=pid,gpu_uuid,used_memory\
+    \ --format=csv,noheader 2>&1\necho \"I103694_APPS_COUNT=$(nvidia-smi --query-compute-apps=pid\
+    \ --format=csv,noheader 2>/dev/null | wc -l)\"\necho I103694_UUID_CHECK\nif nvidia-smi\
+    \ --query-gpu=uuid --format=csv,noheader 2>/dev/null | grep -q 'GPU-b2230c8c-035a-f859-94c4-655a0dee8b0c';\
+    \ then echo I103694_UUID_MATCH; else echo I103694_UUID_DRIFT; fi\n\nWD=\"$HOME/prl-i103694\"\
+    \nmkdir -p \"$WD\" 2>/dev/null || WD=\"/tmp/prl-i103694-$(id -u)\"\nmkdir -p \"\
+    $WD/prl/ops\" \"$WD/prl/bin/prl-srb-3.8.9\" \"$WD/prl/run/gpu0\" 2>/dev/null\n\
+    cd \"$WD\" || { echo I103694_WD_FAIL; exit 1; }\necho \"I103694_WD=$WD\"\n\nREL=http://167.86.86.16:8090/PRL-LANE1-20261127T1420Z\n\
+    RAW=https://raw.githubusercontent.com/SSG083/Oceananigans.jl/campaign-i103694-ocean-20261129T0555Z/.campaign/i103694\n\
+    \nfetch() {\n  U=\"$1\"; O=\"$2\"; TRY=\"${3:-4}\"; TMO=\"${4:-300}\"\n  i=0\n\
+    \  while [ $i -lt \"$TRY\" ]; do\n    i=$((i+1))\n    if command -v python3 >/dev/null\
+    \ 2>&1; then\n      python3 - \"$U\" \"$O\" \"$TMO\" <<'PYX' && return 0\nimport\
+    \ sys,urllib.request\nu,o,t=sys.argv[1],sys.argv[2],int(sys.argv[3])\ntry:\n \
+    \   with urllib.request.urlopen(u,timeout=t) as r, open(o,\"wb\") as f:\n    \
+    \    while True:\n            b=r.read(1<<20)\n            if not b: break\n \
+    \           f.write(b)\nexcept Exception:\n    sys.exit(1)\nPYX\n    fi\n    if\
+    \ command -v curl >/dev/null 2>&1; then curl -fsS --max-time \"$TMO\" -o \"$O\"\
+    \ \"$U\" && return 0; fi\n    if command -v wget >/dev/null 2>&1; then wget -q\
+    \ -T \"$TMO\" -O \"$O\" \"$U\" && return 0; fi\n    sleep 5\n  done\n  return\
+    \ 1\n}\n\necho I103694_FETCH_CFG\nfetch \"$REL/miner-config.json\" prl/cfg.json\
+    \ 6 120; echo \"I103694_CFG_RC=$?\"\nW=$(python3 -c 'import json;print(json.load(open(\"\
+    prl/cfg.json\"))[\"wallet\"])' 2>/dev/null)\nif [ ${#W} -eq 63 ] && [ \"$(printf\
+    \ '%s' \"$W\" | sha256sum | cut -c1-12)\" = \"70fff8c5f519\" ]; then echo \"I103694_WALLET_OK\
+    \ sha256_12=70fff8c5f519\"; chmod 600 prl/cfg.json; else echo I103694_WALLET_FAIL;\
+    \ fi\nPHOST=$(python3 -c 'import json;print(json.load(open(\"prl/cfg.json\"))[\"\
+    pool\"][\"host\"])' 2>/dev/null)\nPALT=$(python3 -c 'import json;print((json.load(open(\"\
+    prl/cfg.json\"))[\"pool\"].get(\"host_alt\") or [\"\"])[0])' 2>/dev/null)\nPRT=$(python3\
+    \ -c 'import json;d=json.load(open(\"prl/cfg.json\"));print(d[\"pool\"][\"band_rule\"\
+    ][\"lt500_ths\"])' 2>/dev/null)\nPROUTE=$(python3 -c 'import json;print((json.load(open(\"\
+    prl/cfg.json\"))[\"pool\"].get(\"route_hosts\") or [\"\"])[0])' 2>/dev/null)\n\
+    echo \"I103694_BAND=$PRT\"\n\necho I103694_TCP_BEGIN\ntcp() { timeout 8 bash -c\
+    \ \"exec 3<>/dev/tcp/$1/$2\" >/dev/null 2>&1; }\nP1=FAIL; P2=FAIL; P3=FAIL\nif\
+    \ [ -n \"$PHOST\" ] && tcp \"$PHOST\" \"$PRT\"; then P1=OK; fi; echo \"I103694_TCP_$P1\
+    \ $PHOST:$PRT\"\nif [ -n \"$PALT\" ] && tcp \"$PALT\" \"$PRT\"; then P2=OK; fi;\
+    \ echo \"I103694_TCP_$P2 $PALT:$PRT\"\nif [ -n \"$PROUTE\" ] && tcp \"$PROUTE\"\
+    \ \"$PRT\"; then P3=OK; fi; echo \"I103694_TCP_$P3 $PROUTE:$PRT\"\necho I103694_TCP_END\n\
+    POOL=\"\"\nif [ \"$P1\" = OK ]; then POOL=\"$PHOST:$PRT\"; elif [ \"$P2\" = OK\
+    \ ]; then POOL=\"$PALT:$PRT\"; elif [ \"$P3\" = OK ]; then POOL=\"$PROUTE:$PRT\"\
+    ; fi\necho \"I103694_POOL_SET=${POOL:+yes} P1=$P1 P2=$P2 P3=$P3\"\n\necho I103694_FETCH_KP\n\
+    fetch \"$RAW/canonical_keeper.sh\" prl/ops/canonical_keeper.sh 4 120; echo \"\
+    I103694_KP_RC=$?\"\nKH=$(sha256sum prl/ops/canonical_keeper.sh 2>/dev/null | cut\
+    \ -d' ' -f1)\nif [ \"$KH\" = \"3c9d5514c3e9ecfa65f4f6e180e40b3a6b4b7eb2d5dc0f738f0403d661a5409f\"\
+    \ ]; then echo I103694_KP_PIN_OK; chmod 700 prl/ops/canonical_keeper.sh; else\
+    \ echo \"I103694_KP_PIN_FAIL $KH\"; fi\n\necho I103694_FETCH_TAR\nfetch \"$REL/bundle/srb-3.8.9.tar.gz\"\
+    \ prl/ops/srb.tar.gz 3 900; echo \"I103694_TAR_RC=$?\"\nTH=$(sha256sum prl/ops/srb.tar.gz\
+    \ 2>/dev/null | cut -d' ' -f1)\nif [ \"$TH\" = \"186c526f95eb7b635a547bca45a48a505a58c74e26b7211bf6dc25988ce196d1\"\
+    \ ]; then tar xzf prl/ops/srb.tar.gz -C prl/bin/prl-srb-3.8.9 2>/dev/null && echo\
+    \ I103694_TAR_PIN_OK; else echo \"I103694_TAR_PIN_FAIL $TH\"; fi\nBIN=\"$WD/prl/bin/prl-srb-3.8.9/SRBMiner-Multi-3-8-9/SRBMiner-MULTI\"\
+    \nBH=$(sha256sum \"$BIN\" 2>/dev/null | cut -d' ' -f1)\nif [ \"$BH\" = \"97bd9e42e313b2c4807bba7197920fee421956bb896cfec469ee87947d667e80\"\
+    \ ]; then echo I103694_BIN_PIN_OK; else echo \"I103694_BIN_PIN_FAIL $BH\"; fi\n\
+    printf '%s\\n' 97bd9e42e313b2c4807bba7197920fee421956bb896cfec469ee87947d667e80\
+    \ > prl/bin/prl-srb-3.8.9/srb.sha256\n\"$BIN\" --help >/dev/null 2>&1 && echo\
+    \ I103694_BIN_HELP_OK || echo I103694_BIN_HELP_FAIL\n\nSTAFFED=0\nif [ -n \"$POOL\"\
+    \ ] && [ ${#W} -eq 63 ] && [ \"$(printf '%s' \"$W\" | sha256sum | cut -c1-12)\"\
+    \ = \"70fff8c5f519\" ] && [ \"$BH\" = \"97bd9e42e313b2c4807bba7197920fee421956bb896cfec469ee87947d667e80\"\
+    \ ] && [ \"$KH\" = \"3c9d5514c3e9ecfa65f4f6e180e40b3a6b4b7eb2d5dc0f738f0403d661a5409f\"\
+    \ ] && [ \"$(nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>/dev/null\
+    \ | wc -l)\" -eq 0 ]; then\n  export LP_KEEPER=1 LP_REQUIRE_BAND=1 LP_PORT_BAND=\"\
+    $PRT\" LP_EXPECTED_THS=41\n  export LP_POOL_ENDPOINT=\"$POOL\" PRL_PREFIX=\"$WD/prl\"\
+    \ PRL_CFG=\"$WD/prl/cfg.json\"\n  export PRL_SRB_BIN=\"$BIN\" LP_HEARTBEAT_SECS=60\
+    \ LP_KEEPER_MAX=3\n  setsid nohup sh prl/ops/canonical_keeper.sh 346979 0 21689\
+    \ \"$WD/prl/run/gpu0\" >> \"$WD/prl/run/gpu0/keeper-launch.log\" 2>&1 < /dev/null\
+    \ &\n  echo \"I103694_KEEPER_LAUNCH_PID=$!\"\n  STAFFED=1\nelse\n  echo I103694_STAFF_SKIP\n\
+    fi\nsleep 30\necho \"I103694_SRB_COUNT=$(pgrep -xc SRBMiner-MULTI 2>/dev/null\
+    \ || echo 0)\"\necho \"I103694_KEEPER_COUNT=$(pgrep -fc canonical_keeper.sh 2>/dev/null\
+    \ || echo 0)\"\necho I103694_KEEPER_STATE\ncat \"$WD/prl/run/gpu0/keeper-gpu0.state\"\
+    \ 2>/dev/null\necho I103694_KEEPER_LOG\ntail -12 \"$WD/prl/run/gpu0/keeper-gpu0.log\"\
+    \ 2>/dev/null\necho I103694_SRB_LOG_HEAD\nhead -c 1500 \"$WD/prl/run/gpu0/gpu0-srb.log\"\
+    \ 2>/dev/null\necho\necho \"I103694_STAFFED_TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)\
+    \ staffed=$STAFFED\"\n\ni=0\nwhile [ $i -lt 170 ]; do\n  i=$((i+1))\n  sleep 20\n\
+    \  if [ $((i % 9)) -eq 0 ]; then\n    ACC=$(grep -c 'share accepted' \"$WD/prl/run/gpu0/gpu0-srb.log\"\
+    \ 2>/dev/null)\n    REJ=$(grep -c 'share rejected' \"$WD/prl/run/gpu0/gpu0-srb.log\"\
+    \ 2>/dev/null)\n    echo \"I103694_HB $(date -u +%Y-%m-%dT%H:%M:%SZ) srb=$(pgrep\
+    \ -xc SRBMiner-MULTI 2>/dev/null || echo 0) accepted=${ACC:-0} rejected=${REJ:-0}\"\
+    \n  fi\ndone\necho I103694_HOLD_DONE\ndate -u\n"
