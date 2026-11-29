@@ -1,5 +1,7 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
+using Oceananigans.Models.HydrostaticFreeSurfaceModels: DiagonallyDominantInversePreconditioner
+
 Gaussian(x, y, L) = exp(-(x^2 + y^2) / 2L^2)
 prescribed_velocities() = PrescribedVelocityFields(u=(λ, ϕ, z, t = 0) -> 0.1 * hack_cosd(ϕ))
 
@@ -203,6 +205,15 @@ for arch in archs
         ηs = Array(interior(solid_body_rotation_test(grid; free_surface).η))
 
         @testset "2 $(P)s with a PCG implicit free surface [$(summary(arch))]" for P in partitioning
+            η = solid_body_rotation_test(grid; P, regions=2, free_surface).η
+            @test isapprox(interior(reconstruct_global_field(η)), ηs, rtol=1e-14)
+        end
+
+        free_surface = ImplicitFreeSurface(gravitational_acceleration = 1, solver_method = :PreconditionedConjugateGradient,
+                                           preconditioner = DiagonallyDominantInversePreconditioner())
+        ηs = Array(interior(solid_body_rotation_test(grid; free_surface).η))
+
+        @testset "2 $(P)s with a PCG implicit free surface and a DiagonallyDominantInversePreconditioner [$(summary(arch))]" for P in partitioning
             η = solid_body_rotation_test(grid; P, regions=2, free_surface).η
             @test isapprox(interior(reconstruct_global_field(η)), ηs, rtol=1e-14)
         end
