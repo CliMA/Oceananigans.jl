@@ -240,14 +240,16 @@ meeting at the corner. It divides by the horizontal spacing only, so that its di
 identically for any ``Δz``. The conserved kinetic energy is ``\sum Δx A_x u^2 / 2 + \sum Δy A_y v^2 / 2``,
 the same energy that the pressure gradient and continuity equation exchange consistently. With uniform ``Δz``
 the two forms are identical. The vorticity term of `VectorInvariant(vorticity_scheme=EnergyConserving())`
-uses the same flux with ``q = ζ / h``, so the total ``(f + ζ)`` term is energy-neutral.
+uses the same flux with ``q = ζ / h``, so the total ``(f + ζ)`` term is energy-neutral. `TriadScheme()`
+likewise builds its triads from ``q = f / h`` and divides by the horizontal spacing only, as in
+[ArakawaLamb1981](@citet), so its discrete work also vanishes for any ``Δz``.
 
 The price of using a single corner ``q`` for both velocity components is that where ``Δz`` varies the local
 Coriolis strength changes. A thin face next to thicker ones feels its neighbors' Coriolis acceleration
 amplified by up to a factor of 4, and a thick face next to thinner ones feels it reduced.
 
-The default `EnstrophyConserving()` and the other schemes are unchanged on these grids and still
-do net work there. With partial cells, especially in single-level models, use `EnergyConserving()`.
+The default `EnstrophyConserving()` and the active-weighted schemes are unchanged on these grids and still
+do net work there. With partial cells, especially in single-level models, use `EnergyConserving()` or `TriadScheme()`.
 
 ### Triad (Energy- and Enstrophy-Conserving) scheme
 
