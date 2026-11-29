@@ -22,16 +22,21 @@ the reference cells at the top, and return `true` if any column was remeshed.
 A column is split (its top `zᵗ` raised) when `η` exceeds `threshold` times the thickness of the reference
 cell above the top, and merged (its top lowered) when `-η` exceeds `threshold` times the thickness of the
 top cell. The new top is the reference face nearest `zᵗ + η`, so `threshold ≥ 1/2` keeps a remeshed column
-from being remeshed back. A merge leaves at least one reference cell of fluid, and only columns whose top lies
-below the top of the domain are remeshed.
+from being remeshed back. A merge leaves at least one reference cell of fluid. Without an `ice_draft`, only
+columns whose top lies below the top of the domain are remeshed.
+
+With a two-dimensional `ice_draft` field, the top follows the ice whatever the threshold: a capped column
+without ice (`ice_draft = 0`) opens to the top of the domain with zero `top_load`, and an open column beneath
+ice (`ice_draft > 0`) is capped. A column never closes: beneath grounded ice a merge leaves the reference cell
+above the bottom, a thin film of water (Goldberg et al., 2018), whose load `update_top_load!` limits.
 
 The physical top `zᵗ + η` is unchanged: `η` is reduced by the change `Δzᵗ` of the top height, the `top_load`
 is raised by `g Δzᵗ`, and tracers and horizontal velocities are remapped conservatively onto the new cells.
 
-With `physical_top = true`, the new top is `zᵗ + η` itself and `η` returns to zero; any `threshold ≥ 0`
-is then allowed, in units of the reference cell at the top. A top cell thinner than `minimum_top_fraction`
-of its reference cell moves to the face beneath it if thinner than half that fraction, and is thickened to
-that fraction otherwise. A physical top requires `PartialCellVerticalBoundaries`.
+With `physical_top = true`, the new top is `zᵗ + η` itself, but no higher than the base of the ice, and `η`
+returns to zero; any `threshold ≥ 0` is then allowed, in units of the reference cell at the top. A top cell
+thinner than `minimum_top_fraction` of its reference cell moves to the face beneath it if thinner than half
+that fraction, and is thickened to that fraction otherwise. A physical top requires `PartialCellVerticalBoundaries`.
 
 `model` must have a buoyancy and a `ZStarCoordinate` on a grid with an immersed top and a `top_load`.
 A remesh discards the tendencies of the previous time step, so a `QuasiAdamsBashforth2` model takes an Euler step next.
@@ -64,7 +69,7 @@ julia> interior(model.free_surface.displacement)[:, 1, 1]
  0.19999999999999996
 ```
 """
-function remesh_immersed_top!(model; threshold=1, physical_top=false, minimum_top_fraction=1/2)
+function remesh_immersed_top!(model; threshold=1, ice_draft=nothing, physical_top=false, minimum_top_fraction=1/2)
     grid = model.grid
     validate_remeshing(model.vertical_coordinate, grid)
     validate_remeshing_buoyancy(model.buoyancy)
@@ -77,7 +82,7 @@ function remesh_immersed_top!(model; threshold=1, physical_top=false, minimum_to
 
     old_top_height = copy(grid.immersed_boundary.top_height)
     new_top_height = Field{Center, Center, Nothing}(grid.underlying_grid)
-    launch!(arch, grid, :xy, _compute_remeshed_top_height!, new_top_height, grid, old_top_height, η, θ, physical_top, ϕᵐ)
+    launch!(arch, grid, :xy, _compute_remeshed_top_height!, new_top_height, grid, old_top_height, η, θ, ice_draft, physical_top, ϕᵐ)
 
     top_change = maximum(abs, interior(new_top_height) .- interior(top_height_field(grid)))
     all_reduce(max, top_change, arch) == 0 && return false
@@ -130,7 +135,7 @@ function discard_tendency_history!(::QuasiAdamsBashforth2TimeStepper, clock)
     return nothing
 end
 
-@kernel function _compute_remeshed_top_height!(new_top_height, grid, old_top_height, η, θ, physical_top, ϕᵐ)
+@kernel function _compute_remeshed_top_height!(new_top_height, grid, old_top_height, η, θ, ice_draft, physical_top, ϕᵐ)
     i, j = @index(Global, NTuple)
     Nz = size(grid, 3)
     underlying_grid = grid.underlying_grid
@@ -144,16 +149,21 @@ end
     Δr⁺ = Δrᵃᵃᶜ(i, j, min(kᵗ + 1, Nz), underlying_grid)
     Δrᵗ = Δrᵃᵃᶜ(i, j, max(kᵗ, 1),      underlying_grid)
 
-    remeshable = (kᵗ > 0) & (zᵗ < rᵗ)
+    opens, covered, zⁱ = ice_cover(i, j, rᵗ, ice_draft)
+    capped = zᵗ < rᵗ
+    remeshable = (kᵗ > 0) & (capped | covered)
 
-    zˡ = lowest_allowed_top(i, j, underlying_grid, zᵇ)
-    zᵖ = thick_top_cell_height(i, j, underlying_grid, clamp(zᵗ + ηᵢⱼ, zˡ, rᵗ), ϕᵐ)
-    zⁿ = ifelse(physical_top, zᵖ, nearest_allowed_top(i, j, underlying_grid, zᵗ, ηᵢⱼ, zᵇ))
+    zˡ = lowest_allowed_top(i, j, underlying_grid, zᵇ, opens)
+    zᵖ = thick_top_cell_height(i, j, underlying_grid, clamp(zᵗ + ηᵢⱼ, zˡ, max(zˡ, zⁱ)), ϕᵐ)
+    zⁿ = ifelse(physical_top, zᵖ, nearest_allowed_top(i, j, underlying_grid, zᵗ, ηᵢⱼ, zᵇ, opens))
 
+    uncap = opens & capped
+    cap   = !opens & !capped & (zⁿ < zᵗ)
     split = (ηᵢⱼ > θ * Δr⁺) & (zⁿ > zᵗ)
     merge = (ηᵢⱼ < -θ * Δrᵗ) & (zⁿ < zᵗ)
     moves = (abs(ηᵢⱼ) > θ * Δrᵗ) & (abs(zⁿ - zᵗ) > Δrᵗ / 1000)
-    remeshed = remeshable & ifelse(physical_top, moves, split | merge)
+    remeshed = remeshable & (uncap | cap | ifelse(physical_top, moves, split | merge))
+    zⁿ = ifelse(uncap, rᵗ, zⁿ)
 
     # Unchanged columns keep the stored height, which partial cells reconstruct only to round-off
     @inbounds new_top_height[i, j, 1] = ifelse(remeshed, zⁿ, old_top_height[i, j, 1])
@@ -171,25 +181,35 @@ end
     return ifelse(ϕ < ϕᵐ / 2, rᶠ, ifelse(ϕ < ϕᵐ, rᶠ + ϕᵐ * Δr, z))
 end
 
-# Lowest reference face below the top of the domain whose cell beneath lies above the bottom
-@inline function lowest_allowed_top(i, j, grid, zᵇ)
+# Whether column `(i, j)` may open, whether it is covered by ice, and the base of the ice
+@inline ice_cover(i, j, rᵗ, ::Nothing) = (false, false, rᵗ)
+
+@inline function ice_cover(i, j, rᵗ, ice_draft)
+    d = @inbounds ice_draft[i, j, 1]
+    return (d == 0, d > 0, rᵗ - d)
+end
+
+# Lowest reference face whose cell beneath lies above the bottom, below the top of the domain unless `opens`
+@inline function lowest_allowed_top(i, j, grid, zᵇ, opens)
+    Nz = size(grid, 3)
     zʳ = zᵇ
     found = false
-    for k in 2 : size(grid, 3)
-        allowed = rnode(i, j, k - 1, grid, c, c, f) ≥ zᵇ
+    for k in 2 : Nz + 1
+        allowed = (rnode(i, j, k - 1, grid, c, c, f) ≥ zᵇ) & ((k ≤ Nz) | opens)
         zʳ = ifelse(allowed & !found, rnode(i, j, k, grid, c, c, f), zʳ)
         found = found | allowed
     end
     return zʳ
 end
 
-# Reference face below the top of the domain nearest `zᵗ + η` whose cell beneath lies above the bottom
-@inline function nearest_allowed_top(i, j, grid, zᵗ, η, zᵇ)
+# Reference face nearest `zᵗ + η` whose cell beneath lies above the bottom, below the top of the domain unless `opens`
+@inline function nearest_allowed_top(i, j, grid, zᵗ, η, zᵇ, opens)
+    Nz = size(grid, 3)
     zⁿ = zᵗ
     found = false
-    for k in 2 : size(grid, 3)
+    for k in 2 : Nz + 1
         rᶠ = rnode(i, j, k, grid, c, c, f)
-        allowed = rnode(i, j, k - 1, grid, c, c, f) ≥ zᵇ
+        allowed = (rnode(i, j, k - 1, grid, c, c, f) ≥ zᵇ) & ((k ≤ Nz) | opens)
         nearer = abs(rᶠ - zᵗ - η) < abs(zⁿ - zᵗ - η)
         zⁿ = ifelse(allowed & (nearer | !found), rᶠ, zⁿ)
         found = found | allowed

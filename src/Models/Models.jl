@@ -264,6 +264,7 @@ include("forcing_operation.jl")
 include("set_model.jl")
 include("top_load_potential.jl")
 include("remesh_immersed_top.jl")
+include("floating_top_load.jl")
 
 # Implementation of the diagnostic for computing the dissipation rate
 include("VarianceDissipationComputations/VarianceDissipationComputations.jl")
