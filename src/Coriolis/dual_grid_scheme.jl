@@ -109,7 +109,6 @@ function step_coriolis_prognostics!(coriolis::DGS, model::AbstractModel{<:MultiS
     Gδ = coriolis.scheme.tendencies
     δ⁰ = coriolis.scheme.timestepper_cache
     FT = eltype(grid)
-    
     # At the first stage δ still holds the deviations at the beginning of the time step, from which every stage restarts
     if model.clock.stage == 1
         parent(δ⁰.u) .= parent(δ.u)
