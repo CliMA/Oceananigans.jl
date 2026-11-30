@@ -6,6 +6,7 @@ using Oceananigans.Coriolis: 𝒯⁺⁺, 𝒯⁻⁺, 𝒯⁺⁻, 𝒯⁻⁻
 using Oceananigans.Operators: Ayᶜᶠᶜ, Ayᶠᶜᶜ, Axᶠᶜᶜ, Δxᶠᶜᶜ, Δyᶜᶠᶜ, Vᶠᶜᶜ, Vᶜᶠᶜ, Azᶜᶜᶜ
 using Oceananigans.Grids: peripheral_node
 using Oceananigans.ImmersedBoundaries: PartialCellBottom
+using Oceananigans.Models.HydrostaticFreeSurfaceModels: update_zstar_scaling!
 using Random: Random
 
 #####
@@ -493,6 +494,39 @@ function test_coriolis_work_with_partial_cells(FT)
     end
 end
 
+# With z-star, Δz = σ Δr varies horizontally with the free surface, even without partial cells
+function zstar_grid(underlying_grid; seed=1234)
+    Nx, Ny, Nz = size(underlying_grid)
+    FT = eltype(underlying_grid)
+    bottom_height = fill(FT(-4000), Nx, Ny)
+    bottom_height[1:2, 1:2] .= 0 # some land
+    grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(bottom_height))
+    Random.seed!(seed)
+    η = ZFaceField(grid; indices=(:, :, Nz+1))
+    set!(η, FT(3000) .* (rand(FT, Nx, Ny) .- FT(0.5)))
+    fill_halo_regions!(η)
+    update_zstar_scaling!(grid, η)
+    return grid
+end
+
+function test_coriolis_work_with_zstar(FT)
+    z = MutableVerticalDiscretization((-4000, 0))
+    rectilinear = RectilinearGrid(CPU(), FT; size=(16, 12, 1), halo=(3, 3, 3), x=(0, 1e6), y=(0, 1e6), z,
+                                  topology=(Periodic, Periodic, Bounded))
+
+    latlon = LatitudeLongitudeGrid(CPU(), FT; size=(16, 12, 1), halo=(3, 3, 3), longitude=(0, 360), latitude=(-60, 60), z)
+
+    for (underlying_grid, coriolis) in ((rectilinear, scheme -> FPlane(FT; f=1e-4, scheme)),
+                                        (latlon, scheme -> HydrostaticSphericalCoriolis(FT; scheme)))
+        grid = zstar_grid(underlying_grid)
+        U = random_masked_velocities(grid)
+
+        @test relative_coriolis_work(grid, coriolis(EnergyConserving()), U) < 100 * eps(FT)
+        @test relative_coriolis_work(grid, coriolis(EnstrophyConserving()), U) > 1e-3
+        @test relative_vorticity_work(grid, VectorInvariant(vorticity_scheme=EnergyConserving()), U) < 100 * eps(FT)
+    end
+end
+
 #####
 ##### 11. With uniform Δz, EnergyConserving on a PartialCellBottom grid matches the GridFittedBottom grid
 #####
@@ -605,6 +639,10 @@ for arch in archs
 
             @testset "Coriolis and vorticity work with partial cells [$FT]" begin
                 test_coriolis_work_with_partial_cells(FT)
+            end
+
+            @testset "Coriolis and vorticity work with z-star [$FT]" begin
+                test_coriolis_work_with_zstar(FT)
             end
 
             @testset "EnergyConserving on PartialCellBottom with uniform Δz [$FT]" begin
