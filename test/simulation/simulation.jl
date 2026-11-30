@@ -93,6 +93,12 @@ function run_basic_simulation_tests(arch)
     # Just make sure we can construct a simulation without any errors.
     @test simulation isa Simulation
 
+    for FT in (Float32, Float64)
+        FT_grid = RectilinearGrid(arch, FT, size=(1, 1, 1), extent=(1, 1, 1))
+        FT_simulation = Simulation(NonhydrostaticModel(FT_grid), Δt=3, stop_iteration=1)
+        @test eltype(FT_simulation) == FT
+    end
+
     simulation.running = true
     @test_logs stop_iteration_exceeded(simulation)
     @test simulation.running
