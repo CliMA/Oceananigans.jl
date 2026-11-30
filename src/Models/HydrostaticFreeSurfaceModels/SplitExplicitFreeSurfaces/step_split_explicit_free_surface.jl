@@ -159,7 +159,7 @@ end
     Gᵁˢ = slow_forcing(i, j, Gᵁ, Gᵁᶜ, w, sᵐ)
     Gⱽˢ = slow_forcing(i, j, Gⱽ, Gⱽᶜ, w, sᵐ)
 
-    δh_U = (δx(i, j, grid.Nz, grid, Δy_qᶠᶜᶠ, Uᵖ) + 
+    δh_U = (δx(i, j, grid.Nz, grid, Δy_qᶠᶜᶠ, Uᵖ) +
             δy(i, j, grid.Nz, grid, Δx_qᶜᶠᶠ, Vᵖ)) * Az⁻¹ᶜᶜᶠ(i, j, k_top, grid)
 
     Gη = F(i, j, k_top, grid, clock, (; η = ηᵖ, U = Uᵖ, V = Vᵖ)) - δh_U
@@ -335,14 +335,14 @@ function barotropic_substepper(timestepper::ForwardBackwardScheme, free_surface,
 
     face_pins = configure_face_pins(arch, grid, U, V, free_surface.boundary_transport)
 
-    return (; free_surface_kernel!, 
-              velocity_kernel!, 
-              η_args = converted_η_args, 
+    return (; free_surface_kernel!,
+              velocity_kernel!,
+              η_args = converted_η_args,
               U_args = converted_U_args,
-              velocity_halos, 
-              free_surface_halos, 
-              face_pins, 
-              barotropic_model_fields, 
+              velocity_halos,
+              free_surface_halos,
+              face_pins,
+              barotropic_model_fields,
               Δτᴮ)
 end
 
@@ -410,13 +410,13 @@ function barotropic_substepper(timestepper::RungeKutta3Scheme, free_surface, arc
 
     barotropic_model_fields = (; U, V, η)
 
-    return (; first_stage_kernel!, 
-              stage_kernel!, 
-              final_stage_kernel!, 
-              stage_args, 
-              stage_halos, 
+    return (; first_stage_kernel!,
+              stage_kernel!,
+              final_stage_kernel!,
+              stage_args,
+              stage_halos,
               stage_pins,
-              stage_boundaries, 
+              stage_boundaries,
               barotropic_model_fields)
 end
 
