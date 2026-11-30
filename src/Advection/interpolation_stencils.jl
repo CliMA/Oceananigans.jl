@@ -117,21 +117,16 @@ end
     s⁻ = boundary_slope(scheme.extrapolation, S⁻..., N⁻ + N⁺)
     s⁺ = boundary_slope(scheme.extrapolation, S⁺..., N⁻ + N⁺)
 
-    FT = eltype(S)
     n⁻, n⁺ = N + 1 - N⁻, N + N⁺
-
-    G = ntuple(Val(2N)) do n
-        @inline
-        o = n - N - 1
-        iₙ, jₙ, kₙ = i + o * di, j + o * dj, k + o * dk
-        g⁻ = ghost_value(iₙ, jₙ, kₙ, grid, scheme.extrapolation, S⁻[1] + (convert(FT, n⁻) - n) * s⁻, ℓ, ψ, args...)
-        g⁺ = ghost_value(iₙ, jₙ, kₙ, grid, scheme.extrapolation, S⁺[1] + (n - convert(FT, n⁺)) * s⁺, ℓ, ψ, args...)
-        ifelse(n < n⁻, g⁻, ifelse(n > n⁺, g⁺, S[n]))
-    end
-
     Sᴮ = ifelse(D[N], S[N], S[N + 1])
 
-    return ifelse(D[N] & D[N + 1], G, ifelse(D[N] | D[N + 1], ntuple(@inline(n -> Sᴮ), Val(2N)), S))
+    return ntuple(Val(2N)) do n
+        @inline
+        o = n - N - 1
+        g = ifelse(n ≤ N, S⁻[1] + (n⁻ - n) * s⁻, S⁺[1] + (n - n⁺) * s⁺)
+        g = ghost_value(i + o * di, j + o * dj, k + o * dk, grid, scheme.extrapolation, g, ℓ, ψ, args...)
+        ifelse(D[N] ⊻ D[N + 1], Sᴮ, ifelse(D[N] & D[N + 1] & ((n < n⁻) | (n > n⁺)), g, S[n]))
+    end
 end
 
 @inline function stencil_values(i, j, k, grid, ::AbstractAdvectionScheme{1}, dir, ℓ, ψ, args...)
