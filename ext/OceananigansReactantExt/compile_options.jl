@@ -6,7 +6,8 @@ const disabled_passes = ["while_dus_ds_simplify",
                          "while_elementwise_reduction_to_reduce",
                          "enzyme_hlo_unroll"]
 
-reactant_compile_options() = Reactant.CompileOptions(; raise = true,
-                                                       raise_first = true,
-                                                       sync = true,
-                                                       excluded_passes = disabled_passes)
+reactant_compile_options(; kwargs...) = Reactant.CompileOptions(; raise = true,
+                                                                  raise_first = true,
+                                                                  sync = true,
+                                                                  excluded_passes = disabled_passes,
+                                                                  kwargs...)

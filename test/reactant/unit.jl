@@ -23,7 +23,7 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
     times = Reactant.to_rarray(times, track_numbers=Number)
     @test times isa Reactant.TracedStepRangeLen
 
-    ñ, n₁, n₂ = @jit Oceananigans.OutputReaders.find_time_index(times, t)
+    ñ, n₁, n₂ = @jit compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.OutputReaders.find_time_index(times, t)
     @test ñ ≈ 0.1
     @test n₁ == 3 # eg times = [0 1 2 ⟨⟨2.1⟩⟩ 3]
     @test n₂ == 4
@@ -106,11 +106,11 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
                                     z = (0, 1))
 
         @info "  Testing RectilinearGrid eltype..."
-        RFT = @jit eltype(sgrid)
+        RFT = @jit compile_options=reactant_compile_options(raise=false, raise_first=false) eltype(sgrid)
         @test RFT == Reactant.TracedRNumber{FT}
 
         @info "  Testing LatitudeLongitudeGrid eltype..."
-        RFT = @jit eltype(llg)
+        RFT = @jit compile_options=reactant_compile_options(raise=false, raise_first=false) eltype(llg)
         @test RFT == Reactant.TracedRNumber{FT}
 
         @test architecture(llg) isa ReactantState
@@ -243,7 +243,7 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
         out = CenterField(grid)
         set!(c, 1)
 
-        @jit compute_doubled!(out, c)
+        @jit compile_options=reactant_compile_options(raise=false, raise_first=false) compute_doubled!(out, c)
         @test all(Array(interior(out)) .== 2)
     end
 
@@ -285,7 +285,7 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
         # Compiling the assignment exercises the Reactant grid `==` while materializing
         # into the preallocated `cd` (so we avoid the reduction allocation path).
         multiply!(cd, c, d) = (cd .= c * d; nothing)
-        compiled_multiply! = @compile sync=true multiply!(cd, c, d)
+        compiled_multiply! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) multiply!(cd, c, d)
         compiled_multiply!(cd, c, d)
         @test all(≈(value_c * value_d), Array(interior(cd)))
     end
@@ -309,7 +309,7 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
         set!(v, column)
 
         set_column!(u, v) = (set!(u, v); nothing)
-        compiled_set_column! = @compile sync=true set_column!(u, v)
+        compiled_set_column! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) set_column!(u, v)
         compiled_set_column!(u, v)
 
         @test Array(interior(u)) == repeat(column, outer=(4, 4, 1))
@@ -336,7 +336,7 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
             return nothing
         end
 
-        compiled_index_traced_fields! = @compile sync=true index_traced_fields!(u)
+        compiled_index_traced_fields! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) index_traced_fields!(u)
         compiled_index_traced_fields!(u)
 
         @test Array(interior(u))[1, 1, 1] ≈ values[2, 2, 1] + 6
@@ -421,7 +421,7 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
         for FieldType in (CenterField, XFaceField)
             u = FieldType(grid)
             set_from_function!(u) = (set!(u, profile); nothing)
-            compiled_set! = @compile sync=true set_from_function!(u)
+            compiled_set! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) set_from_function!(u)
             compiled_set!(u)
 
             # Eager `set!` takes the same path without tracing, so it is the reference.
@@ -452,7 +452,7 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
         # With Reactant on Julia 1.13, linear indexing into a traced view returns a one-element
         # array, so reductions to a number must extract their result with Cartesian indexing
         for reduction in (sum, maximum, minimum, mean)
-            compiled_reduction = @compile sync=true reduction(c)
+            compiled_reduction = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) reduction(c)
             @test compiled_reduction(c) isa Number
         end
     end
@@ -486,12 +486,12 @@ interpolate_in_time!(c, fts, t) = set!(c, fts[Time(t)])
         c = CenterField(grid)
         cpu_c = CenterField(cpu_grid)
 
-        r_select! = @compile select_snapshot!(c, fts, Reactant.ConcreteRNumber(1))
+        r_select! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) select_snapshot!(c, fts, Reactant.ConcreteRNumber(1))
         r_select!(c, fts, Reactant.ConcreteRNumber(2))
         select_snapshot!(cpu_c, cpu_fts, 2)
         @test Array(interior(c)) == Array(interior(cpu_c))
 
-        r_interpolate! = @compile interpolate_in_time!(c, fts, Reactant.ConcreteRNumber(0.0))
+        r_interpolate! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) interpolate_in_time!(c, fts, Reactant.ConcreteRNumber(0.0))
         for t in (-1800.0, 900.0, 3600.0, 5400.0, 9000.0)
             r_interpolate!(c, fts, Reactant.ConcreteRNumber(t))
             interpolate_in_time!(cpu_c, cpu_fts, t)
@@ -526,7 +526,7 @@ end
         c = CenterField(grid)
         set!(cpu_c, (λ, φ, z) -> λ)
         set!(c, (λ, φ, z) -> λ)
-        @test Array(@jit doubled(c)) ≈ Array(doubled(cpu_c))
+        @test Array(@jit compile_options=reactant_compile_options(raise=false, raise_first=false) doubled(c)) ≈ Array(doubled(cpu_c))
     end
 end
 
@@ -567,7 +567,7 @@ end
     refresh!(fts, t) = (update_field_time_series!(fts, Time(t)); nothing)
 
     t = Reactant.ConcreteRNumber(1.5)
-    @jit refresh!(fts, t)
+    @jit compile_options=reactant_compile_options(raise=false, raise_first=false) refresh!(fts, t)
     @test fts.backend.start == 1
     @test length(fts.backend) == length(times)
 end
@@ -581,7 +581,7 @@ end
     interpolated = Field(TimeSeriesInterpolation(fts, grid; clock))
 
     refresh!(field, clock, t) = (clock.time = t; compute!(field); nothing)
-    @jit raise = true refresh!(interpolated, clock, Reactant.ConcreteRNumber(5.0))
+    @jit compile_options=reactant_compile_options(raise_first=false) refresh!(interpolated, clock, Reactant.ConcreteRNumber(5.0))
     @test all(Array(interior(interpolated)) .≈ 2)
 end
 
@@ -628,6 +628,6 @@ end
     grid = RectilinearGrid(ReactantState(); size = (2, 2, 2), extent = (1, 1, 1))
     c = CenterField(grid)
     td = Oceananigans.TimeSteppers.AdaptiveVerticallyImplicitDiscretization(0.5, Ref(Reactant.ConcreteRNumber(0.0)))
-    @jit store_adaptive_Δt!(c, td, Reactant.ConcreteRNumber(3.0))
+    @jit compile_options=reactant_compile_options(raise=false, raise_first=false) store_adaptive_Δt!(c, td, Reactant.ConcreteRNumber(3.0))
     @test all(Array(interior(c)) .== 3)
 end

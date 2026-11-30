@@ -114,7 +114,7 @@ all_combos(xs...) = vec(collect(Iterators.product(xs...)))
                     set!(reactant_field, data)
 
                     fill_halo_regions!(vanilla_field)
-                    @jit fill_halo_regions!(reactant_field)
+                    @jit compile_options=reactant_compile_options(raise=false, raise_first=false) fill_halo_regions!(reactant_field)
 
                     @test compare_parent("halo", vanilla_field, reactant_field)
                 end
@@ -182,7 +182,7 @@ all_combos(xs...) = vec(collect(Iterators.product(xs...)))
                                 compute_simple_Gu!(vanilla_Gu, advection, nothing, vanilla_velocities)
                                 # Temporary workaround: raise=true is currently broken with WENO, Bounded x-axis topology here.
                                 rcompute_Gu! = if advection isa WENO && topo[1] == Bounded
-                                    @compile compute_simple_Gu!(reactant_Gu, advection, nothing, reactant_velocities)
+                                    @compile compile_options=reactant_compile_options(raise=false, raise_first=false) compute_simple_Gu!(reactant_Gu, advection, nothing, reactant_velocities)
                                 else
                                     @compile compile_options=reactant_compile_options() compute_simple_Gu!(reactant_Gu, advection, nothing, reactant_velocities)
                                 end
@@ -205,7 +205,7 @@ all_combos(xs...) = vec(collect(Iterators.product(xs...)))
                                 compute_simple_Gu!(vanilla_Gu, advection, coriolis, vanilla_velocities)
                                 # Temporary workaround: raise=true is currently broken with WENO, Bounded x-axis topology here.
                                 rcompute_Gu! = if advection isa WENO && topo[1] == Bounded
-                                    @compile compute_simple_Gu!(reactant_Gu, advection, coriolis, reactant_velocities)
+                                    @compile compile_options=reactant_compile_options(raise=false, raise_first=false) compute_simple_Gu!(reactant_Gu, advection, coriolis, reactant_velocities)
                                 else
                                     @compile compile_options=reactant_compile_options() compute_simple_Gu!(reactant_Gu, advection, coriolis, reactant_velocities)
                                 end
@@ -256,7 +256,7 @@ all_combos(xs...) = vec(collect(Iterators.product(xs...)))
                             compute_simple_Gu!(vanilla_Gu, advection, nothing, vanilla_velocities)
                             # Temporary workaround: raise=true is currently broken with WENO here.
                             rcompute_Gu! = if advection isa WENO && TX == Bounded
-                                @compile compute_simple_Gu!(reactant_Gu, advection, nothing, reactant_velocities)
+                                @compile compile_options=reactant_compile_options(raise=false, raise_first=false) compute_simple_Gu!(reactant_Gu, advection, nothing, reactant_velocities)
                             else
                                 @compile compile_options=reactant_compile_options() compute_simple_Gu!(reactant_Gu, advection, nothing, reactant_velocities)
                             end
@@ -279,7 +279,7 @@ all_combos(xs...) = vec(collect(Iterators.product(xs...)))
                             compute_simple_Gu!(vanilla_Gu, advection, coriolis, vanilla_velocities)
                             # Temporary workaround: raise=true is currently broken with WENO here.
                             rcompute_Gu! = if advection isa WENO && TX == Bounded
-                                @compile compute_simple_Gu!(reactant_Gu, advection, coriolis, reactant_velocities)
+                                @compile compile_options=reactant_compile_options(raise=false, raise_first=false) compute_simple_Gu!(reactant_Gu, advection, coriolis, reactant_velocities)
                             else
                                 @compile compile_options=reactant_compile_options() compute_simple_Gu!(reactant_Gu, advection, coriolis, reactant_velocities)
                             end
@@ -368,10 +368,10 @@ all_combos(xs...) = vec(collect(Iterators.product(xs...)))
                         run!(vanilla_simulation)
 
                         # Compile and run Reactant simulation
-                        @jit Oceananigans.TimeSteppers.update_state!(reactant_model)
+                        @jit compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.TimeSteppers.update_state!(reactant_model)
 
-                        r_first_time_step! = @compile sync=true Oceananigans.TimeSteppers.first_time_step!(reactant_model, Δt)
-                        r_time_step! = @compile sync=true Oceananigans.TimeSteppers.time_step!(reactant_model, Δt)
+                        r_first_time_step! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.TimeSteppers.first_time_step!(reactant_model, Δt)
+                        r_time_step! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.TimeSteppers.time_step!(reactant_model, Δt)
 
                         reactant_simulation = Simulation(reactant_model; Δt, stop_iteration, verbose=false)
                         r_run!(reactant_simulation, r_time_step!, r_first_time_step!)

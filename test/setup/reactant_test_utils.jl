@@ -69,7 +69,7 @@ function test_reactant_model_correctness(GridType, ModelType, grid_kw, model_kw;
     # It's complicated to test this currently because the halo
     # regions have different paddings, so we don't do it.
 
-    @jit Oceananigans.TimeSteppers.update_state!(r_model)
+    @jit compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.TimeSteppers.update_state!(r_model)
 
     # Test that fields were set correctly
     @info "  After setting an initial condition:"
@@ -91,10 +91,10 @@ function test_reactant_model_correctness(GridType, ModelType, grid_kw, model_kw;
 
     Oceananigans.TimeSteppers.update_state!(model)
     Oceananigans.Models.HydrostaticFreeSurfaceModels.compute_hydrostatic_momentum_tendencies!(model, model.velocities, :xyz)
-    @jit Oceananigans.TimeSteppers.update_state!(r_model)
+    @jit compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.TimeSteppers.update_state!(r_model)
 
     mod = @code_hlo optimize=:before_jit Oceananigans.Models.HydrostaticFreeSurfaceModels.compute_hydrostatic_momentum_tendencies!(r_model, r_model.velocities, :xyz)
-    @jit Oceananigans.Models.HydrostaticFreeSurfaceModels.compute_hydrostatic_momentum_tendencies!(r_model, r_model.velocities, :xyz)
+    @jit compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.Models.HydrostaticFreeSurfaceModels.compute_hydrostatic_momentum_tendencies!(r_model, r_model.velocities, :xyz)
 
     Gu = model.timestepper.Gⁿ.u
     Gv = model.timestepper.Gⁿ.v
@@ -135,9 +135,9 @@ function test_reactant_model_correctness(GridType, ModelType, grid_kw, model_kw;
 
     Nsteps = ConcreteRNumber(3)
     @time "  Compiling r_run!" begin
-        r_first_time_step! = @compile sync=true Oceananigans.TimeSteppers.first_time_step!(r_model, Δt)
-        r_time_step! = @compile sync=true Oceananigans.TimeSteppers.time_step!(r_model, Δt)
-        r_time_step_sim! = @compile sync=true Oceananigans.TimeSteppers.time_step!(r_simulation)
+        r_first_time_step! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.TimeSteppers.first_time_step!(r_model, Δt)
+        r_time_step! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.TimeSteppers.time_step!(r_model, Δt)
+        r_time_step_sim! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.TimeSteppers.time_step!(r_simulation)
     end
 
     @time "  Executing r_run!" begin
