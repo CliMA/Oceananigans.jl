@@ -61,7 +61,6 @@ const RightBoundedTopology = TwoSided{<:Any, <:BoundarySide}
 @inline test_filteredᶜ(i, ::Type{<:RightBoundedTopology}, N) = i < N
 @inline test_filteredᶜ(i, ::Type{<:BoundaryTopology}, N) = (i > 1) & (i < N)
 
-# Faces run from 1 to N + 1, and those on a boundary are not filtered, as cell centers next to it are not.
 @inline test_filteredᶠ(i, topo, N) = test_filteredᶜ(i, topo, N + 1)
 
 @inline filter_weight(s, filtered) = ifelse(filtered, 2 - abs(s), 4 * (s == 0))
