@@ -17,7 +17,9 @@ MPI.Initialized() || MPI.Init(threadlevel=:multiple)
         arch = Distributed(child_arch; partition=Partition(Rx, Ry))
         kw = (size=(16, 12, 4), z=(-1, 0), fold_topology)
 
-        model = HydrostaticFreeSurfaceModel(TripolarGrid(arch; kw...); tracers=:c)
+        # Connected (distributed) grids need a fixed number of free-surface substeps
+        grid = TripolarGrid(arch; kw...)
+        model = HydrostaticFreeSurfaceModel(grid; tracers=:c, free_surface=SplitExplicitFreeSurface(grid; substeps=10))
         set!(model, u=u₀, c=c₀)
 
         path = abspath("distributed_tripolar_$(fold_topology)_$(Rx)x$(Ry).zarr")
