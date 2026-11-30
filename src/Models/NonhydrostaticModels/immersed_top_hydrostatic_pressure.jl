@@ -19,7 +19,7 @@ update_hydrostatic_pressure!(::Nothing, arch, ::PCBTIBG, buoyancy, tracers; kw..
 @inline function upper_half_spacing(i, j, k, grid)
     zᶜ = rnode(i, j, k, grid, c, c, c)
     return ifelse(k == grid.Nz,
-                  rnode(i, j, k + 1, grid, c, c, f) - zᶜ,
+                   rnode(i, j, k + 1, grid, c, c, f) - zᶜ,
                   (rnode(i, j, k + 1, grid, c, c, c) - zᶜ) / 2)
 end
 
