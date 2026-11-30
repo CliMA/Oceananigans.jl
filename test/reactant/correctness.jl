@@ -57,7 +57,7 @@ all_combos(xs...) = vec(collect(Iterators.product(xs...)))
                         set!(reactant_field, data)
 
                         fill_halo_regions!(vanilla_field)
-                        rfill! = @compile raise=true raise_first=true fill_halo_regions!(reactant_field)
+                        rfill! = @compile compile_options=reactant_compile_options() fill_halo_regions!(reactant_field)
                         rfill!(reactant_field)
 
                         @test compare_parent("halo", vanilla_field, reactant_field)
@@ -87,7 +87,7 @@ all_combos(xs...) = vec(collect(Iterators.product(xs...)))
                         set!(reactant_field, data)
 
                         fill_halo_regions!(vanilla_field)
-                        rfill! = @compile raise=true raise_first=true fill_halo_regions!(reactant_field)
+                        rfill! = @compile compile_options=reactant_compile_options() fill_halo_regions!(reactant_field)
                         rfill!(reactant_field)
 
                         @test compare_parent("halo", vanilla_field, reactant_field)
@@ -163,7 +163,7 @@ all_combos(xs...) = vec(collect(Iterators.product(xs...)))
                         set!(vf, data)
                         set!(rf, data)
                         fill_halo_regions!(vf)
-                        rfill! = @compile raise=true raise_first=true fill_halo_regions!(rf)
+                        rfill! = @compile compile_options=reactant_compile_options() fill_halo_regions!(rf)
                         rfill!(rf)
                     end
 
@@ -184,7 +184,7 @@ all_combos(xs...) = vec(collect(Iterators.product(xs...)))
                                 rcompute_Gu! = if advection isa WENO && topo[1] == Bounded
                                     @compile compute_simple_Gu!(reactant_Gu, advection, nothing, reactant_velocities)
                                 else
-                                    @compile raise=true raise_first=true compute_simple_Gu!(reactant_Gu, advection, nothing, reactant_velocities)
+                                    @compile compile_options=reactant_compile_options() compute_simple_Gu!(reactant_Gu, advection, nothing, reactant_velocities)
                                 end
                                 rcompute_Gu!(reactant_Gu, advection, nothing, reactant_velocities)
                                 @test compare_interior("Gu", vanilla_Gu, reactant_Gu)
@@ -207,7 +207,7 @@ all_combos(xs...) = vec(collect(Iterators.product(xs...)))
                                 rcompute_Gu! = if advection isa WENO && topo[1] == Bounded
                                     @compile compute_simple_Gu!(reactant_Gu, advection, coriolis, reactant_velocities)
                                 else
-                                    @compile raise=true raise_first=true compute_simple_Gu!(reactant_Gu, advection, coriolis, reactant_velocities)
+                                    @compile compile_options=reactant_compile_options() compute_simple_Gu!(reactant_Gu, advection, coriolis, reactant_velocities)
                                 end
                                 rcompute_Gu!(reactant_Gu, advection, coriolis, reactant_velocities)
                                 @test compare_interior("Gu", vanilla_Gu, reactant_Gu)
@@ -237,7 +237,7 @@ all_combos(xs...) = vec(collect(Iterators.product(xs...)))
                     set!(vf, data)
                     set!(rf, data)
                     fill_halo_regions!(vf)
-                    rfill! = @compile raise=true raise_first=true fill_halo_regions!(rf)
+                    rfill! = @compile compile_options=reactant_compile_options() fill_halo_regions!(rf)
                     rfill!(rf)
                 end
 
@@ -258,7 +258,7 @@ all_combos(xs...) = vec(collect(Iterators.product(xs...)))
                             rcompute_Gu! = if advection isa WENO && TX == Bounded
                                 @compile compute_simple_Gu!(reactant_Gu, advection, nothing, reactant_velocities)
                             else
-                                @compile raise=true raise_first=true compute_simple_Gu!(reactant_Gu, advection, nothing, reactant_velocities)
+                                @compile compile_options=reactant_compile_options() compute_simple_Gu!(reactant_Gu, advection, nothing, reactant_velocities)
                             end
                             rcompute_Gu!(reactant_Gu, advection, nothing, reactant_velocities)
                             @test compare_interior("Gu", vanilla_Gu, reactant_Gu)
@@ -281,7 +281,7 @@ all_combos(xs...) = vec(collect(Iterators.product(xs...)))
                             rcompute_Gu! = if advection isa WENO && TX == Bounded
                                 @compile compute_simple_Gu!(reactant_Gu, advection, coriolis, reactant_velocities)
                             else
-                                @compile raise=true raise_first=true compute_simple_Gu!(reactant_Gu, advection, coriolis, reactant_velocities)
+                                @compile compile_options=reactant_compile_options() compute_simple_Gu!(reactant_Gu, advection, coriolis, reactant_velocities)
                             end
                             rcompute_Gu!(reactant_Gu, advection, coriolis, reactant_velocities)
                             @test compare_interior("Gu", vanilla_Gu, reactant_Gu)

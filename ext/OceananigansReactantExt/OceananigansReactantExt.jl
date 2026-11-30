@@ -14,6 +14,8 @@ using Oceananigans.Grids: Bounded, Periodic
 deconcretize(obj) = obj # fallback
 deconcretize(a::AbstractOffsetArray) = StaticStridesOffsetArray(Array(parent(a)), OffsetArrays.offsets(a)...)
 
+include("compile_options.jl")
+
 include("Utils.jl")
 using .Utils
 

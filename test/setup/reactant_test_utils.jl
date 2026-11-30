@@ -20,7 +20,9 @@ else
     Reactant.set_default_backend("cpu")
 end
 
-OceananigansReactantExt = Base.get_extension(Oceananigans, :OceananigansReactantExt)
+const OceananigansReactantExt = Base.get_extension(Oceananigans, :OceananigansReactantExt)
+const reactant_compile_options = OceananigansReactantExt.reactant_compile_options
+
 bottom_height(x, y) = - 0.5
 
 function r_run!(sim, r_time_step!, r_first_time_step!)

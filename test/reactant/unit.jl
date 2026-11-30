@@ -603,7 +603,7 @@ bracket!(low, high, column, z) = _bracket!(get_backend(low), 16)(low, high, colu
     low = Reactant.to_rarray(zeros(Int, length(points)))
     high = Reactant.to_rarray(zeros(Int, length(points)))
     reactant_column, reactant_points = Reactant.to_rarray(column), Reactant.to_rarray(points)
-    raised_bracket! = @compile raise_first=true raise=true bracket!(low, high, reactant_column, reactant_points)
+    raised_bracket! = @compile compile_options=reactant_compile_options() bracket!(low, high, reactant_column, reactant_points)
     raised_bracket!(low, high, reactant_column, reactant_points)
 
     expected = [Oceananigans.Fields.index_binary_search(column, z, length(column)) for z in points]
