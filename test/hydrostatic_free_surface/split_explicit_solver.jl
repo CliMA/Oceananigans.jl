@@ -11,9 +11,6 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
                                                                                   iterate_split_explicit!,
                                                                                   weights_from_substeps,
                                                                                   LowDissipationAveragingKernel,
-                                                                                  SymmetricTrigAveragingKernel,
-                                                                                  WideTrigAveragingKernel,
-                                                                                  OptimizedSymmetricAveragingKernel,
                                                                                   OptimizedAsymmetricAveragingKernel,
                                                                                   ForwardBackwardScheme,
                                                                                   RungeKutta3Scheme
@@ -377,32 +374,17 @@ end
 @testset "Averaging kernel moments" begin
     kernel_moment(Δτ, w, p) = sum(w[m] * (m * Δτ - 1)^p for m in eachindex(w))
     for FT in float_types
-        # multiples of 8 land the wide-kernel window edges on the substep grid → exact μ₃ = 0
         for substeps in (48, 64)
             tol = sqrt(eps(FT))
-            for (kernel, third_order) in ((LowDissipationAveragingKernel(), false),
-                                          (SymmetricTrigAveragingKernel(),  true),
-                                          (WideTrigAveragingKernel(),       true),
-                                          (OptimizedSymmetricAveragingKernel(),  true),
-                                          (OptimizedAsymmetricAveragingKernel(), true))
-                Δτ, w, transport_weights = weights_from_substeps(FT, substeps, kernel)
-                @test sum(w) ≈ 1                             atol=tol   # μ₀
-                @test kernel_moment(Δτ, w, 1) ≈ 0            atol=tol   # μ₁ = 1 (barycenter on the baroclinic step)
-                @test kernel_moment(Δτ, w, 2) ≈ 0            atol=tol   # μ₂ = 0
-                third_order && @test kernel_moment(Δτ, w, 3) ≈ 0 atol=tol  # μ₃ = 0
-                @test sum(transport_weights) ≈ 1            atol=tol   # reversed-cumsum transport ⇒ tracer constancy
-            end
-
-            # widening the window deepens μ₄, i.e. more low-frequency dissipation
-            μ₄_symmetric = kernel_moment(weights_from_substeps(FT, substeps, SymmetricTrigAveragingKernel())[1:2]..., 4)
-            μ₄_wide      = kernel_moment(weights_from_substeps(FT, substeps, WideTrigAveragingKernel())[1:2]...,      4)
-            @test μ₄_wide < μ₄_symmetric < 0
+            Δτ, w, transport_weights = weights_from_substeps(FT, substeps, LowDissipationAveragingKernel())
+            @test sum(w) ≈ 1                  atol=tol   # μ₀
+            @test kernel_moment(Δτ, w, 1) ≈ 0 atol=tol   # μ₁ = 1 (barycenter on the baroclinic step)
+            @test kernel_moment(Δτ, w, 2) ≈ 0 atol=tol   # μ₂ = 0
+            @test sum(transport_weights) ≈ 1  atol=tol   # reversed-cumsum transport ⇒ tracer constancy
         end
 
-        # The optimized asymmetric kernel imposes μ₀ = 1 and μ₁ = μ₂ = μ₃ = 0 directly on the substep grid
-        # rather than inheriting them from a continuous symmetry, so unlike the trigonometric kernels its moments
-        # are exact for EVERY substep count, not only where the window edges land on the grid.
-        for substeps in (30, 44, 50, 60)
+        # The asymmetric kernel solves for its moments on the substep grid, so they hold for any substep count
+        for substeps in (30, 44, 48, 50, 60, 64)
             tol = sqrt(eps(FT))
             Δτ, w, transport_weights = weights_from_substeps(FT, substeps, OptimizedAsymmetricAveragingKernel())
             @test sum(w) ≈ 1                      atol=tol

@@ -150,8 +150,9 @@ Keyword Arguments
                       to the two consecutive baroclinic timesteps between which the barotropic timestepping
                       occurs and ``M_*`` corresponds to the last barotropic time step for which the
                       `averaging_kernel > 0`. By default, the averaging kernel described by
-                      [Shchepetkin and McWilliams (2005)](@cite Shchepetkin2005) is used; see
-                      `split_explicit_averaging_kernels.jl` for the higher-order alternatives.
+                      [Shchepetkin and McWilliams (2005)](@cite Shchepetkin2005) is used. The alternatives are
+                      `ConstantAveragingKernel()`, `CosineAveragingKernel()`, `LowDissipationAveragingKernel()`
+                      and `OptimizedAsymmetricAveragingKernel()`.
 
 - `timestepper`: Time stepping scheme used for the barotropic advancement. Only one supported:
   * `ForwardBackwardScheme()` (default): `η = f(U)` then `U = f(η)`,
@@ -233,11 +234,6 @@ end
 function split_explicit_substepping(cfl, ::Nothing, fixed_Δt, grid, averaging_kernel, gravitational_acceleration)
     substepping = split_explicit_substepping(cfl, nothing, nothing, grid, averaging_kernel, gravitational_acceleration)
     substeps    = ceil(Int, 2 * fixed_Δt / substepping.Δt_barotropic)
-
-    # Rounding up only shortens the substep, so the requested `cfl` is still met.
-    multiple = required_substep_multiple(averaging_kernel)
-    substeps = multiple * cld(substeps, multiple)
-
     substepping = split_explicit_substepping(nothing, substeps, nothing, grid, averaging_kernel, gravitational_acceleration)
     return substepping
 end

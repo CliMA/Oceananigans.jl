@@ -2,9 +2,7 @@ module SplitExplicitFreeSurfaces
 
 export SplitExplicitFreeSurface, ForwardBackwardScheme, RungeKutta3Scheme
 export FixedSubstepNumber, FixedTimeStepSize
-export ConstantAveragingKernel, CosineAveragingKernel, LowDissipationAveragingKernel
-export SymmetricTrigAveragingKernel, WideTrigAveragingKernel
-export OptimizedSymmetricAveragingKernel, OptimizedAsymmetricAveragingKernel
+export ConstantAveragingKernel, CosineAveragingKernel, LowDissipationAveragingKernel, OptimizedAsymmetricAveragingKernel
 export FrozenSlowForcing, ProgressiveSlowForcing
 
 using LinearAlgebra: LinearAlgebra
