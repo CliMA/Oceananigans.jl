@@ -224,15 +224,16 @@ SphericalCoriolis
     The active-weighted correction can reduce spurious numerical boundary layers along simple, flat immersed boundaries. However, for complex topography (narrow passages, sharp capes, jagged coastlines) or large ``\beta`` values, the amplification factor ``1/N_{\text{active}}`` can inject energy and produce grid-scale checkerboard artifacts along coastlines. For this reason, the standard (non-active-weighted) schemes are the default. Users should test the active-weighted  schemes carefully before adopting them
     in production simulations.
 
-### Partial cells
+### Partial cells and z-star
 
 The schemes above interpolate thickness-weighted transports and divide by the thickness-weighted face area
 at the velocity point. Their discrete Coriolis work vanishes only when the cell thickness ``Δz`` is the same
 in neighboring cells. With `PartialCellBottom`, ``Δz`` varies near topography, and in a single-level model
-whose partial cell spans the whole ocean depth it varies everywhere. The Coriolis term then does net work
+whose partial cell spans the whole ocean depth it varies everywhere. With a z-star vertical coordinate,
+``Δz = σ Δr`` varies wherever the free surface does, even without partial cells. The Coriolis term then does net work
 and can drive a spurious, exponentially growing mode.
 
-For this reason, on `PartialCellBottom` grids `EnergyConserving()` uses the [Sadourny1975](@citet)
+For this reason, on `PartialCellBottom` and z-star (`MutableVerticalDiscretization`) grids `EnergyConserving()` uses the [Sadourny1975](@citet)
 energy-conserving form written for volume transports ``𝒰 = A_x u`` and ``𝒱 = A_y v``, with potential
 vorticity ``q = f / h`` at cell corners, where ``h`` is the mean thickness of the active velocity faces
 meeting at the corner. It divides by the horizontal spacing only, so that its discrete work vanishes
@@ -245,7 +246,7 @@ The price of using a single corner ``q`` for both velocity components is that wh
 Coriolis strength changes. A thin face next to thicker ones feels its neighbors' Coriolis acceleration
 amplified by up to a factor of 4, and a thick face next to thinner ones feels it reduced.
 
-The default `EnstrophyConserving()` and the other schemes are unchanged on `PartialCellBottom` grids and still
+The default `EnstrophyConserving()` and the other schemes are unchanged on these grids and still
 do net work there. With partial cells, especially in single-level models, use `EnergyConserving()`.
 
 ### Triad (Energy- and Enstrophy-Conserving) scheme
