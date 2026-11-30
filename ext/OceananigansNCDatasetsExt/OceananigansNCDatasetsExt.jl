@@ -32,7 +32,7 @@ using Oceananigans.OrthogonalSphericalShellGrids:
     Tripolar, LatitudeLongitudeRotation,
     conformal_mapping_info
 using Oceananigans.ImmersedBoundaries:
-    ImmersedBoundaryGrid, GridFittedBottom, GridFittedBoundary, PartialCellBottom,
+    ImmersedBoundaryGrid, GridFittedBottom, GridFittedBoundary, PartialCellBottom, CutCellBottom,
     GridFittedVerticalBoundaries, PartialCellVerticalBoundaries,
     CenterImmersedCondition, InterfaceImmersedCondition, bottom_height_field
 using Oceananigans.Models: LagrangianParticles
