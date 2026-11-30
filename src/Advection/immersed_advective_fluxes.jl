@@ -50,11 +50,12 @@ end
         _advective_tracer_flux_z(i, j, k, ibg, scheme.z, W, c)
 
 # A face the bottom closes between two active cells ends the data, as an immersed cell does; the face at the point is the flux's own
-@inline function has_data(node, grid::CCBIBG, dir::Val{d}, ℓ, place) where d
-    e = unit_vector(dir)
-    cell_towards_point = ifelse((ℓ[d] isa Face) & (place > 0), node .- e, node)
-    face_towards_point = ifelse(place > 0, node, node .+ e)
-    active = !inactive_node(cell_towards_point..., grid, Base.setindex(ℓ, Center(), d)...)
-    closed = (ℓ[d] isa Center) & (place ≠ 0) & (place ≠ 1) & peripheral_node(face_towards_point..., grid, Base.setindex(ℓ, Face(), d)...)
+@inline function has_data(i, j, k, grid::CCBIBG, dir::Val{d}, ℓ, o) where d
+    di, dj, dk = unit_vector(dir)
+    oᶜ = o - ((ℓ[d] isa Face) & (o ≥ 0))
+    oᶠ = ifelse(o ≥ 0, o, o + 1)
+    active = !inactive_node(i + oᶜ * di, j + oᶜ * dj, k + oᶜ * dk, grid, Base.setindex(ℓ, Center(), d)...)
+    closed = (ℓ[d] isa Center) & (o ≠ -1) & (o ≠ 0) &
+             peripheral_node(i + oᶠ * di, j + oᶠ * dj, k + oᶠ * dk, grid, Base.setindex(ℓ, Face(), d)...)
     return active & !closed
 end

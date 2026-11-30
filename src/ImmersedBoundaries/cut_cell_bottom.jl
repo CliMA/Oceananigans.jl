@@ -189,11 +189,12 @@ function materialize_immersed_boundary(grid, ib::CutCellBottom)
     @apply_regionally launch!(arch, grid, :xy, _compute_column_heights!, bottom_field, corner_field, center_field, grid, ϵ)
     fill_halo_regions!(bottom_field)
 
+    # The planes are computed in the halos as well, from heights that cross periodic sides, partitions and folds correctly
+    Nx, Ny, _ = size(grid)
+    Hx, Hy, _ = halo_size(grid)
     west_field = Field{Face, Center, Nothing}(grid)
     south_field = Field{Center, Face, Nothing}(grid)
-    @apply_regionally launch!(arch, grid, parameters, _compute_bottom_planes!, west_field, south_field, bottom_field, corner_field, grid, ϵ)
-    fill_halo_regions!(west_field)
-    fill_halo_regions!(south_field)
+    @apply_regionally launch!(arch, grid, KernelParameters(1-Hx:Nx+Hx, 1-Hy:Ny+Hy), _compute_bottom_planes!, west_field, south_field, bottom_field, corner_field, grid, ϵ)
 
     ib = CutCellBottom(bottom_field.data, west_field.data, south_field.data, corner_field.data, ϵ, nothing)
     bottom_cell_index = Field{Center, Center, Nothing}(grid, index_type(grid))
@@ -266,13 +267,14 @@ end
 
 # The plane of a column is as steep as it can be while each of its sides stays between the height of the column and
 # the mean of the two corners on that side; it is stored by its height at the west and south sides of the cell.
-# Against a wall of the domain only the side toward the interior bounds it, and beyond the last cell it is flat.
+# Against a wall of the domain only the side toward the interior bounds it, and beyond the wall it is flat. A cell at the edge of
+# the halo has no corners beyond it, so its plane is flat in that direction.
 @kernel function _compute_bottom_planes!(west_field, south_field, bottom_field, corner_field, grid, ϵ)
     i, j = @index(Global, NTuple)
     Nx, Ny, _ = size(grid)
     TX, TY, _ = topology(grid)
-    iᴱ = x_index(i, grid, +1)
-    jᴺ = y_index(j, grid, +1)
+    iᴱ = min(x_index(i, grid, +1), lastindex(corner_field, 1))
+    jᴺ = min(y_index(j, grid, +1), lastindex(corner_field, 2))
     rᵈ = rnode(i, j, 1, grid, c, c, f)
     rᵗ = rnode(i, j, grid.Nz+1, grid, c, c, f)
     rᵇ = @inbounds bottom_field[i, j, 1]
@@ -285,7 +287,10 @@ end
     sˣ = ifelse((TX <: TwoSided{Closed}) & (i == 1), Δˣ⁺, ifelse((TX <: TwoSided{<:Any, Closed}) & (i == Nx), Δˣ⁻, minmod(Δˣ⁻, Δˣ⁺)))
     sʸ = ifelse((TY <: TwoSided{Closed}) & (j == 1), Δʸ⁺, ifelse((TY <: TwoSided{<:Any, Closed}) & (j == Ny), Δʸ⁻, minmod(Δʸ⁻, Δʸ⁺)))
 
-    dry = (rᵇ ≥ rᵗ) | (i > Nx) | (j > Ny)
+    beyond_wall = ((TX <: TwoSided{Closed}) & (i < 1)) | ((TX <: TwoSided{<:Any, Closed}) & (i > Nx)) |
+                  ((TY <: TwoSided{Closed}) & (j < 1)) | ((TY <: TwoSided{<:Any, Closed}) & (j > Ny))
+
+    dry = (rᵇ ≥ rᵗ) | beyond_wall
     aˣ = ifelse(dry, zero(rᵇ), rounded_half_slope(i, j, grid, rᵇ, min(abs(sˣ) / 2, rᵗ - rᵇ, rᵇ - rᵈ), ϵ))
     aʸ = ifelse(dry, zero(rᵇ), rounded_half_slope(i, j, grid, rᵇ, min(abs(sʸ) / 2, rᵗ - rᵇ, rᵇ - rᵈ), ϵ))
 
