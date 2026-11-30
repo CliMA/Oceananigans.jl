@@ -28,8 +28,8 @@ using Oceananigans.Architectures: Architectures, architecture, on_architecture, 
 using Oceananigans.Grids: Grids, AbstractGrid, AbstractUnderlyingGrid, Center, Face, Flat, Periodic, with_halo, horizontally_extended_interior_kernel_parameters,
                           required_halo_size_x, required_halo_size_y, required_halo_size_z,
                           XFlatGrid, YFlatGrid, ZFlatGrid
-using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, AGFBIBG, PCBIBG, bottom_cell
-using Oceananigans.Operators: flux_div_xyᶜᶜᶜ, ∂t_σ, Ax_qᶠᶜᶜ, Axᶠᶜᶜ, Ay_qᶜᶠᶜ, Ayᶜᶠᶜ, Az_qᶜᶜᶠ,
+using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, AGFBIBG, LaterallyVaryingΔzGrid, bottom_cell
+using Oceananigans.Operators: ∂t_σ, Ax_qᶠᶜᶜ, Axᶠᶜᶜ, Ay_qᶜᶠᶜ, Ayᶜᶠᶜ, Az_qᶜᶜᶠ,
                               Azᶜᶜᶜ, Azᶜᶜᶠ, Az⁻¹ᶜᶠᶜ, Az⁻¹ᶠᶜᶜ, V⁻¹ᶜᶜᶠ, V⁻¹ᶜᶠᶜ, V⁻¹ᶠᶜᶜ,
                               Δx_qᶜᶠᶜ, Δx⁻¹ᶠᶜᶜ, Δy_qᶠᶜᶜ, Δy⁻¹ᶜᶠᶜ,
                               δxᶜᵃᵃ, δxᶠᵃᵃ, δyᵃᶜᵃ, δyᵃᶠᵃ, δzᵃᵃᶜ, ℑxᶜᵃᵃ, ℑxᶠᵃᵃ, ℑyᵃᶜᵃ, ℑyᵃᶠᵃ, ℑzᵃᵃᶜ, ℑzᵃᵃᶠ,
@@ -81,6 +81,7 @@ include("implicit_vertical_advection.jl")
 
 include("flat_advective_fluxes.jl")
 include("immersed_advective_fluxes.jl")
+include("immersed_top_advective_fluxes.jl")
 include("momentum_advection_operators.jl")
 include("curvature_metric_terms.jl")
 include("tracer_advection_operators.jl")
