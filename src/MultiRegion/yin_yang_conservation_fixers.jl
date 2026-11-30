@@ -229,6 +229,7 @@ end
 # before the stage; `QuasiAdamsBashforth2` records its step after it, so `last_Δt` is the step before
 substep_time_step(::SplitRungeKuttaTimeStepper, clock) = clock.last_stage_Δt
 substep_time_step(::QuasiAdamsBashforth2TimeStepper, clock) = clock.last_Δt
+substep_time_step(ts::SSPRungeKutta3TimeStepper, clock) = last(ts.coefficients[clock.stage]) * clock.last_stage_Δt
 
 # Executed at the `TracerTendencyCallsite` of every substep
 function (fixer::YinYangConservationFixer)(model)

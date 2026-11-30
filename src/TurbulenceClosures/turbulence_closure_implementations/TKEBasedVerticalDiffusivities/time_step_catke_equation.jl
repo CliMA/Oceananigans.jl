@@ -1,7 +1,7 @@
 using Oceananigans: fields
 using Oceananigans.Grids: bottommost_active_node
 using Oceananigans.Operators: σ⁻, σ⁻¹ⁿ, σⁿ
-using Oceananigans.TimeSteppers: QuasiAdamsBashforth2TimeStepper, MultiStageTimeStepper, SSPRungeKutta3TimeStepper,
+using Oceananigans.TimeSteppers: QuasiAdamsBashforth2TimeStepper, MultiStageTimeStepper, SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper,
                                  _ssp_blend_tracer_field!, implicit_step!
 
 get_time_step(closure::CATKEVerticalDiffusivity) = closure.tke_time_step
@@ -118,22 +118,11 @@ function time_step_catke_equation!(model, timestepper::MultiStageTimeStepper, Δ
                 κe, grid, closure,
                 model.velocities, tracers, buoyancy, closure_fields)
 
-        if m == 1 && timestepper isa SSPRungeKutta3TimeStepper
-            # First substep of an SSP stage: advance the previous stage σᵐ⁻¹ eᵐ⁻¹
-            launch!(arch, grid, :xyz,
-                    _ssp_substep_turbulent_kinetic_energy!,
-                    Le, grid, closure,
-                    model.velocities, previous_velocities,
-                    tracers, buoyancy, closure_fields,
-                    Δτ, Gⁿ)
-        elseif m == 1
-            # First substep: reset from cached state σe⁻
-            launch!(arch, grid, :xyz,
-                    _rk_substep_turbulent_kinetic_energy!,
-                    Le, σe⁻, grid, closure,
-                    model.velocities, previous_velocities,
-                    tracers, buoyancy, closure_fields,
-                    Δτ, Gⁿ)
+        if m == 1
+            first_tke_substep!(timestepper, arch, grid, Le, σe⁻, closure,
+                               model.velocities, previous_velocities,
+                               tracers, buoyancy, closure_fields,
+                               Δτ, Gⁿ)
         else
             # Subsequent substeps: Euler increment from current state
             launch!(arch, grid, :xyz,
@@ -151,11 +140,20 @@ function time_step_catke_equation!(model, timestepper::MultiStageTimeStepper, Δ
                        Δτ)
     end
 
-    if timestepper isa SSPRungeKutta3TimeStepper
-        a, b = convert.(eltype(grid), timestepper.coefficients[model.clock.stage])
-        launch!(arch, grid, :xyz, _ssp_blend_tracer_field!, e, grid, σe⁻, a, b)
-    end
+    blend_tke_stage!(timestepper, arch, e, σe⁻, model.clock)
 
+    return nothing
+end
+
+first_tke_substep!(::SplitRungeKuttaTimeStepper, arch, grid, Le, σe⁻, args...) = launch!(arch, grid, :xyz, _rk_substep_turbulent_kinetic_energy!,  Le, σe⁻, grid, args...)
+first_tke_substep!(::SSPRungeKutta3TimeStepper,  arch, grid, Le, σe⁻, args...) = launch!(arch, grid, :xyz, _ssp_substep_turbulent_kinetic_energy!, Le, grid, args...)
+
+blend_tke_stage!(timestepper, arch, e, σe⁻, clock) = nothing
+
+function blend_tke_stage!(ts::SSPRungeKutta3TimeStepper, arch, e, σe⁻, clock)
+    grid = e.grid
+    a, b = convert.(eltype(grid), ts.coefficients[clock.stage])
+    launch!(arch, grid, :xyz, _ssp_blend_tracer_field!, e, grid, σe⁻, a, b)
     return nothing
 end
 

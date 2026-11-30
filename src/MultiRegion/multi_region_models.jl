@@ -12,7 +12,7 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
                                                                                   _split_explicit_free_surface!
 using Oceananigans.Operators: rotation_angle
 using Oceananigans.Solvers: ConjugateGradientSolver
-using Oceananigans.TimeSteppers: TimeSteppers, QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper
+using Oceananigans.TimeSteppers: TimeSteppers, QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper
 using Oceananigans.TurbulenceClosures: TurbulenceClosures, VerticallyImplicitTimeDiscretization, implicit_diffusion_solver,
                                        add_closure_specific_boundary_conditions, closure_required_tracers, step_closure_prognostics!
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: FlavorOfCATKE, FlavorOfTD, CATKEClosureFields, TKEDissipationClosureFields
@@ -50,6 +50,7 @@ Types = (HydrostaticFreeSurfaceModel,
          ExplicitFreeSurface,
          QuasiAdamsBashforth2TimeStepper,
          SplitRungeKuttaTimeStepper,
+         SSPRungeKutta3TimeStepper,
          PrescribedVelocityFields,
          ConjugateGradientSolver,
          CrossAndSelfUpwinding,

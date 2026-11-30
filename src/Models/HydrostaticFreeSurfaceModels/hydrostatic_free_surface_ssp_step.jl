@@ -30,7 +30,7 @@ function TimeSteppers.ssp_substep!(model::HydrostaticFreeSurfaceModel, Δt, a, b
     end
 
     compute_free_surface_tendency!(grid, model, free_surface, Δt)
-    update_stage_free_surface!(free_surface, free_surface_fields(free_surface), timestepper.Ψᵐ⁻¹)
+    @apply_regionally update_stage_free_surface!(free_surface, free_surface_fields(free_surface), timestepper.Ψᵐ⁻¹)
     step_free_surface!(free_surface, model, timestepper, Δt)
 
     @apply_regionally begin
