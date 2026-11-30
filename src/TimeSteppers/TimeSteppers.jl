@@ -132,7 +132,7 @@ end
 
 TimeStepper(::Val{:SSPRungeKutta3}, args...; kwargs...) = SSPRungeKutta3TimeStepper(args...; kwargs...)
 
-# The four-stage composition damped for split-explicit use; see `ModifiedRungeKutta4TimeStepper` for the choice of `a`.
+# The four-stage composition damped for split-explicit use
 TimeStepper(::Val{:ModifiedRungeKutta4}, args...; kwargs...)                     = SplitRungeKuttaTimeStepper(args...; coefficients=ModifiedRungeKutta4TimeStepper().β, kwargs...)
 TimeStepper(ts::SplitRungeKuttaTimeStepper, grid, prognostic_fields; kw...)      = SplitRungeKuttaTimeStepper(grid, prognostic_fields; coefficients=ts.β, kw...)
 TimeStepper(ts::QuasiAdamsBashforth2TimeStepper, grid, prognostic_fields; kw...) = QuasiAdamsBashforth2TimeStepper(grid, prognostic_fields; χ=ts.χ, kw...)

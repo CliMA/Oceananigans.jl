@@ -61,12 +61,10 @@ end
     ∂xᵣ = x_derivative_operator(filled_halos)
     ∂yᵣ = y_derivative_operator(filled_halos)
 
-    # With the frozen forcing this dispatches back to a plain `Gᵁ[i, j, 1]` load.
     Gᵁˢ = slow_forcing(i, j, Gᵁ, Gᵁᶜ, w, sᵐ)
     Gⱽˢ = slow_forcing(i, j, Gⱽ, Gⱽᶜ, w, sᵐ)
 
-    # ∂τ(U) = - ∇η + G, using ∂xᵣT/∂yᵣT (derivatives at constant r) since η lives on the surface and has
-    # no vertical structure.
+    # ∂τ(U) = - gH ∇η + G, with derivatives at constant r since η has no vertical structure
     @inbounds begin
         Uᵐ⁺¹ = U[i, j, 1] + Δτ * (- g * Hᶠᶜ * ∂xᵣ(i, j, k_top, grid, η★, timestepper, η) + Gᵁˢ)
         Vᵐ⁺¹ = V[i, j, 1] + Δτ * (- g * Hᶜᶠ * ∂yᵣ(i, j, k_top, grid, η★, timestepper, η) + Gⱽˢ)
@@ -74,7 +72,6 @@ end
         U[i, j, 1] = Uᵐ⁺¹
         V[i, j, 1] = Vᵐ⁺¹
 
-        # Time-averaging the barotropic velocity
         U̅[i, j, 1] += averaging_weight * Uᵐ⁺¹
         V̅[i, j, 1] += averaging_weight * Vᵐ⁺¹
     end
@@ -97,10 +94,11 @@ end
         ηᵐ⁺¹ = η[i, j, k_top] + Δτ * (Fᵐ⁺¹ - δh_U)
         η[i, j, k_top] = ηᵐ⁺¹
 
-        # Time-averaging η and the transport U★/V★ that advanced it, which is what constancy needs.
         η̅[i, j, k_top] += averaging_weight * ηᵐ⁺¹
-        Ũ[i, j, 1]     += transport_weight * U★(i, j, 1, grid, timestepper, U)
-        Ṽ[i, j, 1]     += transport_weight * V★(i, j, 1, grid, timestepper, V)
+
+        # Averaging the transport that advanced η, so that the filtered transport is consistent with η̅
+        Ũ[i, j, 1] += transport_weight * U★(i, j, 1, grid, timestepper, U)
+        Ṽ[i, j, 1] += transport_weight * V★(i, j, 1, grid, timestepper, V)
     end
 
     TX, TY, _ = topology(grid)
@@ -128,19 +126,10 @@ end
 end
 
 #####
-##### Multi-stage substep kernel (RungeKutta3Scheme)
+##### Multi-stage substep kernels (RungeKutta3Scheme)
 #####
-##### Each barotropic substep runs three RK stages from the substep-start state (ηⁿ, Uⁿ, Vⁿ). Free surface and
-##### velocity commute within a stage, since both depend only on the previous-stage state, so one kernel does
-##### both; the previous stage needs its own buffer to keep the δx stencil from racing on the live fields.
-##### The averages (η̅, U̅, V̅, Ũ, Ṽ) accumulate only on the final stage, which is what preserves constancy.
-#####
-##### One kernel per position in the stage sequence, so that each reads and writes exactly what it needs: the
-##### opening stage reads the substep-start state as its previous stage, the closing stage writes back into it
-##### and carries the averages, and the stages in between carry neither.
-
-# The state triples travel as tuples: `isregional` recurses element by element over the argument list and
-# stops inferring on a long one.
+##### Every stage advances (η, U, V) from the substep-start state with the tendencies of the previous stage, held in
+##### its own buffer. The final stage writes back into the substep-start state and alone accumulates the averages.
 
 # ∂τ(U) = - gH ∇η + G and ∂τ(η) = - ∇⋅U, both evaluated at `previous_state` and applied from `substep_state`.
 @inline function barotropic_stage_tendencies(i, j, grid, filled_halos, ηᵖ, Uᵖ, Vᵖ, slow_forcings, g, F, clock, sᵐ)
@@ -155,7 +144,6 @@ end
     δx  = x_difference_operator(filled_halos)
     δy  = y_difference_operator(filled_halos)
 
-    # With the frozen forcing this dispatches back to a plain `Gᵁ[i, j, 1]` load.
     Gᵁˢ = slow_forcing(i, j, Gᵁ, Gᵁᶜ, w, sᵐ)
     Gⱽˢ = slow_forcing(i, j, Gⱽ, Gⱽᶜ, w, sᵐ)
 
@@ -169,7 +157,7 @@ end
     return Gη, GU, GV
 end
 
-# Opening stage: the previous stage *is* the substep-start state, so one state triple travels instead of two.
+# The previous stage of the first stage is the substep-start state
 @kernel function _first_barotropic_stage!(sᵐ, Δτ, grid, filled_halos, substep_state, stage_state, slow_forcings, g, F, clock)
 
     i, j = @index(Global, NTuple)
@@ -187,7 +175,6 @@ end
     end
 end
 
-# Intermediate stages: no average accumulates here, so the filtered state does not travel.
 @kernel function _barotropic_stage!(sᵐ, Δτ, grid, filled_halos, substep_state, previous_state, stage_state, slow_forcings, g, F, clock)
 
     i, j = @index(Global, NTuple)
@@ -206,7 +193,6 @@ end
     end
 end
 
-# Closing stage: it writes back into the substep-start state, and it alone feeds the time averages.
 @kernel function _final_barotropic_stage!(averaging_weight, transport_weight, sᵐ, Δτ, grid, filled_halos, substep_state, previous_state, slow_forcings, g, F, clock, averages)
 
     i, j = @index(Global, NTuple)
@@ -263,7 +249,6 @@ const MINIMUM_SUBSTEPS = 5
 
 @inline fill_barotropic_halos!(arch, substep_clock, ::Tuple{}, halo_exchange) = nothing
 
-# The halo arguments are built once per barotropic step and close with the reference fields.
 @inline function fill_barotropic_halos!(arch, substep_clock, halo_args::Tuple, halo_exchange)
     field_args = first(halo_args)
     maybe_distributed_fill_halo_regions!(arch, Base.front(field_args)..., substep_clock, last(field_args); only_local_halos = !halo_exchange)
@@ -299,9 +284,8 @@ end
 ##### Barotropic substeppers
 #####
 ##### A substepper collects, once per baroclinic step, everything that does not change from substep to substep.
-##### We perform ~50 substeps of ~100 very small kernels, whose latency is dominated by argument conversion.
 
-# One method per leading-scalar count: a `weights...` vararg splats through a dynamic call and boxes the whole argument list on every launch.
+# Fixed arities: a vararg splat boxes the argument list on every launch
 @inline apply_barotropic_kernel!(kernel, args, w₁)         = kernel(w₁, args...)
 @inline apply_barotropic_kernel!(kernel, args, w₁, w₂)     = kernel(w₁, w₂, args...)
 @inline apply_barotropic_kernel!(kernel, args, w₁, w₂, w₃) = kernel(w₁, w₂, w₃, args...)
@@ -363,7 +347,7 @@ function barotropic_substepper(timestepper::RungeKutta3Scheme, free_surface, arc
     @apply_regionally stage_kernel!, _       = configure_kernel(arch, grid, workspec, _barotropic_stage!)
     @apply_regionally final_stage_kernel!, _ = configure_kernel(arch, grid, workspec, _final_barotropic_stage!)
 
-    stages_Δτ = stage_parameters(timestepper, Δτᴮ)
+    stages_Δτ = (Δτᴮ / 3, Δτᴮ / 2, Δτᴮ)
     Nstages   = length(stages_Δτ)
 
     substep_state = (η, U, V)
@@ -377,7 +361,6 @@ function barotropic_substepper(timestepper::RungeKutta3Scheme, free_surface, arc
     slow_forcings = (GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w)
     averages      = (η̅, U̅, V̅, Ũ, Ṽ)
 
-    # `ntuple` over a `Val` splices `stage` in as a literal, so each branch is resolved at compile time.
     stage_args = ntuple(Val(Nstages)) do stage
         args = if stage == 1
             (stages_Δτ[stage], grid, filled_halos, substep_state, stage_state[stage], slow_forcings, g, F, clock)
@@ -444,8 +427,7 @@ end
     return nothing
 end
 
-# The stages recurse over their argument tuples rather than indexing them with a running counter: the tuples
-# are heterogeneous, one entry per position in the sequence, and recursion keeps every index a literal.
+# Recursion keeps every index into the heterogeneous stage tuples a literal
 @inline function barotropic_stages!(substepper, arch, substep_clock, args::Tuple{Any}, halos::Tuple{Any},
                                     pins::Tuple{Any}, boundaries::Tuple{Any}, averaging_weight, transport_weight, sᵐ, halo_exchange)
 

@@ -18,7 +18,7 @@
 end
 
 # The state the step's increment is added to: stashed in `transport_velocities`, or the cached `Ψ⁻` for split Runge-Kutta stages
-@inline baseline_velocities(model, timestepper)                  = model.transport_velocities
+@inline baseline_velocities(model, timestepper) = model.transport_velocities
 @inline baseline_velocities(model, ::SplitRungeKuttaTimeStepper) = model.timestepper.Ψ⁻
 
 function HydrostaticFreeSurfaceModels.compute_free_surface_tendency!(grid, model, free_surface::SplitExplicitFreeSurface, Δt)
@@ -33,10 +33,7 @@ function HydrostaticFreeSurfaceModels.compute_free_surface_tendency!(grid, model
 
     fill_halo_regions!((GUⁿ, GVⁿ); async=true)
 
-    @apply_regionally compute_reconstructed_pressure_gradient!(free_surface.slow_forcing, grid, model.pressure.pHY′)
-
-    # Stash the first two stage values for the quadratic reconstruction formed on the final stage.
-    @apply_regionally cache_stage_slow_forcing!(free_surface.slow_forcing, GUⁿ, GVⁿ, model.clock.stage)
+    @apply_regionally store_stage_slow_forcing!(free_surface.slow_forcing, grid, GUⁿ, GVⁿ, model.pressure.pHY′, model.clock.stage)
 
     return nothing
 end

@@ -60,8 +60,6 @@ function materialize_timestepper(::RungeKutta3Scheme, grid, free_surface, veloci
     return RungeKutta3Scheme(η¹, U¹, V¹, η², U², V²)
 end
 
-@inline stage_parameters(::RungeKutta3Scheme, Δτ::FT) where FT = (Δτ / 3, Δτ / 2, Δτ)
-
 #####
 ##### Timestepper extrapolations and utils
 #####
@@ -76,8 +74,7 @@ materialize_timestepper(name::Symbol, args...) = materialize_timestepper(barotro
 initialize_free_surface_timestepper!(::ForwardBackwardScheme, args...) = nothing
 initialize_free_surface_timestepper!(::RungeKutta3Scheme, args...) = nothing
 
-# `η★` enters the velocity update and `U★`/`V★` the free-surface update; a substep integrator carrying
-# history extrapolates instead of returning the current field.
+# The functions `η★` `U★` and `V★` represent the value of free surface, barotropic zonal and meridional velocity at time step m+1/2
 @inline U★(i, j, k, grid,  ::Union{ForwardBackwardScheme, RungeKutta3Scheme}, Uᵐ) = @inbounds Uᵐ[i, j, k]
 @inline V★(i, j, k, grid,  ::Union{ForwardBackwardScheme, RungeKutta3Scheme}, Vᵐ) = @inbounds Vᵐ[i, j, k]
 @inline η★(i, j, k, grid,  ::ForwardBackwardScheme, ηᵐ⁺¹) = @inbounds ηᵐ⁺¹[i, j, k]

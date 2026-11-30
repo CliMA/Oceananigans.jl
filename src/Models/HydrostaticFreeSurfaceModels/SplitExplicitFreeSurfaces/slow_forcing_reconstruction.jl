@@ -3,14 +3,10 @@ using StaticArrays: SMatrix
 using Oceananigans.Grids: Face, Center
 using Oceananigans.Operators: ∂xᶠᶜᶜ, ∂yᶜᶠᶜ
 using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper,
-                                 MultiStageTimeStepper, ssp_quadrature_weights, ssp_stage_fractions
+                                 MultiStageTimeStepper, ssp_stage_fractions
 
 #####
-##### Time reconstruction of the slow forcing across the barotropic sub-cycle.
-#####
-##### Reconstructing the depth-integrated slow forcing in time does not lift the order-two cap of the
-##### split-explicit scheme, but it removes the barotropic-baroclinic resonance near μ₀ = k c₀ Δt ≈ 5.7 at
-##### which the frozen forcing loses about 40% of its damping.
+##### Time reconstruction of the slow forcing across the barotropic sub-cycle
 #####
 
 """
@@ -28,7 +24,7 @@ Select the depth-integrated hydrostatic pressure gradient, `-∫ ∇ₕ p′ dz`
 that [`ProgressiveSlowForcing`](@ref) reconstructs in time.
 """
 struct HydrostaticPressureGradient{U, V}
-    Pᵁ :: U   # the depth-integrated pressure gradient of the current stage
+    Pᵁ :: U   # the depth-integrated pressure gradient of the final stage
     Pⱽ :: V
 end
 
@@ -52,11 +48,8 @@ per horizontal velocity component.
 - `:all` reconstructs the whole depth-integrated slow forcing.
 - `:pressure_gradient` reconstructs the depth-integrated hydrostatic pressure gradient and holds the rest of
   the forcing (Coriolis, advection, stresses, drag) at its value at the current stage, as `FrozenSlowForcing`
-  does. Those terms are proportional to the barotropic velocity, and the polynomial of the final stage is
-  evaluated beyond its last node, up to the end of the averaging window, where it amplifies their fast part.
+  does.
 
-The intermediate stages do not change the order but they do change the stability, because the perturbation
-the sub-cycle injects into the first baroclinic mode collects the forcing error of every stage.
 [`ModifiedRungeKutta4TimeStepper`](@ref) requires `ProgressiveSlowForcing(ModifiedRungeKutta4TimeStepper())`.
 """
 struct ProgressiveSlowForcing{U, V, P, W, F, T}
@@ -68,13 +61,11 @@ struct ProgressiveSlowForcing{U, V, P, W, F, T}
     nodes :: T              # the composition's sample times
 end
 
-reconstructed_terms_selection(terms) =
-    terms === :all               ? nothing :
-    terms === :pressure_gradient ? HydrostaticPressureGradient() :
-    throw(ArgumentError("reconstructed_terms must be :all or :pressure_gradient, got $terms."))
-
 function ProgressiveSlowForcing(timestepper = SplitRungeKuttaTimeStepper(stages = 3); reconstructed_terms = :all)
-    pressure_gradient = reconstructed_terms_selection(reconstructed_terms)
+    pressure_gradient = reconstructed_terms === :all               ? nothing :
+                        reconstructed_terms === :pressure_gradient ? HydrostaticPressureGradient() :
+                        throw(ArgumentError("reconstructed_terms must be :all or :pressure_gradient, got $reconstructed_terms."))
+
     M = timestepper.Nstages
     M > 1 || throw(ArgumentError("A slow-forcing reconstruction needs at least two stages, got $M."))
 
@@ -83,8 +74,7 @@ function ProgressiveSlowForcing(timestepper = SplitRungeKuttaTimeStepper(stages 
 
     degrees = Tuple(reconstruction_degree(m) for m in 1:M)
 
-    # All stages carry the same weight type so that indexing with the running stage stays type-stable; a
-    # stage whose polynomial is a constant stores zeros and is flagged to take the frozen path instead.
+    # One weight type for every stage keeps indexing with the running stage type-stable; constant stages store zeros
     weights = Tuple(degrees[m] == 1 ? zero_reconstruction_weights(Val(N), Float64) :
                     dimensionless_reconstruction_weights(τ[1:m], Val(degrees[m]), Val(N), Float64)
                     for m in 1:M)
@@ -228,57 +218,60 @@ end
     @inbounds w[N+1] * Gᴹ + sum(ntuple(n -> w[n] * Gᶜ[n][i, j, 1], Val(N)))
 
 #####
-##### The depth-integrated hydrostatic pressure gradient
+##### Storing the stage values
 #####
 
-@kernel function _compute_depth_integrated_pressure_gradient!(Pᵁ, Pⱽ, grid, p′)
-    i, j = @index(Global, NTuple)
+# The cached stages store into their cache, the final stage of a pressure-gradient reconstruction into `Pᵁ`, `Pⱽ`
+@inline stage_slot(sf, stage) = stage ≤ cached_stages(sf) ? (sf.Gᵁ[stage], sf.Gⱽ[stage]) : final_stage_slot(sf.pressure_gradient)
 
-    locU = (Face(), Center(), Center())
-    locV = (Center(), Face(), Center())
+@inline final_stage_slot(::Nothing) = nothing
+@inline final_stage_slot(pg::HydrostaticPressureGradient) = (pg.Pᵁ, pg.Pⱽ)
 
+@inline stage_forcingᶠᶜ(i, j, grid, Gᵁ, ::Nothing) = @inbounds Gᵁ[i, j, 1]
+@inline stage_forcingᶜᶠ(i, j, grid, Gⱽ, ::Nothing) = @inbounds Gⱽ[i, j, 1]
+
+# The depth-integrated hydrostatic pressure gradient, -∫ ∇ₕ p′ dz
+@inline function stage_forcingᶠᶜ(i, j, grid, Gᵁ, p′)
     Pˣ = zero(grid)
-    Pʸ = zero(grid)
-
     for k in 1:grid.Nz
-        @inbounds Pˣ -= Δzᶠᶜᶜ(i, j, k, grid) * ∂xᶠᶜᶜ(i, j, k, grid, p′) * !peripheral_node(i, j, k, grid, locU...)
-        @inbounds Pʸ -= Δzᶜᶠᶜ(i, j, k, grid) * ∂yᶜᶠᶜ(i, j, k, grid, p′) * !peripheral_node(i, j, k, grid, locV...)
+        @inbounds Pˣ -= Δzᶠᶜᶜ(i, j, k, grid) * ∂xᶠᶜᶜ(i, j, k, grid, p′) * !peripheral_node(i, j, k, grid, Face(), Center(), Center())
     end
-
-    @inbounds Pᵁ[i, j, 1] = Pˣ
-    @inbounds Pⱽ[i, j, 1] = Pʸ
+    return Pˣ
 end
 
-compute_reconstructed_pressure_gradient!(slow_forcing, grid, p′) = nothing
+@inline function stage_forcingᶜᶠ(i, j, grid, Gⱽ, p′)
+    Pʸ = zero(grid)
+    for k in 1:grid.Nz
+        @inbounds Pʸ -= Δzᶜᶠᶜ(i, j, k, grid) * ∂yᶜᶠᶜ(i, j, k, grid, p′) * !peripheral_node(i, j, k, grid, Center(), Face(), Center())
+    end
+    return Pʸ
+end
 
-compute_reconstructed_pressure_gradient!(sf::ProgressiveSlowForcing, grid, p′) =
-    compute_depth_integrated_pressure_gradient!(sf.pressure_gradient, grid, p′)
+@kernel function _store_stage_slow_forcing!(Fᵁ, Fⱽ, grid, Gᵁ, Gⱽ, p′)
+    i, j = @index(Global, NTuple)
+    @inbounds Fᵁ[i, j, 1] = stage_forcingᶠᶜ(i, j, grid, Gᵁ, p′)
+    @inbounds Fⱽ[i, j, 1] = stage_forcingᶜᶠ(i, j, grid, Gⱽ, p′)
+end
 
-compute_depth_integrated_pressure_gradient!(::Nothing, grid, p′) = nothing
+store_stage_slow_forcing!(::FrozenSlowForcing, args...) = nothing
 
-function compute_depth_integrated_pressure_gradient!(pg::HydrostaticPressureGradient, grid, p′)
-    launch!(architecture(grid), grid, :xy, _compute_depth_integrated_pressure_gradient!, pg.Pᵁ, pg.Pⱽ, grid, p′)
-    fill_halo_regions!((pg.Pᵁ, pg.Pⱽ))
+function store_stage_slow_forcing!(sf::ProgressiveSlowForcing, grid, Gᵁ, Gⱽ, p′, stage)
+    slot = stage_slot(sf, stage)
+    isnothing(slot) && return nothing
+
+    # Without a pressure-gradient selection the whole slow forcing is stored
+    p = isnothing(sf.pressure_gradient) ? nothing : p′
+
+    Fᵁ, Fⱽ = slot
+    launch!(architecture(grid), grid, :xy, _store_stage_slow_forcing!, Fᵁ, Fⱽ, grid, Gᵁ, Gⱽ, p)
+    fill_halo_regions!((Fᵁ, Fⱽ))
+
     return nothing
 end
 
 #####
-##### Capturing the stage values, and selecting when the reconstruction is active
+##### Selecting when the reconstruction is active
 #####
-
-@inline cache_stage_slow_forcing!(::FrozenSlowForcing, args...) = nothing
-
-@inline reconstructed_forcing(::Nothing, GUⁿ, GVⁿ) = (GUⁿ, GVⁿ)
-@inline reconstructed_forcing(pg::HydrostaticPressureGradient, GUⁿ, GVⁿ) = (pg.Pᵁ, pg.Pⱽ)
-
-@inline function cache_stage_slow_forcing!(sf::ProgressiveSlowForcing, GUⁿ, GVⁿ, stage)
-    if stage ≤ cached_stages(sf)
-        Fᵁ, Fⱽ = reconstructed_forcing(sf.pressure_gradient, GUⁿ, GVⁿ)
-        parent(sf.Gᵁ[stage]) .= parent(Fᵁ)
-        parent(sf.Gⱽ[stage]) .= parent(Fⱽ)
-    end
-    return nothing
-end
 
 @inline zero_reconstruction_weights(::Val{N}, ::Type{FT}) where {N, FT} =
     ntuple(k -> ntuple(j -> zero(FT), Val(N + 1)), Val(3))
@@ -296,10 +289,13 @@ end
     @inbounds sf.frozen[stage] && return (nothing, nothing, zero_reconstruction_weights(Val(length(sf.Gᵁ)), FT))
     @inbounds w̃ = sf.weights[stage]
     w = scale_reconstruction_weights(w̃, reconstruction_timestep(ts, stage, Δτ))
-    Gᵁᶜ, Gⱽᶜ = stage_values(sf.pressure_gradient, sf.Gᵁ, sf.Gⱽ)
+    Gᵁᶜ, Gⱽᶜ = stage_values(sf.pressure_gradient, sf, stage)
     return (Gᵁᶜ, Gⱽᶜ, w)
 end
 
-@inline stage_values(::Nothing, Gᵁ, Gⱽ) = (Gᵁ, Gⱽ)
-@inline stage_values(pg::HydrostaticPressureGradient, Gᵁ, Gⱽ) =
-    (PressureGradientStages(Gᵁ, pg.Pᵁ), PressureGradientStages(Gⱽ, pg.Pⱽ))
+@inline stage_values(::Nothing, sf, stage) = (sf.Gᵁ, sf.Gⱽ)
+
+@inline function stage_values(::HydrostaticPressureGradient, sf, stage)
+    Pᵁ, Pⱽ = stage_slot(sf, stage)
+    return PressureGradientStages(sf.Gᵁ, Pᵁ), PressureGradientStages(sf.Gⱽ, Pⱽ)
+end

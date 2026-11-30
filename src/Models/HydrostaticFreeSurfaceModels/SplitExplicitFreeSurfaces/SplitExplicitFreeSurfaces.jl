@@ -5,7 +5,6 @@ export FixedSubstepNumber, FixedTimeStepSize
 export ConstantAveragingKernel, CosineAveragingKernel, LowDissipationAveragingKernel, OptimizedAsymmetricAveragingKernel
 export FrozenSlowForcing, ProgressiveSlowForcing
 
-using LinearAlgebra: LinearAlgebra
 using KernelAbstractions: @groupsize, @index, @kernel, @localmem, @synchronize, @uniform, StaticSize
 
 using Oceananigans: Oceananigans
