@@ -55,8 +55,6 @@ using Oceananigans.TurbulenceClosures: Σ₁₁, Σ₂₂, Σ₃₃, Σ₁₂, �
 const LeftBoundedTopology  = TwoSided{<:BoundarySide}
 const RightBoundedTopology = TwoSided{<:Any, <:BoundarySide}
 
-# Whether the three-point filter is applied at index `i` along a direction with topology `topo`
-# and `N` cells, to a quantity located at cell centers (ᶜ) or cell faces (ᶠ) in that direction.
 @inline test_filteredᶜ(i, topo, N) = true
 @inline test_filteredᶜ(i, ::Type{Flat}, N) = false
 @inline test_filteredᶜ(i, ::Type{<:LeftBoundedTopology}, N) = i > 1
@@ -66,8 +64,6 @@ const RightBoundedTopology = TwoSided{<:Any, <:BoundarySide}
 # Faces run from 1 to N + 1, and those on a boundary are not filtered, as cell centers next to it are not.
 @inline test_filteredᶠ(i, topo, N) = test_filteredᶜ(i, topo, N + 1)
 
-# Integer weights of the three-point filter, which sum to 4. Where the filter is not applied
-# all of the weight goes to the central node.
 @inline filter_weight(s, filtered) = ifelse(filtered, 2 - abs(s), 4 * (s == 0))
 
 # Three-point filter of `f` along the direction with unit index vector `(δi, δj, δk)`. Where the
@@ -83,23 +79,12 @@ const RightBoundedTopology = TwoSided{<:Any, <:BoundarySide}
     return f̄ / 4
 end
 
-@inline filter_xᶜᵃᵃ(i, j, k, grid, f::F, args...) where F<:Function =
-    three_point_filter(i, j, k, grid, (1, 0, 0), test_filteredᶜ(i, topology(grid, 1), grid.Nx), f, args...)
-
-@inline filter_xᶠᵃᵃ(i, j, k, grid, f::F, args...) where F<:Function =
-    three_point_filter(i, j, k, grid, (1, 0, 0), test_filteredᶠ(i, topology(grid, 1), grid.Nx), f, args...)
-
-@inline filter_yᵃᶜᵃ(i, j, k, grid, f::F, args...) where F<:Function =
-    three_point_filter(i, j, k, grid, (0, 1, 0), test_filteredᶜ(j, topology(grid, 2), grid.Ny), f, args...)
-
-@inline filter_yᵃᶠᵃ(i, j, k, grid, f::F, args...) where F<:Function =
-    three_point_filter(i, j, k, grid, (0, 1, 0), test_filteredᶠ(j, topology(grid, 2), grid.Ny), f, args...)
-
-@inline filter_zᵃᵃᶜ(i, j, k, grid, f::F, args...) where F<:Function =
-    three_point_filter(i, j, k, grid, (0, 0, 1), test_filteredᶜ(k, topology(grid, 3), grid.Nz), f, args...)
-
-@inline filter_zᵃᵃᶠ(i, j, k, grid, f::F, args...) where F<:Function =
-    three_point_filter(i, j, k, grid, (0, 0, 1), test_filteredᶠ(k, topology(grid, 3), grid.Nz), f, args...)
+@inline filter_xᶜᵃᵃ(i, j, k, grid, f::F, args...) where F<:Function = three_point_filter(i, j, k, grid, (1, 0, 0), test_filteredᶜ(i, topology(grid, 1), size(grid, 1)), f, args...)
+@inline filter_xᶠᵃᵃ(i, j, k, grid, f::F, args...) where F<:Function = three_point_filter(i, j, k, grid, (1, 0, 0), test_filteredᶠ(i, topology(grid, 1), size(grid, 1)), f, args...)
+@inline filter_yᵃᶜᵃ(i, j, k, grid, f::F, args...) where F<:Function = three_point_filter(i, j, k, grid, (0, 1, 0), test_filteredᶜ(j, topology(grid, 2), size(grid, 2)), f, args...)
+@inline filter_yᵃᶠᵃ(i, j, k, grid, f::F, args...) where F<:Function = three_point_filter(i, j, k, grid, (0, 1, 0), test_filteredᶠ(j, topology(grid, 2), size(grid, 2)), f, args...)
+@inline filter_zᵃᵃᶜ(i, j, k, grid, f::F, args...) where F<:Function = three_point_filter(i, j, k, grid, (0, 0, 1), test_filteredᶜ(k, topology(grid, 3), size(grid, 3)), f, args...)
+@inline filter_zᵃᵃᶠ(i, j, k, grid, f::F, args...) where F<:Function = three_point_filter(i, j, k, grid, (0, 0, 1), test_filteredᶠ(k, topology(grid, 3), size(grid, 3)), f, args...)
 
 # There is nothing to filter along `Flat` directions
 @inline filter_xᶜᵃᵃ(i, j, k, grid::XFlatGrid, f::F, args...) where F<:Function = f(i, j, k, grid, args...)
@@ -222,9 +207,10 @@ const β = 1
     TX, TY, TZ = topology(grid)
     directions = (TX !== Flat) + (TY !== Flat) + (TZ !== Flat)
 
-    filtered_x = test_filteredᶜ(i, TX, grid.Nx)
-    filtered_y = test_filteredᶜ(j, TY, grid.Ny)
-    filtered_z = test_filteredᶜ(k, TZ, grid.Nz)
+    Nx, Ny, Nz = size(grid)
+    filtered_x = test_filteredᶜ(i, TX, Nx)
+    filtered_y = test_filteredᶜ(j, TY, Ny)
+    filtered_z = test_filteredᶜ(k, TZ, Nz)
 
     # Each filtered direction contributes a factor 6^(1/d), which is known at compile time
     directional_ᾱ² = convert(FT, 6)^(one(grid) / directions)
