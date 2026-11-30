@@ -158,7 +158,11 @@ Keyword Arguments
 - `export_free_surface_forcing`: If `true`, the free surface forcing `Fη` (e.g. a surface freshwater flux) integrated
                                  over the wet surface is added every time step to the targets of the sides with a
                                  `target_transport`, as outflow split in proportion to their wet lengths, so that the
-                                 forcing leaves the domain volume unchanged. Default: `false`.
+                                 forcing leaves the domain volume unchanged. Use it only when the targets exclude
+                                 the freshwater flux: targets from a parent model or a reanalysis usually balance it
+                                 already, and exporting it again drifts `η`. Costs one host copy (and on distributed
+                                 grids one all-reduce) per time step. See `FreeSurfaceForcingExport`.
+                                 Default: `false`.
 
 References
 ==========
@@ -198,7 +202,7 @@ function SplitExplicitFreeSurface(grid = nothing;
                                                   nothing,
                                                   substepping,
                                                   timestepper,
-                                                  export_free_surface_forcing)
+                                                  export_free_surface_forcing ? ExportFreeSurfaceForcing() : nothing)
 end
 
 # A free surface where halos are explicitly filled at each substep

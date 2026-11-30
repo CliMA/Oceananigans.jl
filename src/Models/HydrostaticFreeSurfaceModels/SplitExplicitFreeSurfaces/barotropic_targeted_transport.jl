@@ -36,38 +36,15 @@ end
 Adapt.adapt_structure(to, ::BarotropicTargets) = nothing
 
 # The same targets pin `(U, V)` during the substeps and `(Ũ, Ṽ)` after them.
-function materialize_barotropic_boundary_transport(U, V, grid, export_forcing = false)
+function materialize_barotropic_boundary_transport(U, V, grid, boundary_transport = nothing)
     targets = (west  = side_transport(side_condition(U.boundary_conditions, :west),  grid),
                east  = side_transport(side_condition(U.boundary_conditions, :east),  grid),
                south = side_transport(side_condition(V.boundary_conditions, :south), grid),
                north = side_transport(side_condition(V.boundary_conditions, :north), grid))
-    return materialize_barotropic_boundary_transport(targets, U, grid, Val(exports_free_surface_forcing(export_forcing)))
+    return materialize_barotropic_targets(targets, U, grid, boundary_transport)
 end
 
-materialize_barotropic_boundary_transport(targets, U, grid, ::Val{false}) = materialize_barotropic_boundary_transport(targets, grid)
-
-function materialize_barotropic_boundary_transport(targets, U, grid, ::Val{true})
-    lengths = targeted_wet_lengths(targets, U, grid)
-    total_length = sum(lengths)
-
-    total_length > 0 ||
-        throw(ArgumentError("export_free_surface_forcing = true needs at least one wet side with a `target_transport`."))
-
-    exported_volume_flux = Ref(zero(eltype(grid)))
-    outward_shares = (west = - lengths.west / total_length, east  = lengths.east  / total_length,
-                      south = - lengths.south / total_length, north = lengths.north / total_length)
-
-    # The sides that share a `NetInflow`, on any rank, export their summed share through that single target
-    shared = all_reduce(+, Int[net_inflow_side(target) for target in targets], architecture(grid)) .> 0
-    net_share = sum(abs(share) for (on, share) in zip(shared, outward_shares) if on; init = zero(total_length))
-    shares = map((target, share) -> export_share(target, share, net_share), targets, outward_shares)
-
-    exporting_targets = map((target, share) -> exporting_target(target, share, exported_volume_flux), targets, shares)
-    boundary_transport = materialize_barotropic_boundary_transport(exporting_targets, grid)
-    volume_flux = Field{Center, Center, Nothing}(grid)
-
-    return FreeSurfaceForcingExport(boundary_transport, volume_flux, exported_volume_flux)
-end
+materialize_barotropic_targets(targets, U, grid, boundary_transport) = materialize_barotropic_boundary_transport(targets, grid)
 
 function materialize_barotropic_boundary_transport(targets, grid)
     # Only the ranks on a physical boundary hold its target, but every rank joins the reductions of a targeted side
@@ -94,14 +71,25 @@ current_target(FT, target, time) = convert(FT, target(time)) # any other target 
 ##### Exporting the free surface forcing through the targeted sides
 #####
 
-exports_free_surface_forcing(export_forcing::Bool) = export_forcing
-exports_free_surface_forcing(boundary_transport) = false
+"""
+$(TYPEDEF)
+
+Marks an unmaterialized `SplitExplicitFreeSurface` built with `export_free_surface_forcing = true`.
+"""
+struct ExportFreeSurfaceForcing end
 
 """
 $(TYPEDEF)
 
 Barotropic targets whose targeted sides also carry the area-integrated free surface forcing `∫Fη dA` out of the
 domain, split in proportion to their wet lengths, so that the forcing leaves the domain volume unchanged.
+
+The domain volume obeys `dV/dt = Q + ∫Fη dA`, with `Q` the net inflow through the open sides. Exporting `∫Fη dA` is
+meant for targets `Q` that exclude the freshwater flux, as from a closed budget or a model without surface freshwater
+fluxes, where `Fη` would otherwise make the volume drift without bound. Targets taken from a parent model or a
+reanalysis usually already carry `Q ≈ -∫Fη dA`, and exporting `Fη` on top of them removes it twice.
+
+Integrating `Fη` copies the sum to the host every time step, and adds an all-reduce on distributed grids.
 
 $(TYPEDFIELDS)
 """
@@ -114,9 +102,32 @@ struct FreeSurfaceForcingExport{B, F, R}
     exported_volume_flux :: R
 end
 
-exports_free_surface_forcing(::FreeSurfaceForcingExport) = true
-
 Adapt.adapt_structure(to, ::FreeSurfaceForcingExport) = nothing
+
+const ExportsFreeSurfaceForcing = Union{ExportFreeSurfaceForcing, FreeSurfaceForcingExport}
+
+function materialize_barotropic_targets(targets, U, grid, ::ExportsFreeSurfaceForcing)
+    lengths = targeted_wet_lengths(targets, U, grid)
+    total_length = sum(lengths)
+
+    total_length > 0 ||
+        throw(ArgumentError("export_free_surface_forcing = true needs at least one wet side with a `target_transport`."))
+
+    exported_volume_flux = Ref(zero(eltype(grid)))
+    outward_shares = (west = - lengths.west / total_length, east  = lengths.east  / total_length,
+                      south = - lengths.south / total_length, north = lengths.north / total_length)
+
+    # The sides that share a `NetInflow`, on any rank, export their summed share through that single target
+    shared = all_reduce(+, Int[net_inflow_side(target) for target in targets], architecture(grid)) .> 0
+    net_share = sum(abs(share) for (on, share) in zip(shared, outward_shares) if on; init = zero(total_length))
+    shares = map((target, share) -> export_share(target, share, net_share), targets, outward_shares)
+
+    exporting_targets = map((target, share) -> exporting_target(target, share, exported_volume_flux), targets, shares)
+    boundary_transport = materialize_barotropic_boundary_transport(exporting_targets, grid)
+    volume_flux = Field{Center, Center, Nothing}(grid)
+
+    return FreeSurfaceForcingExport(boundary_transport, volume_flux, exported_volume_flux)
+end
 
 """
 $(TYPEDEF)
