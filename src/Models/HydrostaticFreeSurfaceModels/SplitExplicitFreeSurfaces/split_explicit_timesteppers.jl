@@ -78,8 +78,8 @@ initialize_free_surface_timestepper!(::RungeKutta3Scheme, args...) = nothing
 
 # `η★` enters the velocity update and `U★`/`V★` the free-surface update; a substep integrator carrying
 # history extrapolates instead of returning the current field.
-@inline U★(i, j, k, grid,  ::ForwardBackwardScheme, Uᵐ)   = @inbounds Uᵐ[i, j, k]
-@inline V★(i, j, k, grid,  ::ForwardBackwardScheme, Vᵐ)   = @inbounds Vᵐ[i, j, k]
+@inline U★(i, j, k, grid,  ::Union{ForwardBackwardScheme, RungeKutta3Scheme}, Uᵐ) = @inbounds Uᵐ[i, j, k]
+@inline V★(i, j, k, grid,  ::Union{ForwardBackwardScheme, RungeKutta3Scheme}, Vᵐ) = @inbounds Vᵐ[i, j, k]
 @inline η★(i, j, k, grid,  ::ForwardBackwardScheme, ηᵐ⁺¹) = @inbounds ηᵐ⁺¹[i, j, k]
 
 @inline cache_previous_free_surface!(::ForwardBackwardScheme, i, j, k, η)    = nothing

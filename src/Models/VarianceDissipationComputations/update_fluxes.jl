@@ -71,12 +71,12 @@ stage_weights(ts::SplitRungeKuttaTimeStepper, stage, ::StageTransport, FT) =
 stage_weights(ts::SplitRungeKuttaTimeStepper, stage, ::NextStageTransport, FT) =
     stage == ts.Nstages - 1 ? (one(FT), zero(FT)) : nothing
 
-function stage_weights(ts::SSPRungeKuttaTimeStepper, stage, ::StageTransport, FT)
+function stage_weights(ts::SSPRungeKutta3TimeStepper, stage, ::StageTransport, FT)
     β = ssp_quadrature_weights(ts.coefficients)
     return convert(FT, β[stage]), convert(FT, stage == 1 ? 0 : 1)
 end
 
-stage_weights(ts::SSPRungeKuttaTimeStepper, stage, ::NextStageTransport, FT) = ssp_accumulation_weights(ts, stage, FT)
+stage_weights(ts::SSPRungeKutta3TimeStepper, stage, ::NextStageTransport, FT) = ssp_accumulation_weights(ts, stage, FT)
 
 """
     ssp_accumulation_weights(ts, stage, FT)
@@ -88,7 +88,7 @@ The callback fires at the end of stage `m`, where the state is `yᵐ`, the argum
 stage `m+1`, hence weight `β_{m+1}`. At the final stage the assembly has already consumed the sum, so
 that flux restarts it with `β₁` and seeds the next step.
 """
-@inline function ssp_accumulation_weights(ts::SSPRungeKuttaTimeStepper, stage, FT)
+@inline function ssp_accumulation_weights(ts::SSPRungeKutta3TimeStepper, stage, FT)
     β     = ssp_quadrature_weights(ts.coefficients)
     seeds = stage == ts.Nstages
     w     = seeds ? β[1] : β[stage+1]
@@ -155,7 +155,7 @@ function cache_diffusive_fluxes(Vⁿ, Vⁿ⁻¹, grid, params, ts::SplitRungeKut
     end
 end
 
-function cache_diffusive_fluxes(Vⁿ, V̄, grid, params, ts::SSPRungeKuttaTimeStepper, stage, clo, D, B, c, tracer_id, clk, model_fields)
+function cache_diffusive_fluxes(Vⁿ, V̄, grid, params, ts::SSPRungeKutta3TimeStepper, stage, clo, D, B, c, tracer_id, clk, model_fields)
     β, keep = ssp_accumulation_weights(ts, stage, eltype(grid))
     launch!(architecture(grid), grid, params, _accumulate_ssp_diffusive_fluxes!,
             V̄, Vⁿ, grid, clo, D, B, c, tracer_id, clk, model_fields, β, keep)

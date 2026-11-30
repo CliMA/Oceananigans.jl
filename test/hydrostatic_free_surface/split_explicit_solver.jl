@@ -419,8 +419,10 @@ end
         dimensionless_reconstruction_weights, scale_reconstruction_weights, stage_reconstruction,
         reconstruction_degree, stage_sample_times, cached_stages,
         FrozenSlowForcing, ProgressiveSlowForcing, RungeKutta3Scheme
-    using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper, SSPRungeKuttaTimeStepper,
-                                     ModifiedRungeKutta4TimeStepper, SSPRK3_COEFFICIENTS
+    using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper, ModifiedRungeKutta4TimeStepper
+
+    ssp_grid = RectilinearGrid(size=(1, 1, 1), extent=(1, 1, 1))
+    ssp_timestepper = SSPRungeKutta3TimeStepper(ssp_grid, (; c = CenterField(ssp_grid)))
 
     # Evaluate F(s) from the weights and the samples, in the layout the substep kernel uses: the leading
     # slots are the cached stage forcings and the last is the live forcing of the stage in progress.
@@ -506,7 +508,7 @@ end
     @testset "Nodes follow the composition" begin
         # RK3 keeps the nodes it always had
         @test all(stage_sample_times(SplitRungeKuttaTimeStepper(stages=3)) .≈ (0.0, 1/3, 1/2))
-        @test all(stage_sample_times(SSPRungeKuttaTimeStepper(coefficients=SSPRK3_COEFFICIENTS)) .≈ (0.0, 1.0, 1/2))
+        @test all(stage_sample_times(ssp_timestepper) .≈ (0.0, 1.0, 1/2))
 
         # MRK4's leading node *is* its damping fraction, read off the composition rather than stored
         for a in (0.22, 1/4, 0.18)
@@ -538,11 +540,11 @@ end
         Δt = 600.0
         ℓ(s) = 2.0 + 0.01s
         for ts in (ModifiedRungeKutta4TimeStepper(), SplitRungeKuttaTimeStepper(stages=3),
-                   SSPRungeKuttaTimeStepper(coefficients=SSPRK3_COEFFICIENTS))
+                   ssp_timestepper)
             sf = ProgressiveSlowForcing(ts)
             τ  = stage_sample_times(ts)
             for m in 2:ts.Nstages
-                Δτ = ts isa SSPRungeKuttaTimeStepper ? Δt : Δt / ts.β[m]
+                Δτ = ts isa SSPRungeKutta3TimeStepper ? Δt : Δt / ts.β[m]
                 _, _, w = stage_reconstruction(sf, ts, m, Δτ)
                 ℓs = slots(Tuple(ℓ(τⱼ * Δt) for τⱼ in τ[1:m]), cached_stages(sf))
                 for s in (0.0, Δτ / 2, Δτ)

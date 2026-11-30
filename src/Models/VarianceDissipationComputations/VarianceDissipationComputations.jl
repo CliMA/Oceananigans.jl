@@ -2,7 +2,6 @@ module VarianceDissipationComputations
 
 export VarianceDissipation, flatten_dissipation_fields
 
-using DocStringExtensions: TYPEDSIGNATURES
 using KernelAbstractions: @index, @kernel
 
 using Oceananigans: Oceananigans, UpdateStateCallsite
@@ -14,7 +13,7 @@ using Oceananigans.Grids: AbstractGrid, Center, Face, architecture
 using Oceananigans.Operators: Axᶠᶜᶜ, Ayᶜᶠᶜ, Azᶜᶜᶠ, δxᶠᶜᶜ, δyᶜᶠᶜ, δzᶜᶜᶠ, σ⁻, σ⁻¹ⁿ, σⁿ
 using Oceananigans.Simulations: Simulations, Callback, validate_schedule
 using Oceananigans.TimeSteppers: MultiStageTimeStepper,
-                                 SSPRungeKuttaTimeStepper,
+                                 SSPRungeKutta3TimeStepper,
                                  ssp_quadrature_weights,
                                  QuasiAdamsBashforth2TimeStepper,
                                  RungeKutta3TimeStepper,
@@ -22,7 +21,7 @@ using Oceananigans.TimeSteppers: MultiStageTimeStepper,
 using Oceananigans.TurbulenceClosures: _diffusive_flux_x,
                                        _diffusive_flux_y,
                                        _diffusive_flux_z
-using Oceananigans.Utils: ConsecutiveIterations, IterationInterval, KernelParameters, launch!
+using Oceananigans.Utils: ConsecutiveIterations, IterationInterval, KernelParameters, launch!, SIGNATURES, TYPEDSIGNATURES
 
 struct VarianceDissipation{P, K, A, D, S}
     advective_production :: P
@@ -43,9 +42,7 @@ function c_grid_vector(grid)
 end
 
 """
-    VarianceDissipation(tracer_name, grid;
-                        Uⁿ⁻¹ = VelocityFields(grid),
-                        Uⁿ   = VelocityFields(grid))
+$(SIGNATURES)
 
 Construct a `VarianceDissipation` object for a tracer called `tracer_name` that lives on `grid`.
 This function computes the variance dissipation diagnostics for the specified tracer in the model.

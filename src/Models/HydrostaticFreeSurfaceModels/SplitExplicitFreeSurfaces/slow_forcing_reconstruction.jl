@@ -2,7 +2,7 @@ using Adapt: Adapt
 using StaticArrays: SMatrix
 using Oceananigans.Grids: Face, Center
 using Oceananigans.Operators: ∂xᶠᶜᶜ, ∂yᶜᶠᶜ
-using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper, SSPRungeKuttaTimeStepper,
+using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper,
                                  MultiStageTimeStepper, ssp_quadrature_weights, ssp_stage_fractions
 
 #####
@@ -137,7 +137,7 @@ approximates. The low-storage form advances from `Ψⁿ` by `γₘ = Δt / βₘ
 approximates `γₘ₋₁` and `β = (3, 2, 1)` gives `(0, 1/3, 1/2)`; the Shu-Osher form sits at `(0, 1, 1/2)`.
 """
 @inline stage_sample_times(ts::SplitRungeKuttaTimeStepper{<:NTuple{M, Any}}) where M = (0.0, ntuple(m -> 1 / ts.β[m], Val(M - 1))...)
-@inline stage_sample_times(::SSPRungeKuttaTimeStepper) = (0.0, 1.0, 1/2)
+@inline stage_sample_times(::SSPRungeKutta3TimeStepper) = (0.0, 1.0, 1/2)
 
 #####
 ##### The rule: how many coefficients each stage's polynomial carries
@@ -283,7 +283,7 @@ end
 @inline zero_reconstruction_weights(::Val{N}, ::Type{FT}) where {N, FT} =
     ntuple(k -> ntuple(j -> zero(FT), Val(N + 1)), Val(3))
 
-@inline reconstruction_timestep(::SSPRungeKuttaTimeStepper, stage, Δτ) = Δτ
+@inline reconstruction_timestep(::SSPRungeKutta3TimeStepper, stage, Δτ) = Δτ
 @inline reconstruction_timestep(ts::SplitRungeKuttaTimeStepper, stage, Δτ) = @inbounds Δτ * ts.β[stage]
 
 # `nothing` caches specialize the substep kernel on the frozen case, keeping the plain `Gᴴ[i, j, 1]` load.

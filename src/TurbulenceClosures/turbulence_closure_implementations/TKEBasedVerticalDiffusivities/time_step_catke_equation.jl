@@ -1,7 +1,7 @@
 using Oceananigans: fields
 using Oceananigans.Grids: bottommost_active_node
 using Oceananigans.Operators: σ⁻, σ⁻¹ⁿ, σⁿ
-using Oceananigans.TimeSteppers: QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper, SSPRungeKuttaTimeStepper,
+using Oceananigans.TimeSteppers: QuasiAdamsBashforth2TimeStepper, MultiStageTimeStepper, SSPRungeKutta3TimeStepper,
                                  _ssp_blend_tracer_field!, implicit_step!
 
 get_time_step(closure::CATKEVerticalDiffusivity) = closure.tke_time_step
@@ -75,7 +75,7 @@ function time_step_catke_equation!(model, ::QuasiAdamsBashforth2TimeStepper, Δt
     return nothing
 end
 
-function time_step_catke_equation!(model, ::SplitRungeKuttaTimeStepper, Δt)
+function time_step_catke_equation!(model, timestepper::MultiStageTimeStepper, Δt)
 
     # TODO: properly handle closure tuples
     if model.closure isa Tuple
@@ -118,7 +118,15 @@ function time_step_catke_equation!(model, ::SplitRungeKuttaTimeStepper, Δt)
                 κe, grid, closure,
                 model.velocities, tracers, buoyancy, closure_fields)
 
-        if m == 1
+        if m == 1 && timestepper isa SSPRungeKutta3TimeStepper
+            # First substep of an SSP stage: advance the previous stage σᵐ⁻¹ eᵐ⁻¹
+            launch!(arch, grid, :xyz,
+                    _ssp_substep_turbulent_kinetic_energy!,
+                    Le, grid, closure,
+                    model.velocities, previous_velocities,
+                    tracers, buoyancy, closure_fields,
+                    Δτ, Gⁿ)
+        elseif m == 1
             # First substep: reset from cached state σe⁻
             launch!(arch, grid, :xyz,
                     _rk_substep_turbulent_kinetic_energy!,
@@ -143,89 +151,10 @@ function time_step_catke_equation!(model, ::SplitRungeKuttaTimeStepper, Δt)
                        Δτ)
     end
 
-    return nothing
-end
-
-#####
-##### Strong-stability-preserving stages
-#####
-##### `e` carries the Shu-Osher blend the other tracers get, `(σe)ᵐ = a (σe)ⁿ + b [(σe)ᵐ⁻¹ + Δt Gᵉ]`.
-##### The stage advance is over the full `Δt` from `eᵐ⁻¹`, so the inner substeps are all Euler increments
-##### and the blend with `(σe)ⁿ` is applied once, after them: splitting `b` across the substeps would
-##### weight only the first increment.
-#####
-
-function time_step_catke_equation!(model, timestepper::SSPRungeKuttaTimeStepper, Δt)
-
-    # TODO: properly handle closure tuples
-    if model.closure isa Tuple
-        closure = first(model.closure)
-        closure_fields = first(model.closure_fields)
-    else
-        closure = model.closure
-        closure_fields = model.closure_fields
+    if timestepper isa SSPRungeKutta3TimeStepper
+        a, b = convert.(eltype(grid), timestepper.coefficients[model.clock.stage])
+        launch!(arch, grid, :xyz, _ssp_blend_tracer_field!, e, grid, σe⁻, a, b)
     end
-
-    e = model.tracers.e
-    arch = model.architecture
-    grid = model.grid
-    Gⁿ  = timestepper.Gⁿ.e
-    σe⁻ = timestepper.Ψ⁻.e
-
-    κe = closure_fields.κe
-    Le = closure_fields.Le
-    previous_velocities = closure_fields.previous_velocities
-    tracer_index = findfirst(k -> k == :e, keys(model.tracers))
-    implicit_solver = timestepper.implicit_solver
-
-    FT = eltype(grid)
-    a, b = timestepper.coefficients[model.clock.stage]
-
-    Δτ = get_time_step(closure)
-
-    if isnothing(Δτ)
-        Δτ = Δt
-        M = 1
-    else
-        M = ceil(Int, Δt / Δτ) # number of substeps
-        Δτ = Δt / M
-    end
-
-    tracers = buoyancy_tracers(model)
-    buoyancy = buoyancy_force(model)
-
-    for m = 1:M
-        # Compute the linear implicit component of the RHS (closure_fields, L)...
-        launch!(arch, grid, :xyz,
-                compute_TKE_diffusivity!,
-                κe, grid, closure,
-                model.velocities, tracers, buoyancy, closure_fields)
-
-        if m == 1
-            # The first substep carries the thickness rescaling σᵐ⁻¹/σᵐ that the others do not need.
-            launch!(arch, grid, :xyz,
-                    _ssp_substep_turbulent_kinetic_energy!,
-                    Le, grid, closure,
-                    model.velocities, previous_velocities,
-                    tracers, buoyancy, closure_fields,
-                    Δτ, Gⁿ)
-        else
-            launch!(arch, grid, :xyz,
-                    _rk_euler_substep_turbulent_kinetic_energy!,
-                    Le, grid, closure,
-                    model.velocities, previous_velocities,
-                    tracers, buoyancy, closure_fields,
-                    Δτ, Gⁿ)
-        end
-
-        implicit_step!(e, implicit_solver, closure,
-                       closure_fields, Val(tracer_index),
-                       model.clock,
-                       fields(model),
-                       Δτ)
-    end
-
-    launch!(arch, grid, :xyz, _ssp_blend_tracer_field!, e, grid, σe⁻, convert(FT, a), convert(FT, b))
 
     return nothing
 end
@@ -238,8 +167,7 @@ const c = Center()
 
     # Compute TKE diffusivity.
     closure_ij = getclosure(i, j, closure)
-    Jᵇ = closure_fields.Jᵇ
-    κe★ = κeᶜᶜᶠ(i, j, k, grid, closure_ij, next_velocities, tracers, buoyancy, Jᵇ)
+    κe★ = κeᶜᶜᶠ(i, j, k, grid, closure_ij, next_velocities, tracers, buoyancy, closure_fields)
     κe★ = mask_diffusivity(i, j, k, grid, κe★)
     @inbounds κe[i, j, k] = κe★
 end
@@ -371,6 +299,31 @@ end
     end
 end
 
+# The SSP stage advances the previous stage σᵐ⁻¹ eᵐ⁻¹, where σ⁻ holds σᵐ⁻¹ once the grid has moved to σᵐ
+@kernel function _ssp_substep_turbulent_kinetic_energy!(Le, grid, closure,
+                                                        next_velocities, previous_velocities,
+                                                        tracers, buoyancy, closure_fields,
+                                                        Δt, slow_Gⁿe)
+
+    i, j, k = @index(Global, NTuple)
+
+    e = tracers.e
+
+    fast_Gⁿe = fast_tke_tendency(i, j, k, grid, Le, closure,
+                                 next_velocities, previous_velocities,
+                                 tracers, buoyancy, closure_fields)
+
+    σᶜᶜ⁻   = σ⁻(i, j, k, grid, Center(), Center(), Center())
+    σᶜᶜⁿ   = σⁿ(i, j, k, grid, Center(), Center(), Center())
+    σ⁻¹ᶜᶜⁿ = σ⁻¹ⁿ(i, j, k, grid, Center(), Center(), Center())
+    active = !inactive_cell(i, j, k, grid)
+
+    @inbounds begin
+        total_Gⁿ = slow_Gⁿe[i, j, k] + fast_Gⁿe * σᶜᶜⁿ
+        e[i, j, k] = (σᶜᶜ⁻ * e[i, j, k] + Δt * total_Gⁿ * active) * σ⁻¹ᶜᶜⁿ
+    end
+end
+
 @kernel function _rk_euler_substep_turbulent_kinetic_energy!(Le, grid, closure,
                                                              next_velocities, previous_velocities,
                                                              tracers, buoyancy, closure_fields,
@@ -391,32 +344,6 @@ end
     @inbounds begin
         total_Gⁿ = slow_Gⁿe[i, j, k] + fast_Gⁿe * σᶜᶜⁿ
         e[i, j, k] += Δτ * total_Gⁿ * active * σ⁻¹ᶜᶜⁿ
-    end
-end
-
-@kernel function _ssp_substep_turbulent_kinetic_energy!(Le, grid, closure,
-                                                        next_velocities, previous_velocities,
-                                                        tracers, buoyancy, closure_fields,
-                                                        Δτ, slow_Gⁿe)
-
-    i, j, k = @index(Global, NTuple)
-
-    e = tracers.e
-
-    fast_Gⁿe = fast_tke_tendency(i, j, k, grid, Le, closure,
-                                 next_velocities, previous_velocities,
-                                 tracers, buoyancy, closure_fields)
-
-    σᶜᶜⁿ = σⁿ(i, j, k, grid, Center(), Center(), Center())
-    σᶜᶜ⁻ = σ⁻(i, j, k, grid, Center(), Center(), Center())
-    active = !inactive_cell(i, j, k, grid)
-
-    FT = eltype(grid)
-    Δτ = convert(FT, Δτ)
-
-    @inbounds begin
-        total_Gⁿ = slow_Gⁿe[i, j, k] + fast_Gⁿe * σᶜᶜⁿ
-        e[i, j, k] = (σᶜᶜ⁻ * e[i, j, k] + Δτ * total_Gⁿ * active) / σᶜᶜⁿ
     end
 end
 

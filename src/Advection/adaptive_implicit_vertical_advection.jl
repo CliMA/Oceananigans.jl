@@ -1,7 +1,7 @@
-using Oceananigans.Operators: Δz⁻¹ᶜᶜᶜ, Δz⁻¹ᶜᶜᶠ, Δz⁻¹ᶠᶜᶠ, Δz⁻¹ᶜᶠᶠ, Az_qᶜᶜᶠ, Azᶜᶜᶠ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ
-using Oceananigans.Grids: Center, Face
 using Oceananigans.BoundaryConditions: BoundaryConditions, _unwrap_for_gpu
-using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper, SSPRungeKuttaTimeStepper, RungeKutta3TimeStepper
+using Oceananigans.Grids: Center, Face
+using Oceananigans.Operators: Δz⁻¹ᶜᶜᶜ, Δz⁻¹ᶜᶜᶠ, Δz⁻¹ᶠᶜᶠ, Δz⁻¹ᶜᶠᶠ, Az_qᶜᶜᶠ, Azᶜᶜᶠ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ
+using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper, RungeKutta3TimeStepper
 using Oceananigans.Utils: foreach_name
 
 const AVID = AdaptiveVerticallyImplicitDiscretization
@@ -14,38 +14,43 @@ const AVID = AdaptiveVerticallyImplicitDiscretization
 ##### This ensures the explicit CFL is always ≤ cfl.
 #####
 
+@inline explicit_velocity_scaleᶜᶜᶠ(i, j, k, grid, args...) = one(grid)
+@inline explicit_velocity_scaleᶠᶜᶠ(i, j, k, grid, args...) = one(grid)
+@inline explicit_velocity_scaleᶜᶠᶠ(i, j, k, grid, args...) = one(grid)
+@inline explicit_velocity_scaleᶜᶜᶜ(i, j, k, grid, args...) = one(grid)
+
 # Scale factor: min(1, cfl * Δz / (|w| * Δt))
 # When |w| * Δt / Δz ≤ cfl: scale = 1 (fully explicit)
 # When |w| * Δt / Δz > cfl: scale = cfl * Δz / (|w| * Δt) < 1
-@inline function explicit_velocity_scaleᶜᶜᶠ(i, j, k, grid, scheme, td, W)
-    Δt = _unwrap_for_gpu(td.Δt)
+@inline function explicit_velocity_scaleᶜᶜᶠ(i, j, k, grid, scheme, td::AVID, W)
+    Δt   = _unwrap_for_gpu(td.Δt)
     Δz⁻¹ = Δz⁻¹ᶜᶜᶠ(i, j, k, grid)
-    w  = @inbounds W[i, j, k]
-    α  = abs(w) * Δt * Δz⁻¹
+    w    = @inbounds W[i, j, k]
+    α    = abs(w) * Δt * Δz⁻¹
     return ifelse(α > td.cfl, td.cfl / α, one(α))
 end
 
-@inline function explicit_velocity_scaleᶠᶜᶠ(i, j, k, grid, scheme, td, W)
-    Δt = _unwrap_for_gpu(td.Δt)
+@inline function explicit_velocity_scaleᶠᶜᶠ(i, j, k, grid, scheme, td::AVID, W)
+    Δt   = _unwrap_for_gpu(td.Δt)
     Δz⁻¹ = Δz⁻¹ᶠᶜᶠ(i, j, k, grid)
-    w  = _symmetric_interpolate_xᶠᵃᵃ(i, j, k, grid, scheme, W)
-    α  = abs(w) * Δt * Δz⁻¹
+    w    = _symmetric_interpolate_xᶠᵃᵃ(i, j, k, grid, scheme, W)
+    α    = abs(w) * Δt * Δz⁻¹
     return ifelse(α > td.cfl, td.cfl / α, one(α))
 end
 
-@inline function explicit_velocity_scaleᶜᶠᶠ(i, j, k, grid, scheme, td, W)
-    Δt = _unwrap_for_gpu(td.Δt)
+@inline function explicit_velocity_scaleᶜᶠᶠ(i, j, k, grid, scheme, td::AVID, W)
+    Δt   = _unwrap_for_gpu(td.Δt)
     Δz⁻¹ = Δz⁻¹ᶜᶠᶠ(i, j, k, grid)
-    w  = _symmetric_interpolate_yᵃᶠᵃ(i, j, k, grid, scheme, W)
-    α  = abs(w) * Δt * Δz⁻¹
+    w    = _symmetric_interpolate_yᵃᶠᵃ(i, j, k, grid, scheme, W)
+    α    = abs(w) * Δt * Δz⁻¹
     return ifelse(α > td.cfl, td.cfl / α, one(α))
 end
 
-@inline function explicit_velocity_scaleᶜᶜᶜ(i, j, k, grid, scheme, td, W)
-    Δt = _unwrap_for_gpu(td.Δt)
+@inline function explicit_velocity_scaleᶜᶜᶜ(i, j, k, grid, scheme, td::AVID, W)
+    Δt   = _unwrap_for_gpu(td.Δt)
     Δz⁻¹ = Δz⁻¹ᶜᶜᶜ(i, j, k, grid)
-    w  = _symmetric_interpolate_zᵃᵃᶜ(i, j, k, grid, scheme, W)
-    α  = abs(w) * Δt * Δz⁻¹
+    w    = _symmetric_interpolate_zᵃᵃᶜ(i, j, k, grid, scheme, W)
+    α    = abs(w) * Δt * Δz⁻¹
     return ifelse(α > td.cfl, td.cfl / α, one(α))
 end
 
@@ -156,6 +161,7 @@ end
 
 # Δτ of the *next* substep, so that wᵉ in Gⁿ matches the next wⁱ.
 @inline adaptive_advection_timestep(timestepper, clock) = clock.last_Δt
+@inline adaptive_advection_timestep(timestepper::SSPRungeKutta3TimeStepper, clock) = clock.last_stage_Δt
 
 @inline function adaptive_advection_timestep(timestepper::SplitRungeKuttaTimeStepper, clock)
     stage  = clock.stage
@@ -163,9 +169,6 @@ end
     nstage = ifelse(stage < timestepper.Nstages, stage + 1, 1)
     return Δt / timestepper.β[nstage]
 end
-
-# Every SSP stage is a forward-Euler step over the full Δt, so the next substep has the same Δτ.
-@inline adaptive_advection_timestep(timestepper::SSPRungeKuttaTimeStepper, clock) = clock.last_stage_Δt
 
 @inline sum_rk3_coefficients(ts, ::Val{1}) = ts.γ¹
 @inline sum_rk3_coefficients(ts, ::Val{2}) = ts.γ² + ts.ζ²

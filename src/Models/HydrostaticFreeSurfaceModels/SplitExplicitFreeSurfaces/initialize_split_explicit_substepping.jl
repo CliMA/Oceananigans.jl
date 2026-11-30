@@ -1,5 +1,5 @@
 using Oceananigans.Grids: peripheral_node
-using Oceananigans.TimeSteppers: MultiStageTimeStepper, QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper
+using Oceananigans.TimeSteppers: MultiStageTimeStepper, SplitRungeKuttaTimeStepper
 using Oceananigans.Utils: Utils
 
 # This file contains two different methods performed at different stages of the simulation.

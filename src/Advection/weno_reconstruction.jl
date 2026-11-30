@@ -18,15 +18,7 @@ struct WENO{N, FT, WCT, TD, PP, CA, SI, SC} <: AbstractUpwindBiasedAdvectionSche
 end
 
 """
-    WENO([FT=Oceananigans.defaults.FloatType;]
-         weight_computation=Nothing,
-         order = 5,
-         buffer_scheme = DecreasingOrderAdvectionScheme(),
-         time_discretization = ExplicitTimeDiscretization(),
-         bounds = nothing,
-         maximum_courant_number = 5//18,
-         minimum_buffer_upwind_order = 3,
-         stretched = false)
+$(SIGNATURES)
 
 Construct a weighted essentially non-oscillatory advection scheme of order `order` with precision `FT`.
 
@@ -168,10 +160,8 @@ end
 
 weno_order(::WENO{N}) where N = 2N-1
 Base.eltype(::WENO{N, FT}) where {N, FT} = FT
-Base.summary(a::WENO{N, FT, WCT, TD, Nothing}) where {N, FT, WCT, TD} =
-    string("WENO{$N, $FT, $WCT}(order=", 2N-1, isnothing(a.coefficients) ? "" : ", stretched", ")")
-Base.summary(a::WENO{N, FT, WCT, TD, PP}) where {N, FT, WCT, TD, PP} =
-    string("WENO{$N, $FT, $WCT}(order=", 2N-1, ", bounds=", string(a.bounds), isnothing(a.coefficients) ? "" : ", stretched", ")")
+Base.summary(a::WENO{N, FT, WCT, TD, Nothing}) where {N, FT, WCT, TD} = string("WENO{$N, $FT, $WCT}(order=", 2N-1, isnothing(a.coefficients) ? "" : ", stretched", ")")
+Base.summary(a::WENO{N, FT, WCT, TD, PP}) where {N, FT, WCT, TD, PP}  = string("WENO{$N, $FT, $WCT}(order=", 2N-1, ", bounds=", string(a.bounds), isnothing(a.coefficients) ? "" : ", stretched", ")")
 
 function Base.show(io::IO, a::WENO)
     print(io, summary(a), '\n')
@@ -201,6 +191,5 @@ Architectures.on_architecture(to, scheme::WENO{N, FT, WCT}) where {N, FT, WCT} =
                      on_architecture(to, scheme.time_discretization),
                      on_architecture(to, scheme.coefficients))
 
-# Select the default WENO weight computation
 # Specific backends may override
 default_weno_weight_computation(arch) = Oceananigans.Utils.BackendOptimizedDivision

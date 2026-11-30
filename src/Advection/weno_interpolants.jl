@@ -479,7 +479,7 @@ end
 end
 
 """
-    load_weno_stencil(buffer, dir, func::Bool = false)
+$(SIGNATURES)
 
 Stencils for WENO reconstruction calculations
 
@@ -610,8 +610,8 @@ for (dir, val) in ((:x, 1), (:y, 2), (:z, 3)), (location, interp, shifted) in ((
 
     @eval begin
         @inline function $interpolate_func(i, j, k, grid,
-                                            scheme::WENO{N, FT}, bias,
-                                            ψ, args...) where {N, FT}
+                                           scheme::WENO{N, FT}, bias,
+                                           ψ, args...) where {N, FT}
 
             C  = weno_coefficients(scheme.coefficients, Val($(QuoteNode(dir))), Val($(QuoteNode(location))), $index, bias)
             S  = $stencil($i′, $j′, $k′, grid, scheme, bias, ψ, args...)
@@ -622,8 +622,8 @@ for (dir, val) in ((:x, 1), (:y, 2), (:z, 3)), (location, interp, shifted) in ((
         end
 
         @inline function $interpolate_func(i, j, k, grid,
-                                            scheme::WENO{N, FT}, bias,
-                                            ψ, VI::AbstractSmoothnessStencil, args...) where {N, FT}
+                                           scheme::WENO{N, FT}, bias,
+                                           ψ, VI::AbstractSmoothnessStencil, args...) where {N, FT}
 
             C  = weno_coefficients(scheme.coefficients, Val($(QuoteNode(dir))), Val($(QuoteNode(location))), $index, bias)
             S  = $stencil($i′, $j′, $k′, grid, scheme, bias, ψ, args...)
@@ -634,8 +634,8 @@ for (dir, val) in ((:x, 1), (:y, 2), (:z, 3)), (location, interp, shifted) in ((
         end
 
         @inline function $interpolate_func(i, j, k, grid,
-                                            scheme::WENO{N, FT}, bias,
-                                            ψ, VI::VelocityStencil, u, v, args...) where {N, FT}
+                                           scheme::WENO{N, FT}, bias,
+                                           ψ, VI::VelocityStencil, u, v, args...) where {N, FT}
 
             C  = weno_coefficients(scheme.coefficients, Val($(QuoteNode(dir))), Val($(QuoteNode(location))), $index, bias)
             S  = $stencil($i′, $j′, $k′, grid, scheme, bias, ψ, u, v, args...)
@@ -646,8 +646,8 @@ for (dir, val) in ((:x, 1), (:y, 2), (:z, 3)), (location, interp, shifted) in ((
         end
 
         @inline function $interpolate_func(i, j, k, grid,
-                                            scheme::WENO{N, FT}, bias,
-                                            ψ, VI::FunctionStencil, args...) where {N, FT}
+                                           scheme::WENO{N, FT}, bias,
+                                           ψ, VI::FunctionStencil, args...) where {N, FT}
 
             C  = weno_coefficients(scheme.coefficients, Val($(QuoteNode(dir))), Val($(QuoteNode(location))), $index, bias)
             S  = $stencil($i′, $j′, $k′, grid, scheme, bias, ψ, args...)

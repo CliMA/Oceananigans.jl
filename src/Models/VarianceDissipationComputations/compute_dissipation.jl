@@ -84,7 +84,7 @@ function assemble_diffusive_dissipation!(K, grid, ts::SplitRungeKuttaTimeStepper
 end
 
 # As for the advective production: the β-weighted sum of the stage fluxes, at the endpoints of the step.
-function assemble_diffusive_dissipation!(K, grid, ts::SSPRungeKuttaTimeStepper, substep, Vⁿ, V̄, cⁿ⁺¹, cⁿ)
+function assemble_diffusive_dissipation!(K, grid, ts::SSPRungeKutta3TimeStepper, substep, Vⁿ, V̄, cⁿ⁺¹, cⁿ)
     if substep == ts.Nstages
         launch!(architecture(grid), grid, :xyz, _assemble_rk3_diffusive_dissipation!, K, grid, V̄, cⁿ⁺¹, cⁿ)
     end

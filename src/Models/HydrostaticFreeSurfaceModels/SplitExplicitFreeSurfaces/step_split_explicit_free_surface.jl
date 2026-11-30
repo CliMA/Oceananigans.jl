@@ -9,6 +9,17 @@ using Oceananigans.DistributedComputations: maybe_distributed_fill_halo_regions!
     return (field_args..., f.communication_buffers, convert_to_device(arch, args)...)
 end
 
+# Fill-halos counterparts of `∂xᵣTᶠᶜᶠ`, `∂yᵣTᶜᶠᶠ`, `δxTᶜᵃᵃ` and `δyTᵃᶜᵃ`, with the same immersed-boundary masking
+@inline masked_∂xᵣᶠᶜᶠ(i, j, k, grid, args...) = ∂xᵣᶠᶜᶠ(i, j, k, grid, args...)
+@inline masked_∂yᵣᶜᶠᶠ(i, j, k, grid, args...) = ∂yᵣᶜᶠᶠ(i, j, k, grid, args...)
+@inline  masked_δxᶜᵃᵃ(i, j, k, grid, args...) =  δxᶜᵃᵃ(i, j, k, grid, args...)
+@inline  masked_δyᵃᶜᵃ(i, j, k, grid, args...) =  δyᵃᶜᵃ(i, j, k, grid, args...)
+
+@inline masked_∂xᵣᶠᶜᶠ(i, j, k, ibg::IBG, args...) = ifelse(inactive_node(i, j, k, ibg, Center(), Center(), Face()) | inactive_node(i-1, j, k, ibg, Center(), Center(), Face()), zero(ibg), ∂xᵣᶠᶜᶠ(i, j, k, ibg.underlying_grid, args...))
+@inline masked_∂yᵣᶜᶠᶠ(i, j, k, ibg::IBG, args...) = ifelse(inactive_node(i, j, k, ibg, Center(), Center(), Face()) | inactive_node(i, j-1, k, ibg, Center(), Center(), Face()), zero(ibg), ∂yᵣᶜᶠᶠ(i, j, k, ibg.underlying_grid, args...))
+@inline  masked_δxᶜᵃᵃ(i, j, k, ibg::IBG, args...) = δxᶜᵃᵃ(i, j, k, ibg.underlying_grid, conditional_uᶠᶜᶜ, args...)
+@inline  masked_δyᵃᶜᵃ(i, j, k, ibg::IBG, args...) = δyᵃᶜᵃ(i, j, k, ibg.underlying_grid, conditional_vᶜᶠᶜ, args...)
+
 # Selection between topology-aware and non-aware operators depending on
 # whether we fill halos or not in between substeps.
 #
@@ -18,14 +29,14 @@ end
 # filled_halos = Val(true): halos ARE filled each substep (fill_halos mode).
 #   → Use non-topology-aware operators because halo data is always fresh.
 @inline x_derivative_operator(::Val{false}) = ∂xᵣTᶠᶜᶠ
-@inline x_derivative_operator(::Val{true})  = ∂xᵣᶠᶜᶠ
+@inline x_derivative_operator(::Val{true})  = masked_∂xᵣᶠᶜᶠ
 @inline y_derivative_operator(::Val{false}) = ∂yᵣTᶜᶠᶠ
-@inline y_derivative_operator(::Val{true})  = ∂yᵣᶜᶠᶠ
+@inline y_derivative_operator(::Val{true})  = masked_∂yᵣᶜᶠᶠ
 
 @inline x_difference_operator(::Val{false}) = δxTᶜᵃᵃ
-@inline x_difference_operator(::Val{true})  = δxᶜᶜᶜ
+@inline x_difference_operator(::Val{true})  = masked_δxᶜᵃᵃ
 @inline y_difference_operator(::Val{false}) = δyTᵃᶜᵃ
-@inline y_difference_operator(::Val{true})  = δyᶜᶜᶜ
+@inline y_difference_operator(::Val{true})  = masked_δyᵃᶜᵃ
 
 @inline x_column_depth(i, j, k, grid, ::Val{false}, η) = column_depthTᶠᶜᵃ(i, j, k, grid, η)
 @inline x_column_depth(i, j, k, grid, ::Val{true},  η) =  column_depthᶠᶜᵃ(i, j, k, grid, η)
@@ -39,8 +50,7 @@ end
 #
 # The free surface field η and its average η̄ are located on `Face`s at the surface (grid.Nz +1). All other intermediate
 # variables (U, V, Ū, V̄) are barotropic fields (`ReducedField`) for which a k index is not defined.
-@kernel function _split_explicit_barotropic_velocity!(averaging_weight, sᵐ, grid, filled_halos, Δτ, η, U, V,
-                                                      Gᵁ, Gⱽ, Gᵁᶜ, Gⱽᶜ, w, g, U̅, V̅, timestepper)
+@kernel function _split_explicit_barotropic_velocity!(averaging_weight, sᵐ, grid, filled_halos, Δτ, η, U, V, Gᵁ, Gⱽ, Gᵁᶜ, Gⱽᶜ, w, g, U̅, V̅, timestepper)
     i, j = @index(Global, NTuple)
     k_top = grid.Nz+1
 
@@ -83,7 +93,8 @@ end
             δy(i, j, grid.Nz, grid, Δx_qᶜᶠᶠ, V★, timestepper, V)) * Az⁻¹ᶜᶜᶠ(i, j, k_top, grid)
 
     @inbounds begin
-        ηᵐ⁺¹ = η[i, j, k_top] + Δτ * (F(i, j, k_top, grid, clock, (; η, U, V)) - δh_U)
+        Fᵐ⁺¹ = F(i, j, k_top, grid, clock, (; η, U, V))
+        ηᵐ⁺¹ = η[i, j, k_top] + Δτ * (Fᵐ⁺¹ - δh_U)
         η[i, j, k_top] = ηᵐ⁺¹
 
         # Time-averaging η and the transport U★/V★ that advanced it, which is what constancy needs.
@@ -91,6 +102,29 @@ end
         Ũ[i, j, 1]     += transport_weight * U★(i, j, 1, grid, timestepper, U)
         Ṽ[i, j, 1]     += transport_weight * V★(i, j, 1, grid, timestepper, V)
     end
+
+    TX, TY, _ = topology(grid)
+    Nx, Ny, _ = size(grid)
+    accumulate_edge_U_transport!(TX(), i, j, Nx, transport_weight, Ũ, timestepper, grid, U)
+    accumulate_edge_V_transport!(TY(), i, j, Ny, transport_weight, Ṽ, timestepper, grid, V)
+end
+
+# Fallback...
+@inline accumulate_edge_U_transport!(TX, i, j, args...) = nothing
+@inline accumulate_edge_V_transport!(TY, i, j, args...) = nothing
+
+@inline function accumulate_edge_U_transport!(::TwoSided{<:Any, Open}, i, j, Nx, transport_weight, Ũ, timestepper, grid, U)
+    if i == Nx
+        @inbounds Ũ[i+1, j, 1] += transport_weight * U★(i+1, j, 1, grid, timestepper, U)
+    end
+    return nothing
+end
+
+@inline function accumulate_edge_V_transport!(::TwoSided{<:Any, Open}, i, j, Ny, transport_weight, Ṽ, timestepper, grid, V)
+    if j == Ny
+        @inbounds Ṽ[i, j+1, 1] += transport_weight * V★(i, j+1, 1, grid, timestepper, V)
+    end
+    return nothing
 end
 
 #####
@@ -125,7 +159,8 @@ end
     Gᵁˢ = slow_forcing(i, j, Gᵁ, Gᵁᶜ, w, sᵐ)
     Gⱽˢ = slow_forcing(i, j, Gⱽ, Gⱽᶜ, w, sᵐ)
 
-    δh_U = (δx(i, j, grid.Nz, grid, Δy_qᶠᶜᶠ, Uᵖ) + δy(i, j, grid.Nz, grid, Δx_qᶜᶠᶠ, Vᵖ)) * Az⁻¹ᶜᶜᶠ(i, j, k_top, grid)
+    δh_U = (δx(i, j, grid.Nz, grid, Δy_qᶠᶜᶠ, Uᵖ) + 
+            δy(i, j, grid.Nz, grid, Δx_qᶜᶠᶠ, Vᵖ)) * Az⁻¹ᶜᶜᶠ(i, j, k_top, grid)
 
     Gη = F(i, j, k_top, grid, clock, (; η = ηᵖ, U = Uᵖ, V = Vᵖ)) - δh_U
     GU = - g * Hᶠᶜ * ∂xᵣ(i, j, k_top, grid, ηᵖ) + Gᵁˢ
@@ -200,6 +235,11 @@ end
         Ũ[i, j, 1] += transport_weight * Uᵖ[i, j, 1]
         Ṽ[i, j, 1] += transport_weight * Vᵖ[i, j, 1]
     end
+
+    TX, TY, _ = topology(grid)
+    Nx, Ny, _ = size(grid)
+    accumulate_edge_U_transport!(TX(), i, j, Nx, transport_weight, Ũ, RungeKutta3Scheme(), grid, Uᵖ)
+    accumulate_edge_V_transport!(TY(), i, j, Ny, transport_weight, Ṽ, RungeKutta3Scheme(), grid, Vᵖ)
 end
 
 # Change name
@@ -223,8 +263,7 @@ const MINIMUM_SUBSTEPS = 5
 
 @inline fill_barotropic_halos!(arch, substep_clock, ::Tuple{}, halo_exchange) = nothing
 
-# The halo arguments are built once per barotropic step and close with the reference fields; the substep clock
-# is spliced in right before them.
+# The halo arguments are built once per barotropic step and close with the reference fields.
 @inline function fill_barotropic_halos!(arch, substep_clock, halo_args::Tuple, halo_exchange)
     field_args = first(halo_args)
     maybe_distributed_fill_halo_regions!(arch, Base.front(field_args)..., substep_clock, last(field_args); only_local_halos = !halo_exchange)
@@ -243,12 +282,12 @@ end
 @inline barotropic_substep_clock(clock, start_time, substep, Δτᴮ) =
     (; time = add_time_interval(start_time, Δτᴮ, substep - 1), iteration = clock.iteration, stage = 0, last_stage_Δt = Δτᴮ)
 
-@inline barotropic_halo_arguments(::SplitExplicitFreeSurface{ExtendedHalos}, arch, grid, reference_fields, fields_to_fill::Tuple) = ()
-@inline barotropic_halo_arguments(::FillHaloSplitExplicit, arch, grid, reference_fields, ::Tuple{}) = ()
+@inline barotropic_halo_arguments(::SplitExplicitFreeSurface{ExtendedHalos}, arch, grid, ref_fields, ::Tuple)   = ()
+@inline barotropic_halo_arguments(::FillHaloSplitExplicit,                   arch, grid, ref_fields, ::Tuple{}) = ()
 
-@inline function barotropic_halo_arguments(free_surface::FillHaloSplitExplicit, arch, grid, reference_fields, fields_to_fill::Tuple)
-    @apply_regionally halo_args = build_halo_fill_args(arch, first(fields_to_fill), grid, reference_fields)
-    remaining = barotropic_halo_arguments(free_surface, arch, grid, reference_fields, Base.tail(fields_to_fill))
+@inline function barotropic_halo_arguments(free_surface::FillHaloSplitExplicit, arch, grid, ref_fields, fields_to_fill::Tuple)
+    @apply_regionally halo_args = build_halo_fill_args(arch, first(fields_to_fill), grid, ref_fields)
+    remaining = barotropic_halo_arguments(free_surface, arch, grid, ref_fields, Base.tail(fields_to_fill))
     return (halo_args, remaining...)
 end
 
@@ -262,8 +301,7 @@ end
 ##### A substepper collects, once per baroclinic step, everything that does not change from substep to substep.
 ##### We perform ~50 substeps of ~100 very small kernels, whose latency is dominated by argument conversion.
 
-# One method per leading-scalar count: a `weights...` vararg splats through a dynamic call and boxes the
-# whole argument list on every launch.
+# One method per leading-scalar count: a `weights...` vararg splats through a dynamic call and boxes the whole argument list on every launch.
 @inline apply_barotropic_kernel!(kernel, args, w₁)         = kernel(w₁, args...)
 @inline apply_barotropic_kernel!(kernel, args, w₁, w₂)     = kernel(w₁, w₂, args...)
 @inline apply_barotropic_kernel!(kernel, args, w₁, w₂, w₃) = kernel(w₁, w₂, w₃, args...)
@@ -297,8 +335,15 @@ function barotropic_substepper(timestepper::ForwardBackwardScheme, free_surface,
 
     face_pins = configure_face_pins(arch, grid, U, V, free_surface.boundary_transport)
 
-    return (; free_surface_kernel!, velocity_kernel!, η_args = converted_η_args, U_args = converted_U_args,
-              velocity_halos, free_surface_halos, face_pins, barotropic_model_fields, Δτᴮ)
+    return (; free_surface_kernel!, 
+              velocity_kernel!, 
+              η_args = converted_η_args, 
+              U_args = converted_U_args,
+              velocity_halos, 
+              free_surface_halos, 
+              face_pins, 
+              barotropic_model_fields, 
+              Δτᴮ)
 end
 
 function barotropic_substepper(timestepper::RungeKutta3Scheme, free_surface, arch, grid, parameters, substep_arguments)
@@ -365,8 +410,14 @@ function barotropic_substepper(timestepper::RungeKutta3Scheme, free_surface, arc
 
     barotropic_model_fields = (; U, V, η)
 
-    return (; first_stage_kernel!, stage_kernel!, final_stage_kernel!, stage_args, stage_halos, stage_pins,
-              stage_boundaries, barotropic_model_fields)
+    return (; first_stage_kernel!, 
+              stage_kernel!, 
+              final_stage_kernel!, 
+              stage_args, 
+              stage_halos, 
+              stage_pins,
+              stage_boundaries, 
+              barotropic_model_fields)
 end
 
 function barotropic_substep!(::ForwardBackwardScheme, substepper, arch, substep_clock, averaging_weight, transport_weight, sᵐ, halo_exchange)
@@ -485,18 +536,13 @@ end
 ##### SplitExplicitFreeSurface barotropic subcycling
 #####
 
-# Open boundaries read model fields while filling the barotropic halos; `ExtendedHalos` has none, so it
-# fills without threading them, which avoids a per-step allocation on distributed grids.
-@inline fill_barotropic_state_halos!(field, ::SplitExplicitFreeSurface{ExtendedHalos}, model) = fill_halo_regions!(field; async=true)
-@inline fill_barotropic_state_halos!(field, ::FillHaloSplitExplicit, model) = fill_halo_regions!(field, model.clock, fields(model); async=true)
+# Pass model fields and clock when we have a possibly open BC
+@inline fill_barotropic_state_halos!(field, ::SplitExplicitFreeSurface{ExtendedHalos}, model; kwargs...) = fill_halo_regions!(field; async=true)
+@inline fill_barotropic_state_halos!(field, ::FillHaloSplitExplicit, model; kwargs...) = fill_halo_regions!(field, model.clock, fields(model); async=true, kwargs...)
 
-# Every SSP solve restarts from ψⁿ at tⁿ, while the clock has reached the time of the stage
+# Every SSP solve restarts from ψⁿ at tⁿ, while the clock has reached the time of the previous stage
 @inline barotropic_start_time(clock, timestepper, Δt) = clock.time
-
-@inline function barotropic_start_time(clock, ts::SSPRungeKuttaTimeStepper, Δt)
-    τ = (0, ssp_stage_fractions(ts.coefficients)...)
-    return add_time_interval(clock.time, τ[clock.stage] * Δt, -1)
-end
+@inline barotropic_start_time(clock, ts::SSPRungeKutta3TimeStepper, Δt) = add_time_interval(clock.time, (0, ssp_stage_fractions(ts.coefficients)...)[clock.stage] * Δt, -1)
 
 function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExplicitFreeSurface, model, baroclinic_timestepper, Δt)
     # Note: free_surface.displacement.grid != model.grid for DistributedSplitExplicitFreeSurface since
@@ -548,8 +594,8 @@ function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExpl
     @apply_regionally launch!(architecture(free_surface_grid), free_surface_grid, :xy, _update_split_explicit_state!, η, U, V, free_surface_grid, filtered_state)
     @apply_regionally HydrostaticFreeSurfaceModels.blend_free_surface!(free_surface, baroclinic_timestepper, model.clock.stage)
 
-    # Fill all the barotropic state.
-    fill_barotropic_state_halos!((filtered_state.Ũ, filtered_state.Ṽ), free_surface, model)
+    # Fill all the barotropic state. Ũ and Ṽ accumulate their boundary faces, so their normal-flow sides stay in place.
+    fill_barotropic_state_halos!((filtered_state.Ũ, filtered_state.Ṽ), free_surface, model; fill_normal_flow_bcs = false)
     fill_barotropic_state_halos!((U, V), free_surface, model)
     fill_barotropic_state_halos!(η, free_surface, model)
 
@@ -557,7 +603,6 @@ function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExpl
     arch = architecture(free_surface_grid)
     boundary_transport = free_surface.boundary_transport
     enforce_barotropic_transport_targets!(arch, free_surface_grid, U, V, boundary_transport)
-    enforce_barotropic_transport_targets!(arch, free_surface_grid, filtered_state.Ũ, filtered_state.Ṽ, boundary_transport)
 
     return nothing
 end

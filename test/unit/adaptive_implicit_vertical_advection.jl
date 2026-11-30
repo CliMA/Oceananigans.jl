@@ -14,7 +14,7 @@ using Oceananigans.Grids: Center, Face, znode
 using Oceananigans.Operators: volume, ℑzᵃᵃᶠ
 using Oceananigans.TimeSteppers: AdaptiveVerticallyImplicitDiscretization, ExplicitTimeDiscretization,
                                  RungeKutta3TimeStepper, time_discretization, implicit_step!, reset!,
-                                 SSPRungeKuttaTimeStepper, SplitRungeKuttaTimeStepper, QuasiAdamsBashforth2TimeStepper
+                                 SSPRungeKutta3TimeStepper, SplitRungeKuttaTimeStepper, QuasiAdamsBashforth2TimeStepper
 using Oceananigans.TurbulenceClosures: implicit_diffusion_solver, VerticallyImplicitTimeDiscretization
 
 @testset "AdaptiveVerticallyImplicitDiscretization construction" begin
@@ -210,6 +210,12 @@ end
     @test column_momentum(q) ≈ momentum₀
     @test minimum(q[1, 1, k] for k in 1:Nz) ≥ -sqrt(eps(eltype(grid)))
     @test momentum_height(q) > height₀
+
+    # A downdraft carries the top-face value into the column, so a uniform q stays uniform
+    set!(W, -5)
+    set!(q, 1)
+    implicit_step!(q, solver, nothing, nothing, nothing, clock, (;), Δt, scheme, (; w=W))
+    @test all(≈(1), interior(q))
 end
 
 @testset "NonhydrostaticModel steps w at vertical CFL ≫ 1" begin
@@ -394,7 +400,7 @@ end
 
     # Each SSP stage is a forward-Euler step over the full Δt, so the explicit scaling and the implicit solve
     # must see the same Δt at every stage.
-    ssp = SSPRungeKuttaTimeStepper()
+    ssp = SSPRungeKutta3TimeStepper(grid, (; c = CenterField(grid)))
     for stage in 1:3
         clock = Clock(time=0.0, last_Δt=Δt, last_stage_Δt=Δt, stage=stage)
         @test adaptive_advection_timestep(ssp, clock) == Δt
