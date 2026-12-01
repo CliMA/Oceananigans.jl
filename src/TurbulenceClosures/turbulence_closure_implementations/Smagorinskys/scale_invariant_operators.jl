@@ -66,14 +66,10 @@ const RightBoundedTopology = TwoSided{<:Any, <:BoundarySide}
 @inline filter_weight(s, filtered) = ifelse(filtered, 2 - abs(s), 4 * (s == 0))
 
 # The loop keeps a single call to `f`, so that nested filters do not triple the size of the kernels
-@inline function three_point_filter(i, j, k, grid, (δi, δj, δk), filtered, f::F, args...) where F<:Function
-    f̄ = zero(grid)
-    for s in -1:1
-        n = s * filtered
-        f̄ += filter_weight(s, filtered) * f(i + n * δi, j + n * δj, k + n * δk, grid, args...)
-    end
-    return f̄ / 4
-end
+@inline three_point_filter(i, j, k, grid, (δi, δj, δk), d, f::F, args...) where F<:Function = 
+    (filter_weight(-1, d) * f(i - d * δi, j - d * δj, k - d * δk, grid, args...) + 
+     filter_weight( 0, d) * f(i,          j,          k,          grid, args...) + 
+     filter_weight( 1, d) * f(i + d * δi, j + d * δj, k + d * δk, grid, args...)) / 4    
 
 @inline filter_xᶜᵃᵃ(i, j, k, grid, f::F, args...) where F<:Function = three_point_filter(i, j, k, grid, (1, 0, 0), test_filteredᶜ(i, topology(grid, 1), size(grid, 1)), f, args...)
 @inline filter_xᶠᵃᵃ(i, j, k, grid, f::F, args...) where F<:Function = three_point_filter(i, j, k, grid, (1, 0, 0), test_filteredᶠ(i, topology(grid, 1), size(grid, 1)), f, args...)
