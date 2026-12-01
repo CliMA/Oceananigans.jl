@@ -65,10 +65,7 @@ const RightBoundedTopology = TwoSided{<:Any, <:BoundarySide}
 
 @inline filter_weight(s, filtered) = ifelse(filtered, 2 - abs(s), 4 * (s == 0))
 
-# Three-point filter of `f` along the direction with unit index vector `(δi, δj, δk)`. Where the
-# filter is not applied the neighbors collapse onto the central node, so that nothing is read
-# beyond a boundary. The single call to `f` in a loop matters: with one call per neighbor, each
-# level of nested filters would triple the size of the kernels to compile.
+# The loop keeps a single call to `f`, so that nested filters do not triple the size of the kernels
 @inline function three_point_filter(i, j, k, grid, (δi, δj, δk), filtered, f::F, args...) where F<:Function
     f̄ = zero(grid)
     for s in -1:1
