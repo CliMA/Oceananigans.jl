@@ -44,10 +44,10 @@ implicitly during time-stepping.
     return ( - U_dot_∇u(i, j, k, grid, advection, velocities)
              - x_f_cross_U(i, j, k, grid, coriolis, velocities)
              - U_dot_∇u_hydrostatic_metric(i, j, k, grid, advection, velocities, velocities)
-             - explicit_barotropic_pressure_x_gradient(i, j, k, grid, free_surface)
-             - ∂xᶠᶜᶜ(i, j, k, grid, hydrostatic_pressure_anomaly)
              - ∂ⱼ_τ₁ⱼ(i, j, k, grid, closure, closure_fields, clock, model_fields, buoyancy)
              - immersed_∂ⱼ_τ₁ⱼ(i, j, k, grid, velocities, u_immersed_bc, closure, closure_fields, clock, model_fields)
+             - explicit_barotropic_pressure_x_gradient(i, j, k, grid, free_surface)
+             - ∂xᶠᶜᶜ(i, j, k, grid, hydrostatic_pressure_anomaly)
              + forcing(i, j, k, grid, clock, model_fields))
 end
 
@@ -87,10 +87,10 @@ implicitly during time-stepping.
     return ( - U_dot_∇v(i, j, k, grid, advection, velocities)
              - y_f_cross_U(i, j, k, grid, coriolis, velocities)
              - U_dot_∇v_hydrostatic_metric(i, j, k, grid, advection, velocities, velocities)
-             - explicit_barotropic_pressure_y_gradient(i, j, k, grid, free_surface)
-             - ∂yᶜᶠᶜ(i, j, k, grid, hydrostatic_pressure_anomaly)
              - ∂ⱼ_τ₂ⱼ(i, j, k, grid, closure, closure_fields, clock, model_fields, buoyancy)
              - immersed_∂ⱼ_τ₂ⱼ(i, j, k, grid, velocities, v_immersed_bc, closure, closure_fields, clock, model_fields)
+             - explicit_barotropic_pressure_y_gradient(i, j, k, grid, free_surface)
+             - ∂yᶜᶠᶜ(i, j, k, grid, hydrostatic_pressure_anomaly)
              + forcing(i, j, k, grid, clock, model_fields))
 end
 
