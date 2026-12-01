@@ -4,15 +4,15 @@ using Oceananigans.Grids: inactive_node
 ##### Stencils of 2B nodes along one direction, with values extrapolated beyond the data
 #####
 
-@inline unit_vector(::Val{1}) = (1, 0, 0)
-@inline unit_vector(::Val{2}) = (0, 1, 0)
-@inline unit_vector(::Val{3}) = (0, 0, 1)
+# The indices o nodes from (i, j, k) along `dir`
+@inline shifted_indices(i, j, k, ::Val{1}, o) = (i + o, j, k)
+@inline shifted_indices(i, j, k, ::Val{2}, o) = (i, j + o, k)
+@inline shifted_indices(i, j, k, ::Val{3}, o) = (i, j, k + o)
 
 # The node o places from (i, j, k) along `dir` has data when its cell is active, or at a Face location the cell towards (i, j, k)
 @inline function has_data(i, j, k, grid, dir::Val{d}, ℓ, o) where d
-    di, dj, dk = unit_vector(dir)
     c = o - ((ℓ[d] isa Face) & (o ≥ 0))
-    return !inactive_node(i + c * di, j + c * dj, k + c * dk, grid, Base.setindex(ℓ, Center(), d)...)
+    return !inactive_node(shifted_indices(i, j, k, dir, c)..., grid, Base.setindex(ℓ, Center(), d)...)
 end
 
 # Every node along a Periodic direction has data when the grid is not immersed
@@ -58,10 +58,10 @@ Base.summary(::BottomExtrapolation)    = "BottomExtrapolation()"
 @inline limited_slope(::ContinuedExtrapolation, a, b) = zero(a)
 @inline limited_slope(::BottomExtrapolation,    a, b) = zero(a)
 
-@inline extrapolated_value(i, j, k, grid, boundary_extrapolation,                               E, d, s, ℓ, ψ, args...) = E + d * s
-@inline extrapolated_value(i, j, k, grid, ::Union{ContinuedExtrapolation, BottomExtrapolation}, E, d, s, ℓ, ψ, args...) = E
+@inline extrapolated_value(boundary_extrapolation,                               E, d, s, i, j, k, grid, ℓ, ψ, args...) = E + d * s
+@inline extrapolated_value(::Union{ContinuedExtrapolation, BottomExtrapolation}, E, d, s, i, j, k, grid, ℓ, ψ, args...) = E
 
-@inline function extrapolated_value(i, j, k, grid::AGFBIBG, ::BottomExtrapolation, E, d, s, ::Tuple{Center, Center, Center}, ψ, args...)
+@inline function extrapolated_value(::BottomExtrapolation, E, d, s, i, j, k, grid::AGFBIBG, ::Tuple{Center, Center, Center}, ψ, args...)
     kᵇ = bottom_cell(i, j, grid.underlying_grid, grid.immersed_boundary)
     Nz = size(grid, 3)
     ψᵇ = getvalue(ψ, i, j, min(kᵇ, Nz), grid, args...)
@@ -81,11 +81,11 @@ end
 @inline function half_stencil(extrapolation, ψₛ, active, ::Val{B}) where B
     two_sided, no_data = active[B] & active[B + 1], !(active[B] | active[B + 1])
     ψ₀ = ifelse(active[B] | no_data, ψₛ[B], ψₛ[B + 1])
-    ψc, m, ψ₁, ψ₂ = continued_values(ψₛ, active, no_data, two_sided, ψ₀, Int32(0), ψₛ[B + 1], ψₛ[B + 2], ntuple(n -> B - n, Val(B - 1)))
+    ψc, m, ψ₁, ψ₂ = continued_values(ψₛ, active, no_data, two_sided, ψ₀, Int32(0), ψₛ[B + 1], ψₛ[B + 2], ntuple(@inline(n -> B - n), Val(B - 1)))
     δ = last(ψc) - ψ₁
     s = limited_slope(extrapolation, δ, ifelse(active[B - 1] | active[B + 2], ψ₁ - ψ₂, δ))
     nᵈ = ifelse(two_sided, Int32(B) - m, Int32(1))
-    return reverse(ψc), ntuple(n -> max(nᵈ - Int32(n), Int32(0)), Val(B)), s
+    return reverse(ψc), ntuple(@inline(n -> max(nᵈ - Int32(n), Int32(0))), Val(B)), s
 end
 
 @inline every_node_has_data(i, j, k, grid::AbstractUnderlyingGrid, ::AbstractAdvectionScheme{B}, dir, ℓ) where B = has_data(i, j, k, grid, dir, ℓ, -B) & has_data(i, j, k, grid, dir, ℓ, B - 1)
@@ -106,19 +106,13 @@ end
 # With data on one side of x only, every node takes the value of the node next to x with data (d = 0): active = 0 0 1 | 0 0 0 gives
 # c c c | c c c. With no data next to x the values are ψₛ.
 @inline function stencil_values(i, j, k, grid, scheme::AbstractAdvectionScheme{B}, dir, ℓ, ψ, args...) where B
-    di, dj, dk = unit_vector(dir)
-
-    ψₛ = ntuple(Val(2B)) do n
-        @inline
-        o = n - B - 1
-        getvalue(ψ, i + o * di, j + o * dj, k + o * dk, grid, args...)
-    end
+    ψₛ = ntuple(@inline(n -> getvalue(ψ, shifted_indices(i, j, k, dir, n - B - 1)..., grid, args...)), Val(2B))
 
     # Bypass the case in which the data is already available
     if every_node_has_data(i, j, k, grid, scheme, dir, ℓ)
         return ψₛ
     end
-    active = ntuple(n -> has_data(i, j, k, grid, dir, ℓ, n - B - 1), Val(2B))
+    active = ntuple(@inline(n -> has_data(i, j, k, grid, dir, ℓ, n - B - 1)), Val(2B))
 
     extrapolation = scheme.boundary_extrapolation
     ψc⁻, d⁻, s⁻ = half_stencil(extrapolation, ψₛ,          active,          Val(B))
@@ -127,15 +121,12 @@ end
 
     return ntuple(Val(2B)) do n
         @inline
-        o = n - B - 1
-        extrapolated_value(i + o * di, j + o * dj, k + o * dk, grid, extrapolation, ψc[n], d[n], ifelse(n ≤ B, s⁻, s⁺), ℓ, ψ, args...)
+        s = ifelse(n ≤ B, s⁻, s⁺)
+        extrapolated_value(extrapolation, ψc[n], d[n], s, shifted_indices(i, j, k, dir, n - B - 1)..., grid, ℓ, ψ, args...)
     end
 end
 
-@inline function stencil_values(i, j, k, grid, ::AbstractAdvectionScheme{1}, dir, ℓ, ψ, args...)
-    di, dj, dk = unit_vector(dir)
-    return getvalue(ψ, i - di, j - dj, k - dk, grid, args...), getvalue(ψ, i, j, k, grid, args...)
-end
+@inline stencil_values(i, j, k, grid, ::AbstractAdvectionScheme{1}, dir, ℓ, ψ, args...) = (getvalue(ψ, shifted_indices(i, j, k, dir, -1)..., grid, args...), getvalue(ψ, i, j, k, grid, args...))
 
 @generated function linear_reconstruction(ψₛ::NTuple{M}, ::Type{FT}, ::Val{shift}) where {M, FT, shift}
     reconstruction = calc_reconstruction_stencil(FT, M ÷ 2, shift, :stencil)
