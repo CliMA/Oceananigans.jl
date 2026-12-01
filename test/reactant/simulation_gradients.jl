@@ -90,7 +90,7 @@ end
                 dT_init = CenterField(r_model.grid)
                 set!(T_init, T₀)
 
-                compiled_grad = Reactant.@compile raise=true raise_first=true sync=true grad_loss(
+                compiled_grad = Reactant.@compile compile_options=reactant_compile_options() grad_loss(
                     simulation, Enzyme.make_zero(simulation), T_init, dT_init)
 
                 # An Int stop_iteration is a constant of the program: only a device number can change
