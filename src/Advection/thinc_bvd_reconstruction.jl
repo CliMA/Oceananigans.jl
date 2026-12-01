@@ -9,29 +9,35 @@ using Oceananigans.Grids: topology
 using Oceananigans.Operators: V⁻¹ᶜᶜᶜ
 using KernelAbstractions: @index, @kernel
 
-struct THINCBVD{N, FT, TD, W, S, R} <: AbstractUpwindBiasedAdvectionScheme{N, FT, TD}
-    buffer_scheme :: W   # WENO: the smooth reconstruction
-    steepnesses :: S     # (Val(n), β, tanh β, 1 / tanh β, 1 / cosh β) of each THINC steepness β = nβ₀
-    base_steepness :: FT # β₀, the largest steepness of which every β is an integer multiple
-    reconstructions :: R # once materialized, the advected tracer with ghost values, the WENO edges of its cells and the flux limiter
+struct THINCBVD{N, FT, TD, W, S, E, R, X} <: AbstractUpwindBiasedAdvectionScheme{N, FT, TD}
+    weno :: W
+    steepnesses :: S             # (Val(n), β, tanh β, 1 / tanh β, 1 / cosh β) of each steepness β = nβ₀
+    base_steepness :: FT         # β₀
+    edges :: E                   # (left, right) WENO face values of every cell along x, y and z, nothing along a Flat direction
+    antidiffusive_fractions :: R # (R⁺, R⁻), the fractions of the antidiffusive fluxes that raise and that lower each cell
+    extrema :: X                 # the range of the tracer at the first time step
+
+    function THINCBVD{N, FT, TD}(weno::W, steepnesses::S, base_steepness, edges::E, antidiffusive_fractions::R, extrema::X) where {N, FT, TD, W, S, E, R, X}
+        return new{N, FT, TD, W, S, E, R, X}(weno, steepnesses, base_steepness, edges, antidiffusive_fractions, extrema)
+    end
 end
 
 """
 $(SIGNATURES)
 
-Construct a WENO-THINC-BVD tracer advection scheme. A cell whose value lies between its neighbours' reconstructs its face values
-with `WENO(FT; order)` or with THINC, a hyperbolic tangent step of one of `steepnesses` between the neighbours' values, and
-takes the reconstruction with the smallest total jump across its two faces (boundary variation). The other cells use WENO.
-Stencils that reach past the data continue it with the ghosts of `extrapolation`, as `WENO` does. Each face flux is the upwind
-flux plus the largest fraction of the remainder (the antidiffusive flux) that keeps the stage update of both cells of the face
-within the range of the tracer at the first time step, widened by each cell and the values flowing into it (Zalesak, 1979). A
-model materializes the scheme with up to nine fields per tracer: a copy of the tracer, the two WENO edges of every cell and the
-fractions of the antidiffusive fluxes that raise and that lower every cell, refreshed by `update_tracer_advection!` before the
-tendencies are computed. The scheme needs halos one cell wider than `WENO(FT; order)`. All steepnesses share one exponential per
-cell, cheapest when they are small integer multiples of a common value, as 1.6 and 2.5 are of 1/10. With `steepnesses=()` every
-cell takes WENO's face values. With `time_discretization=AdaptiveVerticallyImplicitDiscretization()` the vertical transport
-beyond its `cfl` is implicit and first-order upwind: the range then bounds the tracer after the explicit transport, which the
-implicit solve keeps within it.
+Construct a WENO-THINC-BVD tracer advection scheme (Deng et al., 2018, 2019). A cell lying between its neighbours reconstructs its
+two face values with `WENO(FT; order)` and with a THINC tanh step of each of the `steepnesses`, and takes the candidate with the
+smallest jump across its faces. The other cells take WENO's face values. Each face flux is the upwind flux plus the largest fraction
+of the antidiffusive flux that keeps both cells of the face within the range of the tracer at the first time step (Zalesak, 1979).
+
+Keyword arguments
+=================
+
+- `order`: order of the WENO reconstruction. Default: 7.
+- `steepnesses`: steepnesses β of the THINC steps; with `()` every cell takes WENO's face values. Default: `(1.6, 2.5)`.
+- `boundary_extrapolation`: how stencils continue past the data, as in `WENO`. Default: `MinmodExtrapolation()`.
+- `time_discretization`: with `AdaptiveVerticallyImplicitDiscretization()`, the vertical transport beyond its `cfl` is implicit
+  and first-order upwind. Default: `ExplicitTimeDiscretization()`.
 
 ```jldoctest
 julia> using Oceananigans
@@ -49,9 +55,13 @@ References
 * Zalesak, S. T. (1979). "Fully multidimensional flux-corrected transport algorithms for fluids." Journal of Computational
   Physics, 31(3), 335-362.
 """
-function THINCBVD(FT::DataType=Oceananigans.defaults.FloatType; order=7, steepnesses=(1.6, 2.5), extrapolation=MinmodExtrapolation(),
+function THINCBVD(FT::DataType=Oceananigans.defaults.FloatType; 
+                  order=7, 
+                  steepnesses=(1.6, 2.5),
+                  boundary_extrapolation=MinmodExtrapolation(),
                   time_discretization=ExplicitTimeDiscretization())
-    weno = WENO(FT; order, extrapolation, time_discretization)
+
+    weno = WENO(FT; order, boundary_extrapolation, time_discretization)
     N  = required_halo_size_x(weno) + 1
     β₀ = reduce(gcd, map(rationalize, steepnesses); init=0//1)
     thinc = map(steepnesses) do steepness
@@ -59,21 +69,18 @@ function THINCBVD(FT::DataType=Oceananigans.defaults.FloatType; order=7, steepne
         β = convert(FT, n * β₀)
         return Val(n), β, tanh(β), 1 / tanh(β), 1 / cosh(β)
     end
-    return THINCBVD{N, FT, typeof(weno.time_discretization), typeof(weno), typeof(thinc), Nothing}(weno, thinc, convert(FT, β₀), nothing)
+    return THINCBVD{N, FT, typeof(weno.time_discretization)}(weno, thinc, convert(FT, β₀), nothing, nothing, nothing)
 end
 
-function Adapt.adapt_structure(to, s::THINCBVD{N, FT, TD}) where {N, FT, TD}
-    weno = Adapt.adapt(to, s.buffer_scheme)
-    reconstructions = Adapt.adapt(to, s.reconstructions)
-    return THINCBVD{N, FT, TD, typeof(weno), typeof(s.steepnesses), typeof(reconstructions)}(weno, s.steepnesses, s.base_steepness, reconstructions)
-end
+Adapt.adapt_structure(to, s::THINCBVD{N, FT, TD}) where {N, FT, TD} = THINCBVD{N, FT, TD}(Adapt.adapt(to, s.weno), s.steepnesses, s.base_steepness,
+                                                                                          Adapt.adapt(to, s.edges), Adapt.adapt(to, s.antidiffusive_fractions), nothing)
 
-@inline TimeSteppers.time_discretization(s::THINCBVD) = TimeSteppers.time_discretization(s.buffer_scheme)
+@inline TimeSteppers.time_discretization(s::THINCBVD) = TimeSteppers.time_discretization(s.weno)
 
-Base.summary(s::THINCBVD{N, FT}) where {N, FT} = string("THINCBVD{$N, $FT}(order=", weno_order(s.buffer_scheme), ", steepnesses=", map(t -> t[2], s.steepnesses), ")")
+Base.summary(s::THINCBVD{N, FT}) where {N, FT} = string("THINCBVD{$N, $FT}(order=", weno_order(s.weno), ", steepnesses=", map(t -> t[2], s.steepnesses), ")")
 Base.show(io::IO, s::THINCBVD) = print(io, summary(s))
 
-# The tanh step of a cell of value c from min(c₋, c₊) to max(c₋, c₊): base, height, direction and the cell's place in it, ξ ∈ [-1, 1]
+# The tanh step of a cell of value c from min(c₋, c₊) to max(c₋, c₊): base, height, direction σ and the cell's place in it, ξ ∈ [-1, 1]
 @inline function thinc_step(c₋, c, c₊)
     low = min(c₋, c₊)
     Δ = max(c₋, c₊) - low
@@ -84,113 +91,90 @@ end
 @inline integer_power(E, ::Val{1}) = E
 @inline integer_power(E, ::Val{n}) where n = (P = integer_power(E * E, Val(n ÷ 2)); ifelse(isodd(n), P * E, P))
 
-# Face values (left, right) of the step whose cell mean is c, with B = exp(θβξ); T = tanh β, T⁻¹ = 1 / tanh β, K⁻¹ = 1 / cosh β
-@inline function thinc_face_values((low, Δ, θ, ξ), B, (n, β, T, T⁻¹, K⁻¹))
-    A = (B * K⁻¹ - 1) * T⁻¹
-    return low + Δ * (1 + θ * A) / 2, low + Δ * (1 + θ * newton_div(BackendOptimizedDivision, T + A, 1 + A * T)) / 2
+# Face values (left, right) of the step whose cell mean is c, with Eⁿ = exp(σβξ); T = tanh β, T⁻¹ = 1 / tanh β, K⁻¹ = 1 / cosh β
+@inline function thinc_face_values((low, Δ, σ, ξ), Eⁿ, (n, β, T, T⁻¹, K⁻¹))
+    A = (Eⁿ * K⁻¹ - 1) * T⁻¹
+    return low + Δ * (1 + σ * A) / 2, low + Δ * (1 + σ * newton_div(BackendOptimizedDivision, T + A, 1 + A * T)) / 2
 end
 
-# Face values (left, right) of c₀ in c = (c₋₂, c₋₁, c₀, c₊₁, c₊₂), given WENO's values R₋, L₀ on either side of its left face and
-# R₀, L₊ on either side of its right face. THINC replaces WENO in every cell lying between its neighbours.
-@inline function bvd_face_values(c, R₋, L₀, R₀, L₊, scheme)
+# Face values (left, right) of c₀ in c = (c₋₂, c₋₁, c₀, c₊₁, c₊₂). THINC replaces WENO in every cell lying between its neighbours:
+#
+#   cell                         c₋₁       |         c₀          |       c₊₁
+#   WENO face values                  ψᴿ₋  |  ψᴸ₀           ψᴿ₀  |  ψᴸ₊
+#   THINC face values, each β          r₋  |  l₀             r₀  |  l₊
+#   boundary variation                     |r₋ - l₀|  +  |r₀ - l₊|
+#
+# c₀ takes the face values of the candidate, WENO or THINC of one steepness, with the smallest boundary variation.
+@inline function bvd_face_values(c, ψᴿ₋, ψᴸ₀, ψᴿ₀, ψᴸ₊, scheme)
     between(n) = (c[n+1] - c[n]) * (c[n] - c[n-1]) > 0
     steps = (thinc_step(c[1], c[2], c[3]), thinc_step(c[2], c[3], c[4]), thinc_step(c[3], c[4], c[5]))
-    # exp(θβξ) = Eⁿ for every steepness β = nβ₀; a Float32 E keeps the face values within ~1e-6 of the jump Δ
-    E = map(((low, Δ, θ, ξ),) -> convert(typeof(ξ), @fastmath exp(Float32(θ * scheme.base_steepness * ξ))), steps)
+    # exp(σβξ) = Eⁿ for every steepness β = nβ₀; a Float32 E keeps the face values within ~1e-6 of the jump Δ
+    E = map(((low, Δ, σ, ξ),) -> convert(typeof(ξ), @fastmath exp(Float32(σ * scheme.base_steepness * ξ))), steps)
 
     function thinc_candidate(steepness)
-        B = map(e -> integer_power(e, first(steepness)), E)
-        r₋ = ifelse(between(2), last(thinc_face_values(steps[1], B[1], steepness)), R₋)
-        l₀, r₀ = thinc_face_values(steps[2], B[2], steepness)
-        l₀ = ifelse(between(3), l₀, L₀)
-        r₀ = ifelse(between(3), r₀, R₀)
-        l₊ = ifelse(between(4), first(thinc_face_values(steps[3], B[3], steepness)), L₊)
+        Eⁿ = map(e -> integer_power(e, first(steepness)), E)
+        r₋ = ifelse(between(2), last(thinc_face_values(steps[1], Eⁿ[1], steepness)), ψᴿ₋)
+        l₀, r₀ = thinc_face_values(steps[2], Eⁿ[2], steepness)
+        l₀ = ifelse(between(3), l₀, ψᴸ₀)
+        r₀ = ifelse(between(3), r₀, ψᴿ₀)
+        l₊ = ifelse(between(4), first(thinc_face_values(steps[3], Eⁿ[3], steepness)), ψᴸ₊)
         return abs(r₋ - l₀) + abs(r₀ - l₊), l₀, r₀
     end
 
-    weno_candidate = (abs(R₋ - L₀) + abs(R₀ - L₊), L₀, R₀)
-    _, L, R = foldl((a, b) -> ifelse(b[1] < a[1], b, a), map(thinc_candidate, scheme.steepnesses); init=weno_candidate)
-    return L, R
+    weno_candidate = (abs(ψᴿ₋ - ψᴸ₀) + abs(ψᴿ₀ - ψᴸ₊), ψᴸ₀, ψᴿ₀)
+    _, l, r = foldl((a, b) -> ifelse(b[1] < a[1], b, a), map(thinc_candidate, scheme.steepnesses); init=weno_candidate)
+    return l, r
 end
 
-#####
-##### Stored reconstructions: a copy of the tracer, the two WENO edges of every cell and the flux limiter
-#####
-
-struct Reconstructions{C, X, Y, Z, F, E}
-    tracer :: C
-    x :: X                       # (left, right) WENO edges of every cell, or nothing in a Flat direction
-    y :: Y
-    z :: Z
-    antidiffusive_fractions :: F # (R⁺, R⁻), the fractions of the antidiffusive fluxes that raise and that lower each cell
-    extrema :: E                 # the range of the tracer at the first time step, empty before
+# THINC-BVD's face value from the five cells about the upwind cell m and the WENO face values about m
+@inline function biased_interpolate(i, j, k, grid, scheme::THINCBVD, bias, dir::Val{d}, ℓ, c) where d
+    ψₛ = stencil_values(i, j, k, grid, scheme.weno, dir, ℓ, c)
+    B = length(ψₛ) ÷ 2
+    left = bias == LeftBias
+    cₘ = ifelse(left, (ψₛ[B-2], ψₛ[B-1], ψₛ[B], ψₛ[B+1], ψₛ[B+2]), (ψₛ[B-1], ψₛ[B], ψₛ[B+1], ψₛ[B+2], ψₛ[B+3]))
+    ψᴸ, ψᴿ = scheme.edges[d]
+    m = ifelse(left, shifted_indices(i, j, k, dir, -1), (i, j, k))
+    l, r = @inbounds bvd_face_values(cₘ, ψᴿ[shifted_indices(m..., dir, -1)...], ψᴸ[m...], ψᴿ[m...], ψᴸ[shifted_indices(m..., dir, 1)...], scheme)
+    return ifelse(left, r, l)
 end
 
-Adapt.adapt_structure(to, r::Reconstructions) = Reconstructions(Adapt.adapt(to, r.tracer), Adapt.adapt(to, r.x), Adapt.adapt(to, r.y),
-                                                                Adapt.adapt(to, r.z), Adapt.adapt(to, r.antidiffusive_fractions), nothing)
-
-@inline Base.getindex(r::Reconstructions, i, j, k) = @inbounds r.tracer[i, j, k]
-
-function Reconstructions(grid)
-    edges(d) = topology(grid, d) === Flat ? nothing : (CenterField(grid), CenterField(grid))
-    R⁺, R⁻ = CenterField(grid), CenterField(grid)
-    fill!(R⁺, 1)
-    fill!(R⁻, 1)
-    FT = eltype(grid)
-    empty_range = Ref((convert(FT, Inf), convert(FT, -Inf)))
-    return Reconstructions(CenterField(grid), edges(1), edges(2), edges(3), (R⁺, R⁻), empty_range)
-end
-
-# Face i gives the right edge of the cell behind it and the left edge of the cell ahead of it
+# Face i gives the right face value of the cell behind it and the left face value of the cell ahead of it
 @kernel function _compute_weno_edges!(edges, grid, weno, c, dir)
     i, j, k = @index(Global, NTuple)
-    L, R = edges
+    ψᴸ, ψᴿ = edges
     ℓ = (Center(), Center(), Center())
-    @inbounds L[i, j, k] = biased_interpolate(i, j, k, grid, weno, RightBias, dir, ℓ, c)
-    @inbounds R[((i, j, k) .- unit_vector(dir))...] = biased_interpolate(i, j, k, grid, weno, LeftBias, dir, ℓ, c)
+    @inbounds ψᴸ[i, j, k] = biased_interpolate(i, j, k, grid, weno, RightBias, dir, ℓ, c)
+    @inbounds ψᴿ[shifted_indices(i, j, k, dir, -1)...] = biased_interpolate(i, j, k, grid, weno, LeftBias, dir, ℓ, c)
 end
 
 """
 $(TYPEDSIGNATURES)
 
-Copy the tracer `c` and fill the WENO edges of its cells and the antidiffusive fractions that a materialized THINC-BVD `scheme`
-reads, from `c` and the velocities and next stage time step of `model`. The first update with a finite time step sets the range
-of `c`.
+Fill the WENO face values of the cells of `c` and the antidiffusive fractions that a materialized THINC-BVD `scheme` reads, from `c`
+and the velocities and next stage time step of `model`. The first update with a finite time step sets the range of `c`.
 """
 function update_tracer_advection!(scheme::THINCBVD, model, c)
-    grid = model.grid
-    r, weno = scheme.reconstructions, scheme.buffer_scheme
+    grid, weno = model.grid, scheme.weno
     arch = architecture(grid)
     Nx, Ny, Nz = size(grid)
-    copyto!(parent(r.tracer), parent(c))
-    isnothing(r.x) || launch!(arch, grid, KernelParameters((Nx + 3, Ny, Nz), (-1, 0, 0)), _compute_weno_edges!, r.x, grid, weno, c, Val(1))
-    isnothing(r.y) || launch!(arch, grid, KernelParameters((Nx, Ny + 3, Nz), (0, -1, 0)), _compute_weno_edges!, r.y, grid, weno, c, Val(2))
-    isnothing(r.z) || launch!(arch, grid, KernelParameters((Nx, Ny, Nz + 3), (0, 0, -1)), _compute_weno_edges!, r.z, grid, weno, c, Val(3))
+    ψˣ, ψʸ, ψᶻ = scheme.edges
+
+    # Faces 0 to N + 2 give the face values that the fluxes through faces 1 to N + 1 read
+    isnothing(ψˣ) || launch!(arch, grid, KernelParameters(0:Nx+2, 1:Ny, 1:Nz), _compute_weno_edges!, ψˣ, grid, weno, c, Val(1))
+    isnothing(ψʸ) || launch!(arch, grid, KernelParameters(1:Nx, 0:Ny+2, 1:Nz), _compute_weno_edges!, ψʸ, grid, weno, c, Val(2))
+    isnothing(ψᶻ) || launch!(arch, grid, KernelParameters(1:Nx, 1:Ny, 0:Nz+2), _compute_weno_edges!, ψᶻ, grid, weno, c, Val(3))
 
     Δτ = adaptive_advection_timestep(model.timestepper, model.clock)
     isfinite(Δτ) || return nothing
 
-    if first(r.extrema[]) > last(r.extrema[])
-        r.extrema[] = (minimum(c), maximum(c))
+    if first(scheme.extrema[]) > last(scheme.extrema[])
+        scheme.extrema[] = (minimum(c), maximum(c))
     end
 
-    R⁺, R⁻ = r.antidiffusive_fractions
-    launch!(arch, grid, :xyz, _compute_antidiffusive_fractions!, R⁺, R⁻, grid, scheme, model.velocities, r, convert(eltype(grid), Δτ), r.extrema[])
+    R⁺, R⁻ = scheme.antidiffusive_fractions
+    launch!(arch, grid, :xyz, _compute_antidiffusive_fractions!, R⁺, R⁻, grid, scheme, model.velocities, c, convert(eltype(grid), Δτ), scheme.extrema[])
     fill_halo_regions!((R⁺, R⁻))
     return nothing
-end
-
-# THINC-BVD's face value from the five cells about the upwind cell, ghosted as WENO's stencil, and the WENO edges about it
-@inline function biased_interpolate(i, j, k, grid, scheme::THINCBVD, bias, dir::Val{d}, ℓ, r::Reconstructions) where d
-    S = stencil_values(i, j, k, grid, scheme.buffer_scheme, dir, ℓ, r.tracer)
-    N = length(S) ÷ 2
-    left = bias == LeftBias
-    c = ifelse(left, (S[N-2], S[N-1], S[N], S[N+1], S[N+2]), (S[N-1], S[N], S[N+1], S[N+2], S[N+3]))
-    L, R = (r.x, r.y, r.z)[d]
-    e = unit_vector(dir)
-    m = ifelse(left, (i, j, k) .- e, (i, j, k))
-    Lₘ, Rₘ = @inbounds bvd_face_values(c, R[(m .- e)...], L[m...], R[m...], L[(m .+ e)...], scheme)
-    return ifelse(left, Rₘ, Lₘ)
 end
 
 #####
@@ -200,57 +184,60 @@ end
 
 @inline positive_part(x) = ifelse(signbit(x), zero(x), x)
 
-for (flux, interpolate, area, FlatGrid, d) in ((:_advective_tracer_flux_x, :biased_interpolate_xᶠᶜᶜ, :Axᶠᶜᶜ, :XFlatGrid, 1),
-                                               (:_advective_tracer_flux_y, :biased_interpolate_yᶜᶠᶜ, :Ayᶜᶠᶜ, :YFlatGrid, 2),
-                                               (:_advective_tracer_flux_z, :biased_interpolate_zᶜᶜᶠ, :Azᶜᶜᶠ, :ZFlatGrid, 3))
-    minus_side = d == 1 ? (:(i - 1), :j, :k) : d == 2 ? (:i, :(j - 1), :k) : (:i, :j, :(k - 1))
-    velocity_scale = d == 3 ? :(explicit_velocity_scaleᶜᶜᶠ(i, j, k, grid, scheme, TimeSteppers.time_discretization(scheme), u)) : 1
+# Explicit volume transport through the face at (i, j, k)
+@inline transport(i, j, k, grid, scheme, u, ::Val{1}) = Ax_qᶠᶜᶜ(i, j, k, grid, u)
+@inline transport(i, j, k, grid, scheme, v, ::Val{2}) = Ay_qᶜᶠᶜ(i, j, k, grid, v)
+@inline transport(i, j, k, grid, scheme, w, ::Val{3}) = Az_qᶜᶜᶠ(i, j, k, grid, w) * explicit_velocity_scaleᶜᶜᶠ(i, j, k, grid, scheme, TimeSteppers.time_discretization(scheme), w)
 
-    @eval begin
-        # explicit transport q, upwind value cᵘ and antidiffusive flux A = q (ψ - cᵘ) through the face at i, j, k
-        @inline function face_flux_parts(i, j, k, grid, scheme, u, r, ::Val{$d})
-            ũ  = @inbounds u[i, j, k]
-            q  = $area(i, j, k, grid) * ũ * $velocity_scale
-            ψ  = $interpolate(i, j, k, grid, scheme, bias(ũ), r)
-            cᵘ = ifelse(ũ > 0, r[$(minus_side...)], r[i, j, k])
-            return q, cᵘ, q * (ψ - cᵘ)
-        end
-
-        @inline face_flux_parts(i, j, k, grid::$FlatGrid, scheme, u, r, ::Val{$d}) = (zero(grid), zero(grid), zero(grid))
-
-        @inline function $flux(i, j, k, grid, scheme::THINCBVD, u, r::Reconstructions)
-            q, cᵘ, A = face_flux_parts(i, j, k, grid, scheme, u, r, Val($d))
-            R⁺, R⁻ = r.antidiffusive_fractions
-            θ = @inbounds ifelse(A > 0, min(R⁺[i, j, k], R⁻[$(minus_side...)]), min(R⁺[$(minus_side...)], R⁻[i, j, k]))
-            return q * cᵘ + θ * A
-        end
-    end
+# Explicit transport q, upwind value cᵘ and antidiffusive flux A = q (ψ - cᵘ) through the face at (i, j, k)
+@inline function flux_parts(i, j, k, grid, scheme, u, c, dir)
+    ũ  = @inbounds u[i, j, k]
+    q  = transport(i, j, k, grid, scheme, u, dir)
+    ψ  = biased_interpolate(i, j, k, grid, scheme, bias(ũ), dir, (Center(), Center(), Center()), c)
+    cᵘ = @inbounds ifelse(ũ > 0, c[shifted_indices(i, j, k, dir, -1)...], c[i, j, k])
+    return q, cᵘ, q * (ψ - cᵘ)
 end
+
+@inline flux_parts(i, j, k, grid::XFlatGrid, scheme, u, c, ::Val{1}) = (zero(grid), zero(grid), zero(grid))
+@inline flux_parts(i, j, k, grid::YFlatGrid, scheme, v, c, ::Val{2}) = (zero(grid), zero(grid), zero(grid))
+@inline flux_parts(i, j, k, grid::ZFlatGrid, scheme, w, c, ::Val{3}) = (zero(grid), zero(grid), zero(grid))
+
+@inline function limited_flux(i, j, k, grid, scheme, u, c, dir)
+    q, cᵘ, A = flux_parts(i, j, k, grid, scheme, u, c, dir)
+    R⁺, R⁻ = scheme.antidiffusive_fractions
+    i⁻, j⁻, k⁻ = shifted_indices(i, j, k, dir, -1)
+    θ = @inbounds ifelse(A > 0, min(R⁺[i, j, k], R⁻[i⁻, j⁻, k⁻]), min(R⁺[i⁻, j⁻, k⁻], R⁻[i, j, k]))
+    return q * cᵘ + θ * A
+end
+
+@inline _advective_tracer_flux_x(i, j, k, grid, scheme::THINCBVD, u, c) = limited_flux(i, j, k, grid, scheme, u, c, Val(1))
+@inline _advective_tracer_flux_y(i, j, k, grid, scheme::THINCBVD, v, c) = limited_flux(i, j, k, grid, scheme, v, c, Val(2))
+@inline _advective_tracer_flux_z(i, j, k, grid, scheme::THINCBVD, w, c) = limited_flux(i, j, k, grid, scheme, w, c, Val(3))
 
 # R± = min(1, Q± / P±): P± is the stage change that the antidiffusive fluxes into or out of a cell would make, Q± the room between the
 # upwind update cᵗᵈ and the bounds, the range (m, M) widened by the cell and the values that flow into it. Vᵗᵈ is the cell volume, in
 # units of V, after the explicit transport, which differs from 1 by the implicit vertical transport
-@kernel function _compute_antidiffusive_fractions!(R⁺, R⁻, grid, scheme, U, r, Δτ, (m, M))
+@kernel function _compute_antidiffusive_fractions!(R⁺, R⁻, grid, scheme, U, c, Δτ, (m, M))
     i, j, k = @index(Global, NTuple)
-    c = r[i, j, k]
+    c₀ = @inbounds c[i, j, k]
 
-    qʷ, cʷ, Aʷ = face_flux_parts(i,     j,     k,     grid, scheme, U.u, r, Val(1))
-    qᵉ, cᵉ, Aᵉ = face_flux_parts(i + 1, j,     k,     grid, scheme, U.u, r, Val(1))
-    qˢ, cˢ, Aˢ = face_flux_parts(i,     j,     k,     grid, scheme, U.v, r, Val(2))
-    qⁿ, cⁿ, Aⁿ = face_flux_parts(i,     j + 1, k,     grid, scheme, U.v, r, Val(2))
-    qᵇ, cᵇ, Aᵇ = face_flux_parts(i,     j,     k,     grid, scheme, U.w, r, Val(3))
-    qᵗ, cᵗ, Aᵗ = face_flux_parts(i,     j,     k + 1, grid, scheme, U.w, r, Val(3))
+    qʷ, cʷ, Aʷ = flux_parts(i,     j,     k,     grid, scheme, U.u, c, Val(1))
+    qᵉ, cᵉ, Aᵉ = flux_parts(i + 1, j,     k,     grid, scheme, U.u, c, Val(1))
+    qˢ, cˢ, Aˢ = flux_parts(i,     j,     k,     grid, scheme, U.v, c, Val(2))
+    qⁿ, cⁿ, Aⁿ = flux_parts(i,     j + 1, k,     grid, scheme, U.v, c, Val(2))
+    qᵇ, cᵇ, Aᵇ = flux_parts(i,     j,     k,     grid, scheme, U.w, c, Val(3))
+    qᵗ, cᵗ, Aᵗ = flux_parts(i,     j,     k + 1, grid, scheme, U.w, c, Val(3))
 
     κ   = Δτ * V⁻¹ᶜᶜᶜ(i, j, k, grid)
     Vᵗᵈ = 1 + κ * (qʷ - qᵉ + qˢ - qⁿ + qᵇ - qᵗ)
-    cᵗᵈ = (c + κ * (qʷ * cʷ - qᵉ * cᵉ + qˢ * cˢ - qⁿ * cⁿ + qᵇ * cᵇ - qᵗ * cᵗ)) / Vᵗᵈ
+    cᵗᵈ = (c₀ + κ * (qʷ * cʷ - qᵉ * cᵉ + qˢ * cˢ - qⁿ * cⁿ + qᵇ * cᵇ - qᵗ * cᵗ)) / Vᵗᵈ
     P⁺  = κ * (positive_part(Aʷ) + positive_part(-Aᵉ) + positive_part(Aˢ) + positive_part(-Aⁿ) + positive_part(Aᵇ) + positive_part(-Aᵗ))
     P⁻  = κ * (positive_part(-Aʷ) + positive_part(Aᵉ) + positive_part(-Aˢ) + positive_part(Aⁿ) + positive_part(-Aᵇ) + positive_part(Aᵗ))
 
-    inflows = (ifelse(qʷ > 0, cʷ, c), ifelse(qᵉ < 0, cᵉ, c), ifelse(qˢ > 0, cˢ, c), ifelse(qⁿ < 0, cⁿ, c), ifelse(qᵇ > 0, cᵇ, c), ifelse(qᵗ < 0, cᵗ, c))
-    Q⁺ = Vᵗᵈ * positive_part(max(M, c, inflows...) - cᵗᵈ)
-    Q⁻ = Vᵗᵈ * positive_part(cᵗᵈ - min(m, c, inflows...))
+    inflows = (ifelse(qʷ > 0, cʷ, c₀), ifelse(qᵉ < 0, cᵉ, c₀), ifelse(qˢ > 0, cˢ, c₀), ifelse(qⁿ < 0, cⁿ, c₀), ifelse(qᵇ > 0, cᵇ, c₀), ifelse(qᵗ < 0, cᵗ, c₀))
+    Q⁺ = Vᵗᵈ * positive_part(max(M, c₀, inflows...) - cᵗᵈ)
+    Q⁻ = Vᵗᵈ * positive_part(cᵗᵈ - min(m, c₀, inflows...))
 
-    @inbounds R⁺[i, j, k] = ifelse(P⁺ ≤ Q⁺, one(c), Q⁺ / P⁺)
-    @inbounds R⁻[i, j, k] = ifelse(P⁻ ≤ Q⁻, one(c), Q⁻ / P⁻)
+    @inbounds R⁺[i, j, k] = ifelse(P⁺ ≤ Q⁺, one(c₀), Q⁺ / P⁺)
+    @inbounds R⁻[i, j, k] = ifelse(P⁻ ≤ Q⁻, one(c₀), Q⁻ / P⁻)
 end

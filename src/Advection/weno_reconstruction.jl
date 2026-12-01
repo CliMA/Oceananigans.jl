@@ -4,14 +4,14 @@
 
 struct WENO{N, FT, WCT, TD, PP, EX, SI} <: AbstractUpwindBiasedAdvectionScheme{N, FT, TD}
     bounds :: PP
-    extrapolation :: EX
+    boundary_extrapolation :: EX
     advecting_velocity_scheme :: SI
     time_discretization :: TD
-    function WENO{N, FT, WCT}(bounds::PP, extrapolation::EX,
+    function WENO{N, FT, WCT}(bounds::PP, boundary_extrapolation::EX,
                               advecting_velocity_scheme :: SI,
                               time_discretization :: TD) where {N, FT, WCT, PP, EX, SI, TD}
 
-        return new{N, FT, WCT, TD, PP, EX, SI}(bounds, extrapolation, advecting_velocity_scheme, time_discretization)
+        return new{N, FT, WCT, TD, PP, EX, SI}(bounds, boundary_extrapolation, advecting_velocity_scheme, time_discretization)
     end
 end
 
@@ -31,9 +31,10 @@ Keyword arguments
                         Default: `Nothing` (deferred; a architecture-dependent default is assigned in
                         `materialize_advection`)
 - `order`: The order of the WENO advection scheme. Default: 5.
-- `extrapolation`: The ghosts beyond boundaries: `MinmodExtrapolation()`, `VanLeerExtrapolation()`, `LinearExtrapolation()`, `ContinuedExtrapolation()` or
-                   `BottomExtrapolation()`.
-                   Default: `MinmodExtrapolation()`.
+- `boundary_extrapolation`: How the stencil continues past a boundary: `MinmodExtrapolation()` extrapolates the data with the
+                            minmod of its last two differences, `ContinuedExtrapolation()` with its last value,
+                            `BottomExtrapolation()` below an immersed bottom with the value of the column's bottom cell.
+                            Default: `MinmodExtrapolation()`.
 - `bounds` (experimental): A tuple `(cᵐⁱⁿ, cᵐᵃˣ)` switching on the maximum-principle-satisfying limiter of
                            [Zhang and Shu (2010)](@cite ZhangShu2010), which rescales the reconstruction of
                            every cell towards the cell mean so that the advective update stays within `bounds`.
@@ -55,7 +56,7 @@ julia> using Oceananigans
 
 julia> WENO()
 WENO{3, Float64, Nothing}(order=5)
-├── extrapolation: MinmodExtrapolation()
+├── boundary_extrapolation: MinmodExtrapolation()
 └── advecting_velocity_scheme: Centered(order=2)
 ```
 
@@ -65,23 +66,23 @@ yet minimally-dissipative advection scheme):
 ```jldoctest weno
 julia> WENO(order=9)
 WENO{5, Float64, Nothing}(order=9)
-├── extrapolation: MinmodExtrapolation()
+├── boundary_extrapolation: MinmodExtrapolation()
 └── advecting_velocity_scheme: Centered(order=2)
 ```
 
-To continue the stencil beyond boundaries with van Leer slopes:
+To continue the stencil past boundaries with the last value of the data:
 
 ```jldoctest weno
-julia> WENO(order=7, extrapolation=VanLeerExtrapolation())
+julia> WENO(order=7, boundary_extrapolation=ContinuedExtrapolation())
 WENO{4, Float64, Nothing}(order=7)
-├── extrapolation: VanLeerExtrapolation()
+├── boundary_extrapolation: ContinuedExtrapolation()
 └── advecting_velocity_scheme: Centered(order=2)
 ```
 
 ```jldoctest weno
 julia> WENO(order=9, bounds=(0, 1))
 WENO{5, Float64, Nothing}(order=9, bounds=(0.0, 1.0))
-├── extrapolation: MinmodExtrapolation()
+├── boundary_extrapolation: MinmodExtrapolation()
 └── advecting_velocity_scheme: Centered(order=2)
 ```
 
@@ -89,7 +90,7 @@ To build a WENO scheme that uses approximate division on a GPU to execute faster
 ```jldoctest weno
 julia> WENO(;weight_computation=Oceananigans.Utils.BackendOptimizedDivision)
 WENO{3, Float64, Oceananigans.Utils.BackendOptimizedDivision}(order=5)
-├── extrapolation: MinmodExtrapolation()
+├── boundary_extrapolation: MinmodExtrapolation()
 └── advecting_velocity_scheme: Centered(order=2)
 ```
 
@@ -101,7 +102,7 @@ References
 function WENO(FT::DataType=Oceananigans.defaults.FloatType;
               weight_computation::DataType=Nothing,
               order = 5,
-              extrapolation = MinmodExtrapolation(),
+              boundary_extrapolation = MinmodExtrapolation(),
               time_discretization = ExplicitTimeDiscretization(),
               bounds = nothing,
               maximum_courant_number = 5//18)
@@ -113,7 +114,7 @@ function WENO(FT::DataType=Oceananigans.defaults.FloatType;
 
     if order < 3
         # WENO(order=1) is equivalent to UpwindBiased(order=1)
-        return UpwindBiased(FT; order=1, extrapolation)
+        return UpwindBiased(FT; order=1, boundary_extrapolation)
     else
         advecting_velocity_scheme = Centered(FT; order=2)
 
@@ -121,7 +122,7 @@ function WENO(FT::DataType=Oceananigans.defaults.FloatType;
         preserved_bounds = isnothing(bounds) ? nothing :
             BoundsPreservation(convert(FT, bounds[1]), convert(FT, bounds[2]), convert(FT, maximum_courant_number), nothing)
 
-        return WENO{N, FT, weight_computation}(preserved_bounds, extrapolation, advecting_velocity_scheme, time_discretization)
+        return WENO{N, FT, weight_computation}(preserved_bounds, boundary_extrapolation, advecting_velocity_scheme, time_discretization)
     end
 end
 
@@ -132,19 +133,19 @@ Base.summary(a::WENO{N, FT, WCT, TD, PP}) where {N, FT, WCT, TD, PP} = string("W
 
 function Base.show(io::IO, a::WENO)
     print(io, summary(a), '\n')
-    print(io, "├── extrapolation: ", summary(a.extrapolation), '\n')
+    print(io, "├── boundary_extrapolation: ", summary(a.boundary_extrapolation), '\n')
     print(io, "└── advecting_velocity_scheme: ", summary(a.advecting_velocity_scheme))
 end
 
 Adapt.adapt_structure(to, scheme::WENO{N, FT, WCT}) where {N, FT, WCT} =
      WENO{N, FT, WCT}(Adapt.adapt(to, scheme.bounds),
-                      Adapt.adapt(to, scheme.extrapolation),
+                      Adapt.adapt(to, scheme.boundary_extrapolation),
                       Adapt.adapt(to, scheme.advecting_velocity_scheme),
                       Adapt.adapt(to, scheme.time_discretization))
 
 Architectures.on_architecture(to, scheme::WENO{N, FT, WCT}) where {N, FT, WCT} =
     WENO{N, FT, WCT}(on_architecture(to, scheme.bounds),
-                     on_architecture(to, scheme.extrapolation),
+                     on_architecture(to, scheme.boundary_extrapolation),
                      on_architecture(to, scheme.advecting_velocity_scheme),
                      on_architecture(to, scheme.time_discretization))
 
