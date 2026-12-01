@@ -30,28 +30,28 @@ const AVID = AdaptiveVerticallyImplicitDiscretization
     return ifelse(α > td.cfl, td.cfl / α, one(α))
 end
 
-@inline function explicit_velocity_scaleᶠᶜᶠ(i, j, k, grid, scheme, td::AVID, W)
+@inline function implicit_vertical_velocityᶠᶜᶠ(i, j, k, grid, scheme, td, W)
     Δt = _unwrap_for_gpu(td.Δt)
     Δz⁻¹ = Δz⁻¹ᶠᶜᶠ(i, j, k, grid)
-    w  = _symmetric_interpolate_xᶠᵃᵃ(i, j, k, grid, scheme, W)
+    w  = symmetric_interpolate_xᶠᶜᶠ(i, j, k, grid, scheme, Az_qᶜᶜᶠ, W) * A⁻¹ᶠᶜᶠ(i, j, k, grid)
     α  = abs(w) * Δt * Δz⁻¹
-    return ifelse(α > td.cfl, td.cfl / α, one(α))
+    return w * (1 - ifelse(α > td.cfl, td.cfl / α, one(α)))
 end
 
-@inline function explicit_velocity_scaleᶜᶠᶠ(i, j, k, grid, scheme, td::AVID, W)
+@inline function implicit_vertical_velocityᶜᶠᶠ(i, j, k, grid, scheme, td, W)
     Δt = _unwrap_for_gpu(td.Δt)
     Δz⁻¹ = Δz⁻¹ᶜᶠᶠ(i, j, k, grid)
-    w  = _symmetric_interpolate_yᵃᶠᵃ(i, j, k, grid, scheme, W)
+    w  = symmetric_interpolate_yᶜᶠᶠ(i, j, k, grid, scheme, Az_qᶜᶜᶠ, W) * Az⁻¹ᶜᶠᶠ(i, j, k, grid)
     α  = abs(w) * Δt * Δz⁻¹
-    return ifelse(α > td.cfl, td.cfl / α, one(α))
+    return w * (1 - ifelse(α > td.cfl, td.cfl / α, one(α)))
 end
 
-@inline function explicit_velocity_scaleᶜᶜᶜ(i, j, k, grid, scheme, td::AVID, W)
+@inline function implicit_vertical_velocityᶜᶜᶜ(i, j, k, grid, scheme, td, W)
     Δt = _unwrap_for_gpu(td.Δt)
     Δz⁻¹ = Δz⁻¹ᶜᶜᶜ(i, j, k, grid)
-    w  = _symmetric_interpolate_zᵃᵃᶜ(i, j, k, grid, scheme, W)
+    w  = symmetric_interpolate_zᶜᶜᶜ(i, j, k, grid, scheme, Az_qᶜᶜᶜ, W) * Az⁻¹ᶜᶜᶜ(i, j, k, grid)
     α  = abs(w) * Δt * Δz⁻¹
-    return ifelse(α > td.cfl, td.cfl / α, one(α))
+    return w * (1 - ifelse(α > td.cfl, td.cfl / α, one(α)))
 end
 
 #####
