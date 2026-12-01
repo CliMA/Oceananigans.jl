@@ -44,14 +44,14 @@ materialize_bounds(bounds::BoundsPreservation, grid) = BoundsPreservation(bounds
 
 materialize_advection(weno::WENO{N, FT, WCT}, grid) where {N, FT, WCT} =
     WENO{N, FT, WCT}(materialize_bounds(weno.bounds, grid),
-                     weno.extrapolation,
+                     weno.boundary_extrapolation,
                      materialize_advection(weno.advecting_velocity_scheme, grid),
                      weno.time_discretization)
 
 function materialize_advection(weno::WENO{N, FT, Nothing}, grid) where {N, FT}
     WTC = default_weno_weight_computation(architecture(grid))
     return WENO{N, FT, WTC}(materialize_bounds(weno.bounds, grid),
-                            weno.extrapolation,
+                            weno.boundary_extrapolation,
                             materialize_advection(weno.advecting_velocity_scheme, grid),
                             weno.time_discretization)
 end

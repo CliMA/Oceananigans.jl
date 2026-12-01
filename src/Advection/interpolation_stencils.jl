@@ -1,7 +1,7 @@
 using Oceananigans.Grids: inactive_node
 
 #####
-##### Stencils of 2N nodes along one direction, with ghosts beyond the data
+##### Stencils of 2N nodes along one direction, with values extrapolated beyond the data
 #####
 
 @inline unit_vector(::Val{1}) = (1, 0, 0)
@@ -26,54 +26,43 @@ end
 """
     MinmodExtrapolation()
 
-Ghosts that continue the data with the minmod of its last two differences.
+Extrapolate beyond the boundary with the minmod of the last two differences of the data.
 """
 struct MinmodExtrapolation end
 
 """
-    VanLeerExtrapolation()
-
-Ghosts that continue the data with the van Leer mean `2ab / (a + b)` of its last two differences `a` and `b`.
-"""
-struct VanLeerExtrapolation end
-
-"""
     LinearExtrapolation()
 
-Ghosts that continue the data with its last difference.
+Extrapolate beyond the boundary with its last difference.
 """
 struct LinearExtrapolation end
 
 """
     ContinuedExtrapolation()
 
-Ghosts that continue the data with its last value.
+Extrapolate beyond the boundary with the last value of the data.
 """
 struct ContinuedExtrapolation end
 
 """
     BottomExtrapolation()
 
-Ghosts under an immersed bottom take the value of the bottom cell of their own column; other ghosts continue the data with its last
-value.
+Extrapolate below an immersed bottom with the value of the bottom cell of the node's own column, and elsewhere with the last value of the data.
 """
 struct BottomExtrapolation end
 
 Base.summary(::MinmodExtrapolation)    = "MinmodExtrapolation()"
-Base.summary(::VanLeerExtrapolation)   = "VanLeerExtrapolation()"
-Base.summary(::LinearExtrapolation)    = "LinearExtrapolation()"
 Base.summary(::ContinuedExtrapolation) = "ContinuedExtrapolation()"
 Base.summary(::BottomExtrapolation)    = "BottomExtrapolation()"
 
 @inline limited_slope(::MinmodExtrapolation,    a, b) = ifelse(a * b > 0, ifelse(abs(a) < abs(b), a, b), zero(a))
-@inline limited_slope(::VanLeerExtrapolation,   a, b) = ifelse(a * b > 0, 2a * b / (a + b), zero(a))
 @inline limited_slope(::LinearExtrapolation,    a, b) = a
 @inline limited_slope(::ContinuedExtrapolation, a, b) = zero(a)
 @inline limited_slope(::BottomExtrapolation,    a, b) = zero(a)
 
-@inline ghost_value(i, j, k, grid, extrapolation, g, ℓ, ψ, args...) = g
+@inline extrapolated_value(i, j, k, grid, boundary_extrapolation, g, ℓ, ψ, args...) = g
 
-@inline function ghost_value(i, j, k, grid::AGFBIBG, ::BottomExtrapolation, g, ::Tuple{Center, Center, Center}, ψ, args...)
+@inline function extrapolated_value(i, j, k, grid::AGFBIBG, ::BottomExtrapolation, g, ::Tuple{Center, Center, Center}, ψ, args...)
     kᵇ = bottom_cell(i, j, grid.underlying_grid, grid.immersed_boundary)
     Nz = size(grid, 3)
     ψᵇ = stencil_value(i, j, min(kᵇ, Nz), grid, ψ, args...)
@@ -114,18 +103,21 @@ end
     S⁻, N⁻ = data_at_boundary_nodes(S, D)
     S⁺, N⁺ = data_at_boundary_nodes(reverse(S), reverse(D))
 
-    s⁻ = boundary_slope(scheme.extrapolation, S⁻..., N⁻ + N⁺)
-    s⁺ = boundary_slope(scheme.extrapolation, S⁺..., N⁻ + N⁺)
+    s⁻ = boundary_slope(scheme.boundary_extrapolation, S⁻..., N⁻ + N⁺)
+    s⁺ = boundary_slope(scheme.boundary_extrapolation, S⁺..., N⁻ + N⁺)
 
     n⁻, n⁺ = N + 1 - N⁻, N + N⁺
+    two_sided, one_sided = D[N] & D[N + 1], D[N] ⊻ D[N + 1]
     Sᴮ = ifelse(D[N], S[N], S[N + 1])
 
     return ntuple(Val(2N)) do n
         @inline
         o = n - N - 1
-        g = ifelse(n ≤ N, S⁻[1] + (n⁻ - n) * s⁻, S⁺[1] + (n - n⁺) * s⁺)
-        g = ghost_value(i + o * di, j + o * dj, k + o * dk, grid, scheme.extrapolation, g, ℓ, ψ, args...)
-        ifelse(D[N] ⊻ D[N + 1], Sᴮ, ifelse(D[N] & D[N + 1] & ((n < n⁻) | (n > n⁺)), g, S[n]))
+        extrapolated = ifelse(n ≤ N, S⁻[1] + (n⁻ - n) * s⁻, S⁺[1] + (n - n⁺) * s⁺)
+        extrapolated = extrapolated_value(i + o * di, j + o * dj, k + o * dk, grid, scheme.boundary_extrapolation, extrapolated, ℓ, ψ, args...)
+        beyond_data = two_sided & ((n < n⁻) | (n > n⁺))
+        value = ifelse(beyond_data, extrapolated, S[n])
+        ifelse(one_sided, Sᴮ, value)
     end
 end
 
