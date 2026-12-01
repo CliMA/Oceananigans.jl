@@ -188,6 +188,6 @@ end
 
 @inline function Fields.condition_operand(func, operand::IRF, condition::AbstractArray, mask)
     condition = on_architecture(architecture(operand.grid), condition)
-    immersed_condition = NotImmersedColumn(condition)
+    immersed_condition = NotImmersedColumn(immersed_column(operand), condition)
     return ConditionalOperation(operand; func, condition=immersed_condition, mask)
 end
