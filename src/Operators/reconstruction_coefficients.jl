@@ -95,7 +95,7 @@ The first argument is the `buffer`, not the `order`!
 - `order = 2 * buffer` for Centered reconstruction
 - `order = 2 * buffer - 1` for Upwind reconstruction
 
-`dir` is `:x`, `:y` or `:z`, or `:stencil` to read the `2buffer` nodes of a stencil tuple `S`.
+`dir` is `:x`, `:y` or `:z`, or `:stencil` to read the `2buffer` nodes of a stencil tuple `ψₛ`.
 
 Examples
 ========
@@ -135,7 +135,7 @@ julia> calc_reconstruction_stencil(Float32, 3, :left, :x)
         c = n - buffer - 1
         C = coeff[order - idx + 1]
         if dir == :stencil
-            stencil_full[idx] = :($C * S[$n])
+            stencil_full[idx] = :($C * ψₛ[$n])
         elseif func
             stencil_full[idx] = dir == :x ?
                                 :($C * ψ(i + $c, j, k, grid, args...)) :
@@ -143,7 +143,7 @@ julia> calc_reconstruction_stencil(Float32, 3, :left, :x)
                                 :($C * ψ(i, j + $c, k, grid, args...)) :
                                 :($C * ψ(i, j, k + $c, grid, args...))
         else
-            stencil_full[idx] =  dir == :x ?
+            stencil_full[idx] = dir == :x ?
                                 :($C * ψ[i + $c, j, k]) :
                                 dir == :y ?
                                 :($C * ψ[i, j + $c, k]) :

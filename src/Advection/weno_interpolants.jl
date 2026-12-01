@@ -103,8 +103,8 @@ for FT in fully_supported_float_types
     end
 end
 
-# Reconstruction coefficients on the first differences `δ[i] = S[i+1] - S[i]`, relative to the anchor
-# `S[buffer]`. The change of basis is exact because `∑ⱼ cⱼ = 1`.
+# Reconstruction coefficients on the first differences `δ[i] = ψₛ[i+1] - ψₛ[i]`, relative to the anchor
+# `ψₛ[buffer]`. The change of basis is exact because `∑ⱼ cⱼ = 1`.
 function difference_reconstruction_coefficients(FT, buffer, stencil)
     c = stencil_coefficients(BigFloat, 50, stencil, collect(1:100), collect(1:100); order=buffer)
     d = zeros(BigFloat, buffer - 1)
@@ -113,7 +113,7 @@ function difference_reconstruction_coefficients(FT, buffer, stencil)
         i = buffer - stencil + k - 1 # the difference δ[i] that d[k] multiplies
 
         for j in 1:buffer
-            mⱼ = buffer - stencil + j - 1 # the stencil value S[mⱼ] that c[j] multiplies
+            mⱼ = buffer - stencil + j - 1 # the stencil value ψₛ[mⱼ] that c[j] multiplies
 
             if i ≥ buffer && mⱼ > i
                 d[k] += c[j]
@@ -461,12 +461,12 @@ end
     return α .* Σα⁻¹
 end
 
-@inline      weno_anchor(::WENO{N}, S) where N = @inbounds S[N]
-@inline weno_differences(::WENO{N}, S) where N = @inbounds ntuple(i -> S[i+1] - S[i], Val(2N - 2))
+@inline      weno_anchor(::WENO{N}, ψₛ) where N = @inbounds ψₛ[N]
+@inline weno_differences(::WENO{N}, ψₛ) where N = @inbounds ntuple(i -> ψₛ[i+1] - ψₛ[i], Val(2N - 2))
 
 @inline function upwind_stencil(i, j, k, grid, scheme::WENO, bias, dir, ℓ, ψ, args...)
-    S = stencil_values(i, j, k, grid, scheme, dir, ℓ, ψ, args...)
-    return ifelse(bias == LeftBias, S, reverse(S))
+    ψₛ = stencil_values(i, j, k, grid, scheme, dir, ℓ, ψ, args...)
+    return ifelse(bias == LeftBias, ψₛ, reverse(ψₛ))
 end
 
 # The differences that set the weights
@@ -510,11 +510,11 @@ for buffer in advection_buffers[2:end]
 end
 
 @inline function weno_interpolate(i, j, k, grid, scheme::WENO, bias, dir, ℓ, stencil, ψ, args...)
-    S  = upwind_stencil(i, j, k, grid, scheme, bias, dir, ℓ, ψ, args...)
-    δ  = weno_differences(scheme, S)
+    ψₛ = upwind_stencil(i, j, k, grid, scheme, bias, dir, ℓ, ψ, args...)
+    δ  = weno_differences(scheme, ψₛ)
     δˢ = smoothness_differences(i, j, k, grid, scheme, bias, dir, ℓ, stencil, args...)
     ω  = biased_weno_weights(something(δˢ, δ), grid, scheme)
-    return weno_reconstruction(scheme, weno_anchor(scheme, S), δ, ω)
+    return weno_reconstruction(scheme, weno_anchor(scheme, ψₛ), δ, ω)
 end
 
 @inline biased_interpolate(i, j, k, grid, scheme::WENO, bias, dir, ℓ, ψ, args...) = weno_interpolate(i, j, k, grid, scheme, bias, dir, ℓ, DefaultStencil(), ψ, args...)
