@@ -56,7 +56,7 @@ materialize_target(FT, target) = target
 
 current_target(FT, ::Nothing, time) = nothing
 current_target(FT, target::Number, time) = convert(FT, target)
-current_target(FT, target::NetInflow, time) = target
+current_target(FT, target::NetInflow, time) = NetInflow(convert(FT, net_inflow_value(target.transport, time)), target.depth_exponent)
 current_target(FT, target, time) = convert(FT, target(time)) # any other target is a callable of the model time
 
 #####
@@ -142,7 +142,7 @@ face_pin(arch, grid, field, index, target, direction, s, n) = face_pin(arch, gri
 
 face_pin(arch, grid, field, index, target::NetInflow, direction, s, n) =
     face_pin(arch, grid, field, index, direction, s, convert(eltype(grid), target.depth_exponent), 9,
-             convert(eltype(grid), net_inflow_value(target.transport)))
+             target.transport)
 
 face_pin(arch, grid, field, index, direction, sign, p, slot, target) =
     (args = convert_to_device(arch, (field, grid, index)), direction, sign, p, slot, target,

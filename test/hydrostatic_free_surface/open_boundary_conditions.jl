@@ -772,8 +772,8 @@ function test_gravity_wave_target_transport()
     return pinned && flat && drift && inert && wet_only && rejected
 end
 
-# A time-dependent target is evaluated at the start of each barotropic step, so after a QuasiAdamsBashforth2 step
-# the face carries the target of the previous model time.
+# A time-dependent target is evaluated at the midpoint of each barotropic step, so after a step the face carries the
+# target at tⁿ⁺¹ - Δt / 2, for both QuasiAdamsBashforth2 and the last stage of SplitRungeKutta3.
 function test_gravity_wave_time_dependent_target_transport()
     Nx, Ny, H = 8, 8, 10.0
     Lx = Ly = 1e4
@@ -785,10 +785,10 @@ function test_gravity_wave_time_dependent_target_transport()
 
     flather(target) = GravityWaveRadiationBoundaryCondition((0, 0); target_transport = target)
 
-    function run_model(west)
+    function run_model(west; timestepper = :QuasiAdamsBashforth2)
         boundary_conditions = (; U = FieldBoundaryConditions(west = flather(west), east = flather(Q)),
                                  u = zero_normal_flow(:west, :east))
-        model = HydrostaticFreeSurfaceModel(grid; boundary_conditions, timestepper = :QuasiAdamsBashforth2,
+        model = HydrostaticFreeSurfaceModel(grid; boundary_conditions, timestepper,
                                             free_surface = SplitExplicitFreeSurface(grid; substeps = 4),
                                             buoyancy = nothing, tracers = ())
         for _ in 1:steps
@@ -801,7 +801,10 @@ function test_gravity_wave_time_dependent_target_transport()
 
     series = TransportTimeSeries([0, 10Δt], [Q, 3Q])
     with_series = run_model(series)
-    follows_series = isapprox(west_transport(with_series), series(with_series.clock.time - Δt); rtol = 1e-12)
+    follows_series = isapprox(west_transport(with_series), series(with_series.clock.time - Δt / 2); rtol = 1e-12)
+
+    with_series_rk = run_model(series; timestepper = :SplitRungeKutta3)
+    follows_series_rk = isapprox(west_transport(with_series_rk), series(with_series_rk.clock.time - Δt / 2); rtol = 1e-12)
 
     ramp = 2Q / 10Δt
     with_callable = run_model(grid -> (t -> Q + ramp * t))
@@ -812,7 +815,7 @@ function test_gravity_wave_time_dependent_target_transport()
     matches_number = interior(constant_series.free_surface.barotropic_velocities.U) ==
                      interior(constant_number.free_surface.barotropic_velocities.U)
 
-    return follows_series && follows_callable && matches_number
+    return follows_series && follows_series_rk && follows_callable && matches_number
 end
 
 #####
@@ -953,7 +956,11 @@ function test_gravity_wave_net_inflow()
     time_step!(changing, Δt)
     following = isapprox(net_inflow(changing), Q / 4; rtol = 1e-12)
 
-    return shared && rising && following
+    series = TransportTimeSeries([0, 20Δt], [0, Q])
+    varying = run_model(NetInflow(series))
+    follows_series = isapprox(net_inflow(varying), series(varying.clock.time - Δt / 2); rtol = 1e-12)
+
+    return shared && rising && following && follows_series
 end
 
 # With the exterior free surface δ above the model's on both sides, Flather lets in √(gH) δ per unit length on every
@@ -991,6 +998,13 @@ end
 
     @testset "GravityWaveRadiation with a time-dependent target_transport" begin
         @test test_gravity_wave_time_dependent_target_transport()
+    end
+
+    @testset "TransportTimeSeries rejects ill-formed times" begin
+        @test_throws ArgumentError TransportTimeSeries([0], [1.0])
+        @test_throws ArgumentError TransportTimeSeries([0, 0], [1.0, 2.0])
+        @test_throws ArgumentError TransportTimeSeries([1, 0], [1.0, 2.0])
+        @test_throws ArgumentError TransportTimeSeries([0, 1], [1.0])
     end
 
     @testset "GravityWaveRadiation sides sharing a NetInflow" begin
