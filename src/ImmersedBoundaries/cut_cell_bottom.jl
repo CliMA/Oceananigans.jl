@@ -113,10 +113,11 @@ function Base.:(==)(scb1::CutCellBottom, scb2::CutCellBottom)
            scb1.minimum_fractional_cell_height == scb2.minimum_fractional_cell_height
 end
 
-@inline x_index(i, grid, offset) = i + offset
-@inline x_index(i, grid::XFlatGrid, offset) = i
-@inline y_index(j, grid, offset) = j + offset
-@inline y_index(j, grid::YFlatGrid, offset) = j
+# A Flat direction has no halo: every index in it is 1
+@inline x_index(i, grid, offset)            = i + offset
+@inline x_index(i, grid::XFlatGrid, offset) = 1
+@inline y_index(j, grid, offset)            = j + offset
+@inline y_index(j, grid::YFlatGrid, offset) = 1
 
 #####
 ##### Immersed bottom construction (called at setup)
@@ -342,8 +343,15 @@ end
 end
 
 # A vertical wall joins two planes that do not meet at a face, so the face opens down to the higher of the two
-@inline bottom_heightᶠᶜᵃ(i, j, grid, ib) = @inbounds max(2 * ib.bottom_height[x_index(i, grid, -1), j, 1] - ib.west_bottom_height[x_index(i, grid, -1), j, 1], ib.west_bottom_height[i, j, 1])
-@inline bottom_heightᶜᶠᵃ(i, j, grid, ib) = @inbounds max(2 * ib.bottom_height[i, y_index(j, grid, -1), 1] - ib.south_bottom_height[i, y_index(j, grid, -1), 1], ib.south_bottom_height[i, j, 1])
+@inline function bottom_heightᶠᶜᵃ(i, j, grid, ib)
+    i⁻, i, j = x_index(i, grid, -1), x_index(i, grid, 0), y_index(j, grid, 0)
+    return @inbounds max(2 * ib.bottom_height[i⁻, j, 1] - ib.west_bottom_height[i⁻, j, 1], ib.west_bottom_height[i, j, 1])
+end
+
+@inline function bottom_heightᶜᶠᵃ(i, j, grid, ib)
+    i, j⁻, j = x_index(i, grid, 0), y_index(j, grid, -1), y_index(j, grid, 0)
+    return @inbounds max(2 * ib.bottom_height[i, j⁻, 1] - ib.south_bottom_height[i, j⁻, 1], ib.south_bottom_height[i, j, 1])
+end
 
 @inline _immersed_cell(i, j, k, underlying_grid, ib::CutCellBottom) = k < bottom_cell(i, j, underlying_grid, ib)
 @inline bottom_cell(i, j, grid, ib::CutCellBottom) = @inbounds ib.bottom_cell_index[i, j, 1]

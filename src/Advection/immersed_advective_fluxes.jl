@@ -51,11 +51,9 @@ end
 
 # A face the bottom closes between two active cells ends the data, as an immersed cell does; the face at the point is the flux's own
 @inline function has_data(i, j, k, grid::CCBIBG, dir::Val{d}, ℓ, o) where d
-    di, dj, dk = unit_vector(dir)
     oᶜ = o - ((ℓ[d] isa Face) & (o ≥ 0))
     oᶠ = ifelse(o ≥ 0, o, o + 1)
-    active = !inactive_node(i + oᶜ * di, j + oᶜ * dj, k + oᶜ * dk, grid, Base.setindex(ℓ, Center(), d)...)
-    closed = (ℓ[d] isa Center) & (o ≠ -1) & (o ≠ 0) &
-             peripheral_node(i + oᶠ * di, j + oᶠ * dj, k + oᶠ * dk, grid, Base.setindex(ℓ, Face(), d)...)
+    active = !inactive_node(shifted_indices(i, j, k, dir, oᶜ)..., grid, Base.setindex(ℓ, Center(), d)...)
+    closed = (ℓ[d] isa Center) & (o ≠ -1) & (o ≠ 0) & peripheral_node(shifted_indices(i, j, k, dir, oᶠ)..., grid, Base.setindex(ℓ, Face(), d)...)
     return active & !closed
 end
