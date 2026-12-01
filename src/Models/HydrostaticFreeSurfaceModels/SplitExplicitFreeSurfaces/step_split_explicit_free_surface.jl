@@ -137,10 +137,10 @@ const MINIMUM_SUBSTEPS = 5
 @inline calculate_adaptive_settings(substepping::FNS, substeps) = substepping.fractional_step_size, substepping.averaging_weights, substepping.transport_weights
 @inline calculate_adaptive_settings(substepping::FTS, substeps) = weights_from_substeps(eltype(substepping.Δt_barotropic), substeps, substepping.averaging_kernel)
 
-iterate_split_explicit!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, ::Val{Nsubsteps}) where Nsubsteps =
+iterate_split_explicit!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, F, clock, target_time, weights, transport_weights, ::Val{Nsubsteps}) where Nsubsteps =
     @apply_regionally iterate_split_explicit_in_halo!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, Val(Nsubsteps))
 
-function iterate_split_explicit!(free_surface::FillHaloSplitExplicit, grid, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, ::Val{Nsubsteps}) where Nsubsteps
+function iterate_split_explicit!(free_surface::FillHaloSplitExplicit, grid, GUⁿ, GVⁿ, Δτᴮ, F, clock, target_time, weights, transport_weights, ::Val{Nsubsteps}) where Nsubsteps
     arch = architecture(grid)
 
     η           = free_surface.displacement
@@ -177,7 +177,7 @@ function iterate_split_explicit!(free_surface::FillHaloSplitExplicit, grid, GU�
         # argument conversion to GPU-compatible values. To alleviate this penalty we convert first and then we substep!
         @apply_regionally converted_U_args = convert_to_device(arch, U_args)
         @apply_regionally converted_η_args = convert_to_device(arch, η_args)
-        face_pins = configure_face_pins(arch, grid, U, V, free_surface.boundary_transport, clock.time)
+        face_pins = configure_face_pins(arch, grid, U, V, free_surface.boundary_transport, target_time)
 
         @unroll for substep in 1:Nsubsteps
             @inbounds averaging_weight = weights[substep]
@@ -272,6 +272,17 @@ end
 
 @inline fill_barotropic_state_halos!(field, ::FillHaloSplitExplicit, model; kwargs...) = fill_halo_regions!(field, model.clock, fields(model); async=true, kwargs...)
 
+# Targets hold the transport at the midpoint tⁿ + Δt / 2 of the interval the barotropic step advances
+barotropic_target_time(clock, timestepper, Δt) = add_time_interval(clock.time, Δt / 2)
+
+# Every stage of a split Runge-Kutta step advances tⁿ by Δt = Δtⁿ / βᵐ, but the clock sits at tⁿ + Δtⁿ / βᵐ⁻¹ from stage 2 on
+function barotropic_target_time(clock, timestepper::SplitRungeKuttaTimeStepper, Δt)
+    m = clock.stage
+    β = timestepper.β
+    elapsed = m > 1 ? Δt * β[m] / β[m-1] : zero(Δt)
+    return add_time_interval(clock.time, Δt / 2 - elapsed)
+end
+
 function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExplicitFreeSurface, model, baroclinic_timestepper, Δt)
     # Note: free_surface.displacement.grid != model.grid for DistributedSplitExplicitFreeSurface since
     # halo_size(free_surface.displacement.grid) != halo_size(model.grid)
@@ -317,7 +328,8 @@ function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExpl
     compute_exported_volume_flux!(free_surface.boundary_transport, F, model.clock, (; η, U, V))
 
     # Solve for the free surface at tⁿ⁺¹.
-    iterate_split_explicit!(free_surface, free_surface_grid, GUⁿ, GVⁿ, Δτᴮ, F, model.clock, weights, transport_weights, Val(Nsubsteps))
+    target_time = barotropic_target_time(model.clock, baroclinic_timestepper, Δt)
+    iterate_split_explicit!(free_surface, free_surface_grid, GUⁿ, GVⁿ, Δτᴮ, F, model.clock, target_time, weights, transport_weights, Val(Nsubsteps))
 
     # Update eta and velocities for the next timestep. The halos are updated in the `update_state!` function.
     @apply_regionally launch!(architecture(free_surface_grid), free_surface_grid, :xy, _update_split_explicit_state!, η, U, V, free_surface_grid, filtered_state)
@@ -330,7 +342,8 @@ function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExpl
     # The Flather refills above undo the pin, so re-pin the faces before the barotropic corrector reads them
     arch = architecture(free_surface_grid)
     boundary_transport = free_surface.boundary_transport
-    enforce_barotropic_transport_targets!(arch, free_surface_grid, U, V, boundary_transport, model.clock.time)
+    enforce_barotropic_transport_targets!(arch, free_surface_grid, U, V, boundary_transport, target_time)
+    enforce_barotropic_transport_targets!(arch, free_surface_grid, filtered_state.Ũ, filtered_state.Ṽ, boundary_transport, target_time)
 
     return nothing
 end

@@ -31,8 +31,10 @@ free surface displacement).
 positive coordinate direction, to a prescribed value: after the Flather fill of every barotropic substep
 the face transport is shifted uniformly so that its integral along the boundary matches the target, so
 only the shape of the Flather profile survives and the free surface sees exactly the prescribed transport.
-It may be a number, a [`TransportTimeSeries`](@ref), or a callable of the grid that returns either of these or a
-callable of the model time; time-dependent targets are evaluated on the host at the start of every barotropic step.
+It may be a number, a [`TransportTimeSeries`](@ref), a [`NetInflow`](@ref), or a callable of the grid that returns
+any of these or a callable of the model time, such as `grid -> (t -> Q₀ * sin(ω * t))`. Time-dependent targets are
+evaluated on the host once per barotropic step, at the midpoint `tⁿ + Δt / 2` of the interval the step advances, so the
+transport that crosses the face over the step is second-order accurate in `Δt`.
 On a distributed grid the integral spans all ranks of the side, with one all-reduce per substep; multi-region grids
 are not supported. On an immersed grid only the wet columns of the side carry the target, and a fully dry side is
 left untouched. The default `nothing` leaves the transport to the Flather condition, which then adds `√(gH)` times
