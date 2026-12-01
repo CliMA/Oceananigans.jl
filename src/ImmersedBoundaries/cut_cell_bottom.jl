@@ -426,7 +426,8 @@ end
 @inline bottom_height(i, j, ibg::CCBIBG) = @inbounds ibg.immersed_boundary.bottom_height[i, j, 1]
 
 # A face column reaches down to the bottom height at that face, and is dry next to a dry column
-@inline function face_column_depth(i, j, i⁻, j⁻, ibg, ib::CutCellBottom)
+@inline function face_column_depth(i, j, i⁻, j⁻, ibg::CCBIBG)
+    ib = ibg.immersed_boundary
     xface = i⁻ != i
     plane⁻ = @inbounds ifelse(xface, ib.west_bottom_height[i⁻, j⁻, 1], ib.south_bottom_height[i⁻, j⁻, 1])
     plane  = @inbounds ifelse(xface, ib.west_bottom_height[i, j, 1],   ib.south_bottom_height[i, j, 1])

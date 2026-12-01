@@ -12,9 +12,8 @@ using Oceananigans.Operators: Az, V⁻¹, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ, ℑzᵃ�
 ##### When α ≤ cfl: wⁱ = 0 (fully explicit)
 ##### When α > cfl: wⁱ = w * (1 - cfl/α)
 #####
-##### `w` is the W field at (Center, Center, Face). For tracers (CCC) the value at (i, j, k) is correct;
-##### for u (FCC) and v (CFC) it must be reconstructed horizontally so the local CFL matches the actual
-##### face velocity advecting the field.
+##### `w` is the W field at (Center, Center, Face). For tracers (CCC) the value at (i, j, k) is correct; at the other locations it is
+##### the reconstructed transport Az w divided by the area there, so that the local CFL matches the transport advecting the field.
 #####
 
 @inline function implicit_vertical_velocityᶜᶜᶠ(i, j, k, grid, scheme, td, W)
@@ -34,7 +33,7 @@ end
 @inline function implicit_vertical_velocityᶠᶜᶠ(i, j, k, grid, scheme, td, W)
     Δt = _unwrap_for_gpu(td.Δt)
     Δz⁻¹ = Δz⁻¹ᶠᶜᶠ(i, j, k, grid)
-    w  = symmetric_interpolate_xᶠᶜᶠ(i, j, k, grid, scheme, Az_qᶜᶜᶠ, W) * A⁻¹ᶠᶜᶠ(i, j, k, grid)
+    w  = symmetric_interpolate_xᶠᶜᶠ(i, j, k, grid, scheme, Az_qᶜᶜᶠ, W) * Az⁻¹ᶠᶜᶠ(i, j, k, grid)
     α  = abs(w) * Δt * Δz⁻¹
     return w * (1 - ifelse(α > td.cfl, td.cfl / α, one(α)))
 end
@@ -50,7 +49,7 @@ end
 @inline function implicit_vertical_velocityᶜᶜᶜ(i, j, k, grid, scheme, td, W)
     Δt = _unwrap_for_gpu(td.Δt)
     Δz⁻¹ = Δz⁻¹ᶜᶜᶜ(i, j, k, grid)
-    w  = symmetric_interpolate_zᶜᶜᶜ(i, j, k, grid, scheme, Az_qᶜᶜᶜ, W) * Az⁻¹ᶜᶜᶜ(i, j, k, grid)
+    w  = symmetric_interpolate_zᶜᶜᶜ(i, j, k, grid, scheme, Az_qᶜᶜᶠ, W) * Az⁻¹ᶜᶜᶜ(i, j, k, grid)
     α  = abs(w) * Δt * Δz⁻¹
     return w * (1 - ifelse(α > td.cfl, td.cfl / α, one(α)))
 end
