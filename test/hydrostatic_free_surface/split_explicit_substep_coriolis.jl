@@ -65,10 +65,10 @@ function relative_barotropic_coriolis_work(grid, coriolis; seed = 20261126)
     return abs(sum(wᵘ) + sum(wᵛ)) / (sum(abs, wᵘ) + sum(abs, wᵛ))
 end
 
-function random_bathymetry_grid(arch, TX, immersed_boundary_type; seed = 20261126)
+function random_bathymetry_grid(arch, TX, immersed_boundary_type; seed = 20261126, flat = false)
     rng = Xoshiro(seed)
     Nx, Ny = 16, 12
-    bottom = - 8 .- 3992 .* rand(rng, Nx, Ny)
+    bottom = flat ? fill(-4000.0, Nx, Ny) : - 8 .- 3992 .* rand(rng, Nx, Ny)
     bottom[rand(rng, Nx, Ny) .< 0.15] .= 0
     underlying_grid = RectilinearGrid(arch; size = (Nx, Ny, 4), x = (0, 4e5), y = (0, 3e5), z = (-4000, 0),
                                       topology = (TX, Bounded, Bounded))
@@ -151,6 +151,16 @@ end
                 grid = random_bathymetry_grid(arch, TX, ib)
                 r = relative_barotropic_coriolis_work(grid, coriolis)
                 @info "    $TX, $ib: relative work = $r"
+                @test r < 1e-12
+            end
+        end
+
+        @testset "Energy-neutral active-weighted barotropic Coriolis over a flat bottom [$(typeof(arch))]" begin
+            @info "  Testing that active-weighted substep Coriolis does no work next to walls and land [$(typeof(arch))]..."
+            for TX in (Bounded, Periodic), scheme in (ActiveWeightedEnergyConserving(), ActiveWeightedEnstrophyConserving())
+                grid = random_bathymetry_grid(arch, TX, GridFittedBottom; flat = true)
+                r = relative_barotropic_coriolis_work(grid, FPlane(f = 1e-4; scheme))
+                @info "    $TX, $(summary(scheme)): relative work = $r"
                 @test r < 1e-12
             end
         end

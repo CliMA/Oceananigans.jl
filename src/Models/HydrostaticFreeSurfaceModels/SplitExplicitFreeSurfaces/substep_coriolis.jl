@@ -72,9 +72,6 @@ end
 @inline x_f_cross_δU(i, j, k, grid, coriolis::ESC, V, Vʳ, H) = - ℑyᵃᶜᵃ(i, j, k, grid, fᶠᶠᵃ, coriolis) * ℑxyᶠᶜᵃ(i, j, k, grid, Δx_δVᶜᶠᶠ, V, Vʳ) * Δx⁻¹ᶠᶜᶠ(i, j, k, grid)
 @inline y_f_cross_δU(i, j, k, grid, coriolis::ESC, U, Uʳ, H) = + ℑxᶜᵃᵃ(i, j, k, grid, fᶠᶠᵃ, coriolis) * ℑxyᶜᶠᵃ(i, j, k, grid, Δy_δUᶠᶜᶠ, U, Uʳ) * Δy⁻¹ᶜᶠᶠ(i, j, k, grid)
 
-@inline f_ℑx_Δx_δVᶠᶠᶠ(i, j, k, grid, coriolis, V, Vʳ) = fᶠᶠᵃ(i, j, k, grid, coriolis) * ℑxᶠᵃᵃ(i, j, k, grid, Δx_δVᶜᶠᶠ, V, Vʳ)
-@inline f_ℑy_Δy_δUᶠᶠᶠ(i, j, k, grid, coriolis, U, Uʳ) = fᶠᶠᵃ(i, j, k, grid, coriolis) * ℑyᵃᶠᵃ(i, j, k, grid, Δy_δUᶠᶜᶠ, U, Uʳ)
-
 # Mean static depth of the wet columns at the velocity faces meeting at the corner (i, j)
 @inline function corner_column_depthᶠᶠᵃ(i, j, k, grid)
     a₁ = wet_columnᶠᶜ(i, j,   k, grid)
@@ -100,28 +97,51 @@ end
 @inline x_f_cross_δU(i, j, k, grid, coriolis::ENC, V, Vʳ, H) = - H * ℑyᵃᶜᵃ(i, j, k, grid, q_ℑx_Δx_δVᶠᶠᶠ, coriolis, V, Vʳ) * Δx⁻¹ᶠᶜᶠ(i, j, k, grid)
 @inline y_f_cross_δU(i, j, k, grid, coriolis::ENC, U, Uʳ, H) = + H * ℑxᶜᵃᵃ(i, j, k, grid, q_ℑy_Δy_δUᶠᶠᶠ, coriolis, U, Uʳ) * Δy⁻¹ᶜᶠᶠ(i, j, k, grid)
 
+# Wet v-columns around a u-face and wet u-columns around a v-face
+@inline wet_v_columnsᶠᶜ(i, j, k, grid) = wet_columnᶜᶠ(i-1, j,   k, grid) + wet_columnᶜᶠ(i, j,   k, grid) +
+                                         wet_columnᶜᶠ(i-1, j+1, k, grid) + wet_columnᶜᶠ(i, j+1, k, grid)
+
+@inline wet_u_columnsᶜᶠ(i, j, k, grid) = wet_columnᶠᶜ(i, j-1, k, grid) + wet_columnᶠᶜ(i+1, j-1, k, grid) +
+                                         wet_columnᶠᶜ(i, j,   k, grid) + wet_columnᶠᶜ(i+1, j,   k, grid)
+
+# Same u-v pair weight in both equations, as in the active-weighted Coriolis schemes
+@inline wet_pair_weight(grid, nᵃ, nᵇ) = 2 * one(grid) / max(1, nᵃ + nᵇ)
+
+@inline weighted_Δx_δVᶜᶠᶠ(i, j, k, grid, nᵘ, V, Vʳ) = wet_pair_weight(grid, nᵘ, wet_u_columnsᶜᶠ(i, j, k, grid)) * Δx_δVᶜᶠᶠ(i, j, k, grid, V, Vʳ)
+@inline weighted_Δy_δUᶠᶜᶠ(i, j, k, grid, nᵛ, U, Uʳ) = wet_pair_weight(grid, nᵛ, wet_v_columnsᶠᶜ(i, j, k, grid)) * Δy_δUᶠᶜᶠ(i, j, k, grid, U, Uʳ)
+
+@inline function wet_weighted_Δx_δVᶠᶜᶠ(i, j, k, grid, V, Vʳ)
+    nᵘ = wet_v_columnsᶠᶜ(i, j, k, grid)
+    Vˢ = weighted_Δx_δVᶜᶠᶠ(i-1, j,   k, grid, nᵘ, V, Vʳ) + weighted_Δx_δVᶜᶠᶠ(i, j,   k, grid, nᵘ, V, Vʳ)
+    Vⁿ = weighted_Δx_δVᶜᶠᶠ(i-1, j+1, k, grid, nᵘ, V, Vʳ) + weighted_Δx_δVᶜᶠᶠ(i, j+1, k, grid, nᵘ, V, Vʳ)
+    return Vˢ, Vⁿ
+end
+
+@inline function wet_weighted_Δy_δUᶜᶠᶠ(i, j, k, grid, U, Uʳ)
+    nᵛ = wet_u_columnsᶜᶠ(i, j, k, grid)
+    Uʷ = weighted_Δy_δUᶠᶜᶠ(i,   j-1, k, grid, nᵛ, U, Uʳ) + weighted_Δy_δUᶠᶜᶠ(i,   j, k, grid, nᵛ, U, Uʳ)
+    Uᵉ = weighted_Δy_δUᶠᶜᶠ(i+1, j-1, k, grid, nᵛ, U, Uʳ) + weighted_Δy_δUᶠᶜᶠ(i+1, j, k, grid, nᵛ, U, Uʳ)
+    return Uʷ, Uᵉ
+end
+
 @inline function x_f_cross_δU(i, j, k, grid, coriolis::AESC, V, Vʳ, H)
-    active_columns = ℑxyᶠᶜᵃ(i, j, k, grid, wet_columnᶜᶠ)
-    result = - ℑyᵃᶜᵃ(i, j, k, grid, fᶠᶠᵃ, coriolis) * ℑxyᶠᶜᵃ(i, j, k, grid, Δx_δVᶜᶠᶠ, V, Vʳ)
-    return ifelse(active_columns == 0, zero(grid), result / active_columns) * Δx⁻¹ᶠᶜᶠ(i, j, k, grid)
+    Vˢ, Vⁿ = wet_weighted_Δx_δVᶠᶜᶠ(i, j, k, grid, V, Vʳ)
+    return - ℑyᵃᶜᵃ(i, j, k, grid, fᶠᶠᵃ, coriolis) * (Vˢ + Vⁿ) * Δx⁻¹ᶠᶜᶠ(i, j, k, grid)
 end
 
 @inline function y_f_cross_δU(i, j, k, grid, coriolis::AESC, U, Uʳ, H)
-    active_columns = ℑxyᶜᶠᵃ(i, j, k, grid, wet_columnᶠᶜ)
-    result = ℑxᶜᵃᵃ(i, j, k, grid, fᶠᶠᵃ, coriolis) * ℑxyᶜᶠᵃ(i, j, k, grid, Δy_δUᶠᶜᶠ, U, Uʳ)
-    return ifelse(active_columns == 0, zero(grid), result / active_columns) * Δy⁻¹ᶜᶠᶠ(i, j, k, grid)
+    Uʷ, Uᵉ = wet_weighted_Δy_δUᶜᶠᶠ(i, j, k, grid, U, Uʳ)
+    return + ℑxᶜᵃᵃ(i, j, k, grid, fᶠᶠᵃ, coriolis) * (Uʷ + Uᵉ) * Δy⁻¹ᶜᶠᶠ(i, j, k, grid)
 end
 
 @inline function x_f_cross_δU(i, j, k, grid, coriolis::AENC, V, Vʳ, H)
-    active_columns = ℑxyᶠᶜᵃ(i, j, k, grid, wet_columnᶜᶠ)
-    result = - ℑyᵃᶜᵃ(i, j, k, grid, f_ℑx_Δx_δVᶠᶠᶠ, coriolis, V, Vʳ) * Δx⁻¹ᶠᶜᶠ(i, j, k, grid)
-    return ifelse(active_columns == 0, zero(grid), result / active_columns)
+    Vˢ, Vⁿ = wet_weighted_Δx_δVᶠᶜᶠ(i, j, k, grid, V, Vʳ)
+    return - (fᶠᶠᵃ(i, j, k, grid, coriolis) * Vˢ + fᶠᶠᵃ(i, j+1, k, grid, coriolis) * Vⁿ) * Δx⁻¹ᶠᶜᶠ(i, j, k, grid)
 end
 
 @inline function y_f_cross_δU(i, j, k, grid, coriolis::AENC, U, Uʳ, H)
-    active_columns = ℑxyᶜᶠᵃ(i, j, k, grid, wet_columnᶠᶜ)
-    result = ℑxᶜᵃᵃ(i, j, k, grid, f_ℑy_Δy_δUᶠᶠᶠ, coriolis, U, Uʳ) * Δy⁻¹ᶜᶠᶠ(i, j, k, grid)
-    return ifelse(active_columns == 0, zero(grid), result / active_columns)
+    Uʷ, Uᵉ = wet_weighted_Δy_δUᶜᶠᶠ(i, j, k, grid, U, Uʳ)
+    return + (fᶠᶠᵃ(i, j, k, grid, coriolis) * Uʷ + fᶠᶠᵃ(i+1, j, k, grid, coriolis) * Uᵉ) * Δy⁻¹ᶜᶠᶠ(i, j, k, grid)
 end
 
 @inline x_f_cross_δU(i, j, k, grid, coriolis::TS, V, Vʳ, H) =
