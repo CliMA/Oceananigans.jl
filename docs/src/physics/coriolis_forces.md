@@ -154,16 +154,16 @@ Coriolis term includes masked (land) points where velocity is zero. As shown by
 This creates a **spurious numerical boundary layer** with artificial residual currents
 that are entirely an artifact of the discretization.
 
-The wet-points-only correction eliminates this artifact by dividing the interpolated
-Coriolis term by the number of **active** (non-masked) nodes in the stencil, rather
-than the full stencil size:
+The wet-points-only correction compensates for the missing neighbors by increasing the
+weights of the active (non-masked) ones. Each pair of a ``u``-face ``a`` and a neighboring
+``v``-face ``b`` is weighted by
 ```math
-    \left( \boldsymbol{f} \times \boldsymbol{v} \right)_x^{\text{corrected}}
-    = \frac{\left( \boldsymbol{f} \times \boldsymbol{v} \right)_x}
-           {N_{\text{active}}} \, ,
+    w_{ab} = \frac{2}{N^u_a + N^v_b} \, ,
 ```
-where ``N_{\text{active}}`` is the count of non-peripheral (wet) velocity nodes in the
-4-point interpolation stencil. When all nodes are active, this reduces to the standard scheme.
+where ``N^u_a`` is the number of active ``v``-faces around ``u``-face ``a`` and ``N^v_b`` is the
+number of active ``u``-faces around ``v``-face ``b``. When all nodes are active, ``w_{ab} = 1/4``
+and the scheme reduces to the standard one. Since the same ``w_{ab}`` multiplies the pair in
+both momentum equations, the corrected Coriolis term still does no work when ``Δz`` is uniform.
 
 !!! warning "When to use the wet-points-only correction"
-    The active-weighted correction can reduce spurious numerical boundary layers along simple, flat immersed boundaries [JamartOzer1986](@citep). However, for complex topography (narrow passages, sharp capes, jagged coastlines) or large ``\beta`` values, the amplification factor ``1/N_{\text{active}}`` can inject energy and produce grid-scale checkerboard artifacts along coastlines. For this reason, the standard (non-active-weighted) schemes are the default. Users should test the active-weightedschemes carefully and verify the possible benefits before adopting them in production simulations.
+    The active-weighted correction can reduce spurious numerical boundary layers along simple, flat immersed boundaries [JamartOzer1986](@citep). However, the larger coastal weights change the discretization next to every coastline, so results near complex topography (narrow passages, sharp capes, jagged coastlines) can differ from the standard schemes. For this reason, the standard (non-active-weighted) schemes are the default. Users should test the active-weighted schemes carefully and verify the possible benefits before adopting them in production simulations.

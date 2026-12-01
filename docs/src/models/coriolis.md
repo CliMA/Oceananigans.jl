@@ -224,7 +224,7 @@ SphericalCoriolis
 ```
 
 !!! warning "When to use active-weighted schemes"
-    The active-weighted correction can reduce spurious numerical boundary layers along simple, flat immersed boundaries. However, the amplified coastal weights still change the discrete dispersion of coastal waves, so results near complex topography (narrow passages, sharp capes, jagged coastlines) can differ from the standard schemes. For this reason, the standard (non-active-weighted) schemes are the default. Users should test the active-weighted schemes carefully before adopting them
+    The active-weighted correction can reduce spurious numerical boundary layers along simple, flat immersed boundaries. However, the larger coastal weights change the discretization next to every coastline, so results near complex topography (narrow passages, sharp capes, jagged coastlines) can differ from the standard schemes. For this reason, the standard (non-active-weighted) schemes are the default. Users should test the active-weighted schemes carefully before adopting them
     in production simulations.
 
 ### Partial cells and z-star
