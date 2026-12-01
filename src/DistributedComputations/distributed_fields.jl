@@ -16,9 +16,7 @@ const DistributedField         = Field{<:Any, <:Any, <:Any, <:Any, <:Distributed
 const DistributedFieldTuple    = NamedTuple{S, <:NTuple{N, DistributedField}} where {S, N}
 const DistributedAbstractField = AbstractField{<:Any, <:Any, <:Any, <:DistributedGrid}
 
-# A field windowed along a dimension stores no halo cells there, so it has nothing to communicate
-# along it: drop the communication boundary conditions that were just injected in that dimension,
-# as `FieldBoundaryConditions(indices, bcs)` does for every other boundary condition of a windowed field.
+# Drop the communication boundary conditions that were just injected in that dimension
 window_communication_boundary_conditions(bcs, ::Tuple{Colon, Colon, Colon}) = bcs
 window_communication_boundary_conditions(bcs, indices) = Oceananigans.BoundaryConditions.FieldBoundaryConditions(indices, bcs)
 
