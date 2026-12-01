@@ -107,9 +107,13 @@ end
 # c c c | c c c. With no data next to x the values are ψₛ.
 @inline function stencil_values(i, j, k, grid, scheme::AbstractAdvectionScheme{B}, dir, ℓ, ψ, args...) where B
     di, dj, dk = unit_vector(dir)
-    o  = (n - B - 1)
-    ψₛ = ntuple(n -> getvalue(ψ, i +  * di, j + (n - B - 1) * dj, k + (n - B - 1) * dk, grid, args...), Val(2B))
-    
+
+    ψₛ = ntuple(Val(2B)) do n
+        @inline
+        o = n - B - 1
+        getvalue(ψ, i + o * di, j + o * dj, k + o * dk, grid, args...)
+    end
+
     # Bypass the case in which the data is already available
     if every_node_has_data(i, j, k, grid, scheme, dir, ℓ)
         return ψₛ
