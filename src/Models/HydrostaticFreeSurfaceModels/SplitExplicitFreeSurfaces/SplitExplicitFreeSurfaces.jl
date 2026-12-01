@@ -1,7 +1,9 @@
 module SplitExplicitFreeSurfaces
 
-export SplitExplicitFreeSurface, ForwardBackwardScheme
+export SplitExplicitFreeSurface, ForwardBackwardScheme, RungeKutta3Scheme
 export FixedSubstepNumber, FixedTimeStepSize
+export ConstantAveragingKernel, CosineAveragingKernel, LowDissipationAveragingKernel, OptimizedAsymmetricAveragingKernel
+export FrozenSlowForcing, ProgressiveSlowForcing
 
 using KernelAbstractions: @groupsize, @index, @kernel, @localmem, @synchronize, @uniform, StaticSize
 
@@ -26,6 +28,8 @@ using Oceananigans.Units: Time
 using Oceananigans.Utils: Utils, @apply_regionally, KernelParameters, add_time_interval, configure_kernel, launch!, SIGNATURES, TYPEDSIGNATURES
 
 include("split_explicit_timesteppers.jl")
+include("slow_forcing_reconstruction.jl")
+include("split_explicit_averaging_kernels.jl")
 include("split_explicit_free_surface.jl")
 include("distributed_split_explicit_free_surface.jl")
 include("initialize_split_explicit_substepping.jl")

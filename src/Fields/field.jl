@@ -53,13 +53,14 @@ function validate_field_data(loc, data, grid, indices)
     return nothing
 end
 
-validate_boundary_condition_location(bc, ::Center, side) = nothing          # anything goes for centers
-validate_boundary_condition_location(::Nothing, ::Nothing, side) = nothing  # its nothing or nothing
-
 const ValidFaceBCS = Union{NFBC, Nothing, Missing, MCBC}
-validate_boundary_condition_location(::ValidFaceBCS, ::Face, side) = nothing  # only open, connected or nothing on faces
-validate_boundary_condition_location(bc, loc, side) = # everything else is wrong!
-    throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc)!"))
+
+validate_boundary_condition_location(bc, ::Center, side)            = nothing  # anything goes for centers
+validate_boundary_condition_location(::Nothing, ::Nothing, side)    = nothing  # its nothing or nothing
+validate_boundary_condition_location(::ValidFaceBCS, ::Face, side)  = nothing  # only open, connected or nothing on faces
+validate_boundary_condition_location(bc, loc, side)                 =  throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc)!")) # everything else is wrong!
+validate_boundary_condition_location(bc::Zipper, loc::Center, side) = side == :north ? nothing : throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc) (north only)!"))
+validate_boundary_condition_location(bc::Zipper, loc::Face, side)   = side == :north ? nothing : throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc) (north only)!"))
 
 validate_boundary_conditions(loc, grid, ::Missing) = nothing
 validate_boundary_conditions(loc, grid, ::Nothing) = nothing
@@ -85,13 +86,6 @@ function validate_boundary_conditions(loc, grid, bcs)
 
     return nothing
 end
-
-# Some special validation for a zipper boundary condition
-validate_boundary_condition_location(bc::Zipper, loc::Center, side) =
-    side == :north ? nothing : throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc) (north only)!"))
-
-validate_boundary_condition_location(bc::Zipper, loc::Face, side) =
-    side == :north ? nothing : throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc) (north only)!"))
 
 
 #####
