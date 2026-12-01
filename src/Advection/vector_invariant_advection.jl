@@ -459,4 +459,4 @@ end
 const AS = AbstractSmoothnessStencil
 
 # Only WENO weights use smoothness stencils
-@inline stencil_value(i, j, k, grid, ψ::Callable, ::AS, args...) = ψ(i, j, k, grid, args...)
+@inline Utils.getvalue(ψ::F, i, j, k, grid, ::AS, args...) where F<:Function = ψ(i, j, k, grid, args...)
