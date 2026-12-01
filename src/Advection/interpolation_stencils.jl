@@ -52,6 +52,7 @@ Extrapolate below an immersed bottom with the value of the bottom cell of the no
 struct BottomExtrapolation end
 
 Base.summary(::MinmodExtrapolation)    = "MinmodExtrapolation()"
+Base.summary(::LinearExtrapolation)    = "LinearExtrapolation()"
 Base.summary(::ContinuedExtrapolation) = "ContinuedExtrapolation()"
 Base.summary(::BottomExtrapolation)    = "BottomExtrapolation()"
 
