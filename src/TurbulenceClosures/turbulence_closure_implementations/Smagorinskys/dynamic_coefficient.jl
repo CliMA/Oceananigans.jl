@@ -293,9 +293,7 @@ end
     @inbounds f̄[i, j, k] = filter(i, j, k, grid, f)
 end
 
-# The test filter reads Σ one point beyond the interior, and the dynamic procedure differentiates and
-# interpolates the test-filtered velocities there. They are computed there too, rather than filled as
-# halos, so that they equal the expressions evaluated at those points.
+# Σ and the test-filtered velocities are read one point beyond the interior
 one_point_beyond_interior(N, topo) = 0:N+1
 one_point_beyond_interior(N, ::Type{Flat}) = 1:1
 
