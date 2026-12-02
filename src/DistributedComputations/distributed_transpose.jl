@@ -4,7 +4,7 @@ using KernelAbstractions: @index, @kernel
 using MPI: VBuffer, Alltoallv!, Alltoall!, UBuffer
 
 # Default: direct MPI Alltoall on GPU buffers (requires GPU-aware MPI).
-# Extensions (e.g., NCCL) can override for non-GPU-aware MPI.
+# Collective communication libraries (NCCL, RCCL) override the transposes for non-GPU-aware MPI.
 function alltoall_transpose!(buffer, counts, comm)
     if allequal(counts)
         Alltoall!(UBuffer(buffer.send, counts[1]),

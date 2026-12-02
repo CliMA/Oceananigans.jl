@@ -80,6 +80,7 @@ using Enzyme: Enzyme
 using Metal: Metal
 using NCCL: NCCL
 using oneAPI: oneAPI
+using RCCL: RCCL
 using Reactant: Reactant
 
 extension_names = Pkg.TOML.parsefile(joinpath(pkgdir(Oceananigans), "Project.toml"))["extensions"] |> keys |> collect |> sort

@@ -7,7 +7,7 @@ using Oceananigans.Fields: Field
 
 stages_communication_through_host(arch) = false
 
-# NCCL communicators move device buffers themselves.
+# NCCL and RCCL communicators move device buffers themselves.
 function stages_communication_through_host(arch::Distributed)
     staging = parse(Bool, get(ENV, "OCEANANIGANS_HOST_STAGED_COMMUNICATION", string(!MPI.has_cuda())))
     return staging && child_architecture(arch) isa GPU && arch.communicator isa MPI.Comm
