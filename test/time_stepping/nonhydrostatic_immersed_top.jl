@@ -1,22 +1,22 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
-using Oceananigans.ImmersedBoundaries: TopLoad, mask_immersed_field!
+using Oceananigans.ImmersedBoundaries: mask_immersed_field!
 using Oceananigans.Models.NonhydrostaticModels: ImmersedTopFreeSurfacePoissonSolver, _set_covered_surface_vertical_velocity!
 using Oceananigans.Operators: divᶜᶜᶜ, Azᶜᶜᶜ
 using Oceananigans.Solvers: ConjugateGradientPoissonSolver
 
 sloping_top_height(x) = min(0, -0.93 + 1.6x)
 
-function immersed_top_grid(arch, FT, ImmersedBoundary; top_load=nothing)
+function immersed_top_grid(arch, FT, ImmersedBoundary)
     underlying_grid = RectilinearGrid(arch, FT, size=(16, 20), x=(0, 1), z=(-1, 0),
                                       topology=(Bounded, Flat, Bounded))
-    return ImmersedBoundaryGrid(underlying_grid, ImmersedBoundary(bottom_height=-1, top_height=sloping_top_height, top_load=top_load))
+    return ImmersedBoundaryGrid(underlying_grid, ImmersedBoundary(bottom_height=-1, top_height=sloping_top_height))
 end
 
 immersed_top_pressure_solver(grid) = ConjugateGradientPoissonSolver(grid; reltol=100eps(eltype(grid)), abstol=0, maxiter=10_000)
 
-function immersed_top_model(grid, free_surface)
-    return NonhydrostaticModel(grid; free_surface, buoyancy=BuoyancyTracer(), tracers=:b,
+function immersed_top_model(grid, free_surface; top_load=nothing)
+    return NonhydrostaticModel(grid; free_surface, buoyancy=BuoyancyTracer(), tracers=:b, top_load,
                                pressure_solver=immersed_top_pressure_solver(grid))
 end
 
@@ -41,9 +41,9 @@ function velocity_divergence(model)
 end
 
 function test_nonhydrostatic_immersed_top_rest_state(FT, arch, ImmersedBoundary, free_surface)
-    top_load = TopLoad(BuoyancyTracer(), (; b = (x, z) -> z / 2))
-    grid = immersed_top_grid(arch, FT, ImmersedBoundary; top_load)
-    model = immersed_top_model(grid, free_surface)
+    top_load = TopLoad((; b = (x, z) -> z / 2))
+    grid = immersed_top_grid(arch, FT, ImmersedBoundary)
+    model = immersed_top_model(grid, free_surface; top_load)
     set!(model, b=(x, z) -> z / 2)
 
     for _ in 1:10

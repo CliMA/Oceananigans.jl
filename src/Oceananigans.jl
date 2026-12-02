@@ -27,7 +27,7 @@ export
 
     # Immersed boundaries
     ImmersedBoundaryGrid,
-    GridFittedBoundary, GridFittedBottom, PartialCellBottom, TopLoad,
+    GridFittedBoundary, GridFittedBottom, PartialCellBottom,
     GridFittedVerticalBoundaries, PartialCellVerticalBoundaries,
     ImmersedBoundaryCondition, bottom_height_field,
 
@@ -94,7 +94,7 @@ export
     ConservativeFormulation, VectorInvariantFormulation,
     PressureField, fields, ZCoordinate, ZStarCoordinate,
     BulkDrag, LinearFormulation, QuadraticFormulation,
-    BoundaryConditionOperation, top_load_potential,
+    BoundaryConditionOperation, TopLoad, top_load_potential,
 
     # Hydrostatic free surface model stuff
     VectorInvariant, ExplicitFreeSurface, ImplicitFreeSurface, SplitExplicitFreeSurface,

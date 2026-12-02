@@ -148,14 +148,14 @@ function remeshing_model(FT, arch, Boundary; top_height=capped_top, top_load=0, 
     z = MutableVerticalDiscretization(collect(-5:0))
     underlying_grid = RectilinearGrid(arch, FT; size=(6, 2, 5), x=(0, remeshing_domain_length), y=(0, 2kilometers), z,
                                       topology=(Bounded, Periodic, Bounded))
-    ibg = ImmersedBoundaryGrid(underlying_grid, Boundary(; bottom_height=-5, top_height, top_load); active_cells_map)
+    ibg = ImmersedBoundaryGrid(underlying_grid, Boundary(; bottom_height=-5, top_height); active_cells_map)
     tracers = isnothing(buoyancy) ? (:c,) : (:b, :c)
-    return HydrostaticFreeSurfaceModel(ibg; free_surface = SplitExplicitFreeSurface(ibg; substeps=8), tracers, buoyancy, kw...)
+    return HydrostaticFreeSurfaceModel(ibg; free_surface = SplitExplicitFreeSurface(ibg; substeps=8), tracers, buoyancy, top_load, kw...)
 end
 
 surface_state(model) = (vec(Array(interior(model.free_surface.displacement))),
                         vec(heights(model.grid)[2]),
-                        vec(Array(interior(Field{Center, Center, Nothing}(model.grid.underlying_grid; data=model.grid.immersed_boundary.top_load)))))
+                        vec(Array(interior(model.pressure.top_load))))
 
 function test_remesh_immersed_top(FT, arch, Boundary)
     model = remeshing_model(FT, arch, Boundary; timestepper=:SplitRungeKutta3, vertical_coordinate=ZStarCoordinate())

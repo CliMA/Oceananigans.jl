@@ -1,6 +1,6 @@
 using DocStringExtensions: TYPEDEF, TYPEDFIELDS
 using Oceananigans.Fields: Field
-using Oceananigans.ImmersedBoundaries: ImmersedTopIBG, immersed_cell
+using Oceananigans.ImmersedBoundaries: ImmersedTopIBG, immersed_cell, bottom_cell, top_cell
 using Oceananigans.Operators: Az_∂zᶜᶜᶠ
 using Oceananigans.Solvers: Solvers, V∇²ᶜᶜᶜ
 
@@ -37,7 +37,11 @@ Base.summary(solver::ImmersedTopFreeSurfacePoissonSolver) =
 
 @inline covered_wet_column(i, j, k, grid) = top_covered_column(i, j, grid) & !inactive_cell(i, j, k, grid)
 
-@inline free_surface_index(i, j, grid::ImmersedTopIBG) = max(topmost_active_index(i, j, grid), 1)
+@inline function free_surface_index(i, j, grid::ImmersedTopIBG)
+    kᵇ = bottom_cell(i, j, grid.underlying_grid, grid.immersed_boundary)
+    kᵗ = top_cell(i, j, grid.underlying_grid, grid.immersed_boundary)
+    return ifelse(kᵇ > kᵗ, 1, max(kᵗ, 1))
+end
 
 @inline free_surface_spacing(i, j, k, grid::ImmersedTopIBG) =
     ifelse(top_covered_column(i, j, grid), Δzᶜᶜᶜ(i, j, k, grid), Δzᵃᵃᶠ(i, j, grid.Nz+1, grid))

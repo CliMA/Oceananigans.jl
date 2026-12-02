@@ -1,52 +1,45 @@
 using Oceananigans.BuoyancyFormulations: buoyancy_perturbationᶜᶜᶜ, ĝ_z
-using Oceananigans.Grids: c, f, rnode, inactive_node
-using Oceananigans.ImmersedBoundaries: GFBTIBG, PCBTIBG, top_height
+using Oceananigans.Grids: c, f, rnode
+using Oceananigans.ImmersedBoundaries: GFBTIBG, PCBTIBG, top_height, bottom_cell, top_cell
 using Oceananigans.Operators: σⁿ
 
 #####
 ##### Hydrostatic pressure beneath an immersed top, integrated downward from the top
 #####
 
-update_hydrostatic_pressure!(pHY′, arch, ibg::GFBTIBG, buoyancy, tracers; parameters = surface_kernel_parameters(ibg)) =
-    launch!(arch, ibg, parameters, _update_immersed_top_hydrostatic_pressure!, pHY′, ibg, buoyancy, tracers)
+update_hydrostatic_pressure!(pHY′, arch, ibg::GFBTIBG, buoyancy, tracers, top_load; parameters = surface_kernel_parameters(ibg)) =
+    launch!(arch, ibg, parameters, _update_immersed_top_hydrostatic_pressure!, pHY′, ibg, buoyancy, tracers, top_load)
 
-update_hydrostatic_pressure!(pHY′, arch, ibg::PCBTIBG, buoyancy, tracers; parameters = surface_kernel_parameters(ibg)) =
-    launch!(arch, ibg, parameters, _update_immersed_top_hydrostatic_pressure!, pHY′, ibg, buoyancy, tracers)
+update_hydrostatic_pressure!(pHY′, arch, ibg::PCBTIBG, buoyancy, tracers, top_load; parameters = surface_kernel_parameters(ibg)) =
+    launch!(arch, ibg, parameters, _update_immersed_top_hydrostatic_pressure!, pHY′, ibg, buoyancy, tracers, top_load)
 
-update_hydrostatic_pressure!(::Nothing, arch, ::GFBTIBG, buoyancy, tracers; kw...) = nothing
-update_hydrostatic_pressure!(::Nothing, arch, ::PCBTIBG, buoyancy, tracers; kw...) = nothing
+update_hydrostatic_pressure!(::Nothing, arch, ::GFBTIBG, args...; kw...) = nothing
+update_hydrostatic_pressure!(::Nothing, arch, ::PCBTIBG, args...; kw...) = nothing
 
 @inline function upper_half_spacing(i, j, k, grid)
     zᶜ = rnode(i, j, k, grid, c, c, c)
     return ifelse(k == grid.Nz,
-                  rnode(i, j, k + 1, grid, c, c, f) - zᶜ,
+                   rnode(i, j, k + 1, grid, c, c, f) - zᶜ,
                   (rnode(i, j, k + 1, grid, c, c, c) - zᶜ) / 2)
 end
 
 @inline function lower_half_spacing(i, j, k, grid)
     zᶜ = rnode(i, j, k, grid, c, c, c)
     return ifelse(k == 1,
-                  zᶜ - rnode(i, j, k, grid, c, c, f),
+                   zᶜ - rnode(i, j, k,     grid, c, c, f),
                   (zᶜ - rnode(i, j, k - 1, grid, c, c, c)) / 2)
 end
 
-@inline function topmost_active_index(i, j, grid)
-    kᵗ = 0
-    for k in grid.Nz : -1 : 1
-        active = !inactive_node(i, j, k, grid, c, c, c)
-        kᵗ = ifelse((kᵗ == 0) & active, k, kᵗ)
-    end
-    return kᵗ
-end
-
 @inline column_top_load(i, j, grid, ::Nothing) = zero(grid)
-@inline column_top_load(i, j, grid, top_load) = @inbounds top_load[i, j, 1]
+@inline column_top_load(i, j, grid, top_load)  = @inbounds top_load[i, j, 1]
 
-@kernel function _update_immersed_top_hydrostatic_pressure!(pHY′, ibg, buoyancy, C)
+@kernel function _update_immersed_top_hydrostatic_pressure!(pHY′, ibg, buoyancy, C, top_load)
     i, j = @index(Global, NTuple)
-    kᵗ = topmost_active_index(i, j, ibg)
+    kᵇ = bottom_cell(i, j, ibg.underlying_grid, ibg.immersed_boundary)
+    kᵗ = top_cell(i, j, ibg.underlying_grid, ibg.immersed_boundary)
+    kᵗ = ifelse(kᵇ > kᵗ, 0, kᵗ)
     rᵗ = top_height(i, j, ibg)
-    Φ = column_top_load(i, j, ibg, ibg.immersed_boundary.top_load)
+    Φ  = column_top_load(i, j, ibg, top_load)
     integrate_immersed_top_hydrostatic_pressure!(pHY′, i, j, ibg, kᵗ, rᵗ, Φ, buoyancy, C)
 end
 

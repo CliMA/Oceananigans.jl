@@ -2,8 +2,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Oceananigans.Advection: div_Uc, materialize_advection
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.ImmersedBoundaries: TopLoad, bottom_height_interior, immersed_cell, mask_immersed_field!
-using Oceananigans.Models: top_load_potential
+using Oceananigans.ImmersedBoundaries: immersed_cell, mask_immersed_field!
 using Oceananigans.Grids: inactive_node, znode, column_depthᶠᶜᵃ, static_column_depthᶠᶜᵃ, static_column_depthᶜᶜᵃ
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: immersed_top_advective_form_correctionᶜᶜᶜ, compute_w_from_continuity!,
                                                         update_zstar_scaling!
@@ -352,29 +351,36 @@ function test_immersed_top_rest_state(FT, arch)
 
     top(x) = min(0, -0.93 + 1.7x)
     b(x, z) = z / 2
-    top_load = TopLoad(BuoyancyTracer(), (; b))
 
     for Boundaries in (GridFittedVerticalBoundaries, PartialCellVerticalBoundaries)
         ibg = ImmersedBoundaryGrid(underlying_grid, Boundaries(bottom_height=-0.98, top_height=top))
-        @test isnothing(ibg.immersed_boundary.top_load)
 
         control = rest_state_model(ibg)
+        @test isnothing(control.pressure.top_load)
         @test maximum(abs, interior(control.velocities.u)) > 1e-3
 
         Φ = top_load_potential(ibg, BuoyancyTracer(), (; b))
-        field_loaded_ibg = ImmersedBoundaryGrid(underlying_grid, Boundaries(bottom_height=-0.98, top_height=top, top_load=Φ))
-        loaded_ibg = ImmersedBoundaryGrid(underlying_grid, Boundaries(bottom_height=-0.98, top_height=top, top_load=top_load))
+        field_loaded = rest_state_model(ibg; top_load=Φ)
+        model = rest_state_model(ibg; top_load=TopLoad((; b)))
 
-        @test Array(bottom_height_interior(loaded_ibg.immersed_boundary.top_load)) == Array(interior(Φ))
-        @test loaded_ibg.immersed_boundary == field_loaded_ibg.immersed_boundary
-        @test loaded_ibg.immersed_boundary != ibg.immersed_boundary
+        @test Array(interior(model.pressure.top_load)) == Array(interior(Φ))
+        @test Array(interior(field_loaded.velocities.u)) == Array(interior(model.velocities.u))
 
-        model = rest_state_model(loaded_ibg)
         tol = 5000 * eps(FT)
         @test maximum(abs, interior(model.velocities.u)) ≤ tol
         @test maximum(abs, interior(model.velocities.w)) ≤ tol
         @test maximum(abs, interior(model.free_surface.displacement)) ≤ tol
+
+        unloaded = NonhydrostaticModel(ibg; buoyancy=BuoyancyTracer(), tracers=:b)
+        loaded = NonhydrostaticModel(ibg; buoyancy=BuoyancyTracer(), tracers=:b, top_load=Φ)
+        set!(unloaded, b=b)
+        set!(loaded, b=b)
+        δp = Array(interior(loaded.pressures.pHY′)) .- Array(interior(unloaded.pressures.pHY′))
+        @test all(isapprox.(δp, Array(interior(Φ)); atol=100 * eps(FT)))
     end
+
+    @test_throws ArgumentError HydrostaticFreeSurfaceModel(underlying_grid; buoyancy=BuoyancyTracer(), tracers=:b, top_load=TopLoad((; b)))
+    @test_throws ArgumentError NonhydrostaticModel(underlying_grid; buoyancy=BuoyancyTracer(), tracers=:b, top_load=TopLoad((; b)))
 
     return nothing
 end
@@ -384,11 +390,11 @@ function test_immersed_top_zstar_rest_state(FT, arch)
     underlying_grid = RectilinearGrid(arch, FT; size=(16, 20), x=(0, 1), z, topology=(Bounded, Flat, Bounded))
 
     top(x) = min(0, -0.93 + 1.7x)
-    top_load = TopLoad(BuoyancyTracer(), (; b = (x, z) -> z / 2))
+    top_load = TopLoad((; b = (x, z) -> z / 2))
 
     for Boundaries in (GridFittedVerticalBoundaries, PartialCellVerticalBoundaries)
-        ibg = ImmersedBoundaryGrid(underlying_grid, Boundaries(bottom_height=-0.98, top_height=top, top_load=top_load))
-        model = rest_state_model(ibg; vertical_coordinate=ZStarCoordinate(), timestepper=:SplitRungeKutta3)
+        ibg = ImmersedBoundaryGrid(underlying_grid, Boundaries(bottom_height=-0.98, top_height=top))
+        model = rest_state_model(ibg; top_load, vertical_coordinate=ZStarCoordinate(), timestepper=:SplitRungeKutta3)
 
         tol = 5000 * eps(FT)
         @test maximum(abs, interior(model.velocities.u)) ≤ tol

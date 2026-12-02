@@ -238,8 +238,7 @@ immersed_top_state(grid) = nothing
 function immersed_top_state(grid::ImmersedTopIBG)
     ib = grid.immersed_boundary
     return (bottom_height = prognostic_state(ib.bottom_height),
-            top_height    = prognostic_state(ib.top_height),
-            top_load      = prognostic_state(ib.top_load))
+            top_height    = prognostic_state(ib.top_height))
 end
 
 function Oceananigans.restore_prognostic_state!(::ZStarCoordinate, grid, from)
@@ -264,7 +263,6 @@ function restore_immersed_top_state!(grid::ImmersedTopIBG, from)
     ib = grid.immersed_boundary
     restore_prognostic_state!(ib.bottom_height, from.bottom_height)
     restore_prognostic_state!(ib.top_height,    from.top_height)
-    restore_prognostic_state!(ib.top_load,      from.top_load)
     compute_vertical_boundary_indices!(grid)
     return nothing
 end
