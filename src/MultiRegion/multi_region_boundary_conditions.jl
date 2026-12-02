@@ -183,20 +183,6 @@ end
                                     fc.kernels,
                                     _getregion(fc.ordered_bcs, i))
 
-@inline Utils.getregion(bc::BoundaryCondition, i) = BoundaryCondition(bc.classification, _getregion(bc.condition, i))
-
-@inline Utils.getregion(c::XZReducedCondition{D}, i) where D = XZReducedCondition{D}(_getregion(c.condition, i))
-
-@inline Utils.getregion(cf::ContinuousBoundaryFunction{X, Y, Z, I}, i) where {X, Y, Z, I} =
-            ContinuousBoundaryFunction{X, Y, Z, I}(cf.func,
-                                                _getregion(cf.parameters, i),
-                                                cf.field_dependencies,
-                                                cf.field_dependencies_indices,
-                                                cf.field_dependencies_interp)
-
-@inline Utils.getregion(df::DiscreteBoundaryFunction, i) =
-            DiscreteBoundaryFunction(_getregion(df.func, i), _getregion(df.parameters, i))
-
 @inline Utils._getregion(fc::FieldBoundaryConditions, i) =
             FieldBoundaryConditions(getregion(fc.west, i),
                                     getregion(fc.east, i),
@@ -208,18 +194,10 @@ end
                                     fc.kernels,
                                     getregion(fc.ordered_bcs, i))
 
-@inline Utils._getregion(bc::BoundaryCondition, i) = BoundaryCondition(bc.classification, getregion(bc.condition, i))
-
-@inline Utils._getregion(c::XZReducedCondition{D}, i) where D = XZReducedCondition{D}(getregion(c.condition, i))
-
-@inline Utils._getregion(cf::ContinuousBoundaryFunction{X, Y, Z, I}, i) where {X, Y, Z, I} =
-            ContinuousBoundaryFunction{X, Y, Z, I}(cf.func,
-                                                getregion(cf.parameters, i),
-                                                cf.field_dependencies,
-                                                cf.field_dependencies_indices,
-                                                cf.field_dependencies_interp)
-
-@inline Utils._getregion(df::DiscreteBoundaryFunction, i) = DiscreteBoundaryFunction(getregion(df.func, i), getregion(df.parameters, i))
+@regional BoundaryCondition
+@regional XZReducedCondition{D}
+@regional ContinuousBoundaryFunction{X, Y, Z, I}
+@regional DiscreteBoundaryFunction
 
 # Everything goes for multi-region BC
 validate_boundary_condition_location(::MultiRegionObject, ::Center, side) = nothing

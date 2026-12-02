@@ -55,6 +55,43 @@ end
 @inline getregion(nt::NamedTuple, i)  = NamedTuple{keys(nt)}(_getregion(Tuple(nt), i))
 @inline _getregion(nt::NamedTuple, i) = NamedTuple{keys(nt)}(getregion(Tuple(nt), i))
 
+"""
+    @regional T
+    @regional T{P₁, P₂, ...}
+
+Define `getregion` and `_getregion` for the container type `T`, so that a `T` holding multi-region
+objects can be passed to `@apply_regionally`. Both rebuild a `T` from the regions of its fields: each
+field, in the order of `fieldnames(T)`, goes through `getregion` (or `_getregion`) to the positional
+constructor of `T`. A field that is not regional is passed unchanged. `@apply_regionally` splits a `T`
+when the call is regional; for a `T` that should make the call regional by itself, also extend `isregional`.
+
+The second form is for a type whose constructor takes leading type parameters that its fields do not
+determine. `@regional XZReducedCondition{D}` defines the methods for `x::XZReducedCondition{D}` and
+rebuilds `x` with `XZReducedCondition{D}(...)`.
+
+`T` must be defined where the macro is expanded.
+"""
+macro regional(T)
+    type, parameters = T isa Expr && T.head === :curly ? (T.args[1], T.args[2:end]) : (T, [])
+    names = fieldnames(Core.eval(__module__, type))
+
+    # `getregion` and `_getregion` alternate down nested containers, as for `Tuple` and `NamedTuple`,
+    # so that the compiler can infer through the recursion
+    outer_arguments = [:($_getregion(getfield(x, $(QuoteNode(name))), r)) for name in names]
+    inner_arguments = [:($getregion(getfield(x, $(QuoteNode(name))), r)) for name in names]
+
+    container = esc(T)
+    where_parameters = map(esc, parameters)
+    signature(f) = isempty(where_parameters) ? :($f(x::$container, r)) :
+                                               Expr(:where, :($f(x::$container, r)), where_parameters...)
+    definition(f, arguments) = Expr(:(=), signature(f), Expr(:block, :($container($(arguments...)))))
+
+    return quote
+        @inline $(definition(:($Utils.getregion), outer_arguments))
+        @inline $(definition(:($Utils._getregion), inner_arguments))
+    end
+end
+
 @inline isregional(a)                   = false
 @inline isregional(::MultiRegionObject) = true
 

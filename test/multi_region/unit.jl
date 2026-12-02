@@ -2,7 +2,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Oceananigans.Diagnostics: hasnan
 using Oceananigans.Fields: dot!
-using Oceananigans.Utils: getregion
+using Oceananigans.Utils: getregion, _getregion
 
 # To be extended as we find new use cases
 @testset "Test @apply_regionally macro" begin
@@ -16,6 +16,29 @@ using Oceananigans.Utils: getregion
 
     @apply_regionally a = b + 1
     @test a == MultiRegionObject((5, 6, 7))
+end
+
+struct RegionalPair{A, B}
+    a :: A
+    b :: B
+end
+
+struct TaggedRegionalValue{T, V}
+    value :: V
+end
+
+TaggedRegionalValue{T}(value::V) where {T, V} = TaggedRegionalValue{T, V}(value)
+
+@regional RegionalPair
+@regional TaggedRegionalValue{T}
+
+@testset "Test @regional macro" begin
+    pair = RegionalPair(MultiRegionObject((1, 2)), :shared)
+    @test getregion(pair, 2) == RegionalPair(2, :shared)
+    @test _getregion(pair, 1) == RegionalPair(1, :shared)
+
+    tagged = TaggedRegionalValue{:tag}(MultiRegionObject((3, 4)))
+    @test getregion(tagged, 2) == TaggedRegionalValue{:tag}(4)
 end
 
 @kernel function _test_kernel!(a)

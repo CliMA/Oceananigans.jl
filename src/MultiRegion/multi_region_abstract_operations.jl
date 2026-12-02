@@ -26,15 +26,11 @@ Fields.indices(β::MultiRegionBinaryOperation) = construct_regionally(intersect_
 Fields.indices(Π::MultiRegionMultiaryOperation) = construct_regionally(intersect_indices, location(Π), Π.args...)
 Fields.indices(κ::MultiRegionKernelFunctionOperation) = construct_regionally(intersect_indices, location(κ), κ.arguments...)
 
-for T in [:BinaryOperation, :UnaryOperation, :MultiaryOperation, :Derivative, :ConditionalOperation]
-    @eval begin
-        @inline Utils.getregion(f::$T{LX, LY, LZ}, r) where {LX, LY, LZ} =
-                                $T{LX, LY, LZ}(Tuple(_getregion(getproperty(f, n), r) for n in fieldnames($T))...)
-
-        @inline Utils._getregion(f::$T{LX, LY, LZ}, r) where {LX, LY, LZ} =
-                                 $T{LX, LY, LZ}(Tuple(getregion(getproperty(f, n), r) for n in fieldnames($T))...)
-    end
-end
+@regional BinaryOperation{LX, LY, LZ}
+@regional UnaryOperation{LX, LY, LZ}
+@regional MultiaryOperation{LX, LY, LZ}
+@regional Derivative{LX, LY, LZ}
+@regional ConditionalOperation{LX, LY, LZ}
 
 @inline Utils.getregion(κ::KernelFunctionOperation{LX, LY, LZ}, r) where {LX, LY, LZ} =
                         KernelFunctionOperation{LX, LY, LZ}(_getregion(κ.kernel_function, r),
