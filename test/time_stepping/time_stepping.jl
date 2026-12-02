@@ -401,7 +401,7 @@ using Oceananigans.TimeSteppers: SSPRungeKutta3TimeStepper
 
 import Oceananigans: prognostic_fields, fields
 import Oceananigans.TimeSteppers: ssp_substep!, cache_current_fields!, update_state!,
-                                  update_stage_state!, finish_time_step!
+                                  update_stage_state!, finalize_time_step!
 
 # ∂c/∂t = -λ c, with every stage and every step recorded
 mutable struct DecayModel{TS, A, G, K, C, F} <: AbstractModel{TS, A}
@@ -439,7 +439,7 @@ function update_stage_state!(model::DecayModel, stage, callbacks)
     return nothing
 end
 
-function finish_time_step!(model::DecayModel, Δt, callbacks)
+function finalize_time_step!(model::DecayModel, Δt, callbacks)
     push!(model.finished_iterations, model.clock.iteration)
     return nothing
 end

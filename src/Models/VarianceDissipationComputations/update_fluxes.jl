@@ -71,7 +71,7 @@ function cache_fluxes!(dissipation, model, tracer_name::Symbol, tracer_id)
 
     if timestepper isa QuasiAdamsBashforth2TimeStepper
         parent(cⁿ⁻¹) .= parent(c)
-    elseif (timestepper isa MultiStageTimeStepper) && (stage == timestepper.Nstages)
+    elseif (timestepper isa MultiStageTimeStepper) && (stage == number_of_stages(timestepper))
         parent(cⁿ⁻¹) .= parent(c)
     end
 
@@ -89,7 +89,7 @@ end
 
 # The state of stage m feeds stage m+1 and enters Σₘ βₘ Fᵐ with βₘ₊₁; the last stage restarts the sum with β₁
 ssp_accumulation_weights(ts, stage, grid) =
-    convert.(eltype(grid), (ssp_quadrature_weights(ts.coefficients)[mod1(stage + 1, ts.Nstages)], stage < ts.Nstages))
+    convert.(eltype(grid), (ssp_quadrature_weights(ts.coefficients)[mod1(stage + 1, number_of_stages(ts))], stage < number_of_stages(ts)))
 
 cache_advective_fluxes!(Fⁿ, Fⁿ⁻¹, grid, params, ts::SSPRungeKutta3TimeStepper, stage, advection, U, c) =
     launch!(architecture(grid), grid, params, _accumulate_ssp_advective_fluxes!, Fⁿ, grid, advection, U, c,

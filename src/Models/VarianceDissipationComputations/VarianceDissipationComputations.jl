@@ -18,7 +18,8 @@ using Oceananigans.TimeSteppers: QuasiAdamsBashforth2TimeStepper,
                                  SplitRungeKuttaTimeStepper,
                                  SSPRungeKutta3TimeStepper,
                                  MultiStageTimeStepper,
-                                 ssp_quadrature_weights
+                                 ssp_quadrature_weights,
+                                 number_of_stages
 using Oceananigans.TurbulenceClosures: _diffusive_flux_x,
                                        _diffusive_flux_y,
                                        _diffusive_flux_z

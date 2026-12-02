@@ -7,7 +7,6 @@ scheme. With a split-explicit free surface, every stage restarts the barotropic 
 
 Fields
 ======
-- `Nstages`: number of stages
 - `coefficients`: Shu-Osher pairs `(a, b)` of each stage, `Ψᵐ = a Ψⁿ + b (Ψᵐ⁻¹ + Δt Gᵐ)`
 - `Gⁿ`: tendency fields at the current stage
 - `Ψ⁻`: prognostic fields cached at the beginning of the time step
@@ -17,7 +16,6 @@ Fields
   Oceananigans' models ignore it; it is read by the `ssp_substep!` of models that support other treatments
 """
 struct SSPRungeKutta3TimeStepper{C, TG, PF, TI, B, R} <: AbstractTimeStepper
-    Nstages         :: Int
     coefficients    :: C
     Gⁿ              :: TG
     Ψ⁻              :: PF
@@ -50,8 +48,10 @@ function SSPRungeKutta3TimeStepper(grid, prognostic_fields, args...;
     coefficients = map(c -> convert.(FT, c), ((0, 1), (3//4, 1//4), (1//3, 2//3)))
     Ψᵐ⁻¹ = map(similar, haskey(Ψ⁻, :U) ? (; Ψ⁻.η, Ψ⁻.U, Ψ⁻.V) : NamedTuple())
 
-    return SSPRungeKutta3TimeStepper(length(coefficients), coefficients, Gⁿ, Ψ⁻, implicit_solver, Ψᵐ⁻¹, rounding)
+    return SSPRungeKutta3TimeStepper(coefficients, Gⁿ, Ψ⁻, implicit_solver, Ψᵐ⁻¹, rounding)
 end
+
+@inline number_of_stages(ts::SSPRungeKutta3TimeStepper) = length(ts.coefficients)
 
 ssp_quadrature_weights(coefficients) = ntuple(m -> prod(last, coefficients[m:end]), length(coefficients))
 ssp_stage_fractions(coefficients)    = accumulate((τ, (a, b)) -> b * (τ + 1), coefficients; init = 0)
@@ -76,7 +76,7 @@ are advanced at the beginning of each stage with the same blend, `Xᵐ = a Xⁿ 
 is the particle velocity at the beginning of the stage (see `substep_lagrangian_particles!`).
 
 Models customize the step through `ssp_substep!` and `cache_current_fields!` (required),
-and through `update_stage_state!` and `finish_time_step!` (optional, see their docstrings).
+and through `update_stage_state!` and `finalize_time_step!` (optional, see their docstrings).
 """
 function time_step!(model::AbstractModel{<:SSPRungeKutta3TimeStepper}, Δt; callbacks=[])
 
@@ -102,7 +102,7 @@ function time_step!(model::AbstractModel{<:SSPRungeKutta3TimeStepper}, Δt; call
 
         model.clock.time = stage_times[stage]
 
-        if stage == model.timestepper.Nstages
+        if stage == number_of_stages(model.timestepper)
             model.clock.last_Δt = Δt
         end
 
@@ -111,7 +111,7 @@ function time_step!(model::AbstractModel{<:SSPRungeKutta3TimeStepper}, Δt; call
 
     model.clock.iteration += 1
 
-    finish_time_step!(model, Δt, callbacks)
+    finalize_time_step!(model, Δt, callbacks)
 
     # Once per time step: the particle state is not reset to tⁿ between stages, so per-stage updates would compound
     update_lagrangian_particle_state!(model)
@@ -136,12 +136,12 @@ Defaults to `update_state!(model, callbacks)`; models extend it to do less work 
 update_stage_state!(model, stage, callbacks) = update_state!(model, callbacks)
 
 """
-    finish_time_step!(model, Δt, callbacks)
+    finalize_time_step!(model, Δt, callbacks)
 
 Do work that `model` needs once per strong-stability-preserving Runge-Kutta step, after the last stage,
 the final `update_stage_state!` and the clock's iteration update. Defaults to no work.
 """
-finish_time_step!(model, Δt, callbacks) = nothing
+finalize_time_step!(model, Δt, callbacks) = nothing
 
 function maybe_prepare_first_time_step!(model::AbstractModel{<:SSPRungeKutta3TimeStepper}, Δt, callbacks)
     if model.clock.iteration == 0
