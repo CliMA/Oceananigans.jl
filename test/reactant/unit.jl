@@ -726,3 +726,18 @@ end
     @jit compile_options=reactant_compile_options(raise=false, raise_first=false) store_adaptive_Δt!(c, td, Reactant.ConcreteRNumber(3.0))
     @test all(Array(interior(c)) .== 3)
 end
+
+# An eagerly computed average divides its sum over the whole array: a broadcast into the interior,
+# a `SubArray`, indexes a device array element by element
+@testset "Eager averages of fields on ReactantState" begin
+    kw = (size = (4, 4, 4), x = (0, 4), y = (0, 4), z = (0, 4), topology = (Periodic, Periodic, Bounded))
+    profile(x, y, z) = z + x / 10
+    averages = map((CPU(), ReactantState())) do arch
+        c = CenterField(RectilinearGrid(arch; kw...))
+        set!(c, profile)
+        (horizontal = Field(Average(c, dims = (1, 2))), total = Field(Average(c)))
+    end
+    cpu, reactant = averages
+    @test Array(interior(reactant.horizontal)) ≈ Array(interior(cpu.horizontal))
+    @test Array(interior(reactant.total)) ≈ Array(interior(cpu.total))
+end

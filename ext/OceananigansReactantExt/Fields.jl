@@ -3,10 +3,10 @@ module Fields
 using ..Grids: ReactantGrid, ShardedGrid
 using ..OceananigansReactantExt: OceananigansReactantExt, deconcretize
 using Oceananigans: Oceananigans
-using Oceananigans.AbstractOperations: AbstractOperation
+using Oceananigans.AbstractOperations: AbstractOperation, Averaging
 using Oceananigans.Architectures: CPU, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: Field, ReducedAbstractField, copyable_fields, interior, interpolate!, set!
+using Oceananigans.Fields: Field, ReducedAbstractField, Scan, copyable_fields, interior, interpolate!, set!
 using Reactant: Reactant
 
 const ReactantField{LX, LY, LZ, O} = Field{LX, LY, LZ, O, <:ReactantGrid}
@@ -119,6 +119,18 @@ for reduction in (:sum, :maximum, :minimum, :all, :any, :prod)
         Base.$(reduction)(f::Function, a::ReactantOperation; kwargs...) =
             Base.$(reduction)(f, Field(a); kwargs...)
     end
+end
+
+# The average of a field over a number of cells, computed outside a compiled program. The sum is
+# divided over the whole array, which Reactant broadcasts: the interior is a `SubArray`, and a
+# broadcast into it falls back to Base's, which indexes the device array element by element.
+# An average whose volume is a field (a stretched or immersed grid) keeps the generic method.
+const NumberAverage = Scan{<:Averaging{<:Number}}
+
+function Oceananigans.AbstractOperations.average!(avg::ReactantField{<:Any, <:Any, <:Any, <:NumberAverage}, operand)
+    sum!(avg, operand)
+    parent(avg) ./= avg.operand.type.volume
+    return avg
 end
 
 # No need to synchronize -> it should be implicit
