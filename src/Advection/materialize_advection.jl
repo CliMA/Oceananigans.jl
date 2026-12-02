@@ -55,12 +55,3 @@ function materialize_advection(weno::WENO{N, FT, Nothing}, grid) where {N, FT}
                             materialize_advection(weno.advecting_velocity_scheme, grid),
                             weno.time_discretization)
 end
-
-function materialize_advection(s::THINCBVD{N, FT, TD}, grid) where {N, FT, TD}
-    edges = map(d -> topology(grid, d) === Flat ? nothing : (CenterField(grid), CenterField(grid)), (1, 2, 3))
-    R⁺, R⁻ = CenterField(grid), CenterField(grid)
-    fill!(R⁺, 1)
-    fill!(R⁻, 1)
-    empty_range = Ref((convert(FT, Inf), convert(FT, -Inf)))
-    return THINCBVD{N, FT, TD}(materialize_advection(s.weno, grid), s.steepnesses, s.base_steepness, edges, (R⁺, R⁻), empty_range)
-end
