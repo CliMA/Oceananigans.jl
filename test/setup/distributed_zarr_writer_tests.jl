@@ -43,10 +43,7 @@ end
 
 topology = partition == "ybounded" ? (Periodic, Bounded, Periodic) : (Periodic, Periodic, Periodic)
 
-grid = RectilinearGrid(arch,
-                       size     = (8, 8, 4),
-                       extent   = (1, 1, 1),
-                       topology = topology)
+grid = RectilinearGrid(arch; size = (8, 8, 4), extent = (1, 1, 1), topology)
 
 model = NonhydrostaticModel(grid; tracers=:c)
 # Seed every grid point with x-coordinate to make per-rank slabs distinguishable.
