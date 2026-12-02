@@ -47,8 +47,8 @@ which ends up at the location `fcc`.
 @inline function div_𝐯u(i, j, k, grid, advection, U, u)
     ∇F = (δxᶠᵃᵃ(i, j, k, grid, _advective_momentum_flux_Uu, advection, U[1], u) +
           δyᵃᶜᵃ(i, j, k, grid, _advective_momentum_flux_Vu, advection, U[2], u) +
-          δzᵃᵃᶜ(i, j, k, grid, _advective_momentum_flux_Wu, advection, U[3], u)) 
-          
+          δzᵃᵃᶜ(i, j, k, grid, _advective_momentum_flux_Wu, advection, U[3], u))
+
     return V⁻¹ᶠᶜᶜ(i, j, k, grid) * ∇F
 end
 
@@ -67,7 +67,7 @@ which ends up at the location `cfc`.
     ∇F = (δxᶜᵃᵃ(i, j, k, grid, _advective_momentum_flux_Uv, advection, U[1], v) +
           δyᵃᶠᵃ(i, j, k, grid, _advective_momentum_flux_Vv, advection, U[2], v) +
           δzᵃᵃᶜ(i, j, k, grid, _advective_momentum_flux_Wv, advection, U[3], v))
-    
+
     return V⁻¹ᶜᶠᶜ(i, j, k, grid) * ∇F
 end
 

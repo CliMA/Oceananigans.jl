@@ -31,7 +31,7 @@ which ends up at the location `ccc`.
 @inline function div_Uc(i, j, k, grid, advection, U, c)
     ∇F = (δxᶜᵃᵃ(i, j, k, grid, _advective_tracer_flux_x, advection, U.u, c) +
           δyᵃᶜᵃ(i, j, k, grid, _advective_tracer_flux_y, advection, U.v, c) +
-          δzᵃᵃᶜ(i, j, k, grid, _advective_tracer_flux_z, advection, U.w, c)) 
+          δzᵃᵃᶜ(i, j, k, grid, _advective_tracer_flux_z, advection, U.w, c))
 
     # Dividing by the volume after to avoid keeping in the registers the metrics during the flux computation
     return V⁻¹ᶜᶜᶜ(i, j, k, grid) * ∇F
