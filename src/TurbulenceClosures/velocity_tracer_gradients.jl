@@ -2,17 +2,21 @@
 ##### Velocity gradients
 #####
 
+# Horizontal derivatives are taken at fixed physical height z (with chain-rule
+# corrections on grids with a mutable vertical discretization), since strain is a
+# physical quantity independent of the vertical coordinate.
+
 # Diagonal
-@inline ∂x_u(i, j, k, grid, u) = ∂xᵣᶜᶜᶜ(i, j, k, grid, u)
-@inline ∂y_v(i, j, k, grid, v) = ∂yᵣᶜᶜᶜ(i, j, k, grid, v)
+@inline ∂x_u(i, j, k, grid, u) = ∂xᶜᶜᶜ(i, j, k, grid, u)
+@inline ∂y_v(i, j, k, grid, v) = ∂yᶜᶜᶜ(i, j, k, grid, v)
 @inline ∂z_w(i, j, k, grid, w) = ∂zᶜᶜᶜ(i, j, k, grid, w)
 
 # Off-diagonal
-@inline ∂x_v(i, j, k, grid, v) = ∂xᵣᶠᶠᶜ(i, j, k, grid, v)
-@inline ∂x_w(i, j, k, grid, w) = ∂xᵣᶠᶜᶠ(i, j, k, grid, w)
+@inline ∂x_v(i, j, k, grid, v) = ∂xᶠᶠᶜ(i, j, k, grid, v)
+@inline ∂x_w(i, j, k, grid, w) = ∂xᶠᶜᶠ(i, j, k, grid, w)
 
-@inline ∂y_u(i, j, k, grid, u) = ∂yᵣᶠᶠᶜ(i, j, k, grid, u)
-@inline ∂y_w(i, j, k, grid, w) = ∂yᵣᶜᶠᶠ(i, j, k, grid, w)
+@inline ∂y_u(i, j, k, grid, u) = ∂yᶠᶠᶜ(i, j, k, grid, u)
+@inline ∂y_w(i, j, k, grid, w) = ∂yᶜᶠᶠ(i, j, k, grid, w)
 
 @inline ∂z_u(i, j, k, grid, u) = ∂zᶠᶜᶠ(i, j, k, grid, u)
 @inline ∂z_v(i, j, k, grid, v) = ∂zᶜᶠᶠ(i, j, k, grid, v)
@@ -22,8 +26,8 @@
 #####
 
 # ccc strain components
-@inline Σ₁₁(i, j, k, grid, u) = ∂xᵣᶜᶜᶜ(i, j, k, grid, u)
-@inline Σ₂₂(i, j, k, grid, v) = ∂yᵣᶜᶜᶜ(i, j, k, grid, v)
+@inline Σ₁₁(i, j, k, grid, u) = ∂xᶜᶜᶜ(i, j, k, grid, u)
+@inline Σ₂₂(i, j, k, grid, v) = ∂yᶜᶜᶜ(i, j, k, grid, v)
 @inline Σ₃₃(i, j, k, grid, w) = ∂zᶜᶜᶜ(i, j, k, grid, w)
 
 @inline tr_Σ(i, j, k, grid, u, v, w) =
