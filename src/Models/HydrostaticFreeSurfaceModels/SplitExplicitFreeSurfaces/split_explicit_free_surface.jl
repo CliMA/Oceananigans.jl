@@ -479,12 +479,12 @@ materialized_kernel_parameters(::LocalHaloFilling, grid, kernel_sizes) = KernelP
 Adapt.adapt_structure(to, free_surface::SplitExplicitFreeSurface{extend_halos}) where {extend_halos} =
     SplitExplicitFreeSurface{extend_halos}(Adapt.adapt(to, free_surface.displacement),
                                            Adapt.adapt(to, free_surface.barotropic_velocities),
-                                           Adapt.adapt(to, free_surface.filtered_state),
+                                           nothing,
                                            free_surface.gravitational_acceleration,
                                            nothing,
-                                           Adapt.adapt(to, free_surface.substepping),
-                                           Adapt.adapt(to, free_surface.timestepper),
-                                           Adapt.adapt(to, free_surface.boundary_transport))
+                                           nothing,
+                                           nothing,
+                                           nothing)
 
 for Type in (SplitExplicitFreeSurface,
              CoriolisForwardBackwardScheme,

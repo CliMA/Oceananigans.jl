@@ -212,10 +212,10 @@ end
 @inline substep_fill_halos!(::Val{false}, arch, args, clock, only_local_halos) = nothing
 @inline substep_fill_halos!(::Val{true},  arch, args, clock, only_local_halos) = maybe_distributed_fill_halo_regions!(arch, args[1:end-1]..., clock, args[end]; only_local_halos)
 
-iterate_split_explicit!(free_surface::CoriolisSplitExplicit, grid, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, ::Val{Nsubsteps}, coriolis) where Nsubsteps =
-    @apply_regionally iterate_split_explicit_with_coriolis!(free_surface, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, Val(Nsubsteps), coriolis)
+iterate_split_explicit!(free_surface::CoriolisSplitExplicit, grid, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, ::Val{Nsubsteps}, start_time, coriolis) where Nsubsteps =
+    @apply_regionally iterate_split_explicit_with_coriolis!(free_surface, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, Val(Nsubsteps), start_time, coriolis)
 
-function iterate_split_explicit_with_coriolis!(free_surface, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, ::Val{Nsubsteps}, coriolis) where Nsubsteps
+function iterate_split_explicit_with_coriolis!(free_surface, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, ::Val{Nsubsteps}, start_time, coriolis) where Nsubsteps
     η           = free_surface.displacement
     grid        = free_surface.displacement.grid
     arch        = architecture(grid)
@@ -252,7 +252,7 @@ function iterate_split_explicit_with_coriolis!(free_surface, GUⁿ, GVⁿ, Δτ�
             @inbounds averaging_weight = weights[substep]
             @inbounds transport_weight = transport_weights[substep]
 
-            substep_clock = (; time = clock.time + (substep - 1) * Δτᴮ, iteration = clock.iteration, stage = 0, last_stage_Δt = Δτᴮ)
+            substep_clock = (; time = add_time_interval(start_time, Δτᴮ, substep - 1), iteration = clock.iteration, stage = 0, last_stage_Δt = Δτᴮ)
             exchange = substep > 1 && (substep - 1) % exchange_interval == 0
             only_local_halos = !exchange
 
