@@ -4,6 +4,7 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels: VectorInvariant, Prescri
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: ExplicitFreeSurface, ImplicitFreeSurface
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: SingleColumnGrid
 using Oceananigans.Models: reset!
+using Oceananigans.Fields: immersed_boundary_condition
 using Oceananigans.Advection: EnergyConserving, EnstrophyConserving, FluxFormAdvection, CrossAndSelfUpwinding, EnergyConservingUpwinding
 using Oceananigans.TurbulenceClosures
 using Oceananigans.TurbulenceClosures: CATKEVerticalDiffusivity
@@ -427,6 +428,42 @@ reduced_z_advection_log = (:info, "Using the advection scheme UpwindBiased(order
         # See: https://github.com/CliMA/Oceananigans.jl/issues/3870
         @testset "HydrostaticFreeSurfaceModel with Float32 CATKE [$arch]" begin
             @test time_step_hydrostatic_model_with_catke_works(arch, Float32)
+        end
+
+        @testset "Vector-invariant momentum tendencies in three kernels [$arch]" begin
+            underlying_grid = LatitudeLongitudeGrid(arch, size=(16, 12, 4), halo=(7, 7, 7),
+                                                    longitude=(0, 60), latitude=(-30, 30), z=(-1000, 0))
+            grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom((λ, φ) -> -800 + 10λ))
+            model = HydrostaticFreeSurfaceModel(grid; momentum_advection = WENOVectorInvariant(),
+                                                coriolis = HydrostaticSphericalCoriolis(),
+                                                closure = HorizontalScalarDiffusivity(ν=1e3),
+                                                tracers = :b, buoyancy = BuoyancyTracer())
+            set!(model, u = (λ, φ, z) -> sind(6λ) * cosd(4φ), v = (λ, φ, z) -> cosd(3λ) * sind(8φ), b = (λ, φ, z) -> 1e-5 * z)
+
+            HFSM = Oceananigans.Models.HydrostaticFreeSurfaceModels
+            Gⁿ = model.timestepper.Gⁿ
+            U = model.velocities
+            common = (model.coriolis, model.closure)
+            rest = (U, model.free_surface, model.tracers, model.buoyancy, model.closure_fields, model.pressure.pHY′,
+                    model.auxiliary_fields, model.vertical_coordinate, model.clock)
+            u_bc, v_bc = immersed_boundary_condition(U.u), immersed_boundary_condition(U.v)
+
+            function momentum_tendencies(u_advection, v_advection)
+                launch!(arch, grid, :xyz, HFSM.compute_hydrostatic_free_surface_Gu!,
+                        Gⁿ.u, grid, u_advection, common..., u_bc, rest..., model.forcing.u)
+                launch!(arch, grid, :xyz, HFSM.compute_hydrostatic_free_surface_Gv!,
+                        Gⁿ.v, grid, v_advection, common..., v_bc, rest..., model.forcing.v)
+                return Array(interior(Gⁿ.u)), Array(interior(Gⁿ.v))
+            end
+
+            Gu_fused, Gv_fused = momentum_tendencies(model.advection.momentum, model.advection.momentum)
+            split = HFSM.compute_partial_momentum_advection!(Gⁿ, grid, :xyz, model.advection.momentum, U)
+            Gu_split, Gv_split = momentum_tendencies(split.u, split.v)
+
+            @test maximum(abs, Gu_fused) > 0
+            # equal up to the multiply-adds the compiler may fuse differently in each kernel
+            @test Gu_split ≈ Gu_fused rtol=8eps()
+            @test Gv_split ≈ Gv_fused rtol=8eps()
         end
     end
 end
