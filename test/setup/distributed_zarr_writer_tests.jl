@@ -41,7 +41,9 @@ else
     error("Unknown partition: $partition")
 end
 
-topology = partition == "ybounded" ? (Periodic, Bounded, Periodic) : (Periodic, Periodic, Periodic)
+# The distributed FFT pressure solver needs z Bounded when y is Bounded; the writer checks
+# only u, v and c at z centers, so the written shapes are unchanged.
+topology = partition == "ybounded" ? (Periodic, Bounded, Bounded) : (Periodic, Periodic, Periodic)
 
 grid = RectilinearGrid(arch; size = (8, 8, 4), extent = (1, 1, 1), topology)
 
