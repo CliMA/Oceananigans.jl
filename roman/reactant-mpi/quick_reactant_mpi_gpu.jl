@@ -7,12 +7,16 @@
 # With 2 ranks there is no 2×2 partition, so corner exchanges and the distributed tripolar fold
 # (which needs an x partition) are not covered here.
 
-# Assigns one GPU per local rank and sets up NCCL; must run before reactant_test_utils.jl creates the GPU client
 using MPI
 using Reactant
-Reactant.initialize_nccl_comm!(MPI.COMM_WORLD)
 
-const test_dir = "/mnt2/romanlee/codes/Oceananigans.jl/test"
+# Assigns one GPU per rank and sets up NCCL; must run before reactant_test_utils.jl creates the GPU client
+if get(ENV, "TEST_ARCHITECTURE", "CPU") == "GPU"
+    MPI.Initialized() || MPI.Init(threadlevel=:multiple)
+    Reactant.initialize_nccl_comm!(MPI.COMM_WORLD)
+end
+
+const test_dir = joinpath(@__DIR__, "..", "..", "test")
 include(joinpath(test_dir, "setup", "reactant_test_utils.jl"))
 include(joinpath(test_dir, "setup", "reactant_correctness_utils.jl"))
 include(joinpath(test_dir, "setup", "reactant_mpi_correctness_utils.jl"))
