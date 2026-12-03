@@ -7,6 +7,10 @@
 # With 2 ranks there is no 2×2 partition, so corner exchanges and the distributed tripolar fold
 # (which needs an x partition) are not covered here.
 
+# Mirrors test/setup/run_mpi_tests.jl, which runs before test/mpi/reactant_correctness.jl in CI
+include(joinpath(@__DIR__, "..", "..", "test", "setup", "dependencies_for_runtests.jl"))
+reset_cuda_if_necessary()
+
 using MPI
 using Reactant
 
