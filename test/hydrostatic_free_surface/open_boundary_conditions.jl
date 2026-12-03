@@ -793,14 +793,22 @@ function test_free_surface_forcing_export()
     wet = Ny÷4+1:Ny
     mean_η(model) = sum(interior(model.free_surface.displacement, :, wet, :)) / (Nx * length(wet))
 
-    function run_model(export_free_surface_forcing, target = Q)
-        surface_freshwater_flux = Field{Center, Center, Nothing}(grid)
-        set!(surface_freshwater_flux, (x, y) -> y < Ly / 4 ? 0 : Jʷ)
+    function uniform_freshwater_flux()
+        flux = Field{Center, Center, Nothing}(grid)
+        set!(flux, (x, y) -> y < Ly / 4 ? 0 : Jʷ)
+        return flux
+    end
+
+    # The export follows the forcing at the clock the substeps use, so a forcing that varies within the step stays balanced
+    varying_freshwater_flux = Forcing((x, y, z, t) -> ifelse(y < Ly / 4, zero(t), Jʷ * (1 + t / (Δt * steps))))
+
+    function run_model(export_free_surface_forcing, target = Q;
+                       surface_freshwater_flux = uniform_freshwater_flux(), timestepper = :QuasiAdamsBashforth2)
         boundary_conditions = (U = FieldBoundaryConditions(west = flather(target), east = flather(target)),
                                V = FieldBoundaryConditions(south = flather(0), north = flather(0)),
                                u = zero_normal_flow(:west, :east), v = zero_normal_flow(:south, :north))
         free_surface = SplitExplicitFreeSurface(grid; substeps = 4, export_free_surface_forcing)
-        model = HydrostaticFreeSurfaceModel(grid; boundary_conditions, free_surface, buoyancy = nothing, tracers = (),
+        model = HydrostaticFreeSurfaceModel(grid; boundary_conditions, free_surface, timestepper, buoyancy = nothing, tracers = (),
                                             forcing = (; η = surface_freshwater_flux))
         η₀ = mean_η(model)
         for _ in 1:steps
@@ -826,6 +834,11 @@ function test_free_surface_forcing_export()
     net_shares = map(target -> target.outward_share, net_export.boundary_transport.targets)
     net_split = net_shares.west ≈ 6/10 && net_shares.east ≈ 6/10 && net_shares.north ≈ 4/10
 
+    varying_flat = all((:QuasiAdamsBashforth2, :SplitRungeKutta3)) do timestepper
+        varying_held, _ = run_model(true; surface_freshwater_flux = varying_freshwater_flux, timestepper)
+        return abs(varying_held) < 1e-6 * Jʷ * Δt * steps
+    end
+
     untargeted = try
         HydrostaticFreeSurfaceModel(wall_grid; free_surface = SplitExplicitFreeSurface(wall_grid; substeps = 4, export_free_surface_forcing = true),
                                     buoyancy = nothing, tracers = ())
@@ -834,7 +847,7 @@ function test_free_surface_forcing_export()
         error isa ArgumentError
     end
 
-    return raised && flat && exported && split && net_flat && net_split && untargeted
+    return raised && flat && exported && split && net_flat && net_split && varying_flat && untargeted
 end
 
 # A time-dependent target is evaluated at the midpoint of each barotropic step, so after a step the face carries the
