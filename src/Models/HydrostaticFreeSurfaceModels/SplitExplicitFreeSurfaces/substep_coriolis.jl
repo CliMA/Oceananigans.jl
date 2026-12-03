@@ -39,6 +39,9 @@ function initialize_free_surface_state!(free_surface, baroclinic_timestepper::Sp
     return invoke(initialize_free_surface_state!, Tuple{Any, SplitRungeKuttaTimeStepper, Any}, free_surface, baroclinic_timestepper, timestepper)
 end
 
+initialize_free_surface_state!(free_surface, ::SSPRungeKutta3TimeStepper, ::CoriolisForwardBackwardScheme) =
+    throw(ArgumentError("CoriolisForwardBackwardScheme supports the QuasiAdamsBashforth2 and SplitRungeKutta timesteppers, not SSPRungeKutta3."))
+
 #####
 ##### Barotropic Coriolis operators: the stencils of `x_f_cross_U` and `y_f_cross_U` applied to the transport deviation
 #####

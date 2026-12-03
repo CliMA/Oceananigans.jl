@@ -174,5 +174,10 @@ end
             @test Array(interior(restored.free_surface.timestepper.previous_transports.U)) ==
                   Array(interior(model.free_surface.timestepper.previous_transports.U))
         end
+
+        @testset "Unsupported SSPRungeKutta3 [$(typeof(arch))]" begin
+            model = substep_coriolis_test_model(arch, :SSPRungeKutta3, FPlane(f = 1e-4), CoriolisForwardBackwardScheme())
+            @test_throws ArgumentError time_step!(model, 3600)
+        end
     end
 end
