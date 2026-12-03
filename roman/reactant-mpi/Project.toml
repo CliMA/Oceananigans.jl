@@ -18,5 +18,5 @@ GPUArraysCore = "46192b85-c4d5-4398-a991-12ede77f4527"
 CUDA = "=5.8.5, 5.9.1, ~6.0, 6.2.1"
 
 [sources]
-Oceananigans = {path = "/home/romanlee/codes/Oceananigans.jl"}
-Reactant = {path = "/home/romanlee/codes/Reactant.jl"}
+Oceananigans = {path = "../.."}
+Reactant = {path = "../../../Reactant.jl"}
