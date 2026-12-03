@@ -231,6 +231,13 @@ Base.time(sim::Simulation) = time(sim.model)
 """
 $(TYPEDSIGNATURES)
 
+Return the floating point type of the simulation's model.
+"""
+Base.eltype(sim::Simulation) = eltype(sim.model)
+
+"""
+$(TYPEDSIGNATURES)
+
 Return the current simulation iteration.
 """
 Oceananigans.Solvers.iteration(sim::Simulation) = iteration(sim.model)

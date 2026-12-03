@@ -35,7 +35,7 @@ using Statistics: mean
 
         Δt = 60.0
         Nt = 4
-        compiled_run! = @compile raise=true raise_first=true sync=true run_timesteps!(model, Δt, Nt)
+        compiled_run! = @compile compile_options=reactant_compile_options() run_timesteps!(model, Δt, Nt)
         compiled_run!(model, Δt, Nt)
         @test model.clock.iteration == Nt
     end
@@ -48,7 +48,7 @@ using Statistics: mean
 
         Δt = 60.0
         Nt = 4
-        compiled_run! = @compile raise=true raise_first=true sync=true run_timesteps!(model, Δt, Nt)
+        compiled_run! = @compile compile_options=reactant_compile_options() run_timesteps!(model, Δt, Nt)
         compiled_run!(model, Δt, Nt)
         @test model.clock.iteration == Nt
     end
@@ -69,7 +69,7 @@ using Statistics: mean
 
         Δt = 60.0
         Nt = 4
-        compiled_run! = @compile raise=true raise_first=true sync=true run_timesteps!(model, Δt, Nt)
+        compiled_run! = @compile compile_options=reactant_compile_options() run_timesteps!(model, Δt, Nt)
         compiled_run!(model, Δt, Nt)
         @test model.clock.iteration == Nt
     end
@@ -85,7 +85,7 @@ using Statistics: mean
 
         set!(model, b=z -> 1e-5 * z, e=1e-6, ϵ=1e-9)
 
-        compiled_run! = @compile raise=true raise_first=true sync=true run_timesteps!(model, 60.0, 10)
+        compiled_run! = @compile compile_options=reactant_compile_options() run_timesteps!(model, 60.0, 10)
         compiled_run!(model, 60.0, 10)
         @test minimum(model.tracers.e) < 1e-6
         @test minimum(model.tracers.ϵ) < 1e-9
@@ -127,7 +127,7 @@ using Statistics: mean
         Δt     = 60.0
         nsteps = 4
 
-        compiled_grad = Reactant.@compile raise=true raise_first=true sync=true grad_loss(
+        compiled_grad = Reactant.@compile compile_options=reactant_compile_options() grad_loss(
             model, dmodel, T_init, dT_init, Δt, nsteps)
         @test compiled_grad !== nothing
 
