@@ -442,20 +442,23 @@ reduced_z_advection_log = (:info, "Using the advection scheme UpwindBiased(order
 
             HFSM = Oceananigans.Models.HydrostaticFreeSurfaceModels
             Gⁿ = model.timestepper.Gⁿ
-            HFSM.compute_hydrostatic_momentum_tendencies!(model, model.velocities, :xyz)
-            Gu_split, Gv_split = Array(interior(Gⁿ.u)), Array(interior(Gⁿ.v))
-
-            # the fused kernels, with the whole advection scheme
             U = model.velocities
             common = (model.coriolis, model.closure)
             rest = (U, model.free_surface, model.tracers, model.buoyancy, model.closure_fields, model.pressure.pHY′,
                     model.auxiliary_fields, model.vertical_coordinate, model.clock)
             u_bc, v_bc = immersed_boundary_condition(U.u), immersed_boundary_condition(U.v)
-            launch!(arch, grid, :xyz, HFSM.compute_hydrostatic_free_surface_Gu!,
-                    Gⁿ.u, grid, model.advection.momentum, common..., u_bc, rest..., model.forcing.u)
-            launch!(arch, grid, :xyz, HFSM.compute_hydrostatic_free_surface_Gv!,
-                    Gⁿ.v, grid, model.advection.momentum, common..., v_bc, rest..., model.forcing.v)
-            Gu_fused, Gv_fused = Array(interior(Gⁿ.u)), Array(interior(Gⁿ.v))
+
+            function momentum_tendencies(u_advection, v_advection)
+                launch!(arch, grid, :xyz, HFSM.compute_hydrostatic_free_surface_Gu!,
+                        Gⁿ.u, grid, u_advection, common..., u_bc, rest..., model.forcing.u)
+                launch!(arch, grid, :xyz, HFSM.compute_hydrostatic_free_surface_Gv!,
+                        Gⁿ.v, grid, v_advection, common..., v_bc, rest..., model.forcing.v)
+                return Array(interior(Gⁿ.u)), Array(interior(Gⁿ.v))
+            end
+
+            Gu_fused, Gv_fused = momentum_tendencies(model.advection.momentum, model.advection.momentum)
+            split = HFSM.compute_partial_momentum_advection!(Gⁿ, grid, :xyz, model.advection.momentum, U)
+            Gu_split, Gv_split = momentum_tendencies(split.u, split.v)
 
             @test maximum(abs, Gu_fused) > 0
             # equal up to the multiply-adds the compiler may fuse differently in each kernel

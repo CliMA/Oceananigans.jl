@@ -1,7 +1,7 @@
 # Vector-invariant momentum advection in three kernels: horizontal, + vertical, + Bernoulli head with the other terms
 
 """
-    PartialVectorInvariant(scheme, partial_tendency)
+$(TYPEDSIGNATURES)
 
 A `VectorInvariant` `scheme` whose horizontal and vertical advection terms are already summed in
 `partial_tendency`, so that `U_dot_∇u` and `U_dot_∇v` only add the Bernoulli head.
@@ -31,7 +31,15 @@ for grid_type in (:Any, :HCGOrIBG)
 end
 
 """
-    compute_partial_momentum_advection!(Gⁿ, grid, kernel_parameters, advection, velocities)
+$(TYPEDSIGNATURES)
+
+Return `true` if vector-invariant momentum advection is computed in separate kernels on `arch`,
+which lowers the register use of the momentum tendency kernels.
+"""
+split_momentum_advection(arch) = false
+
+"""
+$(TYPEDSIGNATURES)
 
 Write the horizontal and vertical advection terms of vector-invariant `advection` to `Gⁿ.u` and
 `Gⁿ.v`, and return the advection schemes the `u` and `v` tendency kernels should use.

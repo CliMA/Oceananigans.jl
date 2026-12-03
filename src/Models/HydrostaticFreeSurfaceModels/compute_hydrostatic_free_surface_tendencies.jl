@@ -160,7 +160,10 @@ function compute_hydrostatic_momentum_tendencies!(model, velocities, kernel_para
     u_forcing = model.forcing.u
     v_forcing = model.forcing.v
 
-    advection = compute_partial_momentum_advection!(model.timestepper.Gⁿ, grid, kernel_parameters, model.advection.momentum, velocities)
+    momentum_advection = model.advection.momentum
+    advection = split_momentum_advection(child_architecture(arch)) ?
+        compute_partial_momentum_advection!(model.timestepper.Gⁿ, grid, kernel_parameters, momentum_advection, velocities) :
+        (u = momentum_advection, v = momentum_advection)
 
     launch!(arch, grid, kernel_parameters,
             compute_hydrostatic_free_surface_Gu!, model.timestepper.Gⁿ.u, grid,
