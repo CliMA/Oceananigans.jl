@@ -601,6 +601,27 @@ end
         end
     end
 
+    @testset "Strain is computed at constant z on MutableVerticalDiscretization" begin
+        # For u = z, (∂u/∂x)_z = 0 but (∂u/∂x)_r ≠ 0 when the free surface is sloped.
+        z = MutableVerticalDiscretization(collect(range(-100, 0, length=17)))
+        grid = RectilinearGrid(CPU(); size=(16, 4, 16), x=(0, 1000), y=(0, 1000), z,
+                               topology=(Periodic, Periodic, Bounded))
+
+        free_surface = SplitExplicitFreeSurface(grid; substeps=10)
+        model = HydrostaticFreeSurfaceModel(grid; free_surface)
+        set!(model, η = (x, y, z) -> 20 * sin(2π * x / 1000))
+
+        u = XFaceField(grid)
+        set!(u, (x, y, z) -> z)
+        fill_halo_regions!(u)
+
+        r_derivative = maximum(abs(Oceananigans.Operators.∂xᵣᶜᶜᶜ(i, 1, k, grid, u)) for i in 1:16, k in 3:14)
+        strain = maximum(abs(Oceananigans.TurbulenceClosures.Σ₁₁(i, 1, k, grid, u)) for i in 1:16, k in 3:14)
+
+        @test r_derivative > 0.01
+        @test strain < 1e-12
+    end
+
     @testset "Time-stepping with CATKE closure" begin
         for arch in archs
             catke = CATKEVerticalDiffusivity()
