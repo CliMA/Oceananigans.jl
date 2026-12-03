@@ -14,8 +14,10 @@ This function:
 For static grids, only step 2 is performed. The `velocities` argument can be either
 `model.velocities` (for momentum) or `model.transport_velocities` (for tracer advection).
 """
-function update_vertical_velocities!(velocities, grid, model; parameters = surface_kernel_parameters(grid))
-    update_grid_vertical_velocity!(velocities, model, grid, model.vertical_coordinate; parameters)
+function update_vertical_velocities!(velocities, grid, model;
+                                     vertical_coordinate = model.vertical_coordinate,
+                                     parameters = surface_kernel_parameters(grid))
+    update_grid_vertical_velocity!(velocities, model, grid, vertical_coordinate; parameters)
     compute_w_from_continuity!(velocities, grid; parameters)
     return nothing
 end

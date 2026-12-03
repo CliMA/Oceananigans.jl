@@ -1258,6 +1258,72 @@ function test_checkpointing_tke_dissipation_closure(arch, FT, timestepper)
     return nothing
 end
 
+@inline field_free_surface_forcing(i, j, k, grid, clock, fields, Fη) = @inbounds Fη[i, j, 1]
+
+function test_zstar_restart_with_externally_updated_free_surface_forcing(arch, timestepper)
+    Nx, Ny, Nz = 8, 8, 4
+    Lx, Ly, Lz = 1000, 1000, 100
+    Δt = 1
+
+    # Mimics a coupled model that updates the free-surface forcing after each ocean step
+    function update_forcing!(Fη, model)
+        n = model.clock.iteration
+        F₀ = 1e-4
+        set!(Fη, (x, y) -> F₀ * cos(n / 2) * sin(2π * x / Lx) * cos(2π * y / Ly))
+        return nothing
+    end
+
+    function make_simulation(stop_iteration)
+        grid = RectilinearGrid(arch, size=(Nx, Ny, Nz), x=(0, Lx), y=(0, Ly),
+                               z=MutableVerticalDiscretization((-Lz, 0)))
+
+        Fη = Field{Center, Center, Nothing}(grid)
+        forcing = (; η = Forcing(field_free_surface_forcing; discrete_form=true, parameters=Fη))
+        free_surface = SplitExplicitFreeSurface(grid; substeps=10)
+
+        model = HydrostaticFreeSurfaceModel(grid; timestepper, free_surface, forcing,
+                                            buoyancy = SeawaterBuoyancy(),
+                                            tracers = (:T, :S))
+
+        set!(model, T=(x, y, z) -> 20 + 0.01z, S=35)
+
+        simulation = Simulation(model; Δt, stop_iteration, verbose=false)
+        simulation.callbacks[:forcing] = Callback(sim -> update_forcing!(Fη, sim.model))
+
+        return simulation, Fη
+    end
+
+    ref_simulation, _ = make_simulation(10)
+    run!(ref_simulation)
+
+    prefix = "zstar_forced_restart_$(typeof(arch))_$(timestepper)"
+    simulation, _ = make_simulation(5)
+    simulation.output_writers[:checkpointer] = Checkpointer(simulation.model; schedule=IterationInterval(5), prefix)
+    run!(simulation)
+
+    new_simulation, new_Fη = make_simulation(10)
+    new_simulation.output_writers[:checkpointer] = Checkpointer(new_simulation.model; schedule=IterationInterval(5), prefix)
+    set!(new_simulation; checkpoint=:latest)
+
+    # The coupled model restores its own state, including the forcing computed after the last step
+    update_forcing!(new_Fη, new_simulation.model)
+    run!(new_simulation)
+
+    ref_model = ref_simulation.model
+    new_model = new_simulation.model
+
+    @test iteration(new_simulation) == iteration(ref_simulation) == 10
+    @test maximum(abs, interior(ref_model.free_surface.displacement)) > 0
+
+    test_model_equality(new_model, ref_model)
+    @test Array(parent(new_model.grid.z.∂t_σ)) == Array(parent(ref_model.grid.z.∂t_σ))
+    @test Array(parent(new_model.grid.z.ηⁿ)) == Array(parent(ref_model.grid.z.ηⁿ))
+
+    rm.(glob("$(prefix)_iteration*.jld2"), force=true)
+
+    return nothing
+end
+
 function test_checkpoint_continuation_matches_direct(arch, timestepper)
     Nx, Ny, Nz = 8, 8, 8
     Lx, Ly, Lz = 1, 1, 1
@@ -2422,6 +2488,12 @@ for arch in archs
     for timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
         @testset "ZStarCoordinate checkpointing [$(typeof(arch)), $timestepper]" begin
             test_checkpointing_zstar_coordinate(arch, timestepper)
+        end
+    end
+
+    for timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+        @testset "ZStarCoordinate restart with externally updated forcing [$(typeof(arch)), $timestepper]" begin
+            test_zstar_restart_with_externally_updated_free_surface_forcing(arch, timestepper)
         end
     end
 
