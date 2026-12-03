@@ -27,7 +27,7 @@ const PencilTRG = MPITripolarGridOfSomeKind{<:PencilFoldedTopology}
 const DistTRG   = MPITripolarGridOfSomeKind{<:DistributedFoldedTopology}
 
 """
-    TripolarGrid(arch::Distributed, FT::DataType = Oceananigans.defaults.FloatType; halo = (4, 4, 4), kwargs...)
+$(TYPEDSIGNATURES)
 
 Construct a tripolar grid on a distributed `arch`itecture.
 
@@ -52,7 +52,7 @@ function TripolarGrid(arch::Distributed, FT::DataType = Oceananigans.defaults.Fl
 end
 
 """
-    distribute_tripolar_grid(arch, global_grid)
+$(TYPEDSIGNATURES)
 
 Return the slice of the global tripolar `global_grid` owned by `arch`'s rank. The fold pairs points
 across the northern seam, so a tripolar grid is built globally and then partitioned. See
