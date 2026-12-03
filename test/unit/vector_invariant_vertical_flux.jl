@@ -111,10 +111,12 @@ end
     prng = Random.Xoshiro(46)
     bottom_height = -3050 .- 950 * rand(prng, 16, 16)
     partial_cells = ImmersedBoundaryGrid(uniform, PartialCellBottom(bottom_height))
+    latitude_longitude = LatitudeLongitudeGrid(CPU(); size=(16, 16, 4), longitude=(0, 24), latitude=(20, 60), z=(-4000, 0), topology)
+    latitude_longitude_partial_cells = ImmersedBoundaryGrid(latitude_longitude, PartialCellBottom(bottom_height))
 
     advection = VectorInvariant()
 
-    for grid in (uniform, stretched, partial_cells)
+    for grid in (uniform, stretched, partial_cells, latitude_longitude, latitude_longitude_partial_cells)
         U = three_dimensionally_nondivergent_velocities(grid)
         @test maximum(abs, interior(U.w, :, :, 5)) < 1e-12 * maximum(abs, interior(U.w))
 

@@ -352,10 +352,10 @@ end
 @inline Az_w_δz_uᶠᶜᶠ(i, j, k, grid, u, w) = ℑxᶠᵃᵃ(i, j, k, grid, Az_qᶜᶜᶠ, w) * δzᵃᵃᶠ(i, j, k, grid, u)
 @inline Az_w_δz_vᶜᶠᶠ(i, j, k, grid, v, w) = ℑyᵃᶠᵃ(i, j, k, grid, Az_qᶜᶜᶠ, w) * δzᵃᵃᶠ(i, j, k, grid, v)
 
-# Dividing by the cell volume rather than taking ∂z at the faces makes the work Σ V u 𝒜ᶻ telescope into
-# Σ Az w δz(u² / 2), which the kinetic energy gradient cancels for any Δz, including partial cells and stretched grids.
-@inline vertical_advection_U(i, j, k, grid, ::VectorInvariantVerticalEnergyConserving, U) = ℑzᵃᵃᶜ(i, j, k, grid, Az_w_δz_uᶠᶜᶠ, U.u, U.w) * V⁻¹ᶠᶜᶜ(i, j, k, grid)
-@inline vertical_advection_V(i, j, k, grid, ::VectorInvariantVerticalEnergyConserving, U) = ℑzᵃᵃᶜ(i, j, k, grid, Az_w_δz_vᶜᶠᶠ, U.v, U.w) * V⁻¹ᶜᶠᶜ(i, j, k, grid)
+# Dividing by Δx Ax (the energy weight of the kinetic energy gradient) rather than taking ∂z at the faces makes the work
+# telescope into Σ Az w δz(u² / 2), which the kinetic energy gradient cancels for any Δz and on curvilinear grids.
+@inline vertical_advection_U(i, j, k, grid, ::VectorInvariantVerticalEnergyConserving, U) = ℑzᵃᵃᶜ(i, j, k, grid, Az_w_δz_uᶠᶜᶠ, U.u, U.w) * Δx⁻¹ᶠᶜᶜ(i, j, k, grid) * Ax⁻¹ᶠᶜᶜ(i, j, k, grid)
+@inline vertical_advection_V(i, j, k, grid, ::VectorInvariantVerticalEnergyConserving, U) = ℑzᵃᵃᶜ(i, j, k, grid, Az_w_δz_vᶜᶠᶠ, U.v, U.w) * Δy⁻¹ᶜᶠᶜ(i, j, k, grid) * Ay⁻¹ᶜᶠᶜ(i, j, k, grid)
 
 #####
 ##### Upwinding vertical advection (2. and 3.)
