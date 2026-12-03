@@ -24,14 +24,14 @@ Adapt.adapt_structure(to, buff::CommunicationBuffers) = nothing
 Architectures.on_architecture(arch, buff::CommunicationBuffers) = buff
 
 """
-    HaloBuffer(rank, tag, data, irange, jrange, sign, requests)
+    HaloBuffer(rank, slot, data, irange, jrange, sign, requests)
 
-The `data` exchanged with `rank` for the cells `irange, jrange` of a field (parent indices, over the whole vertical).
-Sent cells are multiplied by `sign`.
+The `data` exchanged with `rank` for the cells `irange, jrange` of a field (parent indices, over the whole vertical),
+tagged with the field's tag plus `slot`. Sent cells are multiplied by `sign`.
 """
 struct HaloBuffer{D}
       rank :: Int
-       tag :: Int
+      slot :: Int
       data :: D
     irange :: StepRange{Int, Int}
     jrange :: StepRange{Int, Int}
@@ -55,7 +55,6 @@ function Fields.communication_buffers(grid::DistributedGrid, data, bcs::FieldBou
     north = (send = HaloBuffer{D}[], recv = HaloBuffer{D}[])
     sides = (; west, east, south, north)
 
-    field_tag = mod(next_field_tag!(arch), MPI.tag_ub() ÷ halo_tag_slots)
     parent_x, parent_y = halo_geometry(arch.connectivity, local_rank, halo_size(grid), loc).parent
     i₀ = first(parent_x) - 1
     j₀ = first(parent_y) - 1
@@ -67,16 +66,14 @@ function Fields.communication_buffers(grid::DistributedGrid, data, bcs::FieldBou
     for rank in 0:length(arch.connectivity.ranges)-1
         for (slot, overlap) in enumerate(halo_overlaps(grid, local_rank, rank, loc))
             (; side, cells) = overlap
-            tag = halo_tag_slots * field_tag + slot
             i = cells[1] .- i₀
             j = cells[2] .- j₀
             data = communication_buffer_array(arch, FT, length(i), length(j), Nz)
-            push!(sides[side].recv, HaloBuffer{D}(rank, tag, data, i, j, 1, MPI.UnsafeMultiRequest(1)))
+            push!(sides[side].recv, HaloBuffer{D}(rank, slot, data, i, j, 1, MPI.UnsafeMultiRequest(1)))
         end
 
         for (slot, overlap) in enumerate(halo_overlaps(grid, rank, local_rank, loc))
             (; side, cells, σ, ox, oy) = overlap
-            tag = halo_tag_slots * field_tag + slot
 
             # The cells that the halo cells copy, in the order of the halo cells
             i = σ * first(cells[1]) + ox - i₀ : σ : σ * last(cells[1]) + ox - i₀
@@ -86,7 +83,7 @@ function Fields.communication_buffers(grid::DistributedGrid, data, bcs::FieldBou
             sign = σ == 1 ? 1 : something(zipper_sign(bcs.north), 1)
             facing_side = σ == 1 ? opposite[side] : side
             sending_side = getproperty(bcs, facing_side) isa DCBC ? facing_side : opposite[facing_side]
-            push!(sides[sending_side].send, HaloBuffer{D}(rank, tag, data, i, j, sign, MPI.UnsafeMultiRequest(1)))
+            push!(sides[sending_side].send, HaloBuffer{D}(rank, slot, data, i, j, sign, MPI.UnsafeMultiRequest(1)))
         end
     end
 
