@@ -29,8 +29,7 @@ end
 
 TaggedRegionalValue{T}(value::V) where {T, V} = TaggedRegionalValue{T, V}(value)
 
-@regional RegionalPair
-@regional TaggedRegionalValue{T}
+@regional RegionalPair, TaggedRegionalValue{T}
 
 @testset "Test @regional macro" begin
     pair = RegionalPair(MultiRegionObject((1, 2)), :shared)

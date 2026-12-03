@@ -194,10 +194,7 @@ end
                                     fc.kernels,
                                     getregion(fc.ordered_bcs, i))
 
-@regional BoundaryCondition
-@regional XZReducedCondition{D}
-@regional ContinuousBoundaryFunction{X, Y, Z, I}
-@regional DiscreteBoundaryFunction
+@regional BoundaryCondition, XZReducedCondition{D}, ContinuousBoundaryFunction{X, Y, Z, I}, DiscreteBoundaryFunction
 
 # Everything goes for multi-region BC
 validate_boundary_condition_location(::MultiRegionObject, ::Center, side) = nothing

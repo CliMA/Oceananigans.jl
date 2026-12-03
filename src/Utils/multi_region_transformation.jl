@@ -58,6 +58,7 @@ end
 """
     @regional T
     @regional T{P₁, P₂, ...}
+    @regional T₁, T₂{P₁, P₂, ...}, ...
 
 Define `getregion` and `_getregion` for the container type `T`, so that a `T` holding multi-region
 objects can be passed to `@apply_regionally`. Both rebuild a `T` from the regions of its fields: each
@@ -69,27 +70,35 @@ The second form is for a type whose constructor takes leading type parameters th
 determine. `@regional XZReducedCondition{D}` defines the methods for `x::XZReducedCondition{D}` and
 rebuilds `x` with `XZReducedCondition{D}(...)`.
 
+The third form defines the methods for each of several comma-separated types, each in either of the first two forms.
+
 `T` must be defined where the macro is expanded.
 """
-macro regional(T)
-    type, parameters = T isa Expr && T.head === :curly ? (T.args[1], T.args[2:end]) : (T, [])
-    names = fieldnames(Core.eval(__module__, type))
+macro regional(types)
+    types = types isa Expr && types.head === :tuple ? types.args : [types]
 
-    # `getregion` and `_getregion` alternate down nested containers, as for `Tuple` and `NamedTuple`,
-    # so that the compiler can infer through the recursion
-    outer_arguments = [:($_getregion(getfield(x, $(QuoteNode(name))), r)) for name in names]
-    inner_arguments = [:($getregion(getfield(x, $(QuoteNode(name))), r)) for name in names]
+    definitions = map(types) do T
+        type, parameters = T isa Expr && T.head === :curly ? (T.args[1], T.args[2:end]) : (T, [])
+        names = fieldnames(Core.eval(__module__, type))
 
-    container = esc(T)
-    where_parameters = map(esc, parameters)
-    signature(f) = isempty(where_parameters) ? :($f(x::$container, r)) :
-                                               Expr(:where, :($f(x::$container, r)), where_parameters...)
-    definition(f, arguments) = Expr(:(=), signature(f), Expr(:block, :($container($(arguments...)))))
+        # `getregion` and `_getregion` alternate down nested containers, as for `Tuple` and `NamedTuple`,
+        # so that the compiler can infer through the recursion
+        outer_arguments = [:($_getregion(getfield(x, $(QuoteNode(name))), r)) for name in names]
+        inner_arguments = [:($getregion(getfield(x, $(QuoteNode(name))), r)) for name in names]
 
-    return quote
-        @inline $(definition(:($Utils.getregion), outer_arguments))
-        @inline $(definition(:($Utils._getregion), inner_arguments))
+        container = esc(T)
+        where_parameters = map(esc, parameters)
+        signature(f) = isempty(where_parameters) ? :($f(x::$container, r)) :
+                                                   Expr(:where, :($f(x::$container, r)), where_parameters...)
+        definition(f, arguments) = Expr(:(=), signature(f), Expr(:block, :($container($(arguments...)))))
+
+        return quote
+            @inline $(definition(:($Utils.getregion), outer_arguments))
+            @inline $(definition(:($Utils._getregion), inner_arguments))
+        end
     end
+
+    return Expr(:block, definitions...)
 end
 
 @inline isregional(a)                   = false

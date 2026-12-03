@@ -35,23 +35,11 @@ function Advection.materialize_advection(advection::MultiRegionObject, grid::Mul
     return new_advection
 end
 
-@regional HydrostaticFreeSurfaceModel
-@regional ImplicitFreeSurface
-@regional ExplicitFreeSurface
-@regional QuasiAdamsBashforth2TimeStepper
-@regional SplitRungeKuttaTimeStepper
-@regional SSPRungeKutta3TimeStepper
-@regional PrescribedVelocityFields
-@regional ConjugateGradientSolver
-@regional CrossAndSelfUpwinding
-@regional OnlySelfUpwinding
-@regional GridFittedBoundary
-@regional GridFittedVerticalBoundaries
-@regional PartialCellVerticalBoundaries
-@regional BoundsPreservation
-@regional CATKEClosureFields
-@regional TKEDissipationClosureFields
-@regional SplitExplicitFreeSurface{E}
+@regional HydrostaticFreeSurfaceModel, ImplicitFreeSurface, ExplicitFreeSurface, QuasiAdamsBashforth2TimeStepper,
+          SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper, PrescribedVelocityFields, ConjugateGradientSolver,
+          CrossAndSelfUpwinding, OnlySelfUpwinding, GridFittedBoundary, GridFittedVerticalBoundaries,
+          PartialCellVerticalBoundaries, BoundsPreservation, CATKEClosureFields, TKEDissipationClosureFields,
+          SplitExplicitFreeSurface{E}
 
 @inline Utils.isregional(fs::SplitExplicitFreeSurface) = isregional(fs.displacement)
 @inline Utils.regions(fs::SplitExplicitFreeSurface)    = regions(fs.displacement)

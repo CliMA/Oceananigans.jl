@@ -39,10 +39,7 @@ Fields.scan_indices(type::AbstractReducing, indices::MultiRegionObject, dims) = 
 Fields.scan_indices(type::AbstractAccumulating, indices::MultiRegionObject, dims) = scan_indices(type, getregion(indices, 1), dims)
 
 # Scans and immersed conditions wrap operands and conditions that may be regional
-@regional Scan
-@regional Averaging
-@regional NotImmersed
-@regional NotImmersedColumn
+@regional Scan, Averaging, NotImmersed, NotImmersedColumn
 
 #####
 ##### Reductions
