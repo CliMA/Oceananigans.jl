@@ -51,7 +51,8 @@ model = NonhydrostaticModel(grid; tracers=:c)
 # Seed every grid point with x-coordinate to make per-rank slabs distinguishable.
 set!(model, u=(x, y, z) -> 10*x + y,
             v=(x, y, z) -> 1 + y,
-            c=(x, y, z) -> 100*x + y + z)
+            c=(x, y, z) -> 100*x + y + z,
+            enforce_incompressibility = false)  # keep the seeded v = 1 + y (not divergence-free)
 
 # NOTE: avoid the Simulation/run! harness for now — its update_state! interacts with
 # distributed halos in a way that is independent of the writer. The writer's MPI
