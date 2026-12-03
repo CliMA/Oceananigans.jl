@@ -5,4 +5,4 @@
 
 mpi_test = true
 group = get(ENV, "TEST_GROUP", "distributed_reactant")
-include("/mnt2/romanlee/codes/Oceananigans.jl/test/setup/run_mpi_tests.jl")
+include(joinpath(@__DIR__, "..", "..", "test", "setup", "run_mpi_tests.jl"))
