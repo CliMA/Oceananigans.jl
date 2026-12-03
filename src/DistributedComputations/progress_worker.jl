@@ -24,7 +24,7 @@ function HaloMessage(state, send, array, rank, tag, communicator, requests)
     return HaloMessage(send, buffer, keep_alive, rank, tag, mpi_communicator(communicator), request, state.pack_event, state.pending_messages)
 end
 
-# Communicators that wrap an MPI communicator (e.g. `NCCLCommunicator`) extend this to unwrap it
+# Communicators that wrap an MPI communicator (e.g. `CollectiveCommunicator`) extend this to unwrap it
 mpi_communicator(communicator::MPI.Comm) = communicator
 
 isend!(state, array, rank, tag, communicator, requests) = submit!(state, HaloMessage(state, true, array, rank, tag, communicator, requests))

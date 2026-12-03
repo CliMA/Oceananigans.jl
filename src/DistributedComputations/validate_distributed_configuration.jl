@@ -41,7 +41,7 @@ function validate_distributed_configuration(arch)
     mpi_moves_gpu_buffers = arch.communicator isa MPI.Comm
 
     warn_on_ranks(mpi_moves_gpu_buffers && gpu.gpu_aware_mpi === false, communicator,
-                  "MPI is not GPU-aware (on Cray MPICH, set MPICH_GPU_SUPPORT_ENABLED=1), but Oceananigans passes GPU buffers to MPI; use a GPU-aware MPI or NCCLDistributed")
+                  "MPI is not GPU-aware (on Cray MPICH, set MPICH_GPU_SUPPORT_ENABLED=1), but Oceananigans passes GPU buffers to MPI; use a GPU-aware MPI, NCCLDistributed, or RCCLDistributed")
 
     warn_on_ranks(shared_gpu, communicator, "Several MPI ranks share one GPU; launch at most one rank per GPU")
 

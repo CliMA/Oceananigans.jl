@@ -49,12 +49,11 @@ include("distributed_fields.jl")
 include("halo_communication.jl")
 include("transposable_field.jl")
 include("distributed_transpose.jl")
+include("collective_communication.jl")
 include("plan_distributed_transforms.jl")
 include("distributed_fft_based_poisson_solver.jl")
 include("distributed_fft_tridiagonal_solver.jl")
 include("load_balancing.jl")
-
-function NCCLDistributed end
 
 Solvers.fft_poisson_solver(grid::DistributedRectilinearGrid) = fft_poisson_solver(grid, reconstruct_global_grid(grid))
 
