@@ -5,7 +5,16 @@
 #     XLA_REACTANT_GPU_MEM_FRACTION=0.1 XLA_REACTANT_GPU_PREALLOCATE=false MPI_TEST=true TEST_ARCHITECTURE=CPU CUDA_VISIBLE_DEVICES=-1 mpiexecjl -n 4 julia --color=yes --project quick_reactant_mpi.jl
 #
 
-const test_dir = "/mnt2/romanlee/codes/Oceananigans.jl/test"
+using MPI
+using Reactant
+
+# Assigns one GPU per rank and sets up NCCL; must run before reactant_test_utils.jl creates the GPU client
+if get(ENV, "TEST_ARCHITECTURE", "CPU") == "GPU"
+    MPI.Initialized() || MPI.Init(threadlevel=:multiple)
+    Reactant.initialize_nccl_comm!(MPI.COMM_WORLD)
+end
+
+const test_dir = joinpath(@__DIR__, "..", "..", "test")
 include(joinpath(test_dir, "setup", "reactant_test_utils.jl"))
 include(joinpath(test_dir, "setup", "reactant_correctness_utils.jl"))
 include(joinpath(test_dir, "setup", "reactant_mpi_correctness_utils.jl"))
