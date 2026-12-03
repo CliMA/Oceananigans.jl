@@ -6,6 +6,7 @@ using Oceananigans.Coriolis: 𝒯⁺⁺, 𝒯⁻⁺, 𝒯⁺⁻, 𝒯⁻⁻
 using Oceananigans.Operators: Ayᶜᶠᶜ, Ayᶠᶜᶜ, Axᶠᶜᶜ, Δxᶠᶜᶜ, Δyᶜᶠᶜ, Vᶠᶜᶜ, Vᶜᶠᶜ, Azᶜᶜᶜ
 using Oceananigans.Grids: peripheral_node
 using Oceananigans.ImmersedBoundaries: PartialCellBottom
+using Oceananigans.Models.HydrostaticFreeSurfaceModels: update_zstar_scaling!
 using Random: Random
 
 #####
@@ -359,6 +360,9 @@ end
 ##### C-D scheme: the 2Δx meridional velocity, invisible to the averaged C-grid Coriolis, oscillates inertially
 #####
 
+# SSPRungeKutta3 does not support ImplicitFreeSurface
+dual_grid_free_surface(timestepper) = timestepper == :SSPRungeKutta3 ? ExplicitFreeSurface() : ImplicitFreeSurface()
+
 function test_dual_grid_scheme_inertial_oscillations(FT, arch, timestepper)
     grid = RectilinearGrid(arch, FT, size=(8, 4, 1), x=(0, 8e4), y=(0, 4e4), z=(-100, 0), topology=(Periodic, Periodic, Bounded))
 
@@ -366,7 +370,7 @@ function test_dual_grid_scheme_inertial_oscillations(FT, arch, timestepper)
     T = 2π / f₀
     Δt = T / 400
 
-    model = HydrostaticFreeSurfaceModel(grid; coriolis=FPlane(FT, f=f₀, scheme=DualGridScheme(grid)), timestepper,
+    model = HydrostaticFreeSurfaceModel(grid; coriolis=FPlane(FT, f=f₀, scheme=DualGridScheme(grid)), timestepper, free_surface=dual_grid_free_surface(timestepper),
                                         momentum_advection=nothing, buoyancy=nothing, tracers=nothing, closure=nothing)
 
     v₀ = FT(0.1)
@@ -374,7 +378,7 @@ function test_dual_grid_scheme_inertial_oscillations(FT, arch, timestepper)
     run!(Simulation(model; Δt, stop_time=T/4, verbose=false))
     @test maximum(abs, interior(model.velocities.v)) / v₀ < 0.01
 
-    model = HydrostaticFreeSurfaceModel(grid; coriolis=FPlane(FT, f=f₀, scheme=DualGridScheme(grid)), timestepper,
+    model = HydrostaticFreeSurfaceModel(grid; coriolis=FPlane(FT, f=f₀, scheme=DualGridScheme(grid)), timestepper, free_surface=dual_grid_free_surface(timestepper),
                                         momentum_advection=nothing, buoyancy=nothing, tracers=nothing, closure=nothing)
 
     u₀ = FT(0.1)
@@ -392,7 +396,7 @@ function test_dual_grid_scheme_checkpoint_restart(FT, arch, timestepper)
     stop_iteration = 2checkpoint_iteration
 
     function dual_grid_simulation()
-        model = HydrostaticFreeSurfaceModel(grid; coriolis=FPlane(FT, f=1e-4, scheme=DualGridScheme(grid)), timestepper,
+        model = HydrostaticFreeSurfaceModel(grid; coriolis=FPlane(FT, f=1e-4, scheme=DualGridScheme(grid)), timestepper, free_surface=dual_grid_free_surface(timestepper),
                                             momentum_advection=nothing, buoyancy=nothing, tracers=nothing, closure=nothing)
         set!(model, u=(x, y, z) -> sin(2π * x / 8e4) / 10, v=(x, y, z) -> cos(2π * y / 4e4) / 10)
         simulation = Simulation(model; Δt=100, stop_iteration, verbose=false)
@@ -489,6 +493,39 @@ function test_coriolis_work_with_partial_cells(FT)
         @test relative_coriolis_work(grid, coriolis(EnstrophyConserving()), U) > 1e-3
 
         # The VectorInvariant vorticity term uses the same flux with q = ζ / h
+        @test relative_vorticity_work(grid, VectorInvariant(vorticity_scheme=EnergyConserving()), U) < 100 * eps(FT)
+    end
+end
+
+# With z-star, Δz = σ Δr varies horizontally with the free surface, even without partial cells
+function zstar_grid(underlying_grid; seed=1234)
+    Nx, Ny, Nz = size(underlying_grid)
+    FT = eltype(underlying_grid)
+    bottom_height = fill(FT(-4000), Nx, Ny)
+    bottom_height[1:2, 1:2] .= 0 # some land
+    grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(bottom_height))
+    Random.seed!(seed)
+    η = ZFaceField(grid; indices=(:, :, Nz+1))
+    set!(η, FT(3000) .* (rand(FT, Nx, Ny) .- FT(0.5)))
+    fill_halo_regions!(η)
+    update_zstar_scaling!(grid, η)
+    return grid
+end
+
+function test_coriolis_work_with_zstar(FT)
+    z = MutableVerticalDiscretization((-4000, 0))
+    rectilinear = RectilinearGrid(CPU(), FT; size=(16, 12, 1), halo=(3, 3, 3), x=(0, 1e6), y=(0, 1e6), z,
+                                  topology=(Periodic, Periodic, Bounded))
+
+    latlon = LatitudeLongitudeGrid(CPU(), FT; size=(16, 12, 1), halo=(3, 3, 3), longitude=(0, 360), latitude=(-60, 60), z)
+
+    for (underlying_grid, coriolis) in ((rectilinear, scheme -> FPlane(FT; f=1e-4, scheme)),
+                                        (latlon, scheme -> HydrostaticSphericalCoriolis(FT; scheme)))
+        grid = zstar_grid(underlying_grid)
+        U = random_masked_velocities(grid)
+
+        @test relative_coriolis_work(grid, coriolis(EnergyConserving()), U) < 100 * eps(FT)
+        @test relative_coriolis_work(grid, coriolis(EnstrophyConserving()), U) > 1e-3
         @test relative_vorticity_work(grid, VectorInvariant(vorticity_scheme=EnergyConserving()), U) < 100 * eps(FT)
     end
 end
@@ -607,6 +644,10 @@ for arch in archs
                 test_coriolis_work_with_partial_cells(FT)
             end
 
+            @testset "Coriolis and vorticity work with z-star [$FT]" begin
+                test_coriolis_work_with_zstar(FT)
+            end
+
             @testset "EnergyConserving on PartialCellBottom with uniform Δz [$FT]" begin
                 test_partial_cell_energy_conserving_uniform_Δz(FT)
             end
@@ -660,7 +701,7 @@ for arch in archs
         end
     end
 
-    for FT in float_types, timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+    for FT in float_types, timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3, :SSPRungeKutta3)
         @testset "DualGridScheme inertial oscillations [$FT, $timestepper]" begin
             test_dual_grid_scheme_inertial_oscillations(FT, arch, timestepper)
         end
