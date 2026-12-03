@@ -160,9 +160,11 @@ function compute_hydrostatic_momentum_tendencies!(model, velocities, kernel_para
     u_forcing = model.forcing.u
     v_forcing = model.forcing.v
 
+    advection = compute_partial_momentum_advection!(model.timestepper.Gⁿ, grid, kernel_parameters, model.advection.momentum, velocities)
+
     launch!(arch, grid, kernel_parameters,
             compute_hydrostatic_free_surface_Gu!, model.timestepper.Gⁿ.u, grid,
-            model.advection.momentum,
+            advection.u,
             model.coriolis,
             model.closure,
             u_immersed_bc,
@@ -179,7 +181,7 @@ function compute_hydrostatic_momentum_tendencies!(model, velocities, kernel_para
 
     launch!(arch, grid, kernel_parameters,
             compute_hydrostatic_free_surface_Gv!, model.timestepper.Gⁿ.v, grid,
-            model.advection.momentum,
+            advection.v,
             model.coriolis,
             model.closure,
             v_immersed_bc,
