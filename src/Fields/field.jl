@@ -192,7 +192,7 @@ Field(z::ZeroField; kw...) = z
 Field(f::Field; indices=f.indices) = view(f, indices...) # hmm...
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Return a `Field{Center, Center, Center}` on `grid`.
 Additional keyword arguments are passed to the `Field` constructor.
@@ -200,7 +200,7 @@ Additional keyword arguments are passed to the `Field` constructor.
 CenterField(grid::AbstractGrid, ::Type{T}=eltype(grid); kw...) where T = Field((Center(), Center(), Center()), grid, T; kw...)
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Return a `Field{Face, Center, Center}` on `grid`.
 Additional keyword arguments are passed to the `Field` constructor.
@@ -208,7 +208,7 @@ Additional keyword arguments are passed to the `Field` constructor.
 XFaceField(grid::AbstractGrid, ::Type{T}=eltype(grid); kw...) where T = Field((Face(), Center(), Center()), grid, T; kw...)
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Return a `Field{Center, Face, Center}` on `grid`.
 Additional keyword arguments are passed to the `Field` constructor.
@@ -216,7 +216,7 @@ Additional keyword arguments are passed to the `Field` constructor.
 YFaceField(grid::AbstractGrid, ::Type{T}=eltype(grid); kw...) where T = Field((Center(), Face(), Center()), grid, T; kw...)
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Return a `Field{Center, Center, Face}` on `grid`.
 Additional keyword arguments are passed to the `Field` constructor.
@@ -665,6 +665,8 @@ end
 xz_reduced_boundary_condition(condition, dim) = condition
 xz_reduced_boundary_condition(condition::XZReducedField, dim) = BoundaryConditions.xz_reduced_condition(condition, dim)
 
+xz_reduced_boundary_condition(condition::XYZReducedField, dim) = condition
+
 boundary_plane(::Type{LeftBoundary},  condition, dim) = 1
 boundary_plane(::Type{RightBoundary}, condition, dim) = size(condition, dim)
 
@@ -711,7 +713,7 @@ const ReducedAbstractField = Union{XReducedAbstractField,
                                    XYZReducedAbstractField}
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Store the dot product of `a` and `b` in the one-element array `r`, which lives on the same
 architecture as `a` and `b`, and return `r`. Unlike `LinearAlgebra.dot`, `dot!` does not copy
@@ -722,15 +724,15 @@ dot!(r, a::AbstractField, b::AbstractField; condition = nothing) = local_dot!(r,
 # The dot product over the cells of `a` and `b` that live on this rank; distributed fields
 # extend `dot!` to reduce it across ranks
 function local_dot!(r, a::AbstractField, b::AbstractField; condition = nothing)
-    ca = condition_operand(a, condition, 0)
-    cb = condition_operand(b, condition, 0)
-
-    B = ca * cb # Binary operation
     fill!(r, 0)
-
-    Base.mapreducedim!(identity, +, r, reduction_operand(B))
+    Base.mapreducedim!(identity, +, r, reduction_operand(dot_operand(a, b, condition)))
     return r
 end
+
+# The lazy operand whose sum is the dot product of `a` and `b` under `condition`: the product of
+# `a` and `b`, each conditioned as by `condition_operand`. `AbstractOperations` extends it to
+# condition the product once for fields at the same location.
+dot_operand(a, b, condition) = condition_operand(a, condition, 0) * condition_operand(b, condition, 0)
 
 function LinearAlgebra.dot(a::AbstractField, b::AbstractField; condition = nothing)
     r = dot!(zeros(a.grid, 1), a, b; condition)
@@ -739,7 +741,7 @@ end
 
 function LinearAlgebra.norm(a::AbstractField; condition = nothing)
     r = zeros(a.grid, 1)
-    Base.mapreducedim!(x -> x * x, +, r, reduction_operand(condition_operand(a, condition, 0)))
+    Base.mapreducedim!(x -> x * x, +, r, reduction_operand(condition_operand(a, condition, zero(eltype(a)))))
     return @allowscalar sqrt(r[1])
 end
 

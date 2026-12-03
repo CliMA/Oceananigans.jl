@@ -10,7 +10,6 @@ using Oceananigans.DistributedComputations:
     local_ranges,
     ranks,
     with_connectivity
-
 using Oceananigans.Grids: Bounded, Connected, DistributedFoldedTopology, FaceFoldConnected, FaceFolded,
                           RightFaceFolded, TwoSided, topology
 using Oceananigans.Utils: Utils, StaticStridesOffsetArray

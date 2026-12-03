@@ -1,13 +1,12 @@
 using KernelAbstractions: @index, @kernel
 
-using Oceananigans.Fields: instantiated_location
-
 using Oceananigans.BoundaryConditions:
     DistributedFillHalo,
     extract_bc,
     fill_halo_event!,
     fill_halo_regions!,
     get_boundary_kernels
+using Oceananigans.Fields: instantiated_location
 
 # Each field gets `halo_tag_slots` consecutive MPI tags, one per message exchanged with a given rank
 const halo_tag_slots = 32
@@ -88,12 +87,13 @@ function distributed_fill_halo_event!(c, kernel!::DistributedFillHalo, bcs, loc,
 end
 
 function post_messages!(arch, state, sides)
+    base_tag = halo_tag_slots * Int(field_tag!(arch, state))
     for side in sides
         for buffer in side.recv
-            irecv!(state, buffer.data, buffer.rank, buffer.tag, arch.communicator, buffer.requests)
+            irecv!(state, buffer.data, buffer.rank, base_tag + buffer.slot, arch.communicator, buffer.requests)
         end
         for buffer in side.send
-            isend!(state, buffer.data, buffer.rank, buffer.tag, arch.communicator, buffer.requests)
+            isend!(state, buffer.data, buffer.rank, base_tag + buffer.slot, arch.communicator, buffer.requests)
         end
     end
     return nothing

@@ -11,6 +11,27 @@ arch = ReactantState()
 
 ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
 
+# A vertical discretization that holds a struct beside its coordinate arrays, as Breeze's
+# terrain-following discretization holds its decay formulation
+struct DecayFormulation{FT}
+    scale :: FT
+end
+
+struct StructuredVerticalDiscretization{C, D, E, F, FM} <: Oceananigans.Grids.AbstractVerticalCoordinate
+    cᵃᵃᶠ :: C
+    cᵃᵃᶜ :: D
+    Δᵃᵃᶠ :: E
+    Δᵃᵃᶜ :: F
+    formulation :: FM
+end
+
+Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
+    StructuredVerticalDiscretization(Adapt.adapt(to, z.cᵃᵃᶠ),
+                                     Adapt.adapt(to, z.cᵃᵃᶜ),
+                                     Adapt.adapt(to, z.Δᵃᵃᶠ),
+                                     Adapt.adapt(to, z.Δᵃᵃᶜ),
+                                     Adapt.adapt(to, z.formulation))
+
 @testset "Reactant unit tests" begin
     @testset "Checkbounds = auto" begin
         @test Base.JLOptions().check_bounds == 0
@@ -23,7 +44,7 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
     times = Reactant.to_rarray(times, track_numbers=Number)
     @test times isa Reactant.TracedStepRangeLen
 
-    ñ, n₁, n₂ = @jit Oceananigans.OutputReaders.find_time_index(times, t)
+    ñ, n₁, n₂ = @jit compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.OutputReaders.find_time_index(times, t)
     @test ñ ≈ 0.1
     @test n₁ == 3 # eg times = [0 1 2 ⟨⟨2.1⟩⟩ 3]
     @test n₂ == 4
@@ -106,11 +127,11 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
                                     z = (0, 1))
 
         @info "  Testing RectilinearGrid eltype..."
-        RFT = @jit eltype(sgrid)
+        RFT = @jit compile_options=reactant_compile_options(raise=false, raise_first=false) eltype(sgrid)
         @test RFT == Reactant.TracedRNumber{FT}
 
         @info "  Testing LatitudeLongitudeGrid eltype..."
-        RFT = @jit eltype(llg)
+        RFT = @jit compile_options=reactant_compile_options(raise=false, raise_first=false) eltype(llg)
         @test RFT == Reactant.TracedRNumber{FT}
 
         @test architecture(llg) isa ReactantState
@@ -243,7 +264,7 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
         out = CenterField(grid)
         set!(c, 1)
 
-        @jit compute_doubled!(out, c)
+        @jit compile_options=reactant_compile_options(raise=false, raise_first=false) compute_doubled!(out, c)
         @test all(Array(interior(out)) .== 2)
     end
 
@@ -285,7 +306,7 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
         # Compiling the assignment exercises the Reactant grid `==` while materializing
         # into the preallocated `cd` (so we avoid the reduction allocation path).
         multiply!(cd, c, d) = (cd .= c * d; nothing)
-        compiled_multiply! = @compile sync=true multiply!(cd, c, d)
+        compiled_multiply! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) multiply!(cd, c, d)
         compiled_multiply!(cd, c, d)
         @test all(≈(value_c * value_d), Array(interior(cd)))
     end
@@ -309,7 +330,7 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
         set!(v, column)
 
         set_column!(u, v) = (set!(u, v); nothing)
-        compiled_set_column! = @compile sync=true set_column!(u, v)
+        compiled_set_column! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) set_column!(u, v)
         compiled_set_column!(u, v)
 
         @test Array(interior(u)) == repeat(column, outer=(4, 4, 1))
@@ -336,7 +357,7 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
             return nothing
         end
 
-        compiled_index_traced_fields! = @compile sync=true index_traced_fields!(u)
+        compiled_index_traced_fields! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) index_traced_fields!(u)
         compiled_index_traced_fields!(u)
 
         @test Array(interior(u))[1, 1, 1] ≈ values[2, 2, 1] + 6
@@ -371,6 +392,32 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
 
         cd = Field(c * d)
         @test all(≈(value_c * value_d), Array(interior(cd)))
+
+        Δz = Field(zspacings(grid, Center(), Center(), Center()))
+        @test all(≈(1 / Nz), Array(interior(Δz)))
+    end
+
+    @testset "Tracing a RectilinearGrid whose vertical discretization holds a struct" begin
+        Nz = 4
+        z = collect(range(-1, 0, length = Nz + 1))
+        static = RectilinearGrid(arch; size = (2, 2, Nz), x = (0, 1), y = (0, 1), z,
+                                 topology = (Periodic, Periodic, Bounded))
+
+        zˢ = StructuredVerticalDiscretization(static.z.cᵃᵃᶠ, static.z.cᵃᵃᶜ, static.z.Δᵃᵃᶠ, static.z.Δᵃᵃᶜ,
+                                              DecayFormulation(0.5))
+
+        grid = RectilinearGrid{Periodic, Periodic, Bounded}(arch,
+                                                            static.Nx, static.Ny, static.Nz,
+                                                            static.Hx, static.Hy, static.Hz,
+                                                            static.Lx, static.Ly, static.Lz,
+                                                            static.Δxᶠᵃᵃ, static.Δxᶜᵃᵃ, static.xᶠᵃᵃ, static.xᶜᵃᵃ,
+                                                            static.Δyᵃᶠᵃ, static.Δyᵃᶜᵃ, static.yᵃᶠᵃ, static.yᵃᶜᵃ,
+                                                            zˢ,
+                                                            static.Δx⁻¹ᶠᵃᵃ, static.Δx⁻¹ᶜᵃᵃ, static.Δy⁻¹ᵃᶠᵃ, static.Δy⁻¹ᵃᶜᵃ)
+
+        # Any kernel launch traces the grid's type, which promoted the grid's float type over `eltype`
+        # of the formulation, `Any`
+        @test minimum_zspacing(grid) ≈ 1 / Nz
 
         Δz = Field(zspacings(grid, Center(), Center(), Center()))
         @test all(≈(1 / Nz), Array(interior(Δz)))
@@ -421,7 +468,7 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
         for FieldType in (CenterField, XFaceField)
             u = FieldType(grid)
             set_from_function!(u) = (set!(u, profile); nothing)
-            compiled_set! = @compile sync=true set_from_function!(u)
+            compiled_set! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) set_from_function!(u)
             compiled_set!(u)
 
             # Eager `set!` takes the same path without tracing, so it is the reference.
@@ -452,7 +499,7 @@ ridge(λ, φ) = 0.1 * exp((λ - 2)^2 / 2)
         # With Reactant on Julia 1.13, linear indexing into a traced view returns a one-element
         # array, so reductions to a number must extract their result with Cartesian indexing
         for reduction in (sum, maximum, minimum, mean)
-            compiled_reduction = @compile sync=true reduction(c)
+            compiled_reduction = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) reduction(c)
             @test compiled_reduction(c) isa Number
         end
     end
@@ -486,12 +533,12 @@ interpolate_in_time!(c, fts, t) = set!(c, fts[Time(t)])
         c = CenterField(grid)
         cpu_c = CenterField(cpu_grid)
 
-        r_select! = @compile select_snapshot!(c, fts, Reactant.ConcreteRNumber(1))
+        r_select! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) select_snapshot!(c, fts, Reactant.ConcreteRNumber(1))
         r_select!(c, fts, Reactant.ConcreteRNumber(2))
         select_snapshot!(cpu_c, cpu_fts, 2)
         @test Array(interior(c)) == Array(interior(cpu_c))
 
-        r_interpolate! = @compile interpolate_in_time!(c, fts, Reactant.ConcreteRNumber(0.0))
+        r_interpolate! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) interpolate_in_time!(c, fts, Reactant.ConcreteRNumber(0.0))
         for t in (-1800.0, 900.0, 3600.0, 5400.0, 9000.0)
             r_interpolate!(c, fts, Reactant.ConcreteRNumber(t))
             interpolate_in_time!(cpu_c, cpu_fts, t)
@@ -526,7 +573,7 @@ end
         c = CenterField(grid)
         set!(cpu_c, (λ, φ, z) -> λ)
         set!(c, (λ, φ, z) -> λ)
-        @test Array(@jit doubled(c)) ≈ Array(doubled(cpu_c))
+        @test Array(@jit compile_options=reactant_compile_options(raise=false, raise_first=false) doubled(c)) ≈ Array(doubled(cpu_c))
     end
 end
 
@@ -560,6 +607,28 @@ end
     end
 end
 
+# Without host copies, reducing or broadcasting over a node view reads device arrays element by element: a
+# scalar-indexing error
+@testset "Node accessors of ReactantState grids return host arrays" begin
+    latlon_grid(arch) = LatitudeLongitudeGrid(arch; size=(16, 16, 4), longitude=(-100, -90), latitude=(30, 40), z=(0, 1000))
+    stretched_grid(arch) = RectilinearGrid(arch; size=(4, 4, 4), x=[0, 1, 3, 6, 10], y=[0, 2, 3, 7, 8], z=[0, 1, 3, 6, 10])
+
+    reactant_latlon, cpu_latlon = latlon_grid(ReactantState()), latlon_grid(CPU())
+    reactant_stretched, cpu_stretched = stretched_grid(ReactantState()), stretched_grid(CPU())
+
+    for ℓ in (Center(), Face()), with_halos in (false, true)
+        @test xnodes(reactant_latlon, ℓ, ℓ; with_halos) ≈ xnodes(cpu_latlon, ℓ, ℓ; with_halos)
+        @test ynodes(reactant_latlon, ℓ; with_halos) ≈ ynodes(cpu_latlon, ℓ; with_halos)
+        @test extrema(λnodes(reactant_latlon, ℓ; with_halos)) == extrema(λnodes(cpu_latlon, ℓ; with_halos))
+        @test extrema(φnodes(reactant_latlon, ℓ; with_halos)) == extrema(φnodes(cpu_latlon, ℓ; with_halos))
+        @test extrema(znodes(reactant_latlon, ℓ; with_halos)) == extrema(znodes(cpu_latlon, ℓ; with_halos))
+
+        @test extrema(xnodes(reactant_stretched, ℓ; with_halos)) == extrema(xnodes(cpu_stretched, ℓ; with_halos))
+        @test extrema(ynodes(reactant_stretched, ℓ; with_halos)) == extrema(ynodes(cpu_stretched, ℓ; with_halos))
+        @test extrema(znodes(reactant_stretched, ℓ; with_halos)) == extrema(znodes(cpu_stretched, ℓ; with_halos))
+    end
+end
+
 @testset "Updating a FieldTimeSeries whose window holds every snapshot, at a traced time" begin
     times = [0.0, 1.0, 2.0, 3.0]
     grid = RectilinearGrid(ReactantState(); size = (2, 2, 2), extent = (1, 1, 1))
@@ -567,7 +636,7 @@ end
     refresh!(fts, t) = (update_field_time_series!(fts, Time(t)); nothing)
 
     t = Reactant.ConcreteRNumber(1.5)
-    @jit refresh!(fts, t)
+    @jit compile_options=reactant_compile_options(raise=false, raise_first=false) refresh!(fts, t)
     @test fts.backend.start == 1
     @test length(fts.backend) == length(times)
 end
@@ -581,7 +650,7 @@ end
     interpolated = Field(TimeSeriesInterpolation(fts, grid; clock))
 
     refresh!(field, clock, t) = (clock.time = t; compute!(field); nothing)
-    @jit raise = true refresh!(interpolated, clock, Reactant.ConcreteRNumber(5.0))
+    @jit compile_options=reactant_compile_options(raise_first=false) refresh!(interpolated, clock, Reactant.ConcreteRNumber(5.0))
     @test all(Array(interior(interpolated)) .≈ 2)
 end
 
@@ -603,7 +672,7 @@ bracket!(low, high, column, z) = _bracket!(get_backend(low), 16)(low, high, colu
     low = Reactant.to_rarray(zeros(Int, length(points)))
     high = Reactant.to_rarray(zeros(Int, length(points)))
     reactant_column, reactant_points = Reactant.to_rarray(column), Reactant.to_rarray(points)
-    raised_bracket! = @compile raise_first=true raise=true bracket!(low, high, reactant_column, reactant_points)
+    raised_bracket! = @compile compile_options=reactant_compile_options() bracket!(low, high, reactant_column, reactant_points)
     raised_bracket!(low, high, reactant_column, reactant_points)
 
     expected = [Oceananigans.Fields.index_binary_search(column, z, length(column)) for z in points]
@@ -623,11 +692,37 @@ function store_adaptive_Δt!(c, td, Δt)
     return nothing
 end
 
+@kernel function _add_constant_fields!(c, zero_field, one_field)
+    i, j, k = @index(Global, NTuple)
+    @inbounds c[i, j, k] = c[i, j, k] + zero_field[i, j, k] + one_field[i, j, k]
+end
+
+# `eltype(grid)` is traced inside a compiled function: the ZeroField and OneField built from it hold the plain type
+function add_constant_fields!(c)
+    grid = c.grid
+    FT = eltype(grid)
+    launch!(architecture(grid), grid, :xyz, _add_constant_fields!, c, ZeroField(FT), Oceananigans.Fields.OneField(FT))
+    return nothing
+end
+
+@testset "ZeroField and OneField of a traced element type in a kernel" begin
+    @test ZeroField(Reactant.TracedRNumber{Float64}) isa ZeroField{Float64, 3}
+    @test Oceananigans.Fields.OneField(Reactant.TracedRNumber{Float32}) isa Oceananigans.Fields.OneField{Float32, 3}
+    @test ZeroField(Float64) isa ZeroField{Float64, 3}
+
+    grid = LatitudeLongitudeGrid(ReactantState(); size = (4, 4, 2), longitude = (0, 40), latitude = (20, 50), z = (0, 1000))
+    c = CenterField(grid)
+    set!(c, 2)
+    compiled_add! = @compile compile_options=reactant_compile_options() add_constant_fields!(c)
+    compiled_add!(c)
+    @test all(Array(interior(c)) .== 3)
+end
+
 # A traced Δt held by AdaptiveVerticallyImplicitDiscretization must be adapted when it is passed to a kernel
 @testset "AdaptiveVerticallyImplicitDiscretization with a traced Δt in a kernel" begin
     grid = RectilinearGrid(ReactantState(); size = (2, 2, 2), extent = (1, 1, 1))
     c = CenterField(grid)
     td = Oceananigans.TimeSteppers.AdaptiveVerticallyImplicitDiscretization(0.5, Ref(Reactant.ConcreteRNumber(0.0)))
-    @jit store_adaptive_Δt!(c, td, Reactant.ConcreteRNumber(3.0))
+    @jit compile_options=reactant_compile_options(raise=false, raise_first=false) store_adaptive_Δt!(c, td, Reactant.ConcreteRNumber(3.0))
     @test all(Array(interior(c)) .== 3)
 end

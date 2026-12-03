@@ -2,7 +2,6 @@ module VarianceDissipationComputations
 
 export VarianceDissipation, flatten_dissipation_fields
 
-using DocStringExtensions: MethodSignatures, TYPEDSIGNATURES
 using KernelAbstractions: @index, @kernel
 using OffsetArrays: OffsetArrays
 
@@ -16,11 +15,15 @@ using Oceananigans.Operators: Axᶠᶜᶜ, Ayᶜᶠᶜ, Azᶜᶜᶠ, δxᶠᶜ�
 using Oceananigans.Simulations: Simulations, Callback, validate_schedule
 using Oceananigans.TimeSteppers: QuasiAdamsBashforth2TimeStepper,
                                  RungeKutta3TimeStepper,
-                                 SplitRungeKuttaTimeStepper
+                                 SplitRungeKuttaTimeStepper,
+                                 SSPRungeKutta3TimeStepper,
+                                 MultiStageTimeStepper,
+                                 ssp_quadrature_weights,
+                                 number_of_stages
 using Oceananigans.TurbulenceClosures: _diffusive_flux_x,
                                        _diffusive_flux_y,
                                        _diffusive_flux_z
-using Oceananigans.Utils: ConsecutiveIterations, IterationInterval, KernelParameters, launch!
+using Oceananigans.Utils: ConsecutiveIterations, IterationInterval, KernelParameters, launch!, SIGNATURES, TYPEDSIGNATURES
 
 struct VarianceDissipation{P, K, A, D, S}
     advective_production :: P
@@ -41,7 +44,7 @@ function c_grid_vector(grid)
 end
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Construct a `VarianceDissipation` object for a tracer called `tracer_name` that lives on `grid`.
 This function computes the variance dissipation diagnostics for the specified tracer in the model.
@@ -66,8 +69,8 @@ Keyword Arguments
 - `Uⁿ`: The velocity field at the current time step. Default: `VelocityFields(grid)`.
 
 !!! compat "Time stepper compatibility"
-    At the moment, the variance dissipation diagnostic is supported only for a [`QuasiAdamsBashforth2TimeStepper`](@ref)
-    and a [`SplitRungeKuttaTimeStepper`](@ref).
+    At the moment, the variance dissipation diagnostic is supported only for a [`QuasiAdamsBashforth2TimeStepper`](@ref),
+    a [`SplitRungeKuttaTimeStepper`](@ref) and an [`SSPRungeKutta3TimeStepper`](@ref).
 """
 function VarianceDissipation(tracer_name, grid;
                              Uⁿ⁻¹ = VelocityFields(grid),

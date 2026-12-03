@@ -1,7 +1,5 @@
 using Oceananigans.BoundaryConditions: DistributedFillHalo, extract_bc
 
-import Oceananigans.DistributedComputations: synchronize_communication!
-
 #####
 ##### NCCLCommunicator
 #####
@@ -143,8 +141,8 @@ end
 ##### Waits for async NCCL comm_stream to complete, then unpacks recv buffers.
 #####
 
-function synchronize_communication!(field::NCCLDistributedField)
-    arch = DC.architecture(field.grid)
+function DC.synchronize_communication!(field::NCCLDistributedField)
+    arch = AC.architecture(field.grid)
 
     # Synchronize when using heterogeneous NCCL/MPI
     DC.wait_for_messages!(field)
@@ -171,10 +169,10 @@ end
 nccl_buffer(a::AbstractArray{Bool}) = reinterpret(UInt8, a)
 nccl_buffer(a) = a
 
-# NCCL matches Send/Recv by post order per peer, not by tag: both ranks post the messages to a peer in tag order
+# NCCL matches Send/Recv by post order per peer, not by tag: both ranks post the messages to a peer in slot order
 function enqueue_nccl_send_recv!(sides, nccl_comm; stream_kw...)
-    send = sort!([buffer for side in sides for buffer in side.send], by = buffer -> (buffer.rank, buffer.tag))
-    recv = sort!([buffer for side in sides for buffer in side.recv], by = buffer -> (buffer.rank, buffer.tag))
+    send = sort!([buffer for side in sides for buffer in side.send], by = buffer -> (buffer.rank, buffer.slot))
+    recv = sort!([buffer for side in sides for buffer in side.recv], by = buffer -> (buffer.rank, buffer.slot))
 
     for buffer in send
         NCCL.Send(nccl_buffer(buffer.data), nccl_comm; dest=buffer.rank, stream_kw...)
