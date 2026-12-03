@@ -27,7 +27,7 @@ const PencilTRG = MPITripolarGridOfSomeKind{<:PencilFoldedTopology}
 const DistTRG   = MPITripolarGridOfSomeKind{<:DistributedFoldedTopology}
 
 """
-    TripolarGrid(arch::Distributed, FT::DataType = Float64; halo = (4, 4, 4), kwargs...)
+    TripolarGrid(arch::Distributed, FT::DataType = Oceananigans.defaults.FloatType; halo = (4, 4, 4), kwargs...)
 
 Construct a tripolar grid on a distributed `arch`itecture.
 
@@ -42,7 +42,7 @@ Construct a tripolar grid on a distributed `arch`itecture.
     Note that partitioning only in `x`, e.g., `Distributed(CPU(), partition=Partition(4))`
     or `Distributed(CPU(), partition=Partition(4, 1))` is _not_ supported.
 """
-function TripolarGrid(arch::Distributed, FT::DataType=Float64;
+function TripolarGrid(arch::Distributed, FT::DataType = Oceananigans.defaults.FloatType;
                       halo=(4, 4, 4),
                       kwargs...)
 
