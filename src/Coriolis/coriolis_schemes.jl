@@ -144,28 +144,44 @@ end
     return Uʷ, Uᵉ
 end
 
+# Where Δz varies horizontally, divide by the corner thickness shared by both momentum equations.
+@inline pair_area⁻¹ᶠᶜᶜ(i, j, k, grid, jᶜ) = Ay⁻¹ᶠᶜᶜ(i, j, k, grid)
+@inline pair_area⁻¹ᶜᶠᶜ(i, j, k, grid, iᶜ) = Ax⁻¹ᶜᶠᶜ(i, j, k, grid)
+
+@inline function pair_area⁻¹ᶠᶜᶜ(i, j, k, grid::LaterallyVaryingΔzGrid, jᶜ)
+    h = corner_thicknessᶠᶠᶜ(i, jᶜ, k, grid)
+    return Δx⁻¹ᶠᶜᶜ(i, j, k, grid) / ifelse(h == 0, one(h), h)
+end
+
+@inline function pair_area⁻¹ᶜᶠᶜ(i, j, k, grid::LaterallyVaryingΔzGrid, iᶜ)
+    h = corner_thicknessᶠᶠᶜ(iᶜ, j, k, grid)
+    return Δy⁻¹ᶜᶠᶜ(i, j, k, grid) / ifelse(h == 0, one(h), h)
+end
+
 const AESC = AbstractRotation{<:ActiveWeightedEnstrophyConserving}
 
 @inline function x_f_cross_U(i, j, k, grid, coriolis::AESC, U)
     Vˢ, Vⁿ = wet_weighted_Ay_vᶠᶜᶜ(i, j, k, grid, U[2])
-    return - ℑyᵃᶜᵃ(i, j, k, grid, fᶠᶠᵃ, coriolis) * (Vˢ + Vⁿ) * Ay⁻¹ᶠᶜᶜ(i, j, k, grid)
+    return - ℑyᵃᶜᵃ(i, j, k, grid, fᶠᶠᵃ, coriolis) * (Vˢ * pair_area⁻¹ᶠᶜᶜ(i, j, k, grid, j) + Vⁿ * pair_area⁻¹ᶠᶜᶜ(i, j, k, grid, j+1))
 end
 
 @inline function y_f_cross_U(i, j, k, grid, coriolis::AESC, U)
     Uʷ, Uᵉ = wet_weighted_Ax_uᶜᶠᶜ(i, j, k, grid, U[1])
-    return + ℑxᶜᵃᵃ(i, j, k, grid, fᶠᶠᵃ, coriolis) * (Uʷ + Uᵉ) * Ax⁻¹ᶜᶠᶜ(i, j, k, grid)
+    return + ℑxᶜᵃᵃ(i, j, k, grid, fᶠᶠᵃ, coriolis) * (Uʷ * pair_area⁻¹ᶜᶠᶜ(i, j, k, grid, i) + Uᵉ * pair_area⁻¹ᶜᶠᶜ(i, j, k, grid, i+1))
 end
 
 const AENC = AbstractRotation{<:ActiveWeightedEnergyConserving}
 
 @inline function x_f_cross_U(i, j, k, grid, coriolis::AENC, U)
     Vˢ, Vⁿ = wet_weighted_Ay_vᶠᶜᶜ(i, j, k, grid, U[2])
-    return - (fᶠᶠᵃ(i, j, k, grid, coriolis) * Vˢ + fᶠᶠᵃ(i, j+1, k, grid, coriolis) * Vⁿ) * Ay⁻¹ᶠᶜᶜ(i, j, k, grid)
+    return - (fᶠᶠᵃ(i, j,   k, grid, coriolis) * Vˢ * pair_area⁻¹ᶠᶜᶜ(i, j, k, grid, j) +
+              fᶠᶠᵃ(i, j+1, k, grid, coriolis) * Vⁿ * pair_area⁻¹ᶠᶜᶜ(i, j, k, grid, j+1))
 end
 
 @inline function y_f_cross_U(i, j, k, grid, coriolis::AENC, U)
     Uʷ, Uᵉ = wet_weighted_Ax_uᶜᶠᶜ(i, j, k, grid, U[1])
-    return + (fᶠᶠᵃ(i, j, k, grid, coriolis) * Uʷ + fᶠᶠᵃ(i+1, j, k, grid, coriolis) * Uᵉ) * Ax⁻¹ᶜᶠᶜ(i, j, k, grid)
+    return + (fᶠᶠᵃ(i,   j, k, grid, coriolis) * Uʷ * pair_area⁻¹ᶜᶠᶜ(i, j, k, grid, i) +
+              fᶠᶠᵃ(i+1, j, k, grid, coriolis) * Uᵉ * pair_area⁻¹ᶜᶠᶜ(i, j, k, grid, i+1))
 end
 
 #####

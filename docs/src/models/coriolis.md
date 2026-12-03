@@ -209,8 +209,9 @@ The `ActiveWeightedEnstrophyConserving` and `ActiveWeightedEnergyConserving` sch
 weighting each pair of a ``u``-face and a ``v``-face by ``2 / (N^u + N^v)`` instead of ``1/4``,
 where ``N^u`` is the number of active ``v``-faces around the ``u``-face and ``N^v`` the number of
 active ``u``-faces around the ``v``-face. Because the pair weight is the same in both momentum
-equations, the Coriolis term does no work with uniform ``Δz``, for any ``f`` with
-`ActiveWeightedEnergyConserving` and on an ``f``-plane with `ActiveWeightedEnstrophyConserving`:
+equations, the Coriolis term does no work, for any ``f`` with `ActiveWeightedEnergyConserving`
+and on an ``f``-plane with `ActiveWeightedEnstrophyConserving`. This also holds on partial-cell and
+z-star grids (see below):
 
 ```jldoctest
 julia> coriolis = FPlane(f=1e-4, scheme=Oceananigans.Coriolis.ActiveWeightedEnstrophyConserving())
@@ -249,8 +250,11 @@ The price of using a single corner ``q`` for both velocity components is that wh
 Coriolis strength changes. A thin face next to thicker ones feels its neighbors' Coriolis acceleration
 amplified by up to a factor of 4, and a thick face next to thinner ones feels it reduced.
 
-The default `EnstrophyConserving()` and the other schemes are unchanged on these grids and still
-do net work there. With partial cells, especially in single-level models, use `EnergyConserving()`.
+On these grids the active-weighted schemes likewise divide each ``u``-``v`` pair by the thickness ``h``
+of the corner it shares and by the horizontal spacing, so their pair weights still cancel in the work.
+The default `EnstrophyConserving()` and `TriadScheme()` are unchanged on these grids and still
+do net work there. With partial cells, especially in single-level models, use `EnergyConserving()`
+or one of the active-weighted schemes.
 
 ### Triad (Energy- and Enstrophy-Conserving) scheme
 

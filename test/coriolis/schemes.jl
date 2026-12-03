@@ -485,6 +485,8 @@ function test_coriolis_work_with_partial_cells(FT)
 
         # Exact up to roundoff for EnergyConserving, which uses the thickness-weighted flux on partial cells
         @test relative_coriolis_work(grid, coriolis(EnergyConserving()), U) < 100 * eps(FT)
+        @test relative_coriolis_work(grid, coriolis(ActiveWeightedEnergyConserving()), U) < 100 * eps(FT)
+        @test relative_coriolis_work(grid, FPlane(FT; f=1e-4, scheme=ActiveWeightedEnstrophyConserving()), U) < 100 * eps(FT)
 
         # Not for EnstrophyConserving, whose work vanishes only for uniform Δz
         @test relative_coriolis_work(grid, coriolis(EnstrophyConserving()), U) > 1e-3
@@ -522,6 +524,8 @@ function test_coriolis_work_with_zstar(FT)
         U = random_masked_velocities(grid)
 
         @test relative_coriolis_work(grid, coriolis(EnergyConserving()), U) < 100 * eps(FT)
+        @test relative_coriolis_work(grid, coriolis(ActiveWeightedEnergyConserving()), U) < 100 * eps(FT)
+        @test relative_coriolis_work(grid, FPlane(FT; f=1e-4, scheme=ActiveWeightedEnstrophyConserving()), U) < 100 * eps(FT)
         @test relative_coriolis_work(grid, coriolis(EnstrophyConserving()), U) > 1e-3
         @test relative_vorticity_work(grid, VectorInvariant(vorticity_scheme=EnergyConserving()), U) < 100 * eps(FT)
     end

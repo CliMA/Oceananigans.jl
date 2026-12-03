@@ -163,7 +163,9 @@ weights of the active (non-masked) ones. Each pair of a ``u``-face ``a`` and a n
 where ``N^u_a`` is the number of active ``v``-faces around ``u``-face ``a`` and ``N^v_b`` is the
 number of active ``u``-faces around ``v``-face ``b``. When all nodes are active, ``w_{ab} = 1/4``
 and the scheme reduces to the standard one. Since the same ``w_{ab}`` multiplies the pair in
-both momentum equations, the corrected Coriolis term still does no work when ``Δz`` is uniform.
+both momentum equations, the corrected Coriolis term still does no work. Where ``Δz`` varies
+horizontally (partial cells, z-star), each pair is divided by the thickness of the corner it
+shares and by the horizontal spacing instead of by the face area, so the cancellation holds there too.
 
 !!! warning "When to use the wet-points-only correction"
     The active-weighted correction can reduce spurious numerical boundary layers along simple, flat immersed boundaries [JamartOzer1986](@citep). However, the larger coastal weights change the discretization next to every coastline, so results near complex topography (narrow passages, sharp capes, jagged coastlines) can differ from the standard schemes. For this reason, the standard (non-active-weighted) schemes are the default. Users should test the active-weighted schemes carefully and verify the possible benefits before adopting them in production simulations.
