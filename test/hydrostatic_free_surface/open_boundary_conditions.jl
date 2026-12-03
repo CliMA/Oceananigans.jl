@@ -834,7 +834,7 @@ function test_free_surface_forcing_export()
     net_shares = map(target -> target.outward_share, net_export.boundary_transport.targets)
     net_split = net_shares.west ≈ 6/10 && net_shares.east ≈ 6/10 && net_shares.north ≈ 4/10
 
-    varying_flat = all((:QuasiAdamsBashforth2, :SplitRungeKutta3)) do timestepper
+    varying_flat = all((:QuasiAdamsBashforth2, :SplitRungeKutta3, :SSPRungeKutta3)) do timestepper
         varying_held, _ = run_model(true; surface_freshwater_flux = varying_freshwater_flux, timestepper)
         return abs(varying_held) < 1e-6 * Jʷ * Δt * steps
     end
