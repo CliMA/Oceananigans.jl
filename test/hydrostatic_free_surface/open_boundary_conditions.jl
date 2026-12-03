@@ -1011,11 +1011,12 @@ function test_gravity_wave_net_inflow()
     Q = 200.0
     Δt, steps = 30.0, 10
 
-    function run_model(target)
+    function run_model(target; timestepper = :QuasiAdamsBashforth2)
         west = GravityWaveRadiationBoundaryCondition((Q / Ly, 0); target_transport = target)
         east = GravityWaveRadiationBoundaryCondition((0, 0); target_transport = target)
         boundary_conditions = (; U = FieldBoundaryConditions(; west, east), u = zero_normal_flow(:west, :east))
-        model = HydrostaticFreeSurfaceModel(grid; boundary_conditions, free_surface = SplitExplicitFreeSurface(grid; substeps = 4),
+        model = HydrostaticFreeSurfaceModel(grid; boundary_conditions, timestepper,
+                                            free_surface = SplitExplicitFreeSurface(grid; substeps = 4),
                                             buoyancy = nothing, tracers = ())
         for _ in 1:steps
             time_step!(model, Δt)
@@ -1045,10 +1046,16 @@ function test_gravity_wave_net_inflow()
     following = isapprox(net_inflow(changing), Q / 4; rtol = 1e-12)
 
     series = TransportTimeSeries([0, 20Δt], [0, Q])
-    varying = run_model(NetInflow(series))
-    follows_series = isapprox(net_inflow(varying), series(varying.clock.time - Δt / 2); rtol = 1e-12)
+    follows_series = all((:QuasiAdamsBashforth2, :SplitRungeKutta3, :SSPRungeKutta3)) do timestepper
+        varying = run_model(NetInflow(series); timestepper)
+        return isapprox(net_inflow(varying), series(varying.clock.time - Δt / 2); rtol = 1e-12)
+    end
 
-    return shared && rising && following && follows_series
+    ramp(t) = Q * t / (20Δt)
+    functional = run_model(NetInflow(ramp))
+    follows_function = isapprox(net_inflow(functional), ramp(functional.clock.time - Δt / 2); rtol = 1e-12)
+
+    return shared && rising && following && follows_series && follows_function
 end
 
 # With the exterior free surface δ above the model's on both sides, Flather lets in √(gH) δ per unit length on every
@@ -1097,6 +1104,15 @@ end
 
     @testset "GravityWaveRadiation sides sharing a NetInflow" begin
         @test test_gravity_wave_net_inflow()
+    end
+
+    @testset "Sides carrying different NetInflow are rejected" begin
+        grid = RectilinearGrid(size = (4, 4, 1), x = (0, 1), y = (0, 1), z = (-1, 0), topology = (Open, Bounded, Bounded))
+        west = GravityWaveRadiationBoundaryCondition((0, 0); target_transport = NetInflow(1))
+        east = GravityWaveRadiationBoundaryCondition((0, 0); target_transport = NetInflow(2))
+        boundary_conditions = (; U = FieldBoundaryConditions(; west, east), u = zero_normal_flow(:west, :east))
+        @test_throws ArgumentError HydrostaticFreeSurfaceModel(grid; boundary_conditions, buoyancy = nothing, tracers = (),
+                                                               free_surface = SplitExplicitFreeSurface(grid; substeps = 4))
     end
 
     @testset "NetInflow shifted ∝ √H moves no water for a common exterior datum" begin

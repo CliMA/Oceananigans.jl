@@ -39,6 +39,10 @@ function materialize_barotropic_boundary_transport(U, V, grid)
                south = side_transport(side_condition(V.boundary_conditions, :south), grid),
                north = side_transport(side_condition(V.boundary_conditions, :north), grid))
 
+    net_inflows = (net_inflow_target(targets.west)...,  net_inflow_target(targets.east)...,
+                   net_inflow_target(targets.south)..., net_inflow_target(targets.north)...)
+    allequal(net_inflows) || throw(ArgumentError("Every side carrying a NetInflow must carry the same one, got $(net_inflows)."))
+
     # Only the ranks on a physical boundary hold its target, but every rank joins the reductions of a targeted side
     targeted = all_reduce(+, count(!isnothing, targets), architecture(grid))
     targeted == 0 && return nothing
@@ -50,6 +54,9 @@ end
 side_transport(bc, grid) = nothing
 side_transport(bc::GWNFBC, grid) =
     has_target_transport(bc.classification.scheme) ? materialize_target(eltype(grid), get_target_transport(bc.classification.scheme, grid)) : nothing
+
+net_inflow_target(target) = ()
+net_inflow_target(target::NetInflow) = (target,)
 
 materialize_target(FT, target::Number) = convert(FT, target)
 materialize_target(FT, target) = target

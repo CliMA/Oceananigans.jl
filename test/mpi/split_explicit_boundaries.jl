@@ -249,15 +249,16 @@ end
 # # Distributed targeted barotropic transports
 #
 # The face integral of a targeted side spans every rank along it, so the pinned transports and the resulting state
-# must match the serial model, including a time-dependent target, a `NetInflow` shared by the west and east sides over
-# a varying depth, and sides split across ranks in both directions.
+# must match the serial model, including a time-dependent target, a time-dependent `NetInflow` shared by the west and
+# east sides over a varying depth, and sides split across ranks in both directions.
 
 function build_targeted(grid; net)
     flather(target) = GravityWaveRadiationBoundaryCondition((0.0, 0.0); target_transport = target)
     Q = 1e-3
     series = TransportTimeSeries([0, 0.05], [Q, 3Q])
-    west = net ? NetInflow(Q; depth_exponent = 1/2) : series
-    east = net ? NetInflow(Q; depth_exponent = 1/2) : 2Q
+    net_inflow = NetInflow(series; depth_exponent = 1/2)
+    west = net ? net_inflow : series
+    east = net ? net_inflow : 2Q
 
     U_bcs = FieldBoundaryConditions(grid, (Face(), Center(), nothing); west = flather(west), east = flather(east))
     V_bcs = FieldBoundaryConditions(grid, (Center(), Face(), nothing); south = flather(Q / 2), north = flather(Q / 2))
