@@ -400,7 +400,7 @@ function test_mismatched_field_creation(child_arch)
     fill_halo_regions!(c)
     Hx, Hy, Hz = halo_size(grid)
     west_halo = Array(parent(c))[1:Hx, Hy+1:end-Hy, Hz+1:end-Hz]
-    @test all(west_halo .== arch.connectivity.west)
+    @test all(west_halo .== neighboring_rank(arch, -1, 0))
     return nothing
 end
 
@@ -461,7 +461,7 @@ end
 
         rg   = RectilinearGrid(arch, topology=(Periodic, Periodic, Periodic), size=(8, 16, 8), x=(0, 1), y=y, z=(0, 3))
         llg  = LatitudeLongitudeGrid(arch, size=(8, 16, 8), latitude=(0, 60), longitude=(0, 60), z=(0, 1), radius=1)
-        osg  = TripolarGrid(arch, size=(8, 16, 8))
+        osg  = TripolarGrid(arch, size=(8, 20, 8))
 
         cpu_arch = cpu_architecture(arch)
 
@@ -518,7 +518,7 @@ end
         arch = Distributed(child_arch; partition=Partition(1, 4))
 
         underlying_grids = (RectilinearGrid(arch, size=(8, 16, 4), x=(0, 1), y=(0, 1), z=(-1, 0)),
-                            TripolarGrid(arch, size=(8, 16, 4), z=(-1, 0)))
+                            TripolarGrid(arch, size=(8, 20, 4), z=(-1, 0)))
 
         bottoms = (GridFittedBottom((x, y) -> -1/2), PartialCellBottom((x, y) -> -1/2))
 

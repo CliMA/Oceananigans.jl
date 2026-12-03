@@ -86,7 +86,7 @@ complete the halo passing of `field` among processors.
 function synchronize_communication!(field::DistributedField)
     buffers = field.communication_buffers
     wait_for_messages!(buffers)
-    recv_from_buffers!(field.data, (buffers.west, buffers.east, buffers.south, buffers.north))
+    recv_from_buffers!(field.data, buffers.recv)
     return nothing
 end
 

@@ -19,7 +19,7 @@ end
 function field_tag!(arch, state)
     if isnothing(state.tag[])
         field_count = Threads.atomic_add!(arch.field_count, UInt64(1))
-        state.tag[] = UInt64(mod(field_count, MPI.tag_ub() ÷ halo_tag_slots))
+        state.tag[] = UInt64(mod(field_count, MPI.tag_ub()))
     end
     return state.tag[]::UInt64
 end

@@ -1,4 +1,4 @@
-using Oceananigans.BoundaryConditions: DistributedFillHalo, extract_bc
+using Oceananigans.BoundaryConditions: DistributedFillHalo
 
 #####
 ##### NCCLCommunicator
@@ -95,7 +95,7 @@ end
 #####   synchronize_communication! later waits for comm_stream and unpacks.
 #####
 
-# Storage for pending async unpacks: (data, sides, event) tuples
+# Storage for pending async unpacks: (data, buffers, event) tuples
 const pending_unpacks = Vector{Any}()
 const pending_unpacks_lock = ReentrantLock()
 
@@ -107,16 +107,15 @@ function DC.distributed_fill_halo_event!(c, kernel!::DistributedFillHalo, bcs, l
 
     communicator = arch.communicator
     nccl_comm = communicator.nccl
-    sides = extract_bc(buffers, kernel!.side)
 
     # Pack send buffers, then make comm_stream wait for the pack to complete.
-    DC.fill_send_buffers!(c, sides)
+    DC.fill_send_buffers!(c, buffers.send)
     pack_done = CUDA.CuEvent(CUDA.EVENT_DISABLE_TIMING)
     CUDA.record(pack_done)
     CUDA.wait(pack_done, communicator.comm_stream)
 
     NCCL.groupStart()
-    enqueue_nccl_send_recv!(sides, nccl_comm; stream=communicator.comm_stream)
+    enqueue_nccl_send_recv!(buffers, nccl_comm; stream=communicator.comm_stream)
     NCCL.groupEnd()
 
     comm_done = CUDA.CuEvent(CUDA.EVENT_DISABLE_TIMING)
@@ -124,14 +123,14 @@ function DC.distributed_fill_halo_event!(c, kernel!::DistributedFillHalo, bcs, l
 
     if async
         lock(pending_unpacks_lock) do
-            push!(pending_unpacks, (; c, sides, event=comm_done))
+            push!(pending_unpacks, (; c, buffers, event=comm_done))
         end
         return nothing
     end
 
     # Sync: have the default stream wait for this fill's NCCL ops, then unpack.
     CUDA.wait(comm_done, CUDA.stream())
-    DC.recv_from_buffers!(c, sides)
+    DC.recv_from_buffers!(c, buffers.recv)
     return nothing
 end
 
@@ -153,7 +152,7 @@ function DC.synchronize_communication!(field::NCCLDistributedField)
             # fences the next iteration's packs behind the finished transfers.
             for pending in pending_unpacks
                 CUDA.wait(pending.event, CUDA.stream())
-                DC.recv_from_buffers!(pending.c, pending.sides)
+                DC.recv_from_buffers!(pending.c, pending.buffers.recv)
             end
             empty!(pending_unpacks)
         end
@@ -169,17 +168,13 @@ end
 nccl_buffer(a::AbstractArray{Bool}) = reinterpret(UInt8, a)
 nccl_buffer(a) = a
 
-# NCCL matches Send/Recv by post order per peer, not by tag: both ranks post the messages to a peer in slot order
-function enqueue_nccl_send_recv!(sides, nccl_comm; stream_kw...)
-    send = sort!([buffer for side in sides for buffer in side.send], by = buffer -> (buffer.rank, buffer.slot))
-    recv = sort!([buffer for side in sides for buffer in side.recv], by = buffer -> (buffer.rank, buffer.slot))
-
-    for buffer in send
+# NCCL matches Send/Recv by post order per peer, not by tag: a fill exchanges one message per peer
+function enqueue_nccl_send_recv!(buffers, nccl_comm; stream_kw...)
+    for buffer in buffers.send
         NCCL.Send(nccl_buffer(buffer.data), nccl_comm; dest=buffer.rank, stream_kw...)
     end
-    for buffer in recv
+    for buffer in buffers.recv
         NCCL.Recv!(nccl_buffer(buffer.data), nccl_comm; source=buffer.rank, stream_kw...)
     end
-
     return nothing
 end

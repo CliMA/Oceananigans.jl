@@ -2,14 +2,10 @@ using KernelAbstractions: @index, @kernel
 
 using Oceananigans.BoundaryConditions:
     DistributedFillHalo,
-    extract_bc,
     fill_halo_event!,
     fill_halo_regions!,
     get_boundary_kernels
 using Oceananigans.Fields: instantiated_location
-
-# Each field gets `halo_tag_slots` consecutive MPI tags, one per message exchanged with a given rank
-const halo_tag_slots = 32
 
 #####
 ##### Filling halos for halo communication boundary conditions
@@ -56,6 +52,12 @@ end
     return nothing
 end
 
+# Distributed sides fill last, so the first one exchanges the halos of all of them
+@inline function distributed_fill_halo_events!(c, kernels!::Tuple{<:DistributedFillHalo, Vararg{Any}}, bcs::Tuple, loc, arch, grid, buffers, args; kwargs...)
+    distributed_fill_halo_event!(c, first(kernels!), first(bcs), loc, arch, grid, buffers, args; kwargs...)
+    return nothing
+end
+
 # Fallback: for serial boundary conditions fall back to `fill_halo_event!` but prune out the additional `buffers`
 # argument used only for distributed halo-filling boundary conditions
 distributed_fill_halo_event!(c, kernel!, bcs, loc, arch, grid, buffers, args; kwargs...) = fill_halo_event!(c, kernel!, bcs, loc, grid, args...; kwargs...)
@@ -68,33 +70,28 @@ function distributed_fill_halo_event!(c, kernel!::DistributedFillHalo, bcs, loc,
 
     only_local_halos && return nothing # No need to do anything here
 
-    # The buffers of the sides of this fill, picked like their boundary conditions
-    sides = extract_bc(buffers, kernel!.side)
-
-    fill_send_buffers!(c, sides)
+    fill_send_buffers!(c, buffers.send)
     record_event!(buffers.state.pack_event, arch)
 
     if async && (arch isa AsynchronousDistributed)
-        post_messages!(arch, buffers.state, sides)
+        post_messages!(arch, buffers.state, buffers)
     else
         # The main thread waits for these messages anyway
-        post_messages!(arch, posted_by_main_thread(buffers.state), sides)
+        post_messages!(arch, posted_by_main_thread(buffers.state), buffers)
         wait_for_messages!(buffers)
-        recv_from_buffers!(c, sides)
+        recv_from_buffers!(c, buffers.recv)
     end
 
     return nothing
 end
 
-function post_messages!(arch, state, sides)
-    base_tag = halo_tag_slots * Int(field_tag!(arch, state))
-    for side in sides
-        for buffer in side.recv
-            irecv!(state, buffer.data, buffer.rank, base_tag + buffer.slot, arch.communicator, buffer.requests)
-        end
-        for buffer in side.send
-            isend!(state, buffer.data, buffer.rank, base_tag + buffer.slot, arch.communicator, buffer.requests)
-        end
+function post_messages!(arch, state, buffers)
+    tag = Int(field_tag!(arch, state))
+    for buffer in buffers.recv
+        irecv!(state, buffer.data, buffer.rank, tag, arch.communicator, buffer.requests)
+    end
+    for buffer in buffers.send
+        isend!(state, buffer.data, buffer.rank, tag, arch.communicator, buffer.requests)
     end
     return nothing
 end
