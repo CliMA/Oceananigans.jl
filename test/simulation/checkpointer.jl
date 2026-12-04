@@ -1319,6 +1319,25 @@ function test_zstar_restart_with_externally_updated_free_surface_forcing(arch, t
     @test Array(parent(new_model.grid.z.∂t_σ)) == Array(parent(ref_model.grid.z.∂t_σ))
     @test Array(parent(new_model.grid.z.ηⁿ)) == Array(parent(ref_model.grid.z.ηⁿ))
 
+    # Checkpoints written before `∂t_σ` was saved recompute it from the restored state
+    checkpoint_file = "$(prefix)_iteration5.jld2"
+    Hx, Hy = ref_model.grid.Hx, ref_model.grid.Hy
+    recomputed_simulation, _ = make_simulation(10)
+    set!(recomputed_simulation; checkpoint=checkpoint_file)
+    Oceananigans.TimeSteppers.update_state!(recomputed_simulation.model)
+    recomputed_∂t_σ = Array(parent(recomputed_simulation.model.grid.z.∂t_σ))[Hx+1:Hx+Nx, Hy+1:Hy+Ny, :]
+
+    jldopen(checkpoint_file, "a+") do file
+        delete!(file, "simulation/model/vertical_coordinate/∂t_σ")
+    end
+
+    legacy_simulation, _ = make_simulation(10)
+    set!(legacy_simulation; checkpoint=checkpoint_file)
+    legacy_∂t_σ = Array(parent(legacy_simulation.model.grid.z.∂t_σ))[Hx+1:Hx+Nx, Hy+1:Hy+Ny, :]
+
+    @test maximum(abs, recomputed_∂t_σ) > 0
+    @test legacy_∂t_σ == recomputed_∂t_σ
+
     rm.(glob("$(prefix)_iteration*.jld2"), force=true)
 
     return nothing
