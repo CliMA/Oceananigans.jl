@@ -12,6 +12,7 @@ using Oceananigans.Forcings: model_forcing, penetrative_radiation
 using Oceananigans.Grids: AbstractHorizontallyCurvilinearGrid, Center, Face, MutableVerticalDiscretization,
                           architecture, halo_size
 using Oceananigans.ImmersedBoundaries: GridFittedBoundary, ImmersedBoundaryGrid
+using Oceananigans.Models.NonhydrostaticModels: materialize_top_load
 using Oceananigans.Models: AbstractModel, extract_boundary_conditions, materialize_tracers, timestepper_name,
                            validate_model_halo, validate_tracer_advection
 using Oceananigans.TimeSteppers: AbstractLagrangianParticles, Clock, TimeStepper, materialize_clock!,
@@ -119,6 +120,10 @@ Keyword arguments
   - `biogeochemistry`: Biogeochemical model for `tracers`.
   - `velocities`: The model velocities. Default: `nothing`.
   - `pressure`: Hydrostatic pressure field. Default: `nothing`.
+  - `top_load`: The weight of a solid top on the fluid beneath it, as a kinematic pressure added to the
+                hydrostatic pressure of every column of a grid with an immersed top.
+                May be a [`TopLoad`](@ref), or anything that can `set!` a `Field{Center, Center, Nothing}`.
+                Default: `nothing`.
   - `closure_fields`: Closure fields. Default: `nothing`.
   - `auxiliary_fields`: `NamedTuple` of auxiliary fields. Default: `NamedTuple()`.
   - `vertical_coordinate`: Algorithm for grid evolution: `ZStarCoordinate()` or `ZCoordinate(grid)`.
@@ -142,6 +147,7 @@ function HydrostaticFreeSurfaceModel(grid;
                                      biogeochemistry::AbstractBGCOrNothing = nothing,
                                      velocities = nothing,
                                      pressure = nothing,
+                                     top_load = nothing,
                                      closure_fields = nothing,
                                      auxiliary_fields = NamedTuple(),
                                      vertical_coordinate = default_vertical_coordinate(grid))
@@ -203,7 +209,7 @@ function HydrostaticFreeSurfaceModel(grid;
     # containers built from them can be inferred. `invokelatest` keeps the compiler from
     # inferring `materialize_hydrostatic_free_surface_model` with the names unknown as well.
     settings = (; clock, momentum_advection, tracer_advection, buoyancy, coriolis, free_surface, tracers, forcing, closure,
-                  boundary_conditions, particles, biogeochemistry, velocities, pressure, closure_fields,
+                  boundary_conditions, particles, biogeochemistry, velocities, pressure, top_load, closure_fields,
                   auxiliary_fields, vertical_coordinate)
 
     return Base.invokelatest(materialize_hydrostatic_free_surface_model, grid, Val(tracernames(tracers)), timestepper_name(timestepper), settings)
@@ -212,7 +218,7 @@ end
 function materialize_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, timestepper, settings) where tracer_names
 
     (; clock, momentum_advection, tracer_advection, buoyancy, coriolis, free_surface, tracers, forcing, closure,
-       boundary_conditions, particles, biogeochemistry, velocities, pressure, closure_fields,
+       boundary_conditions, particles, biogeochemistry, velocities, pressure, top_load, closure_fields,
        auxiliary_fields, vertical_coordinate) = settings
 
     arch = architecture(grid)
@@ -280,7 +286,7 @@ end
 function build_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, timestepper,
                                               advection, buoyancy, boundary_conditions, closure, settings) where tracer_names
 
-    (; clock, coriolis, free_surface, tracers, forcing, particles, biogeochemistry, velocities, pressure,
+    (; clock, coriolis, free_surface, tracers, forcing, particles, biogeochemistry, velocities, pressure, top_load,
        closure_fields, auxiliary_fields, vertical_coordinate) = settings
 
     arch = architecture(grid)
@@ -288,7 +294,7 @@ function build_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, timeste
     # Either check grid-correctness, or construct tuples of fields
     velocities     = hydrostatic_velocity_fields(velocities, grid, clock, boundary_conditions)
     tracers        = materialize_tracers(tracers, tracer_names, grid, boundary_conditions)
-    pressure       = PressureField(grid)
+    pressure       = merge(PressureField(grid), (; top_load = materialize_top_load(top_load, grid, buoyancy)))
     closure_fields = build_closure_fields(closure_fields, grid, clock, tracer_names, boundary_conditions, closure)
 
     @apply_regionally validate_velocity_boundary_conditions(grid, velocities)
@@ -449,6 +455,7 @@ function Oceananigans.prognostic_state(model::HydrostaticFreeSurfaceModel)
             coriolis = prognostic_state(model.coriolis),
             auxiliary_fields = prognostic_state(model.auxiliary_fields),
             vertical_coordinate = prognostic_state(model.vertical_coordinate, model.grid),
+            top_load = prognostic_state(model.pressure.top_load),
             biogeochemistry = prognostic_state(model.biogeochemistry))
 end
 
@@ -463,7 +470,9 @@ function Oceananigans.restore_prognostic_state!(restored::HydrostaticFreeSurface
     restore_prognostic_state!(restored.closure_fields, from.closure_fields)
     restore_prognostic_state!(restored.auxiliary_fields, from.auxiliary_fields)
     restore_prognostic_state!(restored.vertical_coordinate, restored.grid, from.vertical_coordinate)
+    restore_prognostic_state!(restored.pressure.top_load, get(from, :top_load, nothing))
     restore_prognostic_state!(restored.biogeochemistry, from.biogeochemistry)
+    match_free_surface_grid!(restored.free_surface, restored.grid)
     return restored
 end
 

@@ -14,7 +14,8 @@ export
     XDirectionBulkDragFunction, YDirectionBulkDragFunction, ZDirectionBulkDragFunction,
     LinearFormulation, QuadraticFormulation,
     BoundaryAdjacentMean, boundary_total_area,
-    initialize_boundary_transport, enforce_net_zero_transport!
+    initialize_boundary_transport, enforce_net_zero_transport!,
+    TopLoad, top_load_potential
 
 using Adapt: Adapt, adapt
 using GPUArraysCore: GPUArraysCore
@@ -35,7 +36,7 @@ using Oceananigans.OutputWriters: OutputWriters, checkpointer_address
 using Oceananigans.Solvers: Solvers
 using Oceananigans.TimeSteppers: TimeSteppers, Clock, reset!
 using Oceananigans.Units: Time
-using Oceananigans.Utils: @apply_regionally, TYPEDSIGNATURES
+using Oceananigans.Utils: @apply_regionally, SIGNATURES, TYPEDSIGNATURES
 
 # A prototype interface for AbstractModel.
 #
@@ -130,7 +131,7 @@ include("HydrostaticFreeSurfaceModels/HydrostaticFreeSurfaceModels.jl")
 include("ShallowWaterModels/ShallowWaterModels.jl")
 include("LagrangianParticleTracking/LagrangianParticleTracking.jl")
 
-using .NonhydrostaticModels: NonhydrostaticModel, PressureField, BackgroundField, BackgroundFields
+using .NonhydrostaticModels: NonhydrostaticModel, PressureField, BackgroundField, BackgroundFields, TopLoad, top_load_potential
 
 using .HydrostaticFreeSurfaceModels:
     HydrostaticFreeSurfaceModel,
@@ -261,6 +262,7 @@ include("buoyancy_operation.jl")
 include("boundary_condition_operation.jl")
 include("forcing_operation.jl")
 include("set_model.jl")
+include("remesh_immersed_top.jl")
 
 # Implementation of the diagnostic for computing the dissipation rate
 include("VarianceDissipationComputations/VarianceDissipationComputations.jl")
