@@ -181,6 +181,10 @@ function Simulation(model;
                      automatic_differentiation)
 end
 
+# A simulation's advective time scale is its model's, so a model that holds a `Simulation`
+# as a component (e.g. a coupled model) can forward to it without unwrapping.
+Advection.cell_advection_timescale(simulation::Simulation) = Advection.cell_advection_timescale(simulation.model)
+
 function Base.show(io::IO, s::Simulation)
     modelstr = summary(s.model)
     print(io, "Simulation of ", modelstr, '\n',
