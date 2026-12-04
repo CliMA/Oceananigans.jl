@@ -33,7 +33,7 @@ using Oceananigans.Grids: Grids, AbstractGrid, grid, halo_size, inflate_halo_siz
 using Oceananigans.OutputReaders: extract_field_time_series, update_field_time_series!
 using Oceananigans.OutputWriters: OutputWriters, checkpointer_address
 using Oceananigans.Solvers: Solvers
-using Oceananigans.TimeSteppers: TimeSteppers, Clock, kernel_time_type, reset!
+using Oceananigans.TimeSteppers: TimeSteppers, Clock, clock_convert, kernel_time_type, reset!
 using Oceananigans.Units: Time
 using Oceananigans.Utils: @apply_regionally, TYPEDSIGNATURES
 
@@ -176,7 +176,8 @@ end
 function update_model_field_time_series!(model::OceananigansModels, clock::Clock)
     # Page at the time kernels see: with a Float32 grid, `clock.time` is rounded when passed to kernels,
     # and near a record a rounded time can need a different pair of records than `clock.time` does.
-    time = Time(convert(kernel_time_type(clock), clock.time))
+    # `clock_convert` is the conversion `Adapt` uses, which the Reactant extension specializes for traced times.
+    time = Time(clock_convert(kernel_time_type(clock), clock.time))
 
     possible_fts = possible_field_time_series(model)
     time_series_tuple = extract_field_time_series(possible_fts)
