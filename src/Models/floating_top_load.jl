@@ -4,7 +4,7 @@ using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.BuoyancyFormulations: buoyancy_perturbationᶜᶜᶜ, ĝ_z
 using Oceananigans.Grids: rnode, c, f
-using Oceananigans.ImmersedBoundaries: top_load_field, bottom_height, top_height
+using Oceananigans.ImmersedBoundaries: bottom_height, top_height
 using Oceananigans.Utils: launch!
 
 using .NonhydrostaticModels: upper_half_spacing, lower_half_spacing
@@ -12,7 +12,7 @@ using .NonhydrostaticModels: upper_half_spacing, lower_half_spacing
 """
 $(TYPEDSIGNATURES)
 
-Set the `top_load` of the immersed top of `model` to the weight of a floating top, such as an ice shelf,
+Set the `top_load` of `model` to the weight of a floating top, such as an ice shelf,
 whose base in hydrostatic equilibrium lies `ice_draft` below the top of the domain `rᵗ`.
 
 The potential of each column is
@@ -45,11 +45,9 @@ julia> top_height(y) = y < 2 ? -40 : 0;
 
 julia> reference_tracers = (; b = (y, z) -> 1e-5 * z);
 
-julia> top_load = TopLoad(BuoyancyTracer(), reference_tracers);
+julia> grid = ImmersedBoundaryGrid(underlying_grid, GridFittedVerticalBoundaries(; bottom_height=-100, top_height));
 
-julia> grid = ImmersedBoundaryGrid(underlying_grid, GridFittedVerticalBoundaries(; bottom_height=-100, top_height, top_load));
-
-julia> model = HydrostaticFreeSurfaceModel(grid; tracers=:b, buoyancy=BuoyancyTracer());
+julia> model = HydrostaticFreeSurfaceModel(grid; tracers=:b, buoyancy=BuoyancyTracer(), top_load=TopLoad(reference_tracers));
 
 julia> b = CenterField(underlying_grid);
 
@@ -61,7 +59,7 @@ julia> set!(ice_draft, y -> y < 1 ? 40 : y < 2 ? 41 : 0);
 
 julia> update_top_load!(model, ice_draft, (; b));
 
-julia> grid.immersed_boundary.top_load[1, 1:4, 1]
+julia> model.pressure.top_load[1, 1:4, 1]
 4-element Vector{Float64}:
  0.008
  9.8151
@@ -71,13 +69,13 @@ julia> grid.immersed_boundary.top_load[1, 1:4, 1]
 """
 function update_top_load!(model, ice_draft, reference_tracers)
     grid = model.grid
-    validate_remeshing_top_load(grid.immersed_boundary.top_load)
+    Φ = model.pressure.top_load
+    validate_remeshing_top_load(Φ)
     validate_remeshing_buoyancy(model.buoyancy)
 
     g = convert(eltype(grid), model.free_surface.gravitational_acceleration)
-    Φ = grid.immersed_boundary.top_load
     launch!(architecture(grid), grid, :xy, _compute_floating_top_load!, Φ, grid, ice_draft, g, model.buoyancy, reference_tracers)
-    fill_halo_regions!(top_load_field(grid))
+    fill_halo_regions!(Φ)
 
     return nothing
 end

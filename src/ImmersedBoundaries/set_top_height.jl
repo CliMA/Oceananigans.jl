@@ -9,7 +9,7 @@ Set the immersed top of `grid` to `top_height` in place, adjusting it to the gri
 `grid` was built. `top_height` may be anything accepted by `set!`, such as a number, an array, a
 function of `(x, y)` or a two-dimensional field.
 
-Only the top height and the immersed cells it defines change; the active cells maps, the `top_load` and
+Only the top height and the immersed cells it defines change; the active cells maps and
 the grid stretching of a `MutableVerticalDiscretization` are left as they are. A column that the top closes
 stays closed.
 
@@ -86,7 +86,7 @@ build_active_z_columns(grid, ib::Union{GridFittedWithTop, PartialCellWithTop}) =
 """
 $(TYPEDSIGNATURES)
 
-Copy the bottom height, top height and `top_load` of `source` into `target`, a grid with the same
+Copy the bottom height and top height of `source` into `target`, a grid with the same
 interior but possibly wider halos, such as the grid of a `SplitExplicitFreeSurface` with extended halos.
 """
 match_immersed_top!(target, source) = nothing
@@ -95,12 +95,9 @@ function match_immersed_top!(target::ImmersedTopIBG, source::ImmersedTopIBG)
     target === source && return nothing
     copy_interior!(bottom_height_field(target), bottom_height_field(source))
     copy_interior!(top_height_field(target), top_height_field(source))
-    copy_interior!(top_load_field(target), top_load_field(source))
     compute_vertical_boundary_indices!(target)
     return nothing
 end
-
-top_load_field(grid) = stored_field(grid.immersed_boundary.top_load, grid.underlying_grid)
 
 copy_interior!(::Nothing, ::Nothing) = nothing
 

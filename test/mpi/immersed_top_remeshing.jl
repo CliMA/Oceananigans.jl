@@ -16,12 +16,12 @@ first_rank_free_surface(x, y, z) = x < remeshing_domain_length / 8 ? 1.9 : 0
 function remeshing_model(grid)
     model = HydrostaticFreeSurfaceModel(grid; free_surface = SplitExplicitFreeSurface(grid; substeps=8),
                                         timestepper = :SplitRungeKutta3, vertical_coordinate = ZStarCoordinate(),
-                                        tracers = (:b, :c), buoyancy = BuoyancyTracer())
+                                        tracers = (:b, :c), buoyancy = BuoyancyTracer(), top_load = 0)
     set!(model, c=(x, y, z) -> 2 + z, b=(x, y, z) -> 1e-4 * z, η=first_rank_free_surface)
     return model
 end
 
-remeshing_grid(underlying_grid, Boundary) = ImmersedBoundaryGrid(underlying_grid, Boundary(; bottom_height=-5, top_height=capped_top, top_load=0))
+remeshing_grid(underlying_grid, Boundary) = ImmersedBoundaryGrid(underlying_grid, Boundary(; bottom_height=-5, top_height=capped_top))
 
 local_interior(arch, field) = Array(interior(on_architecture(cpu_architecture(arch), field)))
 global_interior(arch, field, local_size) = partition(Array(interior(on_architecture(CPU(), field))), cpu_architecture(arch), local_size)

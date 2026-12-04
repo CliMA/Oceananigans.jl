@@ -1,14 +1,67 @@
-using KernelAbstractions: @kernel, @index
+using DocStringExtensions: TYPEDEF, TYPEDFIELDS
 
 using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.BuoyancyFormulations: materialize_buoyancy
-using Oceananigans.Fields: CenterField, set!
-using Oceananigans.Grids: Center, inactive_node, rnode, topology, c, f
-using Oceananigans.ImmersedBoundaries: ImmersedBoundaries, ImmersedBoundaryGrid, ImmersedTopIBG, TopLoad, mask_immersed_field!, top_height
+using Oceananigans.Fields: CenterField, Field, set!
+using Oceananigans.Grids: Center, inactive_node, rnode, c, f
+using Oceananigans.ImmersedBoundaries: ImmersedTopIBG, mask_immersed_field!, top_height, bottom_cell, top_cell
 using Oceananigans.Utils: launch!
 
-using .NonhydrostaticModels: integrate_immersed_top_hydrostatic_pressure!, topmost_active_index
+#####
+##### The weight of a floating solid top (e.g. an ice shelf) on the fluid beneath it
+#####
+
+"""
+$(TYPEDEF)
+
+A `top_load` for `HydrostaticFreeSurfaceModel` or `NonhydrostaticModel` on a grid with an immersed top,
+computed by [`top_load_potential`](@ref) from the model's buoyancy and `reference_tracers` when the model is built.
+A fluid whose stratification equals `reference_tracers` is then at rest.
+
+$(TYPEDFIELDS)
+
+Example
+=======
+
+```jldoctest
+julia> using Oceananigans
+
+julia> underlying_grid = RectilinearGrid(size=(4, 4, 10), x=(0, 4), y=(0, 4), z=(-100, 0), topology=(Periodic, Bounded, Bounded));
+
+julia> top_height(x, y) = y < 2 ? -40 : 0;
+
+julia> grid = ImmersedBoundaryGrid(underlying_grid, GridFittedVerticalBoundaries(bottom_height=-100, top_height=top_height));
+
+julia> top_load = TopLoad((; b = (x, y, z) -> 1e-5 * z));
+
+julia> model = HydrostaticFreeSurfaceModel(grid; buoyancy=BuoyancyTracer(), tracers=:b, top_load);
+
+julia> model.pressure.top_load[1, 1:4, 1]
+4-element Vector{Float64}:
+ 0.008
+ 0.008
+ 0.0
+ 0.0
+```
+"""
+struct TopLoad{R}
+    "Tracers whose stratification the load balances, in any form accepted by `set!`"
+    reference_tracers :: R
+end
+
+materialize_top_load(::Nothing, grid, buoyancy) = nothing
+materialize_top_load(load::TopLoad, grid, buoyancy) = top_load_potential(validate_top_load_grid(grid), buoyancy, load.reference_tracers)
+
+function materialize_top_load(load, grid, buoyancy)
+    Φ = Field{Center, Center, Nothing}(validate_top_load_grid(grid))
+    set!(Φ, load)
+    fill_halo_regions!(Φ)
+    return Φ
+end
+
+validate_top_load_grid(grid::ImmersedTopIBG) = grid
+validate_top_load_grid(grid) = throw(ArgumentError("A top_load requires an ImmersedBoundaryGrid with a top_height."))
 
 """
 $(TYPEDSIGNATURES)
@@ -19,11 +72,11 @@ potential `Φ = pʳ - pᵐ` for a grid with an immersed top, evaluated at the to
 Here `pʳ` is the hydrostatic pressure anomaly of `reference_tracers` integrated from the top of
 the domain as if there were no immersed top, and `pᵐ` is the hydrostatic pressure anomaly the model
 computes for the same tracers, which excludes the top-covered levels. `Φ` is the weight of the
-solid top expressed as the water it displaces, and vanishes in open columns or columns without wet cells.
+solid top expressed as the water it displaces, in units of kinematic pressure (m² s⁻²), and vanishes in open columns or columns without wet cells.
 
-Passing `Φ` as the `top_load` of the immersed boundary adds it to the hydrostatic pressure of every column,
+Passing `Φ` as the `top_load` of a model adds it to the hydrostatic pressure of every column,
 which keeps a fluid whose stratification equals `reference_tracers` at rest.
-[`TopLoad`](@ref) does this when the grid is built.
+[`TopLoad`](@ref) does this when the model is built.
 
 Arguments
 =========
@@ -39,7 +92,7 @@ Example
 ```jldoctest
 julia> using Oceananigans
 
-julia> underlying_grid = RectilinearGrid(size=(1, 4, 10), x=(0, 1), y=(0, 4), z=(-100, 0), topology=(Periodic, Bounded, Bounded));
+julia> underlying_grid = RectilinearGrid(size=(4, 4, 10), x=(0, 4), y=(0, 4), z=(-100, 0), topology=(Periodic, Bounded, Bounded));
 
 julia> top_height(x, y) = y < 2 ? -40 : 0;
 
@@ -85,23 +138,17 @@ function top_load_potential(grid::ImmersedTopIBG, buoyancy, reference_tracers::N
     return Φ
 end
 
-function ImmersedBoundaries.materialize_top_load(grid, unloaded_ib, load::TopLoad)
-    TX, TY, TZ = topology(grid)
-    unloaded_grid = ImmersedBoundaryGrid{TX, TY, TZ}(grid, unloaded_ib, nothing, nothing)
-    Φ = top_load_potential(unloaded_grid, load.buoyancy, load.reference_tracers)
-    return Φ.data
-end
-
 @kernel function _compute_reference_hydrostatic_pressure!(p, grid, buoyancy, C)
     i, j = @index(Global, NTuple)
     rᵗ = rnode(i, j, grid.Nz + 1, grid.underlying_grid, c, c, f)
     integrate_immersed_top_hydrostatic_pressure!(p, i, j, grid, grid.Nz, rᵗ, zero(grid), buoyancy, C)
 end
 
-# The model's pressure without any `top_load` already attached to `grid`
 @kernel function _compute_unloaded_hydrostatic_pressure!(p, grid, buoyancy, C)
     i, j = @index(Global, NTuple)
-    kᵗ = topmost_active_index(i, j, grid)
+    kᵇ = bottom_cell(i, j, grid.underlying_grid, grid.immersed_boundary)
+    kᵗ = top_cell(i, j, grid.underlying_grid, grid.immersed_boundary)
+    kᵗ = ifelse(kᵇ > kᵗ, 0, kᵗ)
     rᵗ = top_height(i, j, grid)
     integrate_immersed_top_hydrostatic_pressure!(p, i, j, grid, kᵗ, rᵗ, zero(grid), buoyancy, C)
 end

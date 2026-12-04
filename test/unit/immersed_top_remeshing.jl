@@ -149,14 +149,14 @@ function remeshing_model(FT, arch, Boundary; top_height=capped_top, top_load=0, 
     z = MutableVerticalDiscretization(collect(-5:0))
     underlying_grid = RectilinearGrid(arch, FT; size=(6, 2, 5), x=(0, remeshing_domain_length), y=(0, 2kilometers), z,
                                       topology=(Bounded, Periodic, Bounded))
-    ibg = ImmersedBoundaryGrid(underlying_grid, Boundary(; bottom_height=-5, top_height, top_load); active_cells_map)
+    ibg = ImmersedBoundaryGrid(underlying_grid, Boundary(; bottom_height=-5, top_height); active_cells_map)
     tracers = isnothing(buoyancy) ? (:c,) : (:b, :c)
-    return HydrostaticFreeSurfaceModel(ibg; free_surface = SplitExplicitFreeSurface(ibg; substeps=8), tracers, buoyancy, kw...)
+    return HydrostaticFreeSurfaceModel(ibg; free_surface = SplitExplicitFreeSurface(ibg; substeps=8), tracers, buoyancy, top_load, kw...)
 end
 
 surface_state(model) = (vec(Array(interior(model.free_surface.displacement))),
                         vec(heights(model.grid)[2]),
-                        vec(Array(interior(Field{Center, Center, Nothing}(model.grid.underlying_grid; data=model.grid.immersed_boundary.top_load)))))
+                        vec(Array(interior(model.pressure.top_load))))
 
 function test_remesh_immersed_top(FT, arch, Boundary)
     model = remeshing_model(FT, arch, Boundary; timestepper=:SplitRungeKutta3, vertical_coordinate=ZStarCoordinate())
@@ -284,7 +284,7 @@ end
 
 function test_floating_top_load(FT, arch, Boundary)
     reference_buoyancy(x, y, z) = 1e-4 * z
-    top_load = TopLoad(BuoyancyTracer(), (; b = reference_buoyancy))
+    top_load = TopLoad((; b = reference_buoyancy))
     model = remeshing_model(FT, arch, Boundary; top_load, timestepper=:SplitRungeKutta3, vertical_coordinate=ZStarCoordinate())
     grid = model.grid
 
@@ -408,7 +408,7 @@ total_content(c) = Array(interior(compute!(Field(Integral(c)))))[1]
 
 function test_remesh_immersed_top_open_and_cap_while_time_stepping(FT, arch, Boundary)
     reference_buoyancy(x, y, z) = 1e-4 * z
-    top_load = TopLoad(BuoyancyTracer(), (; b = reference_buoyancy))
+    top_load = TopLoad((; b = reference_buoyancy))
     Nramp, Nhold = 20, 40
 
     for timestepper in (:SplitRungeKutta3, :QuasiAdamsBashforth2)
@@ -464,7 +464,7 @@ end
 
 function test_remesh_immersed_top_advancing_and_retreating_front(FT, arch, Boundary)
     reference_buoyancy(x, y, z) = 1e-4 * z
-    top_load = TopLoad(BuoyancyTracer(), (; b = reference_buoyancy))
+    top_load = TopLoad((; b = reference_buoyancy))
     Δx = remeshing_domain_length / 6
     dᶠ = 5//2
     Nramp, Nhold = 40, 60
@@ -518,7 +518,7 @@ end
 
 function test_remesh_immersed_top_flux_switching(FT, arch, Boundary)
     reference_buoyancy(x, y, z) = 1e-4 * z
-    top_load = TopLoad(BuoyancyTracer(), (; b = reference_buoyancy))
+    top_load = TopLoad((; b = reference_buoyancy))
     Qᵗ, Qⁱ = -1e-3, 3e-3
     c_bcs = FieldBoundaryConditions(top=FluxBoundaryCondition(Qᵗ), immersed=ImmersedBoundaryCondition(top=FluxBoundaryCondition(Qⁱ)))
     Nramp, Nhold = 20, 40
@@ -562,7 +562,7 @@ end
 
 function test_remesh_immersed_top_momentum_flux_switching(FT, arch, Boundary)
     reference_buoyancy(x, y, z) = 1e-4 * z
-    top_load = TopLoad(BuoyancyTracer(), (; b = reference_buoyancy))
+    top_load = TopLoad((; b = reference_buoyancy))
     τᵗ, τⁱ = -1e-4, 3e-4
     v_bcs = FieldBoundaryConditions(top=FluxBoundaryCondition(τᵗ), immersed=ImmersedBoundaryCondition(top=FluxBoundaryCondition(τⁱ)))
     Nramp, Nhold = 20, 40
@@ -605,7 +605,7 @@ column_thicknesses(model) = surface_state(model)[2] .+ surface_state(model)[1] .
 
 function grounding_model(FT, arch, Boundary; top_height, timestepper=:SplitRungeKutta3, active_cells_map=false)
     reference_buoyancy(x, y, z) = 1e-4 * z
-    top_load = TopLoad(BuoyancyTracer(), (; b = reference_buoyancy))
+    top_load = TopLoad((; b = reference_buoyancy))
     model = remeshing_model(FT, arch, Boundary; top_height, top_load, timestepper, active_cells_map, vertical_coordinate=ZStarCoordinate())
     b = CenterField(model.grid.underlying_grid)
     set!(b, reference_buoyancy)
