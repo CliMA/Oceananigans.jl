@@ -15,8 +15,8 @@ using Oceananigans.Operators: ℑxᶜᵃᵃ, ℑxᶠᵃᵃ,
                               ℑyᵃᶜᵃ, ℑyᵃᶠᵃ,
                               ℑzᵃᵃᶜ, ℑzᵃᵃᶠ,
                               ℑxyᶜᶠᵃ, ℑxyᶠᶜᵃ, ℑxzᶜᵃᶠ,
-                              Ay⁻¹ᶠᶜᶜ, Ax⁻¹ᶜᶠᶜ,
-                              Ax_qᶠᶜᶜ, Ay_qᶜᶠᶜ,
+                              Ay⁻¹ᶠᶜᶜ, Ax⁻¹ᶜᶠᶜ, Δx⁻¹ᶠᶜᶜ, Δy⁻¹ᶜᶠᶜ,
+                              Ax_qᶠᶜᶜ, Ay_qᶜᶠᶜ, corner_thicknessᶠᶠᶜ,
                               vorticity_flux_xᶠᶜᶜ, vorticity_flux_yᶜᶠᶜ
 using Oceananigans.Utils: SIGNATURES
 
