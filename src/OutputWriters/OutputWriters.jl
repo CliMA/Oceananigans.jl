@@ -25,10 +25,10 @@ using Oceananigans.Grids: Grids, AbstractGrid, Center, Face, Flat, LatitudeLongi
                           ξname, ηname, validate_index, peripheral_node, inactive_node,
                           interior_indices, new_data as allocate_grid_data
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, GridFittedBoundary,
-                                       GridFittedBottom, PartialCellBottom,
+                                       GridFittedBottom, PartialCellBottom, CutCellBottom,
                                        GridFittedVerticalBoundaries, PartialCellVerticalBoundaries,
                                        CenterImmersedCondition, InterfaceImmersedCondition,
-                                       GFBIBG, PCBIBG, bottom_height_field
+                                       GFBIBG, PCBIBG, CCBIBG, bottom_height_field
 using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrid,
                                                   TripolarGrid, RotatedLatitudeLongitudeGrid,
                                                   ConformalCubedSpherePanelGrid,

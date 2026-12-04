@@ -27,7 +27,8 @@ using Oceananigans.ImmersedBoundaries:
     ImmersedBoundaryGrid,
     GridFittedBoundary,
     GridFittedBottom,
-    PartialCellBottom
+    PartialCellBottom,
+    CutCellBottom
 using Oceananigans.Models: LagrangianParticles
 using Oceananigans.OrthogonalSphericalShellGrids:
     Tripolar, LatitudeLongitudeRotation,

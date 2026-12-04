@@ -1,4 +1,5 @@
-using Oceananigans.ImmersedBoundaries: IBG, immersed_peripheral_node
+using Oceananigans.Grids: peripheral_node
+using Oceananigans.ImmersedBoundaries: IBG, CCBIBG, immersed_peripheral_node
 using Oceananigans.Fields: ZeroField
 
 const c = Center()
@@ -47,3 +48,12 @@ end
 
 @inline _advective_tracer_flux_z(i, j, k, ibg::IBG, scheme::FluxFormAdvection, W, c) =
         _advective_tracer_flux_z(i, j, k, ibg, scheme.z, W, c)
+
+# A face the bottom closes between two active cells is ``immersed''
+@inline function has_data(i, j, k, grid::CCBIBG, dir::Val{d}, ℓ, o) where d
+    oᶜ = o - ((ℓ[d] isa Face) & (o ≥ 0))
+    oᶠ = ifelse(o ≥ 0, o, o + 1)
+    active = !inactive_node(shifted_indices(i, j, k, dir, oᶜ)..., grid, Base.setindex(ℓ, Center(), d)...)
+    closed = (ℓ[d] isa Center) & (o ≠ -1) & (o ≠ 0) & peripheral_node(shifted_indices(i, j, k, dir, oᶠ)..., grid, Base.setindex(ℓ, Face(), d)...)
+    return active & !closed
+end

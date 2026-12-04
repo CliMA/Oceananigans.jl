@@ -2,7 +2,7 @@ using Oceananigans.Advection: Advection, WENO, VectorInvariant, adapt_advection_
                               BoundsPreservation, OnlySelfUpwinding, CrossAndSelfUpwinding
 using Oceananigans.BuoyancyFormulations: BuoyancyFormulations, BuoyancyForce, NegativeZDirection, AbstractBuoyancyFormulation, validate_unit_vector
 using Oceananigans.Fields: XFaceField, YFaceField
-using Oceananigans.ImmersedBoundaries: GridFittedVerticalBoundaries, PartialCellVerticalBoundaries, GridFittedBoundary
+using Oceananigans.ImmersedBoundaries: GridFittedVerticalBoundaries, PartialCellVerticalBoundaries, CutCellBottom, GridFittedBoundary
 using Oceananigans.Models: Models, ExplicitFreeSurface, HydrostaticFreeSurfaceModel, ImplicitFreeSurface, PrescribedVelocityFields
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: SplitExplicitFreeSurfaces,
@@ -58,6 +58,7 @@ Types = (HydrostaticFreeSurfaceModel,
          GridFittedBoundary,
          GridFittedVerticalBoundaries,
          PartialCellVerticalBoundaries,
+         CutCellBottom,
          BoundsPreservation,
          CATKEClosureFields,
          TKEDissipationClosureFields)
