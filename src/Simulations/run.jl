@@ -5,7 +5,7 @@ using Oceananigans.Diagnostics: nan_detected, reset_nan_checker!
 using Oceananigans.DistributedComputations: all_reduce, check_field_tags
 using Oceananigans.Fields: set!
 using Oceananigans.OutputWriters: WindowedTimeAverage, TimeFilteredOutput, TimeDerivative, checkpoint_path, load_checkpoint_state
-using Oceananigans.TimeSteppers: time_step!, update_state!, unit_time, next_time
+using Oceananigans.TimeSteppers: time_step!, update_state!, update_restored_state!, unit_time, next_time
 using Oceananigans.Utils: PrecedingIterations, schedule_aligned_time_step
 
 # Simulations are for running
@@ -343,12 +343,10 @@ function Oceananigans.initialize!(sim::Simulation)
     # Only initialize for fresh simulations, not after restoring from a checkpoint.
     if model.clock.iteration == 0
         initialize!(model)
+        update_state!(model)
+    else
+        update_restored_state!(model)
     end
-
-    # After restoring from a checkpoint, skip tendency computation since the restored
-    # tendencies are already correct. We still need to call update_state! to fill halos,
-    # compute w from continuity, etc. though.
-    update_state!(model)
 
     # Output and diagnostics initialization
     [add_dependencies!(sim, writer) for writer in values(sim.output_writers)]

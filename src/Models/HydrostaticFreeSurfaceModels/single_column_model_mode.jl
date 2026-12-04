@@ -63,7 +63,7 @@ compute_free_surface_tendency!(::SingleColumnGrid, model, ::SplitExplicitFreeSur
 
 # Fast state update and halo filling
 
-function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid::SingleColumnGrid, callbacks)
+function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid::SingleColumnGrid, callbacks; kw...)
 
     mask_immersed_field!(model.tracers)
     update_model_field_time_series!(model, model.clock)

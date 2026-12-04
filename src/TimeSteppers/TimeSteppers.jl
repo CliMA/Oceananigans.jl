@@ -49,6 +49,9 @@ step_closure_prognostics!(model, Δt::Number) = nothing
 # Reconcile auxiliary state with prognostic fields (fallback is a no-op).
 reconcile_state!(model) = nothing
 
+# Update the auxiliary state of a model whose time-stepping state was restored or carried over from a previous run
+update_restored_state!(model) = update_state!(model)
+
 # The exterior states of open boundaries are prognostic, like the fields they belong to
 BoundaryConditions.cache_boundary_conditions!(model::AbstractModel{<:AbstractTimeStepper}) = @apply_regionally cache_boundary_conditions!(prognostic_fields(model), model.clock, fields(model))
 BoundaryConditions.initialize_boundary_conditions!(model::AbstractModel{<:AbstractTimeStepper}) = @apply_regionally initialize_boundary_conditions!(prognostic_fields(model), model.clock, fields(model))
