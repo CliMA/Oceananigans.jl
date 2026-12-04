@@ -510,6 +510,13 @@ end
             @test test_function_scalar_diffusivity()
             @test test_discrete_function_scalar_diffusivity()
         end
+
+        @testset "Continuous-form diffusivities reject `parameters`" begin
+            ν(x, y, z, t) = 1
+            @test_throws ArgumentError ScalarDiffusivity(; ν, parameters=(; ν₀=1))
+            @test_throws ArgumentError ScalarDiffusivity(; κ=(; c=ν), parameters=(; ν₀=1))
+            @test_throws ArgumentError ScalarBiharmonicDiffusivity(; ν, parameters=(; ν₀=1))
+        end
     end
 
     @testset "HorizontalScalarDiffusivity" begin
