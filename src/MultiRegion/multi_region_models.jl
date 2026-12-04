@@ -12,7 +12,7 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
                                                                                   _split_explicit_free_surface!
 using Oceananigans.Operators: rotation_angle
 using Oceananigans.Solvers: ConjugateGradientSolver
-using Oceananigans.TimeSteppers: TimeSteppers, QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper
+using Oceananigans.TimeSteppers: TimeSteppers, QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper
 using Oceananigans.TurbulenceClosures: TurbulenceClosures, VerticallyImplicitTimeDiscretization, implicit_diffusion_solver,
                                        add_closure_specific_boundary_conditions, closure_required_tracers, step_closure_prognostics!
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: FlavorOfCATKE, FlavorOfTD, CATKEClosureFields, TKEDissipationClosureFields
@@ -50,6 +50,7 @@ Types = (HydrostaticFreeSurfaceModel,
          ExplicitFreeSurface,
          QuasiAdamsBashforth2TimeStepper,
          SplitRungeKuttaTimeStepper,
+         SSPRungeKutta3TimeStepper,
          PrescribedVelocityFields,
          ConjugateGradientSolver,
          CrossAndSelfUpwinding,
@@ -156,29 +157,29 @@ end
 
 Advection.WENO(mrg::MultiRegionGrid, args...; kwargs...) = construct_regionally(WENO, mrg, args...; kwargs...)
 
-@inline Utils.getregion(t::VectorInvariant{N, FT, TD, Z, ZS, V, K, D, U, M}, r) where {N, FT, TD, Z, ZS, V, K, D, U, M} =
-    VectorInvariant{N, FT, TD, M}(_getregion(t.vorticity_scheme, r),
-                                  _getregion(t.vorticity_stencil, r),
-                                  _getregion(t.vertical_advection_scheme, r),
-                                  _getregion(t.kinetic_energy_gradient_scheme, r),
-                                  _getregion(t.divergence_scheme, r),
-                                  _getregion(t.upwinding, r))
+@inline Utils.getregion(t::VectorInvariant{N, FT, TD}, r) where {N, FT, TD} =
+    VectorInvariant{N, FT, TD}(_getregion(t.vorticity_scheme, r),
+                               _getregion(t.vorticity_stencil, r),
+                               _getregion(t.vertical_advection_scheme, r),
+                               _getregion(t.kinetic_energy_gradient_scheme, r),
+                               _getregion(t.divergence_scheme, r),
+                               _getregion(t.upwinding, r))
 
-@inline Utils._getregion(t::VectorInvariant{N, FT, TD, Z, ZS, V, K, D, U, M}, r) where {N, FT, TD, Z, ZS, V, K, D, U, M} =
-    VectorInvariant{N, FT, TD, M}(getregion(t.vorticity_scheme, r),
-                                  getregion(t.vorticity_stencil, r),
-                                  getregion(t.vertical_advection_scheme, r),
-                                  getregion(t.kinetic_energy_gradient_scheme, r),
-                                  getregion(t.divergence_scheme, r),
-                                  getregion(t.upwinding, r))
+@inline Utils._getregion(t::VectorInvariant{N, FT, TD}, r) where {N, FT, TD} =
+    VectorInvariant{N, FT, TD}(getregion(t.vorticity_scheme, r),
+                               getregion(t.vorticity_stencil, r),
+                               getregion(t.vertical_advection_scheme, r),
+                               getregion(t.kinetic_energy_gradient_scheme, r),
+                               getregion(t.divergence_scheme, r),
+                               getregion(t.upwinding, r))
 
 # The bounds-preserving limiter of a WENO scheme on a multi-region grid is a multi-region field
 @inline Utils.getregion(weno::WENO{N, FT, WCT}, r) where {N, FT, WCT} =
-    WENO{N, FT, WCT}(_getregion(weno.bounds, r), _getregion(weno.buffer_scheme, r),
+    WENO{N, FT, WCT}(_getregion(weno.bounds, r), weno.boundary_extrapolation,
                      _getregion(weno.advecting_velocity_scheme, r), weno.time_discretization)
 
 @inline Utils._getregion(weno::WENO{N, FT, WCT}, r) where {N, FT, WCT} =
-    WENO{N, FT, WCT}(getregion(weno.bounds, r), getregion(weno.buffer_scheme, r),
+    WENO{N, FT, WCT}(getregion(weno.bounds, r), weno.boundary_extrapolation,
                      getregion(weno.advecting_velocity_scheme, r), weno.time_discretization)
 
 function Advection.cell_advection_timescale(grid::MultiRegionGrids, velocities)
@@ -229,7 +230,7 @@ SplitExplicitFreeSurfaces.maybe_extend_halos(TX, TY, grid::YinYangGridOfSomeKind
     throw(ArgumentError("The SplitExplicitFreeSurface on a YinYangGrid needs extend_halos = false."))
 
 ## Split explicit extension for complete halo filling
-function SplitExplicitFreeSurfaces.iterate_split_explicit!(free_surface::FillHaloSplitExplicit, grid::CubedSphereOrYinYangGrid, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, ::Val{Nsubsteps}) where Nsubsteps
+function SplitExplicitFreeSurfaces.iterate_split_explicit!(free_surface::FillHaloSplitExplicit, grid::CubedSphereOrYinYangGrid, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, ::Val{Nsubsteps}, start_time = clock.time) where Nsubsteps
     arch = architecture(grid)
 
     η           = free_surface.displacement
