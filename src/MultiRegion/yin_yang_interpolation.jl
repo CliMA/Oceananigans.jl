@@ -80,12 +80,13 @@ YinYangInterpolation(arch, FT, faces, halo, s) =
 # donors exclude the nodes the other panel receives, so that the result does not depend on which panel is filled
 # first: near the dividing curve the stencils shift off center, still bracketing the receiver.
 function unowned_node_interpolation(arch, FT, faces, s)
-    interior_size = (length(faces[1]) - 1, length(faces[2]) - 1)
+    fractions = owned_cell_fractions(faces...)
+    receivers(interior_size, faces, location) = unowned_nodes(fractions, location)
     function allowed_donors(location)
-        received = Set(unowned_nodes(interior_size, faces, location))
+        received = Set(unowned_nodes(fractions, location))
         return (i, j) -> !((i, j) in received)
     end
-    return interpolation_tables(unowned_nodes, arch, FT, faces, s; allowed_donors, max_shift = s ÷ 2 - 1)
+    return interpolation_tables(receivers, arch, FT, faces, s; allowed_donors, max_shift = s ÷ 2 - 1)
 end
 
 # The tables that interpolate the nodes `receivers(interior_size, (λᶠ, φᶠ), location)` at each `location` of a
