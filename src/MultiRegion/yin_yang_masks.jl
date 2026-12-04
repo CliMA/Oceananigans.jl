@@ -126,16 +126,34 @@ stencil_start(x★, s) = floor(Int, x★) - s ÷ 2 + 1
 # has the stencils on both sides as candidates.
 stencil_starts(x★, s; tolerance = 1e-6) = unique((stencil_start(x★ - tolerance, s), stencil_start(x★ + tolerance, s)))
 
-# The start of the first candidate stencil that lies within the `Nx × Ny` interior, or `nothing`
-function interior_stencil_start(i★, j★, s, (Nx, Ny))
-    for j₀ in stencil_starts(j★, s), i₀ in stencil_starts(i★, s)
-        (1 ≤ i₀ && i₀ + s - 1 ≤ Nx && 1 ≤ j₀ && j₀ + s - 1 ≤ Ny) && return (i₀, j₀)
+# The start of the first candidate stencil that lies within the `Nx × Ny` interior and whose donors are all
+# `allowed`, or `nothing`. The candidates are the centered stencils, then, up to `max_shift`, those shifted by
+# one node, two nodes, and so on, which still bracket the fractional indices when `max_shift ≤ s ÷ 2 - 1`.
+function interior_stencil_start(i★, j★, s, (Nx, Ny), allowed = (i, j) -> true, max_shift = 0)
+    shifts = sort!([(a, b) for a in -max_shift:max_shift for b in -max_shift:max_shift], by = d -> (abs(d[1]) + abs(d[2]), d))
+    for (a, b) in shifts, j₀ in stencil_starts(j★, s) .+ b, i₀ in stencil_starts(i★, s) .+ a
+        inside = 1 ≤ i₀ && i₀ + s - 1 ≤ Nx && 1 ≤ j₀ && j₀ + s - 1 ≤ Ny
+        inside && all(allowed(i, j) for i in i₀:i₀+s-1, j in j₀:j₀+s-1) && return (i₀, j₀)
     end
     return nothing
 end
 
 # The halo nodes of a panel with `Nx × Ny` interior cells and horizontal halo `(Hx, Hy)`.
 halo_nodes((Nx, Ny), (Hx, Hy)) = [(i, j) for j in 1-Hy:Ny+Hy for i in 1-Hx:Nx+Hx if !(1 ≤ i ≤ Nx && 1 ≤ j ≤ Ny)]
+
+# The cells on either side of a node along a panel axis: its own cell at `Center`, the two it separates at `Face`
+adjacent_cells(i, ::Center) = (i,)
+adjacent_cells(i, ::Face) = (i - 1, i)
+
+# The interior nodes at `(ℓx, ℓy)` of a panel with `Nx × Ny` interior cells and cell faces at `(λᶠ, φᶠ)` (degrees)
+# that touch no cell the panel owns any part of. They lie in the region the other panel owns, and changing them
+# changes no sum weighted by the owned area fractions.
+function unowned_nodes((Nx, Ny), (λᶠ, φᶠ), (ℓx, ℓy))
+    fractions = owned_cell_fractions(λᶠ, φᶠ)
+    owns_part_of(i, j) = 1 ≤ i ≤ Nx && 1 ≤ j ≤ Ny && fractions[i, j] > 0
+    touches_owned_cell(i, j) = any(owns_part_of(a, b) for a in adjacent_cells(i, ℓx), b in adjacent_cells(j, ℓy))
+    return [(i, j) for j in 1:Ny for i in 1:Nx if !touches_owned_cell(i, j)]
+end
 
 #####
 ##### Owned weights stored on a YinYangGrid
@@ -147,15 +165,18 @@ end
 
 Grids.on_architecture(arch, masks::YinYangMasks) = YinYangMasks(on_architecture(arch, masks.cell_weights))
 
+# The owned area fractions of the interior cells of a panel with cell faces at `(λᶠ, φᶠ)` (degrees), in Float64
+function owned_cell_fractions(λᶠ, φᶠ)
+    λʳ, φʳ = deg2rad.(Float64.(λᶠ)), deg2rad.(Float64.(φᶠ))
+    return [owned_cell_fraction(λʳ[i], λʳ[i+1], φʳ[j], φʳ[j+1]) for i in 1:length(λᶠ)-1, j in 1:length(φᶠ)-1]
+end
+
 # The owned weights of a panel with cell faces at `(λᶠ, φᶠ)` (degrees) and horizontal halo `(Hx, Hy)`, in the
 # halo-inclusive layout of a `Field{Center, Center, Nothing}` and shared by both panels. The owned cells of the
 # two panels tile the sphere: the weighted areas of each panel sum to 2π on the unit sphere, to rounding error.
 function YinYangMasks(arch, FT, (λᶠ, φᶠ), (Hx, Hy))
-    λʳ, φʳ = deg2rad.(Float64.(λᶠ)), deg2rad.(Float64.(φᶠ))
     Nx, Ny = length(λᶠ) - 1, length(φᶠ) - 1
     cell_weights = StaticStridesOffsetArray(zeros(FT, Nx + 2Hx, Ny + 2Hy, 1), -Hx, -Hy, 0)
-    for j in 1:Ny, i in 1:Nx
-        cell_weights[i, j, 1] = owned_cell_fraction(λʳ[i], λʳ[i+1], φʳ[j], φʳ[j+1])
-    end
+    cell_weights[1:Nx, 1:Ny, 1] .= owned_cell_fractions(λᶠ, φᶠ)
     return YinYangMasks(on_architecture(arch, cell_weights))
 end
