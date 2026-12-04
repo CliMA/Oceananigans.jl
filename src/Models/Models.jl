@@ -14,7 +14,8 @@ export
     XDirectionBulkDragFunction, YDirectionBulkDragFunction, ZDirectionBulkDragFunction,
     LinearFormulation, QuadraticFormulation,
     BoundaryAdjacentMean, boundary_total_area,
-    initialize_boundary_transport, enforce_net_zero_transport!
+    initialize_boundary_transport, enforce_net_zero_transport!,
+    TopLoad, top_load_potential
 
 using Adapt: Adapt, adapt
 using GPUArraysCore: GPUArraysCore
@@ -130,7 +131,7 @@ include("HydrostaticFreeSurfaceModels/HydrostaticFreeSurfaceModels.jl")
 include("ShallowWaterModels/ShallowWaterModels.jl")
 include("LagrangianParticleTracking/LagrangianParticleTracking.jl")
 
-using .NonhydrostaticModels: NonhydrostaticModel, PressureField, BackgroundField, BackgroundFields
+using .NonhydrostaticModels: NonhydrostaticModel, PressureField, BackgroundField, BackgroundFields, TopLoad, top_load_potential
 
 using .HydrostaticFreeSurfaceModels:
     HydrostaticFreeSurfaceModel,
