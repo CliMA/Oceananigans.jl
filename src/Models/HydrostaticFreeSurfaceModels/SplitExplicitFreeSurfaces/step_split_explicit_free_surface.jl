@@ -319,7 +319,8 @@ function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExpl
 
     # Solve for the free surface at tⁿ⁺¹.
     # Substep times start from `t`; the η forcing `F` reads `model.clock`, the time of the stage.
-    iterate_split_explicit!(free_surface, free_surface_grid, GUⁿ, GVⁿ, Δτᴮ, F, model.clock, weights, transport_weights, Val(Nsubsteps), t)
+    iterate_split_explicit!(free_surface, free_surface_grid, GUⁿ, GVⁿ, Δτᴮ, F, model.clock, weights, transport_weights, Val(Nsubsteps), t,
+                            substep_coriolis_args(barotropic_timestepper, model)...)
 
     # Update eta and velocities for the next timestep. The halos are updated in the `update_state!` function.
     @apply_regionally launch!(architecture(free_surface_grid), free_surface_grid, :xy, _update_split_explicit_state!, η, U, V, free_surface_grid, filtered_state)
