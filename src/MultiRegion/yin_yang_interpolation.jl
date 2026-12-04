@@ -29,8 +29,10 @@ lagrange_weight(x★, i₀, s, a) = prod((x★ - (i₀ + b - 1)) / (a - b) for b
 
 # The table of the `receivers` interpolated from the `s × s` stencils of the `Nx × Ny` interior nodes of a
 # panel that bracket the receivers' `fractional_indices`, with the rotation angles `ψ` from the panel's basis.
-function YinYangInterpolationTable(arch, FT, s, receivers, fractional_indices, ψ, (Nx, Ny))
-    starts = [interior_stencil_start(i★, j★, s, (Nx, Ny)) for (i★, j★) in fractional_indices]
+# The stencils hold only `allowed` donors, and are shifted by up to `max_shift` nodes from centered to find them.
+function YinYangInterpolationTable(arch, FT, s, receivers, fractional_indices, ψ, (Nx, Ny);
+                                   allowed = (i, j) -> true, max_shift = 0)
+    starts = [interior_stencil_start(i★, j★, s, (Nx, Ny), allowed, max_shift) for (i★, j★) in fractional_indices]
     Nmissing = count(isnothing, starts)
     Nmissing == 0 || throw(ArgumentError("$Nmissing receivers have no $s×$s stencil of interior donors: " *
                                          "the YinYangGrid overlap is too small."))
@@ -44,8 +46,9 @@ function YinYangInterpolationTable(arch, FT, s, receivers, fractional_indices, �
     return on_architecture(arch, table)
 end
 
-# Tables for the halo nodes of a panel: scalars at the four horizontal locations, and each horizontal velocity
-# component from the location of the other. All tables list the same receivers in the same order.
+# Tables for receiver nodes of a panel, its halo nodes or its unowned interior nodes: scalars at the four horizontal
+# locations, and each horizontal velocity component from the location of the other. The tables of receivers at the
+# same location list the same receivers in the same order.
 struct YinYangInterpolation{T}
     center_center :: T                # (Center, Center) receivers from (Center, Center) donors
     face_center :: T                  # (Face, Center) receivers from (Face, Center) donors
@@ -70,16 +73,35 @@ Grids.on_architecture(arch, interpolation::YinYangInterpolation) =
 
 # The tables that interpolate the halo nodes of a panel with cell faces at `(λᶠ, φᶠ)` and horizontal `halo`
 # from the interior nodes of the other panel with `s × s` stencils
-function YinYangInterpolation(arch, FT, (λᶠ, φᶠ), halo, s)
+YinYangInterpolation(arch, FT, faces, halo, s) =
+    interpolation_tables((interior_size, faces, location) -> halo_nodes(interior_size, halo), arch, FT, faces, s)
+
+# The tables that interpolate the interior nodes of a panel that touch no cell it owns from the other panel. The
+# donors exclude the nodes the other panel receives, so that the result does not depend on which panel is filled
+# first: near the dividing curve the stencils shift off center, still bracketing the receiver.
+function unowned_node_interpolation(arch, FT, faces, s)
+    interior_size = (length(faces[1]) - 1, length(faces[2]) - 1)
+    function allowed_donors(location)
+        received = Set(unowned_nodes(interior_size, faces, location))
+        return (i, j) -> !((i, j) in received)
+    end
+    return interpolation_tables(unowned_nodes, arch, FT, faces, s; allowed_donors, max_shift = s ÷ 2 - 1)
+end
+
+# The tables that interpolate the nodes `receivers(interior_size, (λᶠ, φᶠ), location)` at each `location` of a
+# panel with cell faces at `(λᶠ, φᶠ)` from the `allowed_donors(location)` among the interior nodes of the other
+# panel with `s × s` stencils
+function interpolation_tables(receivers, arch, FT, (λᶠ, φᶠ), s; allowed_donors = location -> ((i, j) -> true), max_shift = 0)
     frame = panel_frame(λᶠ, φᶠ)
     interior_size = (length(λᶠ) - 1, length(φᶠ) - 1)
-    receivers = halo_nodes(interior_size, halo)
 
     function table(receiver_location, donor_location)
-        donors = [donor_fractional_indices(i, j, frame, receiver_location, donor_location) for (i, j) in receivers]
+        nodes = receivers(interior_size, (λᶠ, φᶠ), receiver_location)
+        donors = [donor_fractional_indices(i, j, frame, receiver_location, donor_location) for (i, j) in nodes]
         fractional_indices = [(i★, j★) for (i★, j★, _, _) in donors]
         ψ = [yin_yang_rotation_angle(λ″, φ″) for (_, _, λ″, φ″) in donors]
-        return YinYangInterpolationTable(arch, FT, s, receivers, fractional_indices, ψ, interior_size)
+        return YinYangInterpolationTable(arch, FT, s, nodes, fractional_indices, ψ, interior_size;
+                                         allowed = allowed_donors(donor_location), max_shift)
     end
 
     F, C = Face(), Center()
