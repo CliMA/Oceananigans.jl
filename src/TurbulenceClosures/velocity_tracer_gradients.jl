@@ -26,20 +26,16 @@
 @inline Σ₂₂(i, j, k, grid, v) = ∂yᵣᶜᶜᶜ(i, j, k, grid, v)
 @inline Σ₃₃(i, j, k, grid, w) = ∂zᶜᶜᶜ(i, j, k, grid, w)
 
-@inline tr_Σ(i, j, k, grid, u, v, w) =
-    Σ₁₁(i, j, k, grid, u) + Σ₂₂(i, j, k, grid, v) + Σ₃₃(i, j, k, grid, w)
+@inline tr_Σ(i, j, k, grid, u, v, w) = Σ₁₁(i, j, k, grid, u) + Σ₂₂(i, j, k, grid, v) + Σ₃₃(i, j, k, grid, w)
 
 # ffc
-@inline Σ₁₂(i, j, k, grid::AbstractGrid{FT}, u, v) where FT =
-    FT(0.5) * (∂y_u(i, j, k, grid, u) + ∂x_v(i, j, k, grid, v))
+@inline Σ₁₂(i, j, k, grid::AbstractGrid{FT}, u, v) where FT = FT(0.5) * (∂y_u(i, j, k, grid, u) + ∂x_v(i, j, k, grid, v))
 
 # fcf
-@inline Σ₁₃(i, j, k, grid::AbstractGrid{FT}, u, w) where FT =
-    FT(0.5) * (∂z_u(i, j, k, grid, u) + ∂x_w(i, j, k, grid, w))
+@inline Σ₁₃(i, j, k, grid::AbstractGrid{FT}, u, w) where FT = FT(0.5) * (∂z_u(i, j, k, grid, u) + ∂x_w(i, j, k, grid, w))
 
 # cff
-@inline Σ₂₃(i, j, k, grid::AbstractGrid{FT}, v, w) where FT =
-    FT(0.5) * (∂z_v(i, j, k, grid, v) + ∂y_w(i, j, k, grid, w))
+@inline Σ₂₃(i, j, k, grid::AbstractGrid{FT}, v, w) where FT = FT(0.5) * (∂z_v(i, j, k, grid, v) + ∂y_w(i, j, k, grid, w))
 
 @inline Σ₁₂²(i, j, k, grid, u, v) = Σ₁₂(i, j, k, grid, u, v)^2
 @inline Σ₁₃²(i, j, k, grid, u, w) = Σ₁₃(i, j, k, grid, u, w)^2
