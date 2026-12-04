@@ -534,6 +534,13 @@ end
         c0 = Array(interior(c_fts[1]))
         @test all(c0 .≈ Float32(3.7))
 
+        # A directory of any name is read as a Zarr store, as a group inside a store is
+        grouppath = abspath(joinpath(".", "test_zarr_fts_group"))
+        isdir(grouppath) && rm(grouppath; recursive=true, force=true)
+        cp(zarrpath, grouppath)
+        @test all(Array(interior(FieldTimeSeries(grouppath, "u")[1])) .≈ Float32(1.5))
+        rm(grouppath; recursive=true, force=true)
+
         # Pass explicit architecture
         u_fts_arch = FieldTimeSeries(zarrpath, "u"; architecture=arch)
         @test u_fts_arch isa FieldTimeSeries
