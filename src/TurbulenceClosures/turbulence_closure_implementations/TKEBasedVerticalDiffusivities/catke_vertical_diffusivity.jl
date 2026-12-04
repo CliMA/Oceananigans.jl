@@ -267,6 +267,22 @@ function TimeSteppers.reset!(closure_fields, ::FlavorOfCATKE)
 end
 
 function TurbulenceClosures.step_closure_prognostics!(closure_fields, closure::FlavorOfCATKE, model, Δt)
+    # Step TKE equation with the provided timestep
+    time_step_catke_equation!(model, model.timestepper, Δt)
+
+    # Update previous velocities
+    u, v, w = model.velocities
+    u⁻, v⁻ = closure_fields.previous_velocities
+    parent(u⁻) .= parent(u)
+    parent(v⁻) .= parent(v)
+
+    finish_tke_time_step!(closure_fields, closure, model, Δt)
+
+    return nothing
+end
+
+# Updates that follow the TKE step; for CATKE, the time-averaged surface buoyancy flux
+function finish_tke_time_step!(closure_fields, closure::FlavorOfCATKE, model, Δt)
     arch = model.architecture
     grid = model.grid
     velocities = model.velocities
@@ -274,16 +290,6 @@ function TurbulenceClosures.step_closure_prognostics!(closure_fields, closure::F
     buoyancy = buoyancy_force(model)
     clock = model.clock
     top_tracer_bcs = get_top_tracer_bcs(buoyancy, tracers)
-
-    # Step TKE equation with the provided timestep
-    time_step_catke_equation!(model, model.timestepper, Δt)
-
-    # Update previous velocities and surface buoyancy flux
-    u, v, w = model.velocities
-    u⁻, v⁻ = closure_fields.previous_velocities
-    parent(u⁻) .= parent(u)
-    parent(v⁻) .= parent(v)
-
 
     launch!(arch, grid, :xy,
             compute_average_surface_buoyancy_flux!,
