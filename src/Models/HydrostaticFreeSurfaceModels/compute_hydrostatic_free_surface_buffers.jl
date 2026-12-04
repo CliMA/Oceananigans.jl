@@ -38,7 +38,7 @@ function complete_communication_and_compute_momentum_buffer!(model::HydrostaticF
     κ_params = buffer_κ_kernel_parameters(grid, model.closure, arch)
 
     compute_buoyancy_gradients!(model.buoyancy, grid, model.tracers, parameters = volume_params)
-    update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers; parameters = surface_params)
+    update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers, model.pressure.top_load; parameters = surface_params)
     compute_closure_fields!(model.closure_fields, model.closure, model; parameters = κ_params)
 
     fill_halo_regions!(model.closure_fields; only_local_halos=true)
