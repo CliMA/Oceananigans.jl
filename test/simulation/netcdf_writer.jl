@@ -3959,6 +3959,12 @@ function test_netcdf_tripolar_grid_reconstruction(arch)
 
     reconstructed = reconstruct_grid(filepath; architecture=arch)
 
+    # A file written on a GPU reads back where there is none
+    NCDataset(filepath, "a") do ds
+        ds.group["underlying_grid_reconstruction_args"].attrib["architecture"] = "GPU()"
+    end
+    @test reconstruct_grid(filepath; architecture=CPU()) isa TripolarGrid
+
     # OSSG reconstruction is metrics-based: the grid is rebuilt from the saved
     # λ/φ/Δx/Δy/Az/z arrays directly (bypassing the user-facing constructor) plus the
     # serialized conformal mapping, which preserves the `TripolarGrid` type alias.

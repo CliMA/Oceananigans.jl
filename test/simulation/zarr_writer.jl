@@ -393,6 +393,11 @@ using Oceananigans.Fields: Field
         @test size(reconstructed) == size(grid)
         @test topology(reconstructed) == topology(grid)
 
+        # A store written on a GPU reads back where there is none
+        zattrs = joinpath(zarrpath, "grid", ".zattrs")
+        write(zattrs, replace(read(zattrs, String), "\"CPU()\"" => "\"GPU()\""))
+        @test reconstruct_zarr_grid(Zarr.zopen(zarrpath); architecture=CPU()) isa RectilinearGrid
+
         rm(zarrpath; recursive=true, force=true)
 
         # --- Multi-grid: outputs on two grids end up under grid_1/, grid_2/ ---

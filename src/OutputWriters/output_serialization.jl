@@ -198,6 +198,14 @@ function materialize_serialized_output_range(arguments)
     throw(ArgumentError("A serialized range must contain two or three values"))
 end
 
+# A grid's positional arguments read back from a file, as ordered `(name, value)` pairs, with
+# `architecture` in place of the one the file records when it is given: the file's architecture is
+# never materialized then, so a file written on a GPU is read where there is none.
+function materialize_grid_arguments(pairs, architecture)
+    return [(Symbol(key), Symbol(key) === :architecture && !isnothing(architecture) ? architecture : materialize_serialized_output(value))
+            for (key, value) in pairs]
+end
+
 #####
 ##### Serialization of vertical coordinates
 #####
