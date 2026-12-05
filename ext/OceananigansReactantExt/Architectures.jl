@@ -5,8 +5,10 @@ using Reactant: Reactant, ConcreteRArray, Sharding
 
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: CPU, ReactantState, ReshapedHostArray, child_architecture, on_architecture
-using Oceananigans.DistributedComputations: Distributed
+using Oceananigans.DistributedComputations: DistributedComputations, Distributed, OneDBuffer, TwoDBuffer, CornerBuffer, MPI
+using Oceananigans.Utils: Utils
 using Oceananigans.Grids: LatitudeLongitudeGrid, topology
+using Oceananigans.OrthogonalSphericalShellGrids: TripolarXBuffer, TwoDZipperBuffer, ZipperCornerBuffer
 
 const ReactantKernelAbstractionsExt = Base.get_extension(
     Reactant, :ReactantKernelAbstractionsExt
@@ -15,6 +17,8 @@ const ReactantKernelAbstractionsExt = Base.get_extension(
 const ReactantBackend = ReactantKernelAbstractionsExt.ReactantBackend
 const AnyConcreteReactantArray = Union{Reactant.AnyConcretePJRTArray,
                                        Reactant.AnyConcreteIFRTArray}
+
+const ShardedDistributed = Distributed{<:ReactantState, <:Any, <:Any, <:Any, <:Any, <:Any, <:Sharding.Mesh}
 
 Oceananigans.Architectures.device(::ReactantState) = ReactantBackend()
 
@@ -48,7 +52,57 @@ Oceananigans.Architectures.on_architecture(::ReactantState, a::Union{Array{Union
 # Reshaped host data is collected on the host, so it arrives as a device array of its own shape rather than as a
 # `Base.ReshapedArray` around one, which kernels cannot take (EnzymeAD/Reactant.jl#3204)
 Oceananigans.Architectures.on_architecture(arch::ReactantState, a::ReshapedHostArray{<:Union{Missing, Real}}) = on_architecture(arch, collect(a))
-Oceananigans.Architectures.cpu_architecture(arch::Distributed{<:ReactantState}) = CPU()
+Oceananigans.Architectures.cpu_architecture(arch::ShardedDistributed) = CPU()
+
+Utils.sync_device!(::ReactantState) = nothing
+
+#####
+##### MPI halo requests
+#####
+
+const ConcreteReactantBuffer = Union{OneDBuffer{<:AnyConcreteReactantArray},
+                                     TwoDBuffer{<:AnyConcreteReactantArray},
+                                     CornerBuffer{<:AnyConcreteReactantArray},
+                                     TripolarXBuffer{<:Any, <:AnyConcreteReactantArray},
+                                     TwoDZipperBuffer{<:Any, <:Any, <:Any, <:AnyConcreteReactantArray},
+                                     ZipperCornerBuffer{<:Any, <:Any, <:Any, <:AnyConcreteReactantArray}}
+
+struct ReactantRequests
+    requests :: Vector{Any}
+    host_receives :: Vector{Any} # (device array, host array) pairs of receives posted outside a trace
+end
+
+DistributedComputations.side_requests(::ConcreteReactantBuffer) = ReactantRequests([], [])
+
+DistributedComputations.isend!(state, array, rank, tag, communicator, side::ReactantRequests) = push!(side.requests, MPI.Isend(array, rank, tag, communicator))
+DistributedComputations.irecv!(state, array, rank, tag, communicator, side::ReactantRequests) = push!(side.requests, MPI.Irecv!(array, rank, tag, communicator))
+
+# Outside a trace MPI cannot use Reactant arrays, so messages go through host copies
+DistributedComputations.isend!(state, array::AnyConcreteReactantArray, rank, tag, communicator, side::ReactantRequests) =
+    push!(side.requests, MPI.Isend(Array(array), rank, tag, communicator))
+
+function DistributedComputations.irecv!(state, array::AnyConcreteReactantArray, rank, tag, communicator, side::ReactantRequests)
+    host_array = Array{eltype(array)}(undef, size(array))
+    push!(side.host_receives, (array, host_array))
+    push!(side.requests, MPI.Irecv!(host_array, rank, tag, communicator))
+    return nothing
+end
+
+# One `Waitall` for all sides lets Reactant fuse each pass's sends, receives and wait into a single call.
+# The requests are emptied so that no request outlives the trace that created it
+function DistributedComputations.waitall_requests!(sides::Tuple{Vararg{Union{Nothing, ReactantRequests}}})
+    active_sides = filter(side -> side isa ReactantRequests, sides)
+    requests = [request for side in active_sides for request in side.requests]
+    isempty(requests) || MPI.Waitall(requests)
+
+    for side in active_sides
+        foreach(((device_array, host_array),) -> copyto!(device_array, host_array), side.host_receives)
+        empty!(side.requests)
+        empty!(side.host_receives)
+    end
+
+    return nothing
+end
 
 Oceananigans.Architectures.unified_array(::ReactantState, a) = a
 
@@ -56,7 +110,18 @@ Oceananigans.Architectures.unified_array(::ReactantState, a) = a
 
 # Distributed computations
 function Oceananigans.Distributed(arch::ReactantState; devices=nothing,
-                                  partition=nothing, kw...)
+                                  partition=nothing, communicator=nothing, synchronized_communication=true, kw...)
+
+    # MPIReactantDistributed case
+    if !isnothing(communicator)
+        synchronized_communication || throw(ArgumentError("Asynchronous communication is not supported for Distributed(ReactantState(); communicator)."))
+        mpi_arch = DistributedComputations.distributed_architecture(arch; devices, partition, communicator, synchronized_communication, kw...)
+        DistributedComputations.validate_distributed_configuration(mpi_arch)
+        return mpi_arch
+    end
+
+    # ShardedDistributed case
+
     if devices === nothing
         devices = Reactant.devices()
 
@@ -128,7 +193,7 @@ function Oceananigans.Architectures.on_architecture(arch::ReactantState, grid::L
         grid.Lx, grid.Ly, grid.Lz, props..., grid.radius, grid.south_pole, grid.north_pole)
 end
 
-function Oceananigans.Architectures.on_architecture(new_arch::Distributed{<:ReactantState}, old_grid::LatitudeLongitudeGrid)
+function Oceananigans.Architectures.on_architecture(new_arch::ShardedDistributed, old_grid::LatitudeLongitudeGrid)
     child_arch = child_architecture(new_arch)
     old_properties = (old_grid.Δλᶠᵃᵃ, old_grid.Δλᶜᵃᵃ, old_grid.λᶠᵃᵃ,  old_grid.λᶜᵃᵃ,
                       old_grid.Δφᵃᶠᵃ, old_grid.Δφᵃᶜᵃ, old_grid.φᵃᶠᵃ,  old_grid.φᵃᶜᵃ,

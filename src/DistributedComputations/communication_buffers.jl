@@ -396,7 +396,10 @@ recv_from_buffers!(c::AbstractOffsetArray, buff::CommunicationBuffers, grid, ::B
     @inbounds c[I] = recv[I]
 end
 
-copy_from_buffer!(c, recv) = _copy_from_buffer!(get_backend(recv))(c, recv; ndrange = size(c))
+# GPU backends cannot launch a kernel with an empty ndrange
+# TODO check this in separately. on pm: 
+# cd /global/homes/r/romanlee/codes/Oceananigans.jl; claude --resume 61ff1ae9-ff35-457d-a58e-12bd474aea81
+copy_from_buffer!(c, recv) = isempty(c) ? nothing : _copy_from_buffer!(get_backend(recv))(c, recv; ndrange = size(c))
 
 for dir in (:west, :east, :south, :north, :southwest, :southeast, :northwest, :northeast)
     _fill_send_buffer! = Symbol(:_fill_, dir, :_send_buffer!)

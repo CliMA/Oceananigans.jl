@@ -3,12 +3,13 @@ module Models
 using ..Grids: ShardedDistributed, ShardedGrid
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: ReactantState
+using Oceananigans.DistributedComputations: Distributed
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModel
 using Oceananigans.TimeSteppers: RungeKutta3TimeStepper, SplitRungeKuttaTimeStepper, reconcile_state!
 
 const ReactantHFSM{TS, E} = Union{
     HydrostaticFreeSurfaceModel{TS, E, <:ReactantState},
-    HydrostaticFreeSurfaceModel{TS, E, <:ShardedDistributed},
+    HydrostaticFreeSurfaceModel{TS, E, <:Distributed{<:ReactantState}},
 }
 
 function Oceananigans.initialize!(model::ReactantHFSM)
