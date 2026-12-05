@@ -146,8 +146,9 @@ A `target_transport` shared by every open side that carries it: a single shift, 
 applied after the Flather fill of every barotropic substep, pins their net inflow, the sum of `∮U·n̂ dl` [m³ s⁻¹] counted
 positive into the domain, to `transport`, as the volume constraints of NEMO and ROMS do. Each side keeps the shape of
 its own Flather profile, and the split of the inflow between the sides is left to the Flather condition. Every side
-carrying a `NetInflow` must carry the same one. `transport` is a number, or a `Ref` to one that may change during a
-run (from a callback, say): the pin reads it at the start of every barotropic step.
+carrying a `NetInflow` must carry the same one. `transport` is a number, a [`TransportTimeSeries`](@ref) or another
+callable of the model time, evaluated at the midpoint of every barotropic step like any other time-dependent target, or a
+`Ref` to a number that may change during a run (from a callback, say), read once per barotropic step.
 
 The shift of each column's transport is proportional to `H^depth_exponent`, with `H` the column depth: `0` (the default)
 shifts the transport uniformly per unit length, `1` shifts the velocity uniformly (as NEMO and ROMS do), and `1/2`
@@ -169,11 +170,12 @@ end
 
 NetInflow(transport; depth_exponent = 0) = NetInflow(transport, depth_exponent)
 
-# Kernels never read the target, and a `Ref` cannot enter them
-Adapt.adapt_structure(to, target::NetInflow{<:Base.RefValue}) = NetInflow(target.transport[], target.depth_exponent)
+# Kernels never read the target, and neither a `Ref` nor a time series can enter them
+Adapt.adapt_structure(to, target::NetInflow) = NetInflow(nothing, target.depth_exponent)
 
-net_inflow_value(transport::Number) = transport
-net_inflow_value(transport::Base.RefValue) = transport[]
+net_inflow_value(transport::Number, time) = transport
+net_inflow_value(transport::Base.RefValue, time) = transport[]
+net_inflow_value(transport, time) = transport(time)
 
 # A `target_transport` is `nothing`, a fixed transport, a `NetInflow`, or a callable of the grid (kept as is).
 convert_target_transport(FT, ::Nothing) = nothing
@@ -181,3 +183,47 @@ convert_target_transport(FT, target_transport::Number) = convert(FT, target_tran
 convert_target_transport(FT, target_transport::NetInflow{<:Number}) = NetInflow(convert(FT, target_transport.transport), target_transport.depth_exponent)
 convert_target_transport(FT, target_transport::NetInflow) = target_transport
 convert_target_transport(FT, target_transport) = target_transport
+
+"""
+$(TYPEDEF)
+
+A `target_transport` that varies in time: `values` [m³ s⁻¹] at `times` [s], interpolated linearly in the model time
+and held constant outside `times[1]` and `times[end]`. `times` must increase strictly and hold at least two entries,
+one per entry of `values`. Evaluated on the host once per barotropic step, so device kernels never see it.
+
+$(TYPEDFIELDS)
+
+```jldoctest
+julia> using Oceananigans.BoundaryConditions: TransportTimeSeries
+
+julia> target = TransportTimeSeries([0, 86400], [1e6, 3e6]);
+
+julia> target(43200)
+2.0e6
+```
+"""
+struct TransportTimeSeries{T, V}
+    times  :: T
+    values :: V
+
+    function TransportTimeSeries(times::T, values::V) where {T, V}
+        length(times) == length(values) ||
+            throw(ArgumentError("TransportTimeSeries needs one value per time, got $(length(times)) times and $(length(values)) values."))
+        length(times) ≥ 2 || throw(ArgumentError("TransportTimeSeries needs at least two times, got $(length(times))."))
+        all(>(0), diff(times)) || throw(ArgumentError("TransportTimeSeries needs strictly increasing times."))
+        return new{T, V}(times, values)
+    end
+end
+
+convert_target_transport(FT, s::TransportTimeSeries) = TransportTimeSeries(convert.(FT, s.times), convert.(FT, s.values))
+
+function (s::TransportTimeSeries)(t)
+    n = clamp(searchsortedlast(s.times, t), 1, length(s.times) - 1)
+    t₁, t₂ = s.times[n], s.times[n+1]
+    w = clamp((t - t₁) / (t₂ - t₁), 0, 1)
+    return (1 - w) * s.values[n] + w * s.values[n+1]
+end
+
+Adapt.adapt_structure(to, ::TransportTimeSeries) = nothing
+
+Base.summary(s::TransportTimeSeries) = string("TransportTimeSeries with ", length(s.times), " times")
