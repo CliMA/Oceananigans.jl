@@ -199,7 +199,7 @@ function reconstruct_zarr_grid(group; grid_index=1, architecture=nothing)
     attrs = grid_group.attrs
 
     # Positional args: list of [key, value] pairs (preserves order across JSON).
-    args_ordered = materialize_grid_arguments(attrs["underlying_grid_reconstruction_args"], architecture)
+    args_ordered = materialize_grid_arguments(materialize_from_zarr, attrs["underlying_grid_reconstruction_args"], architecture)
     args_values = [v for (_, v) in args_ordered]
     args_dict   = Dict(args_ordered)
     kwargs_dict = materialize_from_zarr(attrs["underlying_grid_reconstruction_kwargs"])

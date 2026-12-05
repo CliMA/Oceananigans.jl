@@ -394,9 +394,10 @@ using Oceananigans.Fields: Field
         @test topology(reconstructed) == topology(grid)
 
         # A store written on a GPU reads back where there is none
-        zattrs = joinpath(zarrpath, "grid", ".zattrs")
-        write(zattrs, replace(read(zattrs, String), "\"CPU()\"" => "\"GPU()\""))
-        @test reconstruct_zarr_grid(Zarr.zopen(zarrpath); architecture=CPU()) isa RectilinearGrid
+        for pair in g.groups["grid"].attrs["underlying_grid_reconstruction_args"]
+            pair[1] == "architecture" && (pair[2] = "GPU()")
+        end
+        @test reconstruct_zarr_grid(g; architecture=CPU()) isa RectilinearGrid
 
         rm(zarrpath; recursive=true, force=true)
 
@@ -534,12 +535,13 @@ end
         c0 = Array(interior(c_fts[1]))
         @test all(c0 .≈ Float32(3.7))
 
-        # A directory of any name is read as a Zarr store, as a group inside a store is
-        grouppath = abspath(joinpath(".", "test_zarr_fts_group"))
-        isdir(grouppath) && rm(grouppath; recursive=true, force=true)
-        cp(zarrpath, grouppath)
-        @test all(Array(interior(FieldTimeSeries(grouppath, "u")[1])) .≈ Float32(1.5))
-        rm(grouppath; recursive=true, force=true)
+        # A group nested inside a store reads back as a store of its own
+        mktempdir() do storepath
+            Zarr.zgroup(storepath)
+            grouppath = joinpath(storepath, "nest")
+            cp(zarrpath, grouppath)
+            @test all(Array(interior(FieldTimeSeries(grouppath, "u")[1])) .≈ Float32(1.5))
+        end
 
         # Pass explicit architecture
         u_fts_arch = FieldTimeSeries(zarrpath, "u"; architecture=arch)
