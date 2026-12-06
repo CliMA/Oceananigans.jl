@@ -1,7 +1,7 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using TimesDates: TimeDate
-using Oceananigans.Diagnostics: erroring_NaNChecker!
+using Oceananigans.Diagnostics: erroring_NaNChecker!, cell_diffusion_timescale
 using Oceananigans.Advection: cell_advection_timescale
 
 import Oceananigans.Simulations: finalize!, initialize!
@@ -285,13 +285,14 @@ end
     end
 end
 
-@testset "cell_advection_timescale of a Simulation" begin
+@testset "Cell advection and diffusion time scales of a Simulation" begin
     for arch in archs
         grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
-        model = HydrostaticFreeSurfaceModel(grid)
+        model = HydrostaticFreeSurfaceModel(grid; closure=ScalarDiffusivity(ν=1))
         set!(model, u=1)
         simulation = Simulation(model, Δt=1, stop_iteration=1)
         @test cell_advection_timescale(simulation) == cell_advection_timescale(model)
+        @test cell_diffusion_timescale(simulation) == cell_diffusion_timescale(model)
     end
 end
 
