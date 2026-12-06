@@ -5,7 +5,7 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels: ExplicitFreeSurface, Imp
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: SingleColumnGrid
 using Oceananigans.Models: reset!
 using Oceananigans.Fields: immersed_boundary_condition
-using Oceananigans.Advection: EnergyConserving, EnstrophyConserving, FluxFormAdvection, CrossAndSelfUpwinding, EnergyConservingUpwinding
+using Oceananigans.Advection: PartialVectorInvariant, EnergyConserving, EnstrophyConserving, FluxFormAdvection, CrossAndSelfUpwinding, EnergyConservingUpwinding
 using Oceananigans.TurbulenceClosures
 using Oceananigans.TurbulenceClosures: CATKEVerticalDiffusivity
 
@@ -448,17 +448,20 @@ reduced_z_advection_log = (:info, "Using the advection scheme UpwindBiased(order
                     model.auxiliary_fields, model.vertical_coordinate, model.clock)
             u_bc, v_bc = immersed_boundary_condition(U.u), immersed_boundary_condition(U.v)
 
-            function momentum_tendencies(u_advection, v_advection)
+            function momentum_tendencies(advection)
                 launch!(arch, grid, :xyz, HFSM.compute_hydrostatic_free_surface_Gu!,
-                        Gⁿ.u, grid, u_advection, common..., u_bc, rest..., model.forcing.u)
+                        Gⁿ.u, grid, advection, common..., u_bc, rest..., model.forcing.u)
                 launch!(arch, grid, :xyz, HFSM.compute_hydrostatic_free_surface_Gv!,
-                        Gⁿ.v, grid, v_advection, common..., v_bc, rest..., model.forcing.v)
+                        Gⁿ.v, grid, advection, common..., v_bc, rest..., model.forcing.v)
+                HFSM.compute_partial_momentum_advection!(Gⁿ, grid, :xyz, advection, U)
                 return Array(interior(Gⁿ.u)), Array(interior(Gⁿ.v))
             end
 
-            Gu_fused, Gv_fused = momentum_tendencies(model.advection.momentum, model.advection.momentum)
-            split = HFSM.compute_partial_momentum_advection!(Gⁿ, grid, :xyz, model.advection.momentum, U)
-            Gu_split, Gv_split = momentum_tendencies(split.u, split.v)
+            advection = model.advection.momentum
+            advection isa PartialVectorInvariant && (advection = advection.scheme)
+
+            Gu_fused, Gv_fused = momentum_tendencies(advection)
+            Gu_split, Gv_split = momentum_tendencies(PartialVectorInvariant(advection))
 
             @test maximum(abs, Gu_fused) > 0
             # equal up to the multiply-adds the compiler may fuse differently in each kernel

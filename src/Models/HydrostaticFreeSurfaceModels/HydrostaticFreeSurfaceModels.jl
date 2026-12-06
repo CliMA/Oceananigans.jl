@@ -10,9 +10,9 @@ using DocStringExtensions: TYPEDFIELDS
 using KernelAbstractions: @index, @kernel
 
 using Oceananigans: Oceananigans, fields, prognostic_fields
-using Oceananigans.Advection: Advection, VectorInvariant, HCGOrIBG, cell_advection_timescale,
-    horizontal_advection_U, horizontal_advection_V, vertical_advection_U, vertical_advection_V, bernoulli_head_U, bernoulli_head_V
-using Oceananigans.Architectures: Architectures, architecture, child_architecture, on_architecture
+using Oceananigans.Advection: Advection, PartialVectorInvariant, cell_advection_timescale,
+    horizontal_advection_U, horizontal_advection_V, vertical_advection_U, vertical_advection_V
+using Oceananigans.Architectures: Architectures, architecture, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!, step_boundary_conditions!
 using Oceananigans.Coriolis: Coriolis
 using Oceananigans.DistributedComputations: DistributedComputations
@@ -197,7 +197,6 @@ include("boundary_targeted_transport.jl")
 include("barotropic_pressure_correction.jl")
 include("immersed_top_advective_form_correction.jl")
 include("hydrostatic_free_surface_tendency_kernel_functions.jl")
-include("split_momentum_advection.jl")
 include("compute_hydrostatic_free_surface_tendencies.jl")
 include("compute_hydrostatic_free_surface_buffers.jl")
 include("compute_hydrostatic_flux_bcs.jl")
