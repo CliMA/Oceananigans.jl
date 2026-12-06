@@ -1,16 +1,12 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
-using TimesDates: TimeDate
-using Oceananigans.Diagnostics: erroring_NaNChecker!, cell_diffusion_timescale
+using Dates: DateTime
 using Oceananigans.Advection: cell_advection_timescale
-
-import Oceananigans.Simulations: finalize!, initialize!
-
+using Oceananigans.Diagnostics: erroring_NaNChecker!, cell_diffusion_timescale
 using Oceananigans.Simulations:
     stop_iteration_exceeded, stop_time_exceeded, wall_time_limit_exceeded,
     TimeStepWizard, new_time_step, reset!
-
-using Dates: DateTime
+using TimesDates: TimeDate
 
 initialization_logs = ((:info, "Initializing simulation..."),
                        (:info, r"simulation initialization complete \("))
@@ -303,12 +299,12 @@ end
 
 (::InitializedFinalized)(sim) = nothing
 
-function initialize!(infi::InitializedFinalized, sim)
+function Oceananigans.Simulations.initialize!(infi::InitializedFinalized, sim)
     infi.initialized = true
     return nothing
 end
 
-function finalize!(infi::InitializedFinalized, sim)
+function Oceananigans.Simulations.finalize!(infi::InitializedFinalized, sim)
     infi.finalized = true
     return nothing
 end
