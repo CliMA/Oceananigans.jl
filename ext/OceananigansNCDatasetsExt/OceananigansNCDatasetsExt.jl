@@ -81,6 +81,7 @@ using Oceananigans.OutputWriters:
     squeeze_reduced_dimensions,
     inflate_reduced_dimensions,
     materialize_serialized_output,
+    materialize_grid_arguments,
     serialize_vertical_coordinate,
     construct_ossg_halo_padded_array,
     halo_fill_2d_metric
