@@ -49,13 +49,10 @@ BoundaryConditions.regularize_boundary_condition(bc::BoundaryConditions.TRVBC, g
 function BoundaryConditions.regularize_field_boundary_conditions(bcs::FieldBoundaryConditions,
                                                                  grid::TripolarGridOfSomeKind,
                                                                  field_name::Symbol,
-                                                                 prognostic_names=nothing)
+                                                                 prognostic_names=nothing,
+                                                                 sign=field_name ∈ (:u, :v, :U, :V) ? -1 : 1)
 
-    loc  = assumed_field_location(field_name)
-    sign = field_name == :u ||
-           field_name == :v ||
-           field_name == :U ||
-           field_name == :V ? -1 : 1
+    loc = assumed_field_location(field_name)
 
     west   = regularize_boundary_condition(bcs.west,   grid, loc, 1, LeftBoundary,  prognostic_names)
     east   = regularize_boundary_condition(bcs.east,   grid, loc, 1, RightBoundary, prognostic_names)

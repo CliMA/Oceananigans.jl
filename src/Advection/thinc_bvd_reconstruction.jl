@@ -5,7 +5,7 @@
 using Oceananigans.Utils: newton_div, BackendOptimizedDivision, launch!, KernelParameters
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: Field, CenterField
-using Oceananigans.Grids: halo_size, topology
+using Oceananigans.Grids: Open, TwoSided, halo_size, topology
 using Oceananigans.Operators: V⁻¹ᶜᶜᶜ
 using KernelAbstractions: @index, @kernel
 
@@ -23,27 +23,27 @@ end
 """
 $(SIGNATURES)
 
-Construct a WENO-THINC-BVD tracer advection scheme. A cell whose value lies between its neighbours' reconstructs its face
-values with `WENO(FT; order)` or with THINC, a hyperbolic tangent step of one of `steepnesses` between the neighbours'
-values, and takes the reconstruction with the smallest total jump across its two faces (boundary variation). The other cells
-use WENO. The stencils read the tracer with every inactive cell taking the values of the nearest active column, continued linearly
-below its bed and above a closed top. Each face flux is the upwind flux plus the largest fraction of the remainder (the
-antidiffusive flux) that keeps the stage update of both cells of the face within the range of the tracer's point values (each cell
-widened by half its minmod slope, one-sided next to a wall) at the first time step, widened by each cell and the values flowing
-into it (Zalesak, 1979). A model materializes the scheme with up to nine
-fields per tracer: the tracer with these ghost values, the two WENO edges of every cell and the fractions of the antidiffusive
-fluxes that raise and that lower every cell, refreshed by `update_tracer_advection!` before the tendencies are
-computed. The scheme needs halos one cell wider than `WENO(FT; order)`. All steepnesses share one exponential per cell,
-cheapest when they are small integer multiples of a common value, as 1.6 and 2.5 are of 1/10. With `steepnesses=()` every
-cell takes WENO's face values, read from the tracer with ghost values. With `time_discretization=AdaptiveVerticallyImplicitDiscretization()`
-the vertical transport beyond its `cfl` is implicit and first-order upwind: the range then bounds the tracer after the explicit
-transport, which the implicit solve keeps within it. With `moments=true`, a `HydrostaticFreeSurfaceModel` gives each tracer `T`
-advected by the scheme the tracers `Tˣ`, `Tʸ` and `Tᶻ`, its first moments ⟨ξ T⟩ over the wet part of each cell along x, y and z (ξ
-from -1/2 to 1/2 across the cell, or across its level for a cut cell), carried by the fluxes of `T`. A cell between two water masses,
-where the range of its 3³ neighbourhood exceeds 3/4 of that of its 5³ neighbourhood, keeps its moments and transports the tanh
-profile with its mean and moments. Every other cell takes at every stage the moments of the linear profile with the gradient of the
-degree-6 polynomial through the 7 neighbouring means, and transports the least-variance profile with its mean and moments within the
-range of its 3³ neighbourhood.
+Construct a WENO-THINC-BVD tracer advection scheme. A cell whose value lies between its neighbours' reconstructs its face values
+with `WENO(FT; order)` or with THINC, a hyperbolic tangent step of one of `steepnesses` between the neighbours' values, and
+takes the reconstruction with the smallest total jump across its two faces (boundary variation). The other cells use WENO.
+Stencils that reach past the data continue it with the ghosts of `extrapolation`, as `WENO` does. Each face flux is the upwind
+flux plus the largest fraction of the remainder (the antidiffusive flux) that keeps the stage update of both cells of the face
+within the range of the tracer's point values (each cell widened by half its minmod slope, one-sided next to a wall) at the
+first time step, widened by each cell and the values flowing into it (Zalesak, 1979). A model materializes the scheme with up to
+nine fields per tracer: the tracer with every inactive cell taking the values of the nearest active column, continued linearly
+below its bed and above a closed top, the two WENO edges of every cell and the fractions of the antidiffusive fluxes that raise
+and that lower every cell, refreshed by `update_tracer_advection!` before the tendencies are computed. The scheme needs halos
+one cell wider than `WENO(FT; order)`. All steepnesses share one exponential per cell, cheapest when they are small integer
+multiples of a common value, as 1.6 and 2.5 are of 1/10. With `steepnesses=()` every cell takes WENO's face values. With
+`time_discretization=AdaptiveVerticallyImplicitDiscretization()` the vertical transport beyond its `cfl` is implicit and
+first-order upwind: the range then bounds the tracer after the explicit transport, which the implicit solve keeps within it.
+With `moments=true`, a `HydrostaticFreeSurfaceModel` gives each tracer `T` advected by the scheme the tracers `Tˣ`, `Tʸ` and
+`Tᶻ`, its first moments ⟨ξ T⟩ over the wet part of each cell along x, y and z (ξ from -1/2 to 1/2 across the cell, or across its
+level for a cut cell), carried by the fluxes of `T`. A cell between two water masses, where the range of its 3³ neighbourhood
+exceeds 3/4 of that of its 5³ neighbourhood, keeps its moments and transports the tanh profile with its mean and moments. Every
+other cell takes at every stage the moments of the linear profile with the gradient of the degree-6 polynomial through the 7
+neighbouring means, and transports the least-variance profile with its mean and moments within the range of its 3³
+neighbourhood.
 
 ```jldoctest
 julia> using Oceananigans
@@ -62,8 +62,8 @@ References
   Physics, 31(3), 335-362.
 """
 function THINCBVD(FT::DataType=Oceananigans.defaults.FloatType; order=7, steepnesses=(1.6, 2.5), moments=false,
-                  time_discretization=ExplicitTimeDiscretization())
-    weno = WENO(FT; order, time_discretization)
+                  extrapolation=MinmodExtrapolation(), time_discretization=ExplicitTimeDiscretization())
+    weno = WENO(FT; order, extrapolation, time_discretization)
     N  = required_halo_size_x(weno) + 1
     β₀ = reduce(gcd, map(rationalize, steepnesses); init=0//1)
     thinc = map(steepnesses) do steepness
@@ -201,24 +201,26 @@ end
     return cᵃ + abs(n) * (cᵃ - @inbounds c[i′, j′, clamp(k′ - sign(n), kᵇ, size(grid, 3))])
 end
 
+# Past an open side every halo layer holds the boundary value, the mean of the first halo and first interior values
 @kernel function _fill_ghost_values!(ĉ, grid, c, wet_column)
     i, j, k = @index(Global, NTuple)
-    @inbounds ĉ[i, j, k] = ghost_value(i, j, k, grid, c, wet_column)
+    Nx, Ny = size(grid, 1), size(grid, 2)
+    TX, TY = topology(grid, 1), topology(grid, 2)
+    west, east   = (i < 1) & (TX <: TwoSided{Open}), (i > Nx) & (TX <: TwoSided{<:Any, Open})
+    south, north = (j < 1) & (TY <: TwoSided{Open}), (j > Ny) & (TY <: TwoSided{<:Any, Open})
+    i₀, i₁ = ifelse(west, 0, ifelse(east, Nx + 1, i)), ifelse(west, 1, ifelse(east, Nx, i))
+    j₀, j₁ = ifelse(south, 0, ifelse(north, Ny + 1, j)), ifelse(south, 1, ifelse(north, Ny, j))
+    exterior = (ghost_value(i₀, j₀, k, grid, c, wet_column) + ghost_value(i₁, j₁, k, grid, c, wet_column)) / 2
+    @inbounds ĉ[i, j, k] = ifelse(west | east | south | north, exterior, ghost_value(i, j, k, grid, c, wet_column))
 end
 
-@kernel function _compute_weno_edges!(edges, grid, weno::WENO{N}, ĉ, stencil, shift) where N
+# Face i gives the right edge of the cell behind it and the left edge of the cell ahead of it
+@kernel function _compute_weno_edges!(edges, grid, weno, c, dir)
     i, j, k = @index(Global, NTuple)
-    S  = stencil(i + shift[1], j + shift[2], k + shift[3], grid, weno, LeftBias, ĉ)
-    δ  = weno_differences(weno, S)
-    ψ₀ = weno_anchor(weno, S)
-    β  = beta_loop(weno, δ)
-    τ  = global_smoothness_indicator(Val(N), β)
-    αᴸ = zweno_alpha_loop(weno, reverse(β), τ)
-    αᴿ = zweno_alpha_loop(weno, β, τ)
-    L  = weno_reconstruction(weno, ψ₀, map(-, reverse(δ)), αᴸ .* weight_normalization(weno, αᴸ))
-    R  = weno_reconstruction(weno, ψ₀, δ, αᴿ .* weight_normalization(weno, αᴿ))
-    @inbounds edges[1][i, j, k] = L
-    @inbounds edges[2][i, j, k] = R
+    L, R = edges
+    ℓ = (Center(), Center(), Center())
+    @inbounds L[i, j, k] = biased_interpolate(i, j, k, grid, weno, RightBias, dir, ℓ, c)
+    @inbounds R[((i, j, k) .- unit_vector(dir))...] = biased_interpolate(i, j, k, grid, weno, LeftBias, dir, ℓ, c)
 end
 
 # Half the largest minmod slope of cell i, j, k along d, one-sided next to a cell without data
@@ -260,9 +262,9 @@ function update_tracer_advection!(scheme::THINCBVD, model, c)
     Nx, Ny, Nz = size(grid)
     Hx, Hy, Hz = halo_size(grid)
     launch!(arch, grid, KernelParameters((Nx + 2Hx, Ny + 2Hy, Nz + 2Hz), (-Hx, -Hy, -Hz)), _fill_ghost_values!, ĉ, grid, c, r.wet_column)
-    isnothing(r.x) || launch!(arch, grid, KernelParameters((Nx + 4, Ny, Nz), (-2, 0, 0)), _compute_weno_edges!, r.x, grid, weno, ĉ, weno_stencil_x, (1, 0, 0))
-    isnothing(r.y) || launch!(arch, grid, KernelParameters((Nx, Ny + 4, Nz), (0, -2, 0)), _compute_weno_edges!, r.y, grid, weno, ĉ, weno_stencil_y, (0, 1, 0))
-    isnothing(r.z) || launch!(arch, grid, KernelParameters((Nx, Ny, Nz + 4), (0, 0, -2)), _compute_weno_edges!, r.z, grid, weno, ĉ, weno_stencil_z, (0, 0, 1))
+    isnothing(r.x) || launch!(arch, grid, KernelParameters((Nx + 3, Ny, Nz), (-1, 0, 0)), _compute_weno_edges!, r.x, grid, weno, c, Val(1))
+    isnothing(r.y) || launch!(arch, grid, KernelParameters((Nx, Ny + 3, Nz), (0, -1, 0)), _compute_weno_edges!, r.y, grid, weno, c, Val(2))
+    isnothing(r.z) || launch!(arch, grid, KernelParameters((Nx, Ny, Nz + 3), (0, 0, -1)), _compute_weno_edges!, r.z, grid, weno, c, Val(3))
 
     if !isnothing(r.moments)
         positions, list, reach, geometry, face_integrals = r.switched_cells
@@ -293,17 +295,17 @@ function update_tracer_advection!(scheme::THINCBVD, model, c)
     return nothing
 end
 
-for (interpolate, d) in ((:biased_interpolate_xᶠᵃᵃ, 1), (:biased_interpolate_yᵃᶠᵃ, 2), (:biased_interpolate_zᵃᵃᶠ, 3))
-    index(s) = d == 1 ? (:(i + o + $s), :j, :k) : d == 2 ? (:i, :(j + o + $s), :k) : (:i, :j, :(k + o + $s))
-    edges = (:x, :y, :z)[d]
-
-    @eval @inline function $interpolate(i, j, k, grid, scheme::THINCBVD, bias, r::Reconstructions)
-        L, R = r.$edges
-        o = ifelse(bias == LeftBias, -1, 0) # the upwind cell is i + o
-        c = @inbounds ($((:(r.ghost_filled[$(index(s)...)]) for s in -2:2)...),)
-        Lₘ, Rₘ = @inbounds bvd_face_values(c, R[$(index(-1)...)], L[$(index(0)...)], R[$(index(0)...)], L[$(index(1)...)], scheme)
-        return ifelse(bias == LeftBias, Rₘ, Lₘ)
-    end
+# THINC-BVD's face value from the five cells about the upwind cell, ghosted as WENO's stencil, and the WENO edges about it
+@inline function biased_interpolate(i, j, k, grid, scheme::THINCBVD, bias, dir::Val{d}, ℓ, r::Reconstructions) where d
+    S = stencil_values(i, j, k, grid, scheme.buffer_scheme, dir, ℓ, r.ghost_filled)
+    N = length(S) ÷ 2
+    left = bias == LeftBias
+    c = ifelse(left, (S[N-2], S[N-1], S[N], S[N+1], S[N+2]), (S[N-1], S[N], S[N+1], S[N+2], S[N+3]))
+    L, R = (r.x, r.y, r.z)[d]
+    e = unit_vector(dir)
+    m = ifelse(left, (i, j, k) .- e, (i, j, k))
+    Lₘ, Rₘ = @inbounds bvd_face_values(c, R[(m .- e)...], L[m...], R[m...], L[(m .+ e)...], scheme)
+    return ifelse(left, Rₘ, Lₘ)
 end
 
 #####
@@ -313,9 +315,9 @@ end
 
 @inline positive_part(x) = ifelse(signbit(x), zero(x), x)
 
-for (flux, interpolate, area, FlatGrid, d) in ((:_advective_tracer_flux_x, :biased_interpolate_xᶠᵃᵃ, :Axᶠᶜᶜ, :XFlatGrid, 1),
-                                               (:_advective_tracer_flux_y, :biased_interpolate_yᵃᶠᵃ, :Ayᶜᶠᶜ, :YFlatGrid, 2),
-                                               (:_advective_tracer_flux_z, :biased_interpolate_zᵃᵃᶠ, :Azᶜᶜᶠ, :ZFlatGrid, 3))
+for (flux, interpolate, area, FlatGrid, d) in ((:_advective_tracer_flux_x, :biased_interpolate_xᶠᶜᶜ, :Axᶠᶜᶜ, :XFlatGrid, 1),
+                                               (:_advective_tracer_flux_y, :biased_interpolate_yᶜᶠᶜ, :Ayᶜᶠᶜ, :YFlatGrid, 2),
+                                               (:_advective_tracer_flux_z, :biased_interpolate_zᶜᶜᶠ, :Azᶜᶜᶠ, :ZFlatGrid, 3))
     minus_side = d == 1 ? (:(i - 1), :j, :k) : d == 2 ? (:i, :(j - 1), :k) : (:i, :j, :(k - 1))
     velocity_scale = d == 3 ? :(explicit_velocity_scaleᶜᶜᶠ(i, j, k, grid, scheme, TimeSteppers.time_discretization(scheme), u)) : 1
 

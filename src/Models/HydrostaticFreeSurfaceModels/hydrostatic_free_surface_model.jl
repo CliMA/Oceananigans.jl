@@ -22,7 +22,7 @@ using Oceananigans.TurbulenceClosures: VerticallyImplicitTimeDiscretization, add
                                        build_closure_fields, closure_required_tracers, implicit_diffusion_solver,
                                        initialize_closure_fields!, validate_closure, with_penetrative_radiation,
                                        with_tracers
-using Oceananigans.Utils: tupleit
+using Oceananigans.Utils: named_tuple, tupleit
 
 PressureField(grid) = (; pHY′ = CenterField(grid))
 
@@ -258,7 +258,15 @@ function materialize_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, t
     # Then we merge specified, embedded, and default boundary conditions. Specified boundary conditions
     # have precedence, followed by embedded, followed by default.
     boundary_conditions = merge(default_boundary_conditions, embedded_boundary_conditions, boundary_conditions)
-    boundary_conditions = regularize_field_boundary_conditions(boundary_conditions, grid, field_names)
+
+    # The horizontal first moments change sign across a folded side, like the horizontal velocities
+    boundary_conditions = named_tuple(keys(boundary_conditions)) do name
+        Base.@constprop :aggressive
+        bcs = boundary_conditions[name]
+        horizontal_moment = get(advection, name, nothing) isa Union{FirstMoment{1}, FirstMoment{2}}
+        horizontal_moment ? regularize_field_boundary_conditions(bcs, grid, name, field_names, -1) :
+                            regularize_field_boundary_conditions(bcs, grid, name, field_names)
+    end
 
     # Finally, we ensure that closure-specific boundary conditions, such as
     # those required by CATKEVerticalDiffusivity, are enforced:

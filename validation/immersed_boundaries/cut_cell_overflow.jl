@@ -50,7 +50,7 @@ function run_overflow(name, bottom)
 
     model = HydrostaticFreeSurfaceModel(grid; buoyancy,
                                         tracers = :T,
-                                        momentum_advection = WENO(order=5, minimum_buffer_upwind_order=1, time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl = 0.5)),
+                                        momentum_advection = WENO(order=5, time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl = 0.5)),
                                         tracer_advection = WENO(order=5, bounds=(dense_temperature, ambient_temperature), time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl = 0.5)),
                                         closure = VerticalScalarDiffusivity(ν=1e-4),
                                         free_surface = SplitExplicitFreeSurface(grid; substeps=30),

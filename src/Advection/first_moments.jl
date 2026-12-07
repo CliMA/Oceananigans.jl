@@ -321,10 +321,13 @@ end
 ##### Means of tanh and of its derivative over segments, exact
 #####
 
-# tanh x and E = e^(-2|x|) - 1, from one expm1; log(2 + E) is the tail of log cosh x beyond |x| - log 2. Beyond |x| = 20, where E
-# is -1 to round-off, |x| is clamped, which keeps expm1 off its underflow path
+# tanh x and E = e^(-2|x|) - 1, E from the exponential beyond |x| = 1/4 and from its Taylor polynomial to round-off within; log(2 + E)
+# is the tail of log cosh x beyond |x| - log 2
 @inline function tanh_and_decay(x)
-    E = expm1(-2 * min(abs(x), convert(typeof(x), 20)))
+    FT = typeof(x)
+    t = -2 * abs(x)
+    c = ntuple(n -> convert(FT, 1 / factorial(n + 1)), Val(FT === Float32 ? 7 : 14))
+    E = ifelse(t < -one(FT) / 2, exp(t) - 1, t * (1 + t * evalpoly(t, c)))
     return copysign(newton_div(BackendOptimizedDivision, -E, 2 + E), x), E
 end
 

@@ -164,9 +164,9 @@ Fields.communication_buffers(grid::YinYangGrid, data, ::MultiRegionObject) = not
 function BoundaryConditions.regularize_field_boundary_conditions(bcs::FieldBoundaryConditions,
                                                                  mrg::MultiRegionGrids,
                                                                  field_name::Symbol,
-                                                                 prognostic_field_name=nothing)
+                                                                 args...)
 
-  reg_bcs = regularize_field_boundary_conditions(bcs, mrg.region_grids[1], field_name, prognostic_field_name)
+  reg_bcs = regularize_field_boundary_conditions(bcs, mrg.region_grids[1], field_name, args...)
   loc = assumed_field_location(field_name)
 
   return FieldBoundaryConditions(mrg, loc; west = reg_bcs.west,
@@ -178,8 +178,8 @@ function BoundaryConditions.regularize_field_boundary_conditions(bcs::FieldBound
                                            immersed = reg_bcs.immersed)
 end
 
-BoundaryConditions.regularize_field_boundary_conditions(bcs::MultiRegionObject, mrg::MultiRegionGrids, field_name::Symbol, prognostic_field_name=nothing) =
-    construct_regionally(regularize_field_boundary_conditions, bcs, mrg, field_name, prognostic_field_name)
+BoundaryConditions.regularize_field_boundary_conditions(bcs::MultiRegionObject, mrg::MultiRegionGrids, field_name::Symbol, args...) =
+    construct_regionally(regularize_field_boundary_conditions, bcs, mrg, field_name, args...)
 
 function inject_regional_bcs(grid, connectivity, loc, indices;
                              west = default_auxiliary_bc(grid, Val(:west), loc),

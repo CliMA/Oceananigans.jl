@@ -246,7 +246,7 @@ end
 $(SIGNATURES)
 
 Compute default boundary conditions and attach field locations to ContinuousBoundaryFunction
-boundary conditions for prognostic model field boundary conditions.
+boundary conditions for prognostic model field boundary conditions. `sign` is the sign the field takes across a folded side.
 
 !!! warn "Immersed `ContinuousBoundaryFunction` is unsupported"
     `ContinuousBoundaryFunction` is not supported on immersed boundaries.
@@ -255,7 +255,8 @@ boundary conditions for prognostic model field boundary conditions.
 @inline function regularize_field_boundary_conditions(bcs::FieldBoundaryConditions,
                                                       grid::AbstractGrid,
                                                       field_name::Symbol,
-                                                      prognostic_names=nothing)
+                                                      prognostic_names=nothing,
+                                                      sign=1)
 
     loc = assumed_field_location(field_name)
     return regularize_field_boundary_conditions(bcs, grid, loc, prognostic_names, field_name)
