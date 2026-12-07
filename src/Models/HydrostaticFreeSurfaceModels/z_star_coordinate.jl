@@ -240,24 +240,10 @@ function Oceananigans.restore_prognostic_state!(::ZStarCoordinate, grid, from)
     restore_prognostic_state!(z.σᶜᶠⁿ, from.σᶜᶠⁿ)
     restore_prognostic_state!(z.σᶠᶠⁿ, from.σᶠᶠⁿ)
     restore_prognostic_state!(z.σᶜᶜ⁻, from.σᶜᶜ⁻)
-    restore_prognostic_state!(z.∂t_σ, get(from, :∂t_σ, nothing))
+    restore_prognostic_state!(z.∂t_σ, from.∂t_σ)
     parent(z.σ⁻¹ᶜᶜⁿ) .= 1 ./ parent(z.σᶜᶜⁿ)
     parent(z.σ⁻¹ᶠᶜⁿ) .= 1 ./ parent(z.σᶠᶜⁿ)
     parent(z.σ⁻¹ᶜᶠⁿ) .= 1 ./ parent(z.σᶜᶠⁿ)
     parent(z.σ⁻¹ᶠᶠⁿ) .= 1 ./ parent(z.σᶠᶠⁿ)
     return ZStarCoordinate()
-end
-
-# Checkpoints written before `∂t_σ` was saved recompute it from the restored state
-recompute_unrestored_grid_velocity!(model, vertical_coordinate, from) = nothing
-
-function recompute_unrestored_grid_velocity!(model, ::ZStarCoordinate, from::NamedTuple)
-    haskey(from, :∂t_σ) && return nothing
-    grid = model.grid
-    @apply_regionally begin
-        update_model_field_time_series!(model, model.clock)
-        compute_forcing!(model.forcing)
-        update_grid_vertical_velocity!(model.velocities, model, grid, ZStarCoordinate())
-    end
-    return nothing
 end
