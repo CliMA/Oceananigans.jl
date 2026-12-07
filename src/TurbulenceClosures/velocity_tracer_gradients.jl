@@ -114,8 +114,8 @@ const Σ₃₂ = Σ₂₃
 ##### Tracer gradients
 #####
 
-@inline ∂x_c²(ijk...) = ∂xᵣᶠᶜᶜ(ijk...)^2
-@inline ∂y_c²(ijk...) = ∂yᵣᶜᶠᶜ(ijk...)^2
+@inline ∂x_c²(ijk...) = ∂xᶠᶜᶜ(ijk...)^2
+@inline ∂y_c²(ijk...) = ∂yᶜᶠᶜ(ijk...)^2
 @inline ∂z_c²(ijk...) = ∂zᶜᶜᶠ(ijk...)^2
 
 #####
@@ -139,9 +139,9 @@ const norm_∂z_w = ∂z_w
 @inline norm_∂y_w(i, j, k, grid, w) = Δᶠy_cff(i, j, k, grid) * Δᶠz⁻¹_cff(i, j, k, grid) * ∂y_w(i, j, k, grid, w)
 @inline norm_∂z_v(i, j, k, grid, v) = Δᶠz_cff(i, j, k, grid) * Δᶠy⁻¹_cff(i, j, k, grid) * ∂z_v(i, j, k, grid, v)
 
-# tracers
-@inline norm_∂x_c(i, j, k, grid, c) = Δᶠx_fcc(i, j, k, grid) * ∂xᵣᶠᶜᶜ(i, j, k, grid, c)
-@inline norm_∂y_c(i, j, k, grid, c) = Δᶠy_cfc(i, j, k, grid) * ∂yᵣᶜᶠᶜ(i, j, k, grid, c)
+# tracers (horizontal derivatives at constant z, as for the velocity gradients)
+@inline norm_∂x_c(i, j, k, grid, c) = Δᶠx_fcc(i, j, k, grid) * ∂xᶠᶜᶜ(i, j, k, grid, c)
+@inline norm_∂y_c(i, j, k, grid, c) = Δᶠy_cfc(i, j, k, grid) * ∂yᶜᶠᶜ(i, j, k, grid, c)
 @inline norm_∂z_c(i, j, k, grid, c) = Δᶠz_ccf(i, j, k, grid) * ∂zᶜᶜᶠ(i, j, k, grid, c)
 
 #####
