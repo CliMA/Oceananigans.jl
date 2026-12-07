@@ -19,9 +19,8 @@ end
 """
     struct GradientLimitedMixingLength{FT, S}
 
-A mixing length limited by the stratification and by its own vertical gradient, for the one-equation TKE
-closure of Gaspar et al. (1990) as implemented in NEMO's TKE scheme (`zdftke.F90`; Blanke & Delecluse 1993),
-used by `CATKEVerticalDiffusivity` with `turbulent_kinetic_energy_equation = FixedSurfaceTKEEquation()`.
+A mixing length limited by the stratification and by its own vertical gradient, as in NEMO's one-equation
+TKE scheme (`zdftke.F90`, `nn_mxl = 2`), used by `CATKEVerticalDiffusivity` with `turbulent_kinetic_energy_equation = FixedSurfaceTKEEquation()`.
 
 The mixing length is computed on cell faces. First, at each face,
 
@@ -30,8 +29,8 @@ The mixing length is computed on cell faces. First, at each face,
 the distance a parcel with kinetic energy `e` travels against a uniform stratification `N`.
 Then two vertical sweeps limit its change with depth to `|∂z ℓ| ≤ 1`: up from the sea floor,
 `ℓₖ ≤ ℓₖ₋₁ + Δz` starting from `ℓᵐⁱⁿ`, and down from the surface, `ℓₖ ≤ ℓₖ₊₁ + Δz` starting from
-`ℓ₀ = max(ℓ₀ᵐⁱⁿ, Cᴿ u★²)` (NEMO's `nn_mxl = 2` with `ln_mxl0`). This approximates Gaspar et al.'s
-upward and downward lengths, which integrate the stratification along the parcel's path.
+`ℓ₀ = max(ℓ₀ᵐⁱⁿ, Cᴿ u★²)` (with NEMO's `ln_mxl0`). The sweeps are a local approximation to upward and
+downward lengths found by integrating the stratification along a parcel's path.
 
 The viscosity and diffusivities are
 
@@ -45,9 +44,6 @@ The defaults are NEMO's reference values. NEMO 3.1 fixes the surface length at 0
 
 References
 ==========
-* Gaspar, P., Grégoris, Y., & Lefevre, J.-M. (1990). "A simple eddy kinetic energy model for simulations
-  of the oceanic vertical mixing: Tests at station Papa and long-term upper ocean study site."
-  Journal of Geophysical Research, 95(C9), 16179-16193.
 * Blanke, B., & Delecluse, P. (1993). "Variability of the tropical Atlantic Ocean simulated by a general
   circulation model with two different mixed-layer physics." Journal of Physical Oceanography, 23, 1363-1388.
 * Madec, G., & the NEMO System Team. "NEMO ocean engine." Scientific Notes of Climate Modelling Center,
@@ -75,8 +71,8 @@ Parameters of the turbulent kinetic energy equation with `GradientLimitedMixingL
 with the surface value `e₀ = max(e₀ᵐⁱⁿ, Cᵉᵇ u★²)` in place of a surface flux. Since `e` sits at cell
 centres (at `w` points in NEMO), `e₀` is imposed on the top cell by an implicit relaxation through the
 half cell above its centre, `∂t e = 2κᵉ (e₀ - e) / Δz²`, and the dissipation length is the average of
-the two faces' lengths. NEMO's reference `Cᵉᵇ = 67.83` represents wave breaking; Gaspar et al.'s value
-without waves, used by NEMO 3.1, is 3.75.
+the two faces' lengths. NEMO's reference `Cᵉᵇ = 67.83` represents wave breaking; the value without
+wave breaking, used by NEMO 3.1, is 3.75.
 """
 Base.@kwdef struct FixedSurfaceTKEEquation{FT}
     Cᴰ    :: FT = 0.7   # Dissipation coefficient
