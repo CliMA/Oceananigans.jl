@@ -43,7 +43,7 @@ $(TYPEDSIGNATURES)
 Update z-star grid scaling factors during a split Runge-Kutta substep.
 
 Similar to `ab2_step_grid!`, but only updates `σᶜᶜ⁻` on the final substep
-(when `model.clock.stage == model.timestepper.Nstages`).
+(when `model.clock.stage == number_of_stages(model.timestepper)`).
 """
 function rk_substep_grid!(grid::MutableGridOfSomeKind, model, ztype::ZStarCoordinate, Δt)
     parent(grid.z.σᶜᶜ⁻) .= parent(grid.z.σᶜᶜⁿ)

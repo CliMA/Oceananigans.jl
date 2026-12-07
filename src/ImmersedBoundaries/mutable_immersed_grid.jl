@@ -14,6 +14,9 @@ const UnderlyingMutableGrid{FT, TX, TY} = AbstractUnderlyingGrid{FT, TX, TY, <:B
 const MutableImmersedGrid{FT, TX, TY}   = ImmersedBoundaryGrid{FT, TX, TY, <:Bounded, <:UnderlyingMutableGrid}
 const MutableGridOfSomeKind{FT, TX, TY} = Union{MutableImmersedGrid{FT, TX, TY}, UnderlyingMutableGrid{FT, TX, TY}}
 
+# Grids whose Δz varies horizontally: partial cells, or z-star under a varying free surface
+const LaterallyVaryingΔzGrid = Union{PCBIBG, MutableGridOfSomeKind}
+
 @inline mutable_column_depth(h, η) = ifelse(h == 0, zero(h), h + η)
 
 @inline Grids.column_depthᶜᶜᵃ(i, j, k, grid::MutableGridOfSomeKind, η) = mutable_column_depth(static_column_depthᶜᶜᵃ(i, j, grid), @inbounds η[i, j, k])
