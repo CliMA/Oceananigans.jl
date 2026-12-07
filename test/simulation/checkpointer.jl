@@ -10,6 +10,7 @@ using Oceananigans.TurbulenceClosures.Smagorinskys: Smagorinsky,
 using Oceananigans.Models.ShallowWaterModels: ShallowWaterScalarDiffusivity
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: ForwardBackwardScheme
 using Oceananigans.Grids: MutableVerticalDiscretization
+using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: GradientLimitedMixingLength, FixedSurfaceTKEEquation
 
 import Oceananigans.Biogeochemistry: update_biogeochemical_state!
 
@@ -2496,6 +2497,12 @@ for arch in archs
                 @testset "CATKE closure checkpointing [$(typeof(arch)), $FT, $timestepper]" begin
                     test_checkpointing_catke_closure(arch, FT, timestepper, CATKEVerticalDiffusivity(FT))
                     test_checkpointing_catke_closure(arch, FT, timestepper, (CATKEVerticalDiffusivity(FT),))
+                end
+
+                @testset "CATKE with GradientLimitedMixingLength checkpointing [$(typeof(arch)), $FT, $timestepper]" begin
+                    closure = CATKEVerticalDiffusivity(FT; mixing_length = GradientLimitedMixingLength(),
+                                                       turbulent_kinetic_energy_equation = FixedSurfaceTKEEquation())
+                    test_checkpointing_catke_closure(arch, FT, timestepper, closure)
                 end
 
                 @testset "CATKE+another closure checkpointing [$(typeof(arch)), $FT, $timestepper]" begin

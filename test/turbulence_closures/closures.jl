@@ -11,6 +11,7 @@ using Oceananigans.TimeSteppers: implicit_step!
 using Oceananigans.TurbulenceClosures: VerticallyImplicitDiffusionLowerDiagonal,
                                        VerticallyImplicitDiffusionDiagonal,
                                        VerticallyImplicitDiffusionUpperDiagonal, implicit_diffusion_solver
+using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: GradientLimitedMixingLength, FixedSurfaceTKEEquation
 using Oceananigans.TurbulenceClosures: CATKEVerticalDiffusivity, RiBasedVerticalDiffusivity, DiscreteDiffusionFunction,
                                        viscosity_location, diffusivity_location,
                                        required_halo_size_x, required_halo_size_y, required_halo_size_z,
@@ -640,6 +641,28 @@ end
 
             @testset "Surface TKE flux with CATKE in closure tuples of length 1 to 6 [$(typeof(arch))]" begin
                 run_catke_closure_tuple_surface_tke_flux_tests(arch)
+            end
+
+            # CATKE with the gradient-limited mixing length of NEMO's TKE scheme: the same tests as CATKE's own
+            # (time stepping, closure tuples and their reordering), and its show method
+            @testset "CATKE with GradientLimitedMixingLength [$(typeof(arch))]" begin
+                gradient_limited = CATKEVerticalDiffusivity(mixing_length = GradientLimitedMixingLength(),
+                                                            turbulent_kinetic_energy_equation = FixedSurfaceTKEEquation())
+
+                for timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+                    run_time_step_with_catke_tests(arch, gradient_limited, timestepper)
+                end
+
+                closure = (HorizontalScalarDiffusivity(), gradient_limited)
+                model = run_time_step_with_catke_tests(arch, closure, :QuasiAdamsBashforth2)
+                @test first(model.closure) === closure[2]
+
+                closure = (HorizontalScalarDiffusivity(), gradient_limited, VerticalScalarDiffusivity())
+                model = run_time_step_with_catke_tests(arch, closure, :QuasiAdamsBashforth2)
+                @test first(model.closure) === closure[2]
+
+                @test occursin("gradient-limited mixing length", summary(gradient_limited))
+                @test occursin("GradientLimitedMixingLength", sprint(show, gradient_limited))
             end
 
             @testset "CATKE with ImmersedBoundaryGrid and active_cells_map [$(typeof(arch))]" begin
