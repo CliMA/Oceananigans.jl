@@ -188,8 +188,14 @@ end
 @inline sync_device!(::Nothing)  = nothing
 @inline sync_device!(::CPU)      = nothing
 
-# TODO: The macro errors when there is a return and the function has (args...) in the
-# signature (example using a macro on `multi_region_boundary_conditions:L74)
+# `wrapper(leading..., f, args...)` for the call `f(args...)`, with its `; kwargs` kept in front
+function regional_call(wrapper, call, leading...)
+    func = call.args[1]
+    args = call.args[2:end]
+    parameters = filter(arg -> Meta.isexpr(arg, :parameters), args)
+    positional = filter(arg -> !Meta.isexpr(arg, :parameters), args)
+    return Expr(:call, wrapper, parameters..., leading..., func, positional...)
+end
 
 """
     @apply_regionally expr
@@ -201,11 +207,7 @@ When the function in `expr` returns something, the `construct_regionally` method
 """
 macro apply_regionally(expr)
     if expr.head == :call
-        func = expr.args[1]
-        args = expr.args[2:end]
-        multi_region = quote
-            $(apply_regionally!)($func, $(args...))
-        end
+        multi_region = regional_call(apply_regionally!, expr)
         return quote
             $(esc(multi_region))
         end
@@ -221,10 +223,8 @@ macro apply_regionally(expr)
                 $ret = $(esc(exp))
             end
         end
-        func = exp.args[1]
-        args = exp.args[2:end]
         multi_region = quote
-            $ret = $(construct_regionally)($Nret, $func, $(args...))
+            $ret = $(regional_call(construct_regionally, exp, Nret))
         end
         return quote
             $(esc(multi_region))
@@ -233,11 +233,7 @@ macro apply_regionally(expr)
         new_expr = deepcopy(expr)
         for (idx, arg) in enumerate(expr.args)
             if arg isa Expr && arg.head == :call
-                func = arg.args[1]
-                args = arg.args[2:end]
-                new_expr.args[idx] = quote
-                    $(apply_regionally!)($func, $(args...))
-                end
+                new_expr.args[idx] = regional_call(apply_regionally!, arg)
             elseif arg isa Expr && arg.head == :(=)
                 ret = arg.args[1]
                 Nret = 1
@@ -245,10 +241,8 @@ macro apply_regionally(expr)
                     Nret = length(arg.args[1].args)
                 end
                 exp = arg.args[2]
-                func = exp.args[1]
-                args = exp.args[2:end]
                 new_expr.args[idx] = quote
-                    $ret = $(construct_regionally)($Nret, $func, $(args...))
+                    $ret = $(regional_call(construct_regionally, exp, Nret))
                 end
             end
         end
