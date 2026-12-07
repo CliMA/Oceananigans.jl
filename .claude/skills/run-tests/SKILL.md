@@ -62,8 +62,8 @@ Pkg.test("Oceananigans"; test_args=["unit", "--jobs=4", "--verbose"])
 groups are the directories under `test/`: `unit`, `abstract_operations`, `coriolis`,
 `tripolar_grid`, `poisson_solvers`, `general_solvers`, `turbulence_closures`, `time_stepping`,
 `regression`, `hydrostatic_free_surface`, `vertical_coordinate`, `shallow_water`, `simulation`,
-`lagrangian_particles`, `multi_region`, `conservative_regridding`, `scripts`, `memory_allocation`,
-`init`; and, only when selected explicitly, `distributed`, `enzyme`, `reactant`, `sharding`,
+`lagrangian_particles`, `multi_region`, `scripts`, `memory_allocation`, `init`; 
+and, only when selected explicitly, `distributed`, `enzyme`, `reactant`, `sharding`,
 `metal`, `amdgpu`, `oneapi`, `makie`, `convergence`. `TEST_GROUP=unit` is equivalent to
 `test_args=["unit"]`.
 
