@@ -16,10 +16,6 @@ const DistributedField         = Field{<:Any, <:Any, <:Any, <:Any, <:Distributed
 const DistributedFieldTuple    = NamedTuple{S, <:NTuple{N, DistributedField}} where {S, N}
 const DistributedAbstractField = AbstractField{<:Any, <:Any, <:Any, <:DistributedGrid}
 
-# Drop the communication boundary conditions that were just injected in that dimension
-window_communication_boundary_conditions(bcs, ::Tuple{Colon, Colon, Colon}) = bcs
-window_communication_boundary_conditions(bcs, indices) = Oceananigans.BoundaryConditions.FieldBoundaryConditions(indices, bcs)
-
 function Fields.Field(loc::Tuple{<:LX, <:LY, <:LZ}, grid::DistributedGrid, data, global_bcs, indices::Tuple, op, status) where {LX, LY, LZ}
     indices = validate_indices(indices, loc, grid)
     validate_field_data(loc, data, grid, indices)
@@ -28,7 +24,7 @@ function Fields.Field(loc::Tuple{<:LX, <:LY, <:LZ}, grid::DistributedGrid, data,
     arch = architecture(grid)
     rank = arch.local_rank
     local_bcs = inject_halo_communication_boundary_conditions(global_bcs, loc, rank, arch.connectivity, topology(grid))
-    local_bcs = window_communication_boundary_conditions(local_bcs, indices)
+    local_bcs = FieldBoundaryConditions(indices, local_bcs) # window bcs if necessary
     buffers = communication_buffers(grid, data, local_bcs)
 
     return Field{LX, LY, LZ}(grid, data, local_bcs, indices, op, status, buffers)
