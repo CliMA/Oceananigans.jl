@@ -153,7 +153,7 @@ include("catke_vertical_diffusivity.jl")
 include("catke_mixing_length.jl")
 include("catke_equation.jl")
 include("time_step_catke_equation.jl")
-include("gaspar_mixing_length.jl")
+include("gradient_limited_mixing_length.jl")
 
 include("tke_dissipation_vertical_diffusivity.jl")
 include("tke_dissipation_stability_functions.jl")
@@ -161,8 +161,8 @@ include("tke_dissipation_equations.jl")
 
 for S in (:CATKEMixingLength,
           :CATKEEquation,
-          :GasparStabilityFunction,
-          :GasparTKEEquation,
+          :CriticalRichardsonStabilityFunction,
+          :FixedSurfaceTKEEquation,
           :StratifiedDisplacementScale,
           :ConstantStabilityFunctions,
           :VariableStabilityFunctions)

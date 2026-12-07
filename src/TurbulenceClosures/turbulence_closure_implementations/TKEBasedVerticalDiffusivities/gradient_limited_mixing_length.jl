@@ -2,26 +2,26 @@ using Oceananigans.Utils: KernelParameters, worksize
 using Oceananigans.Grids: topology, Flat
 
 """
-    struct GasparStabilityFunction{FT}
+    struct CriticalRichardsonStabilityFunction{FT}
 
-Inverse Prandtl number of the Gaspar mixing length as a function of the Richardson number `Ri`,
+Inverse Prandtl number of `GradientLimitedMixingLength` as a function of the Richardson number `Ri`,
 
     Pr⁻¹ = max(1 / Prᵐᵃˣ, Riᶜ / max(Riᶜ, Ri)),
 
 so that the tracer diffusivity is `κᶜ = Pr⁻¹ κᵘ`. The defaults are NEMO's (`nn_pdl = 1`), where
 `Riᶜ = 2 / (2 + Cᴰ / Cᵏ)`.
 """
-Base.@kwdef struct GasparStabilityFunction{FT}
+Base.@kwdef struct CriticalRichardsonStabilityFunction{FT}
     Riᶜ   :: FT = 2 / 9 # Critical Richardson number
     Prᵐᵃˣ :: FT = 10.0  # Maximum Prandtl number
 end
 
 """
-    struct GasparMixingLength{FT, S}
+    struct GradientLimitedMixingLength{FT, S}
 
-Mixing length parameters of the one-equation closure of Gaspar et al. (1990), as in NEMO's TKE scheme
-(`zdftke.F90`), for `CATKEVerticalDiffusivity` with
-`turbulent_kinetic_energy_equation = GasparTKEEquation()`.
+A mixing length limited by the stratification and by its own vertical gradient, for the one-equation TKE
+closure of Gaspar et al. (1990) as implemented in NEMO's TKE scheme (`zdftke.F90`; Blanke & Delecluse 1993),
+used by `CATKEVerticalDiffusivity` with `turbulent_kinetic_energy_equation = FixedSurfaceTKEEquation()`.
 
 The mixing length is computed on cell faces. First, at each face,
 
@@ -53,7 +53,7 @@ References
 * Madec, G., & the NEMO System Team. "NEMO ocean engine." Scientific Notes of Climate Modelling Center,
   Institut Pierre-Simon Laplace.
 """
-Base.@kwdef struct GasparMixingLength{FT, S}
+Base.@kwdef struct GradientLimitedMixingLength{FT, S}
     Cᵏ                 :: FT = 0.1                       # Eddy viscosity coefficient, ν = Cᵏ ℓ √e
     Cᴿ                 :: FT = 0.4 * 2e5 / 9.80665       # Surface mixing length coefficient, ℓ₀ = Cᴿ u★²
     ℓᵐⁱⁿ               :: FT = 0.01                      # Minimum mixing length in the interior and at the bottom
@@ -62,13 +62,13 @@ Base.@kwdef struct GasparMixingLength{FT, S}
     κᵇ                 :: FT = 1.2e-5                    # Background tracer diffusivity
     κᵉᵛᵈ               :: FT = 100.0                     # Tracer diffusivity where N² < 0
     νᵉᵛᵈ               :: FT = 0.0                       # Minimum viscosity where N² < 0
-    stability_function :: S  = GasparStabilityFunction() # Inverse Prandtl number as a function of Ri
+    stability_function :: S  = CriticalRichardsonStabilityFunction() # Inverse Prandtl number as a function of Ri
 end
 
 """
-    struct GasparTKEEquation{FT}
+    struct FixedSurfaceTKEEquation{FT}
 
-Parameters of the turbulent kinetic energy equation with the Gaspar mixing length,
+Parameters of the turbulent kinetic energy equation with `GradientLimitedMixingLength`,
 
     ∂t e = ∂z(κᵉ ∂z e) + ν S² - κᶜ N² - Cᴰ e³ᐟ² / ℓ,
 
@@ -78,16 +78,16 @@ half cell above its centre, `∂t e = 2κᵉ (e₀ - e) / Δz²`, and the dissip
 the two faces' lengths. NEMO's reference `Cᵉᵇ = 67.83` represents wave breaking; Gaspar et al.'s value
 without waves, used by NEMO 3.1, is 3.75.
 """
-Base.@kwdef struct GasparTKEEquation{FT}
+Base.@kwdef struct FixedSurfaceTKEEquation{FT}
     Cᴰ    :: FT = 0.7   # Dissipation coefficient
     Cᵉᵇ   :: FT = 67.83 # Surface TKE coefficient, e₀ = Cᵉᵇ u★²
     e₀ᵐⁱⁿ :: FT = 1e-4  # Minimum surface TKE
 end
 
-const GasparVD = CATKEVerticalDiffusivity{<:Any, <:GasparMixingLength, <:Any, <:Any, <:GasparTKEEquation}
+const GradientLimitedVD = CATKEVerticalDiffusivity{<:Any, <:GradientLimitedMixingLength, <:Any, <:Any, <:FixedSurfaceTKEEquation}
 
-@inline convert_eltype(::Type{FT}, ℓ::GasparMixingLength) where FT =
-    GasparMixingLength(; Dict(p => convert_eltype(FT, getproperty(ℓ, p)) for p in propertynames(ℓ))...)
+@inline convert_eltype(::Type{FT}, ℓ::GradientLimitedMixingLength) where FT =
+    GradientLimitedMixingLength(; Dict(p => convert_eltype(FT, getproperty(ℓ, p)) for p in propertynames(ℓ))...)
 
 @inline convert_eltype(::Type{FT}, x::Number) where FT = convert(FT, x)
 
@@ -95,7 +95,7 @@ const GasparVD = CATKEVerticalDiffusivity{<:Any, <:GasparMixingLength, <:Any, <:
 ##### Closure fields
 #####
 
-struct GasparClosureFields{K, L, M, E, U, KC, LC}
+struct GradientLimitedClosureFields{K, L, M, E, U, KC, LC}
     κu :: K
     κc :: K
     κe :: K
@@ -107,24 +107,24 @@ struct GasparClosureFields{K, L, M, E, U, KC, LC}
     _tupled_implicit_linear_coefficients :: LC
 end
 
-Adapt.adapt_structure(to, fields::GasparClosureFields) =
-    GasparClosureFields(adapt(to, fields.κu),
-                        adapt(to, fields.κc),
-                        adapt(to, fields.κe),
-                        adapt(to, fields.Le),
-                        adapt(to, fields.ℓ),
-                        adapt(to, fields.e₀),
-                        adapt(to, fields.previous_velocities),
-                        adapt(to, fields._tupled_tracer_diffusivities),
-                        adapt(to, fields._tupled_implicit_linear_coefficients))
+Adapt.adapt_structure(to, fields::GradientLimitedClosureFields) =
+    GradientLimitedClosureFields(adapt(to, fields.κu),
+                                 adapt(to, fields.κc),
+                                 adapt(to, fields.κe),
+                                 adapt(to, fields.Le),
+                                 adapt(to, fields.ℓ),
+                                 adapt(to, fields.e₀),
+                                 adapt(to, fields.previous_velocities),
+                                 adapt(to, fields._tupled_tracer_diffusivities),
+                                 adapt(to, fields._tupled_implicit_linear_coefficients))
 
-function BoundaryConditions.fill_halo_regions!(fields::GasparClosureFields, args...; kw...)
+function BoundaryConditions.fill_halo_regions!(fields::GradientLimitedClosureFields, args...; kw...)
     κ = (fields.κu, fields.κc, fields.κe)
     return fill_halo_regions!(κ, args...; kw...)
 end
 
 Base.@constprop :aggressive function TurbulenceClosures.build_closure_fields(grid, clock, tracer_names, bcs,
-                                                                              closure::GasparVD)
+                                                                              closure::GradientLimitedVD)
 
     default_diffusivity_bcs = (κu = FieldBoundaryConditions(grid, (Center(), Center(), Face())),
                                κc = FieldBoundaryConditions(grid, (Center(), Center(), Face())),
@@ -153,12 +153,12 @@ Base.@constprop :aggressive function TurbulenceClosures.build_closure_fields(gri
         name === :e ? Le : ZeroField()
     end
 
-    return GasparClosureFields(κu, κc, κe, Le, ℓ, e₀, previous_velocities,
-                               _tupled_tracer_diffusivities,
-                               _tupled_implicit_linear_coefficients)
+    return GradientLimitedClosureFields(κu, κc, κe, Le, ℓ, e₀, previous_velocities,
+                                        _tupled_tracer_diffusivities,
+                                        _tupled_implicit_linear_coefficients)
 end
 
-function TimeSteppers.reset!(closure_fields, ::GasparVD)
+function TimeSteppers.reset!(closure_fields, ::GradientLimitedVD)
     fields = (closure_fields.κu, closure_fields.κc, closure_fields.κe, closure_fields.ℓ, closure_fields.e₀,
               closure_fields.previous_velocities...)
 
@@ -169,13 +169,13 @@ function TimeSteppers.reset!(closure_fields, ::GasparVD)
     return nothing
 end
 
-Oceananigans.prognostic_state(cf::GasparClosureFields) =
+Oceananigans.prognostic_state(cf::GradientLimitedClosureFields) =
     (previous_velocities = prognostic_state(cf.previous_velocities),
      κu = prognostic_state(cf.κu),
      κc = prognostic_state(cf.κc),
      κe = prognostic_state(cf.κe))
 
-function Oceananigans.restore_prognostic_state!(restored::GasparClosureFields, from)
+function Oceananigans.restore_prognostic_state!(restored::GradientLimitedClosureFields, from)
     restore_prognostic_state!(restored.previous_velocities, from.previous_velocities)
     restore_prognostic_state!(restored.κu, from.κu)
     restore_prognostic_state!(restored.κc, from.κc)
@@ -183,7 +183,7 @@ function Oceananigans.restore_prognostic_state!(restored::GasparClosureFields, f
     return restored
 end
 
-Oceananigans.restore_prognostic_state!(::GasparClosureFields, ::Nothing) = nothing
+Oceananigans.restore_prognostic_state!(::GradientLimitedClosureFields, ::Nothing) = nothing
 
 #####
 ##### Mixing length and surface TKE, one column at a time
@@ -201,7 +201,7 @@ function column_kernel_parameters(::AbstractArray, grid)
     return KernelParameters(ii, jj)
 end
 
-function TurbulenceClosures.compute_closure_fields!(closure_fields, closure::GasparVD, model; parameters = :xyz)
+function TurbulenceClosures.compute_closure_fields!(closure_fields, closure::GradientLimitedVD, model; parameters = :xyz)
     arch = model.architecture
     grid = model.grid
     velocities = model.velocities
@@ -211,7 +211,7 @@ function TurbulenceClosures.compute_closure_fields!(closure_fields, closure::Gas
                         v = velocities.v.boundary_conditions.top)
 
     launch!(arch, grid, column_kernel_parameters(parameters, grid),
-            compute_gaspar_mixing_length!,
+            compute_gradient_limited_mixing_length!,
             closure_fields.ℓ, closure_fields.e₀, grid, closure,
             tracers, buoyancy, top_velocity_bcs, model.clock, fields(model))
 
@@ -234,7 +234,7 @@ end
     return ifelse(boundary, ℓᵐⁱⁿ, ℓᴺ)
 end
 
-@kernel function compute_gaspar_mixing_length!(ℓ, e₀, grid, closure, tracers, buoyancy, top_velocity_bcs, clock, model_fields)
+@kernel function compute_gradient_limited_mixing_length!(ℓ, e₀, grid, closure, tracers, buoyancy, top_velocity_bcs, clock, model_fields)
     i, j = @index(Global, NTuple)
 
     closure_ij = getclosure(i, j, closure)
@@ -267,13 +267,13 @@ end
 ##### Diffusivities on faces
 #####
 
-@inline function gaspar_eddy_diffusivityᶜᶜᶠ(i, j, k, grid, closure, tracers, closure_fields)
+@inline function gradient_limited_eddy_diffusivityᶜᶜᶠ(i, j, k, grid, closure, tracers, closure_fields)
     w★ = ℑzᵃᵃᶠ(i, j, k, grid, turbulent_velocityᶜᶜᶜ, closure, tracers.e)
     ℓ = @inbounds closure_fields.ℓ[i, j, k]
     return closure.mixing_length.Cᵏ * ℓ * w★
 end
 
-@inline function inverse_prandtl_numberᶜᶜᶠ(i, j, k, grid, stability_function::GasparStabilityFunction,
+@inline function inverse_prandtl_numberᶜᶜᶠ(i, j, k, grid, stability_function::CriticalRichardsonStabilityFunction,
                                             velocities, tracers, buoyancy)
     Riᶜ = stability_function.Riᶜ
     Ri = Riᶜᶜᶠ(i, j, k, grid, velocities, tracers, buoyancy)
@@ -282,9 +282,9 @@ end
 
 @inline unstable_columnᶜᶜᶠ(i, j, k, grid, buoyancy, tracers) = ∂z_b(i, j, k, grid, buoyancy, tracers) < -convert(eltype(grid), 1e-12)
 
-@inline function κuᶜᶜᶠ(i, j, k, grid, closure::GasparVD, velocities, tracers, buoyancy, closure_fields)
+@inline function κuᶜᶜᶠ(i, j, k, grid, closure::GradientLimitedVD, velocities, tracers, buoyancy, closure_fields)
     mixing_length = closure.mixing_length
-    K = gaspar_eddy_diffusivityᶜᶜᶠ(i, j, k, grid, closure, tracers, closure_fields)
+    K = gradient_limited_eddy_diffusivityᶜᶜᶠ(i, j, k, grid, closure, tracers, closure_fields)
     κu = max(K, mixing_length.νᵇ)
     unstable = unstable_columnᶜᶜᶠ(i, j, k, grid, buoyancy, tracers)
     κu = ifelse(unstable, max(κu, mixing_length.νᵉᵛᵈ), κu)
@@ -293,9 +293,9 @@ end
     return FT(κu★)
 end
 
-@inline function κcᶜᶜᶠ(i, j, k, grid, closure::GasparVD, velocities, tracers, buoyancy, closure_fields)
+@inline function κcᶜᶜᶠ(i, j, k, grid, closure::GradientLimitedVD, velocities, tracers, buoyancy, closure_fields)
     mixing_length = closure.mixing_length
-    K = gaspar_eddy_diffusivityᶜᶜᶠ(i, j, k, grid, closure, tracers, closure_fields)
+    K = gradient_limited_eddy_diffusivityᶜᶜᶠ(i, j, k, grid, closure, tracers, closure_fields)
     κᵇ = mixing_length.κᵇ
     Pr⁻¹ = inverse_prandtl_numberᶜᶜᶠ(i, j, k, grid, mixing_length.stability_function, velocities, tracers, buoyancy)
     κc = max(Pr⁻¹ * max(K, κᵇ), κᵇ)
@@ -306,8 +306,8 @@ end
     return FT(κc★)
 end
 
-@inline function κeᶜᶜᶠ(i, j, k, grid, closure::GasparVD, velocities, tracers, buoyancy, closure_fields)
-    K = gaspar_eddy_diffusivityᶜᶜᶠ(i, j, k, grid, closure, tracers, closure_fields)
+@inline function κeᶜᶜᶠ(i, j, k, grid, closure::GradientLimitedVD, velocities, tracers, buoyancy, closure_fields)
+    K = gradient_limited_eddy_diffusivityᶜᶜᶠ(i, j, k, grid, closure, tracers, closure_fields)
     κe = max(K, closure.mixing_length.νᵇ)
     κe★ = min(κe, closure.maximum_tke_diffusivity)
     FT = eltype(grid)
@@ -318,7 +318,7 @@ end
 ##### TKE equation
 #####
 
-@inline function dissipation_rate(i, j, k, grid, closure::GasparVD, velocities, tracers, buoyancy, closure_fields)
+@inline function dissipation_rate(i, j, k, grid, closure::GradientLimitedVD, velocities, tracers, buoyancy, closure_fields)
     Cᴰ = closure.turbulent_kinetic_energy_equation.Cᴰ
     ℓ = ℑzᵃᵃᶜ(i, j, k, grid, closure_fields.ℓ)
     eᵢ = @inbounds tracers.e[i, j, k]
@@ -328,7 +328,7 @@ end
 end
 
 # The surface value e₀ enters as a relaxation of the top cell, implicit in e: ∂t e = τ⁻¹ (e₀ − e), τ⁻¹ = 2κᵉ / Δz²
-@inline function fast_tke_tendency(i, j, k, grid, Le, closure::GasparVD,
+@inline function fast_tke_tendency(i, j, k, grid, Le, closure::GradientLimitedVD,
                                    next_velocities, previous_velocities,
                                    tracers, buoyancy, closure_fields)
 
@@ -360,7 +360,7 @@ end
     return P + wb⁺ + τ⁻¹ * e₀
 end
 
-@inline _top_tke_flux(i, j, grid, clock, fields, tke::GasparTKEEquation, closure, buoyancy, top_tracer_bcs, top_velocity_bcs) = zero(grid)
+@inline _top_tke_flux(i, j, grid, clock, fields, tke::FixedSurfaceTKEEquation, closure, buoyancy, top_tracer_bcs, top_velocity_bcs) = zero(grid)
 
 @kernel function clip_tke!(e, grid, eᵐⁱⁿ)
     i, j, k = @index(Global, NTuple)
@@ -368,7 +368,7 @@ end
     @inbounds e[i, j, k] = ifelse(active, max(e[i, j, k], eᵐⁱⁿ), e[i, j, k])
 end
 
-function finish_tke_time_step!(closure_fields, closure::GasparVD, model, Δt)
+function finish_tke_time_step!(closure_fields, closure::GradientLimitedVD, model, Δt)
     launch!(model.architecture, model.grid, :xyz, clip_tke!, model.tracers.e, model.grid, closure.minimum_tke)
     return nothing
 end
@@ -377,12 +377,12 @@ end
 ##### Show
 #####
 
-function Base.summary(closure::GasparVD)
+function Base.summary(closure::GradientLimitedVD)
     TD = nameof(typeof(time_discretization(closure)))
-    return string("CATKEVerticalDiffusivity{$TD} with a Gaspar mixing length")
+    return string("CATKEVerticalDiffusivity{$TD} with a gradient-limited mixing length")
 end
 
-function Base.show(io::IO, clo::GasparVD)
+function Base.show(io::IO, clo::GradientLimitedVD)
     print(io, summary(clo))
     print(io, '\n')
     print(io, "├── maximum_tracer_diffusivity: ", prettysummary(clo.maximum_tracer_diffusivity), '\n',
@@ -391,7 +391,7 @@ function Base.show(io::IO, clo::GasparVD)
               "├── minimum_tke: ", prettysummary(clo.minimum_tke), '\n',
               "├── negative_tke_time_scale: ", prettysummary(clo.negative_tke_damping_time_scale), '\n',
               "├── tke_time_step: ", prettysummary(clo.tke_time_step), '\n',
-              "├── mixing_length: GasparMixingLength", '\n',
+              "├── mixing_length: GradientLimitedMixingLength", '\n',
               "│   ├── Cᵏ:    ", prettysummary(clo.mixing_length.Cᵏ), '\n',
               "│   ├── Cᴿ:    ", prettysummary(clo.mixing_length.Cᴿ), '\n',
               "│   ├── ℓᵐⁱⁿ:  ", prettysummary(clo.mixing_length.ℓᵐⁱⁿ), '\n',
@@ -400,10 +400,10 @@ function Base.show(io::IO, clo::GasparVD)
               "│   ├── κᵇ:    ", prettysummary(clo.mixing_length.κᵇ), '\n',
               "│   ├── κᵉᵛᵈ:  ", prettysummary(clo.mixing_length.κᵉᵛᵈ), '\n',
               "│   ├── νᵉᵛᵈ:  ", prettysummary(clo.mixing_length.νᵉᵛᵈ), '\n',
-              "│   └── stability_function: GasparStabilityFunction", '\n',
+              "│   └── stability_function: CriticalRichardsonStabilityFunction", '\n',
               "│       ├── Riᶜ:   ", prettysummary(clo.mixing_length.stability_function.Riᶜ), '\n',
               "│       └── Prᵐᵃˣ: ", prettysummary(clo.mixing_length.stability_function.Prᵐᵃˣ), '\n',
-              "└── turbulent_kinetic_energy_equation: GasparTKEEquation", '\n',
+              "└── turbulent_kinetic_energy_equation: FixedSurfaceTKEEquation", '\n',
               "    ├── Cᴰ:    ", prettysummary(clo.turbulent_kinetic_energy_equation.Cᴰ), '\n',
               "    ├── Cᵉᵇ:   ", prettysummary(clo.turbulent_kinetic_energy_equation.Cᵉᵇ), '\n',
               "    └── e₀ᵐⁱⁿ: ", prettysummary(clo.turbulent_kinetic_energy_equation.e₀ᵐⁱⁿ))
