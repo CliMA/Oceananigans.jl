@@ -392,6 +392,69 @@ stokes_drifts = (UniformStokesDrift(),
 
 timesteppers = (:QuasiAdamsBashforth2, :RungeKutta3)
 
+#####
+##### A minimal model that is stepped by SSPRungeKutta3TimeStepper through its extension interface
+#####
+
+using Oceananigans: AbstractModel
+using Oceananigans.TimeSteppers: SSPRungeKutta3TimeStepper
+
+import Oceananigans: prognostic_fields, fields
+import Oceananigans.TimeSteppers: ssp_substep!, cache_current_fields!, update_state!,
+                                  update_stage_state!, finalize_time_step!
+
+# ∂c/∂t = -λ c, with every stage and every step recorded
+mutable struct DecayModel{TS, A, G, K, C, F} <: AbstractModel{TS, A}
+    architecture :: A
+    grid :: G
+    clock :: K
+    timestepper :: TS
+    c :: C
+    λ :: F
+    stages :: Vector{Int}
+    finished_iterations :: Vector{Int}
+end
+
+function DecayModel(grid; λ = 1, rounding = nothing)
+    c = CenterField(grid)
+    timestepper = SSPRungeKutta3TimeStepper(grid, (; c); rounding)
+    clock = Clock{eltype(grid)}(time = 0)
+    return DecayModel(grid.architecture, grid, clock, timestepper, c, convert(eltype(grid), λ), Int[], Int[])
+end
+
+prognostic_fields(model::DecayModel) = (; c = model.c)
+fields(model::DecayModel) = prognostic_fields(model)
+update_state!(model::DecayModel, callbacks = []; kw...) = nothing
+cache_current_fields!(model::DecayModel) = parent(model.timestepper.Ψ⁻.c) .= parent(model.c)
+
+function ssp_substep!(model::DecayModel, Δt, a, b, callbacks)
+    c⁻ = interior(model.timestepper.Ψ⁻.c)
+    c = interior(model.c)
+    c .= a .* c⁻ .+ b .* (c .- Δt .* model.λ .* c)
+    return nothing
+end
+
+function update_stage_state!(model::DecayModel, stage, callbacks)
+    push!(model.stages, stage)
+    return nothing
+end
+
+function finalize_time_step!(model::DecayModel, Δt, callbacks)
+    push!(model.finished_iterations, model.clock.iteration)
+    return nothing
+end
+
+function decay_error(Δt; T = 1)
+    grid = RectilinearGrid(CPU(), size = (1, 1, 1), extent = (1, 1, 1))
+    model = DecayModel(grid)
+    set!(model.c, 1)
+    Nt = round(Int, T / Δt)
+    for _ in 1:Nt
+        time_step!(model, Δt)
+    end
+    return abs(model.c[1, 1, 1] - exp(-T))
+end
+
 @testset "Time stepping" begin
     @testset "Clock equality and isapprox" begin
         clock1 = Clock(time=1.0, last_Δt=1.0, last_stage_Δt=1.0, iteration=1, stage=1)
@@ -826,5 +889,25 @@ timesteppers = (:QuasiAdamsBashforth2, :RungeKutta3)
 
     @testset "Tracer conservation in channel [$(summary(arch)), $FT]" for arch in archs, FT in float_types
         tracer_conserved_in_channel(arch, FT, 10)
+    end
+
+    @testset "SSPRungeKutta3TimeStepper extension interface" begin
+        grid = RectilinearGrid(CPU(), size = (1, 1, 1), extent = (1, 1, 1))
+
+        @test isnothing(DecayModel(grid).timestepper.rounding)
+        @test DecayModel(grid; rounding = :stochastic).timestepper.rounding === :stochastic
+
+        model = DecayModel(grid)
+        set!(model.c, 1)
+        for _ in 1:2
+            time_step!(model, 0.1)
+        end
+
+        @test model.stages == [1, 2, 3, 1, 2, 3]
+        @test model.finished_iterations == [1, 2]
+        @test model.clock.time ≈ 0.2
+
+        errors = [decay_error(Δt) for Δt in (0.1, 0.05)]
+        @test log2(errors[1] / errors[2]) ≈ 3 atol = 0.1
     end
 end

@@ -41,18 +41,18 @@ else
     error("Unknown partition: $partition")
 end
 
-topology = partition == "ybounded" ? (Periodic, Bounded, Periodic) : (Periodic, Periodic, Periodic)
+# The distributed FFT pressure solver needs z Bounded when y is Bounded; the writer checks
+# only u, v and c at z centers, so the written shapes are unchanged.
+topology = partition == "ybounded" ? (Periodic, Bounded, Bounded) : (Periodic, Periodic, Periodic)
 
-grid = RectilinearGrid(arch,
-                       size     = (8, 8, 4),
-                       extent   = (1, 1, 1),
-                       topology)
+grid = RectilinearGrid(arch; size = (8, 8, 4), extent = (1, 1, 1), topology)
 
 model = NonhydrostaticModel(grid; tracers=:c)
 # Seed every grid point with x-coordinate to make per-rank slabs distinguishable.
 set!(model, u=(x, y, z) -> 10*x + y,
             v=(x, y, z) -> 1 + y,
-            c=(x, y, z) -> 100*x + y + z)
+            c=(x, y, z) -> 100*x + y + z,
+            enforce_incompressibility = false)  # keep the seeded v = 1 + y (not divergence-free)
 
 # NOTE: avoid the Simulation/run! harness for now — its update_state! interacts with
 # distributed halos in a way that is independent of the writer. The writer's MPI

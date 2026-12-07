@@ -1,5 +1,5 @@
 using Oceananigans.TimeSteppers: MultiStageTimeStepper, QuasiAdamsBashforth2TimeStepper, RungeKutta3TimeStepper,
-                                 SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper
+                                 SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper, number_of_stages
 
 #####
 ##### Time stepping Lagrangian particles
@@ -176,7 +176,7 @@ Return the number of stages of `timestepper`, that is, the number of times that
 """
 particle_stages(timestepper) = 1
 particle_stages(::RungeKutta3TimeStepper) = 3
-particle_stages(timestepper::MultiStageTimeStepper) = timestepper.Nstages
+particle_stages(timestepper::MultiStageTimeStepper) = number_of_stages(timestepper)
 
 """
     particle_stage(timestepper, stage, restart)
