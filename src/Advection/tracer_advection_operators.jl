@@ -1,6 +1,6 @@
 using Oceananigans.Operators: V⁻¹ᶜᶜᶜ
 using Oceananigans.Grids: topology
-using Oceananigans.Utils: launch!, KernelParameters
+using Oceananigans.Utils: launch!, worksize, KernelParameters
 using KernelAbstractions: @index, @kernel
 
 @inline _advective_tracer_flux_x(i, j, k, grid, scheme, U, c) = advective_tracer_flux_x(i, j, k, grid, scheme, TimeSteppers.time_discretization(scheme), U, c)
@@ -70,7 +70,7 @@ Compute the advective fluxes of tracer `c` by velocities `U` through every cell 
 into `fluxes = (; x, y, z)`: fields at `(Face, Center, Center)`, `(Center, Face, Center)` and `(Center, Center, Face)`.
 """
 function compute_advective_tracer_fluxes!(fluxes, grid, advection, U, c)
-    faces = size(grid) .+ (topology(grid) .!= Flat) # the far face of the last cell included
+    faces = worksize(grid) .+ (topology(grid) .!= Flat) # the far face of the last cell included
     launch!(architecture(grid), grid, KernelParameters(faces, (0, 0, 0)), _compute_advective_tracer_fluxes!,
             fluxes.x, fluxes.y, fluxes.z, grid, advection, U, c)
     return nothing
