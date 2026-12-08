@@ -862,6 +862,12 @@ end
     @inbounds value[i, j, k] = getvalue(series, i, j, k, grid, time)
 end
 
+@kernel function _read_named_tuple_with_getvalue!(value, series, grid, time)
+    i, j, k = @index(Global, NTuple)
+    v = getvalue((; series, offset=1), i, j, k, grid, time)
+    @inbounds value[i, j, k] = v.series + v.offset
+end
+
 function test_getvalue_field_time_series(arch)
     grid = RectilinearGrid(arch, size=(2, 2, 2), extent=(1, 1, 1))
     fts = FieldTimeSeries{Center, Center, Center}(grid, [0, 1, 3])
@@ -877,6 +883,9 @@ function test_getvalue_field_time_series(arch)
     for time in (Clock(time=t), Time(t), time_interpolator)
         launch!(arch, grid, :xyz, _read_with_getvalue!, value, fts, grid, time)
         @test Array(interior(value)) ≈ expected
+
+        launch!(arch, grid, :xyz, _read_named_tuple_with_getvalue!, value, fts, grid, time)
+        @test Array(interior(value)) ≈ expected .+ 1
     end
 
     return nothing
