@@ -55,7 +55,7 @@ function hydrostatic_ab2_step!(model, free_surface, grid, Δt, callbacks)
     fill_halo_regions!((u, v), model.clock, fields(model); async=true)
 
     # Computing tracer tendencies
-    @apply_regionally compute_tracer_tendencies!(model)
+    @apply_regionally compute_tracer_tendencies!(model, Δt)
     execute_tracer_tendency_callbacks!(model, callbacks)
 
     @apply_regionally begin
@@ -124,7 +124,7 @@ function hydrostatic_ab2_step!(model, free_surface::ImplicitFreeSurface, grid, �
 
     @apply_regionally begin
         compute_transport_velocities!(model, free_surface)
-        compute_tracer_tendencies!(model)
+        compute_tracer_tendencies!(model, Δt)
     end
     execute_tracer_tendency_callbacks!(model, callbacks)
 

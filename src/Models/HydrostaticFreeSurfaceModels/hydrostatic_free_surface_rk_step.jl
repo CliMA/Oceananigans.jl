@@ -47,7 +47,7 @@ The order of operations for explicit free surfaces is:
     u, v, _ = model.velocities
     fill_halo_regions!((u, v), model.clock, fields(model); async=true)
 
-    @apply_regionally compute_tracer_tendencies!(model)
+    @apply_regionally compute_tracer_tendencies!(model, Δτ)
     execute_tracer_tendency_callbacks!(model, callbacks)
 
     @apply_regionally begin
@@ -113,7 +113,7 @@ For implicit free surfaces, a predictor-corrector approach is used:
 
     @apply_regionally begin
         compute_transport_velocities!(model, free_surface)
-        compute_tracer_tendencies!(model)
+        compute_tracer_tendencies!(model, Δτ)
     end
     execute_tracer_tendency_callbacks!(model, callbacks)
 

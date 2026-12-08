@@ -1,5 +1,6 @@
 using Oceananigans: MomentumTendency, TendencyCallsite, TracerTendencyCallsite, UpdateStateCallsite, fields,
                     prognostic_fields
+using Oceananigans.Advection: update_tracer_advection!
 using Oceananigans.Biogeochemistry: add_biogeochemical_transitions!, biogeochemical_auxiliary_fields, update_tendencies!
 using Oceananigans.Fields: immersed_boundary_condition
 using Oceananigans.Grids: halo_size
@@ -48,25 +49,30 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Compute tendencies for all tracer fields.
+Compute tendencies for all tracer fields over the stage time step `Δτ`.
 
 This function:
-1. Computes interior tracer tendencies (advection, diffusion, forcing, biogeochemistry sources)
-2. Completes halo communication and computes buffer tendencies for distributed grids
-3. Adds biogeochemical transitions computed in separate kernels (`separate_tracer_transitions`)
-4. Computes flux boundary condition contributions
-5. Scales tendencies by the grid stretching factor for z-star coordinates
-6. Updates biogeochemistry tendencies
+1. Refreshes the state each tracer's advection scheme builds from the tracer, its advecting velocities and `Δτ`
+2. Computes interior tracer tendencies (advection, diffusion, forcing, biogeochemistry sources)
+3. Completes halo communication and computes buffer tendencies for distributed grids
+4. Adds biogeochemical transitions computed in separate kernels (`separate_tracer_transitions`)
+5. Computes flux boundary condition contributions
+6. Scales tendencies by the grid stretching factor for z-star coordinates
+7. Updates biogeochemistry tendencies
 
 Tracers are advected using `model.transport_velocities` which may differ from `model.velocities`
 when using split-explicit free surfaces (transport velocities include barotropic correction).
 
 Tracer tendencies are stored in `model.timestepper.Gⁿ[tracer_name]`.
 """
-function compute_tracer_tendencies!(model::HydrostaticFreeSurfaceModel)
+function compute_tracer_tendencies!(model::HydrostaticFreeSurfaceModel, Δτ)
 
     grid = model.grid
     arch = architecture(grid)
+
+    foreach_name(model.tracers) do _, val_tracer_name
+        update_tracer_advection!(model.advection, model, val_tracer_name, Δτ)
+    end
 
     kernel_parameters = interior_tendency_kernel_parameters(arch, grid)
 
@@ -82,6 +88,11 @@ function compute_tracer_tendencies!(model::HydrostaticFreeSurfaceModel)
     update_tendencies!(model.biogeochemistry, model)
 
     return nothing
+end
+
+@inline function Advection.update_tracer_advection!(advection::NamedTuple, model::HydrostaticFreeSurfaceModel, val_name::Val{name}, Δτ) where name
+    U = tracer_advecting_velocities(model, val_name)
+    return update_tracer_advection!(advection[name], model.grid, model.tracers[name], U, Δτ)
 end
 
 # Fallback

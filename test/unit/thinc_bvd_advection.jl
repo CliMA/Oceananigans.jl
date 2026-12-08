@@ -1,11 +1,11 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
-using Oceananigans.Advection: div_Uc, materialize_advection, update_advection!
+using Oceananigans.Advection: div_Uc, materialize_advection, update_tracer_advection!
 using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper
 
 function advective_tendency(grid, advection, c, U)
     scheme = materialize_advection(advection, grid)
-    update_advection!(scheme, (; grid, timestepper=nothing, clock=Clock(time=0)), c)
+    update_tracer_advection!(scheme, grid, c, U, Inf)
     operation = KernelFunctionOperation{Center, Center, Center}(div_Uc, grid, scheme, U, c)
     return Array(interior(compute!(Field(operation))))
 end

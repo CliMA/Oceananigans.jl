@@ -1,7 +1,7 @@
 using GPUArraysCore: @allowscalar
 
 using Oceananigans: UpdateStateCallsite
-using Oceananigans.Advection: AbstractAdvectionScheme, update_advection!
+using Oceananigans.Advection: AbstractAdvectionScheme, update_adaptive_timesteps!
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Coriolis: AbstractRotation, x_f_cross_U, y_f_cross_U, z_f_cross_U
 using Oceananigans.Fields: XFaceField, YFaceField, ZeroField
@@ -86,7 +86,7 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid::Si
 
     update_biogeochemical_state!(model.biogeochemistry, model)
 
-    update_advection!(model.advection, model)
+    update_adaptive_timesteps!(model.advection, model)
     compute_momentum_tendencies!(model, callbacks)
 
     return nothing

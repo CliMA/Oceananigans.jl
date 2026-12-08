@@ -104,13 +104,11 @@ BoundaryConditions.needs_implicit_solver(a::NamedTuple) = any(BoundaryConditions
 """
 $(TYPEDSIGNATURES)
 
-Refresh the state an advection scheme carries between stages, before tendencies are computed. `tracer` is the
-field the scheme advects, or `nothing` for the `momentum` entry.
+Refresh the state an advection scheme carries between stages, before tendencies are computed.
 """
 update_advection!(advection, model) = nothing
 
-# Split in two so that a model can refresh the state built from each tracer, which reads the tracer halos,
-# once the halo communication has completed. `advection` is `(momentum, tracer_names...)`.
+# `advection` is `(momentum, tracer_names...)`
 update_adaptive_timesteps!(advection, model) = nothing
 update_tracer_advection!(advection, model) = nothing
 
@@ -140,12 +138,9 @@ end
     return nothing
 end
 
-@inline update_tracer_advection!(advection::NamedTuple, model, ::Val{name}) where name = update_tracer_advection!(advection[name], model, model.tracers[name])
-
-@inline function update_advection!(scheme, model, tracer)
-    update_adaptive_timestep!(scheme, model)
-    update_tracer_advection!(scheme, model, tracer)
-    return nothing
+@inline function update_tracer_advection!(advection::NamedTuple, model, ::Val{name}) where name
+    Δτ = adaptive_advection_timestep(model.timestepper, model.clock)
+    return update_tracer_advection!(advection[name], model.grid, model.tracers[name], model.velocities, Δτ)
 end
 
 update_adaptive_timestep!(scheme, model) = nothing

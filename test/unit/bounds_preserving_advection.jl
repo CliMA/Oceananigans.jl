@@ -1,6 +1,6 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
-using Oceananigans.Advection: div_Uc, materialize_advection, update_advection!, bounds_preserving_limiter, update_tracer_advection!
+using Oceananigans.Advection: div_Uc, materialize_advection, bounds_preserving_limiter, update_tracer_advection!
 using Oceananigans.TimeSteppers: AdaptiveVerticallyImplicitDiscretization
 using Oceananigans.Operators: Vᶜᶜᶜ
 using Random
@@ -28,7 +28,7 @@ function advect_forward_euler!(grid, scheme, c, U, N, steps, courant_number)
     cᵐⁱⁿ, cᵐᵃˣ = minimum(interior(c)), maximum(interior(c))
 
     for step in 1:steps
-        update_advection!(scheme, (; grid), c)
+        update_tracer_advection!(scheme, grid, c, U, Δt)
         for k in 1:N, j in 1:N, i in 1:N
             @inbounds tendency[i, j, k] = - div_Uc(i, j, k, grid, scheme, U, c)
         end
@@ -59,7 +59,7 @@ end
                     fill_halo_regions!(field)
                 end
 
-                update_advection!(scheme, (; grid), c)
+                update_tracer_advection!(scheme, grid, c, U, Inf)
 
                 @test abs(sum(div_Uc(i, j, k, grid, scheme, U, c) * Vᶜᶜᶜ(i, j, k, grid)
                               for i in 1:N, j in 1:N, k in 1:N)) < 1e-12
@@ -182,7 +182,7 @@ end
     set!(U.w, (x, y, z) -> -1.5 * sin(π * z)) # |w| Δt / Δz reaches 1.2, above cfl = 0.5
     foreach(fill_halo_regions!, U)
 
-    update_tracer_advection!(bounded, (; grid), c)
+    update_tracer_advection!(bounded, grid, c, U, Δt)
 
     max_difference = 0.0
     for k in 1:N, j in 1:8, i in 1:8

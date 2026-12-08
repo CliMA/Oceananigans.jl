@@ -12,8 +12,8 @@ using Printf
 
 Lx = 200kilometers
 H  = 2000meters
-Nx = 50
-Nz = 20
+Nx = 400
+Nz = 100
 
 shelf_depth = 500meters
 slope_start = 20kilometers
@@ -29,9 +29,7 @@ underlying_grid = RectilinearGrid(size = (Nx, Nz), halo = (4, 4),
                                   z = MutableVerticalDiscretization((-H, 0)),
                                   topology = (Bounded, Flat, Bounded))
 
-bottoms = (full = GridFittedBottom(bathymetry),
-           partial = PartialCellBottom(bathymetry),
-           cut = CutCellBottom(bathymetry; minimum_fractional_cell_height=0.001))
+bottoms = CutCellBottom(bathymetry; minimum_fractional_cell_height=0.001)
 
 thermal_expansion = 2e-4
 reference_density = 1027
@@ -45,16 +43,16 @@ initial_temperature(x, z) = x < slope_start ? dense_temperature : ambient_temper
 stop_time = 1day
 save_interval = 10minutes
 
-function run_overflow(name, bottom)
+function run_overflow(name, bottom, tracer_advection)
     grid = ImmersedBoundaryGrid(underlying_grid, bottom)
 
     model = HydrostaticFreeSurfaceModel(grid; buoyancy,
                                         tracers = :T,
                                         momentum_advection = WENO(order=5, time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl = 0.5)),
-                                        tracer_advection = WENO(order=5, bounds=(dense_temperature, ambient_temperature), time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl = 0.5)),
+                                        tracer_advection, 
                                         closure = VerticalScalarDiffusivity(ν=1e-4),
                                         free_surface = SplitExplicitFreeSurface(grid; substeps=30),
-                                        timestepper = :SplitRungeKutta3)
+                                        timestepper = :SSPRungeKutta3)
 
     set!(model, T=initial_temperature)
 
@@ -80,7 +78,14 @@ function run_overflow(name, bottom)
     return grid
 end
 
-grids = NamedTuple(name => run_overflow(name, bottom) for (name, bottom) in pairs(bottoms))
+adv1 = WENO(order=7, bounds=(dense_temperature, ambient_temperature), time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl = 1.0))
+adv2 = THINCBVD( time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl = 1.0))
+
+advections = (weno = adv1, thinc = adv2)
+sim1 = run_overflow(:weno,  bottom, adv1)
+sim2 = run_overflow(:thinc, bottom, adv2)
+
+grids = (weno = sim1, thinc = sim2)
 
 #####
 ##### Bathymetry as the model sees it
@@ -112,7 +117,7 @@ end
 ##### Animation
 #####
 
-titles = (full = "full cells", partial = "partial cells", cut = "cut cells")
+titles = (weno = "WENO", thinc = "THINCBVD") # partial = "partial cells", cut = "cut cells")
 
 timeseries = NamedTuple(name => NamedTuple(variable => FieldTimeSeries("cut_cell_overflow_$name.jld2", string(variable))
                                            for variable in (:ρ, :ω, :w))

@@ -166,11 +166,11 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Fill the WENO face values of the cells of `c` and the antidiffusive fractions that a materialized THINC-BVD `scheme` reads, from `c`
-and the velocities and next stage time step of `model`. The first update with a finite time step sets the range of `c`.
+Fill the WENO face values of the cells of `c` and the antidiffusive fractions that a materialized THINC-BVD `scheme` reads, from `c`,
+the velocities `U` that advect it and the stage time step `Δτ`. The first update with a finite time step sets the range of `c`.
 """
-function update_tracer_advection!(scheme::THINCBVD, model, c)
-    grid, weno = model.grid, scheme.weno
+function update_tracer_advection!(scheme::THINCBVD, grid, c, U, Δτ)
+    weno = scheme.weno
     arch = architecture(grid)
     Nx, Ny, Nz = size(grid)
     Tx, Ty, _ = topology(grid)
@@ -183,7 +183,6 @@ function update_tracer_advection!(scheme::THINCBVD, model, c)
     isnothing(ψʸ) || launch!(arch, grid, KernelParameters(i, -1:Ny+3, 1:Nz), _compute_weno_edges!, ψʸ, grid, weno, c, Val(2))
     isnothing(ψᶻ) || launch!(arch, grid, KernelParameters(i, j, 0:Nz+2), _compute_weno_edges!, ψᶻ, grid, weno, c, Val(3))
 
-    Δτ = adaptive_advection_timestep(model.timestepper, model.clock)
     isfinite(Δτ) || return nothing
 
     if first(scheme.extrema[]) > last(scheme.extrema[])
@@ -192,7 +191,7 @@ function update_tracer_advection!(scheme::THINCBVD, model, c)
 
     R⁺, R⁻ = scheme.antidiffusive_fractions
     parameters = horizontally_extended_interior_kernel_parameters(grid)
-    launch!(arch, grid, parameters, _compute_antidiffusive_fractions!, R⁺, R⁻, grid, scheme, model.velocities, c, convert(eltype(grid), Δτ), scheme.extrema[])
+    launch!(arch, grid, parameters, _compute_antidiffusive_fractions!, R⁺, R⁻, grid, scheme, U, c, convert(eltype(grid), Δτ), scheme.extrema[])
     return nothing
 end
 
