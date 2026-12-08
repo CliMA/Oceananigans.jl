@@ -527,11 +527,11 @@ function Oceananigans.write_output!(writer::ZarrWriter, model::AbstractModel)
     distributed = is_distributed_arch(model)
     is_root = !distributed || mpi_rank(global_communicator()) == 0
 
-    # File splitting (root-only when distributed; everyone else waits)
+    # File splitting. Every rank must call `start_next_file`: each rank keeps its own copy of the file path
+    # and store, and setting up the new file calls MPI collectives (`reconstruct_global_grid`). Only the
+    # root rank moves or deletes directories (see `start_next_file`).
     if writer.file_splitting(model)
-        if is_root
-            start_next_file(model, writer)
-        end
+        start_next_file(model, writer)
         zarr_barrier()
     end
     update_file_splitting_schedule!(writer.file_splitting, writer.filepath)
@@ -654,10 +654,14 @@ end
 function start_next_file(model, writer::ZarrWriter)
     writer.verbose && @info "Splitting Zarr output because $(summary(writer.file_splitting)) is activated."
 
+    # Called by every rank. Only the root rank touches the filesystem; the other ranks wait at the
+    # barriers so they never see a half-renamed directory.
+    is_root = !is_distributed_arch(model) || mpi_rank(global_communicator()) == 0
+
     if writer.part == 1
         part1_path = replace(writer.filepath, r".zarr$" => "_part1.zarr")
         writer.verbose && @info "Renaming first part: $(writer.filepath) -> $part1_path"
-        if isdir(writer.filepath)
+        if is_root && isdir(writer.filepath)
             mv(writer.filepath, part1_path; force=writer.overwrite_files)
         end
         writer.filepath = part1_path
@@ -665,9 +669,10 @@ function start_next_file(model, writer::ZarrWriter)
 
     writer.part += 1
     writer.filepath = replace(writer.filepath, r"part\d+.zarr$" => "part" * string(writer.part) * ".zarr")
-    if writer.overwrite_files && isdir(writer.filepath)
+    if is_root && writer.overwrite_files && isdir(writer.filepath)
         rm(writer.filepath; recursive=true, force=true)
     end
+    zarr_barrier()
     writer.store = Zarr.DirectoryStore(writer.filepath)
     writer.verbose && @info "Now writing to: $(writer.filepath)"
 
