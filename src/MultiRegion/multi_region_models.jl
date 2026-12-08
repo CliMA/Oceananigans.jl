@@ -12,7 +12,7 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
                                                                                   _split_explicit_free_surface!
 using Oceananigans.Operators: rotation_angle
 using Oceananigans.Solvers: ConjugateGradientSolver
-using Oceananigans.TimeSteppers: TimeSteppers, QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper
+using Oceananigans.TimeSteppers: TimeSteppers, QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper
 using Oceananigans.TurbulenceClosures: TurbulenceClosures, VerticallyImplicitTimeDiscretization, implicit_diffusion_solver,
                                        add_closure_specific_boundary_conditions, closure_required_tracers, step_closure_prognostics!
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: FlavorOfCATKE, FlavorOfTD, CATKEClosureFields, TKEDissipationClosureFields
@@ -35,61 +35,11 @@ function Advection.materialize_advection(advection::MultiRegionObject, grid::Mul
     return new_advection
 end
 
-# Utility to generate the inputs to complex `getregion`s
-function getregionalproperties(type, inner=true)
-    names = fieldnames(type)
-    args  = Vector(undef, length(names))
-    for (n, name) in enumerate(names)
-        args[n] = inner ? :(_getregion(t.$name, r)) : :(getregion(t.$name, r))
-    end
-    return args
-end
-
-Types = (HydrostaticFreeSurfaceModel,
-         ImplicitFreeSurface,
-         ExplicitFreeSurface,
-         QuasiAdamsBashforth2TimeStepper,
-         SplitRungeKuttaTimeStepper,
-         PrescribedVelocityFields,
-         ConjugateGradientSolver,
-         CrossAndSelfUpwinding,
-         OnlySelfUpwinding,
-         GridFittedBoundary,
-         GridFittedVerticalBoundaries,
-         PartialCellVerticalBoundaries,
-         CutCellBottom,
-         BoundsPreservation,
-         CATKEClosureFields,
-         TKEDissipationClosureFields)
-
-for T in Types
-    @eval begin
-        # This assumes a constructor of the form T(arg1, arg2, ...) exists,
-        # which is not the case for all types.
-        @inline  Utils.getregion(t::$T, r) = $T($(getregionalproperties(T, true)...))
-        @inline Utils._getregion(t::$T, r) = $T($(getregionalproperties(T, false)...))
-    end
-end
-
-@inline Utils._getregion(fs::SplitExplicitFreeSurface{E}, r) where {E} =
-    SplitExplicitFreeSurface{E}(getregion(fs.displacement, r),
-                                getregion(fs.barotropic_velocities, r),
-                                getregion(fs.filtered_state, r),
-                                getregion(fs.gravitational_acceleration, r),
-                                getregion(fs.kernel_parameters, r),
-                                getregion(fs.substepping, r),
-                                getregion(fs.timestepper, r),
-                                getregion(fs.boundary_transport, r))
-
-@inline Utils.getregion(fs::SplitExplicitFreeSurface{E}, r) where {E} =
-    SplitExplicitFreeSurface{E}(_getregion(fs.displacement, r),
-                                _getregion(fs.barotropic_velocities, r),
-                                _getregion(fs.filtered_state, r),
-                                _getregion(fs.gravitational_acceleration, r),
-                                _getregion(fs.kernel_parameters, r),
-                                _getregion(fs.substepping, r),
-                                _getregion(fs.timestepper, r),
-                                _getregion(fs.boundary_transport, r))
+@regional HydrostaticFreeSurfaceModel, ImplicitFreeSurface, ExplicitFreeSurface, QuasiAdamsBashforth2TimeStepper,
+          SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper, PrescribedVelocityFields, ConjugateGradientSolver,
+          CrossAndSelfUpwinding, OnlySelfUpwinding, GridFittedBoundary, GridFittedVerticalBoundaries,
+          PartialCellVerticalBoundaries, BoundsPreservation, CATKEClosureFields, TKEDissipationClosureFields,
+          SplitExplicitFreeSurface{E}
 
 @inline Utils.isregional(fs::SplitExplicitFreeSurface) = isregional(fs.displacement)
 @inline Utils.regions(fs::SplitExplicitFreeSurface)    = regions(fs.displacement)
@@ -230,7 +180,7 @@ SplitExplicitFreeSurfaces.maybe_extend_halos(TX, TY, grid::YinYangGridOfSomeKind
     throw(ArgumentError("The SplitExplicitFreeSurface on a YinYangGrid needs extend_halos = false."))
 
 ## Split explicit extension for complete halo filling
-function SplitExplicitFreeSurfaces.iterate_split_explicit!(free_surface::FillHaloSplitExplicit, grid::CubedSphereOrYinYangGrid, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, ::Val{Nsubsteps}) where Nsubsteps
+function SplitExplicitFreeSurfaces.iterate_split_explicit!(free_surface::FillHaloSplitExplicit, grid::CubedSphereOrYinYangGrid, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, ::Val{Nsubsteps}, start_time = clock.time) where Nsubsteps
     arch = architecture(grid)
 
     η           = free_surface.displacement

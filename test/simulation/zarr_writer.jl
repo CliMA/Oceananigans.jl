@@ -393,6 +393,12 @@ using Oceananigans.Fields: Field
         @test size(reconstructed) == size(grid)
         @test topology(reconstructed) == topology(grid)
 
+        # A store written on a GPU reads back where there is none
+        for pair in g.groups["grid"].attrs["underlying_grid_reconstruction_args"]
+            pair[1] == "architecture" && (pair[2] = "GPU()")
+        end
+        @test reconstruct_zarr_grid(g; architecture=CPU()) isa RectilinearGrid
+
         rm(zarrpath; recursive=true, force=true)
 
         # --- Multi-grid: outputs on two grids end up under grid_1/, grid_2/ ---
@@ -528,6 +534,14 @@ end
         @test location(c_fts) == (Center, Center, Center)
         c0 = Array(interior(c_fts[1]))
         @test all(c0 .≈ Float32(3.7))
+
+        # A group nested inside a store reads back as a store of its own
+        mktempdir() do storepath
+            Zarr.zgroup(storepath)
+            grouppath = joinpath(storepath, "nest")
+            cp(zarrpath, grouppath)
+            @test all(Array(interior(FieldTimeSeries(grouppath, "u")[1])) .≈ Float32(1.5))
+        end
 
         # Pass explicit architecture
         u_fts_arch = FieldTimeSeries(zarrpath, "u"; architecture=arch)

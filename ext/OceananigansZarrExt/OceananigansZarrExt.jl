@@ -67,6 +67,7 @@ using Oceananigans.OutputWriters:
     construct_ossg_halo_padded_array,
     halo_fill_2d_metric,
     materialize_serialized_output,
+    materialize_grid_arguments,
     serialize_vertical_coordinate,
     ZarrWriter
 using Oceananigans.Utils:

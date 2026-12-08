@@ -1,5 +1,4 @@
-using Oceananigans.Grids: peripheral_node
-using Oceananigans.ImmersedBoundaries: IBG, CCBIBG, immersed_peripheral_node
+using Oceananigans.ImmersedBoundaries: IBG, immersed_peripheral_node
 using Oceananigans.Fields: ZeroField
 
 const c = Center()
