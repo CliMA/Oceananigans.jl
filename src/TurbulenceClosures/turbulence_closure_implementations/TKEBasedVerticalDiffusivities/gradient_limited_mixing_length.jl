@@ -37,7 +37,7 @@ The viscosity and diffusivities are
     ν = max(Cᵏ ℓ √e, νᵇ),   κᵉ = ν,   κᶜ = max(Pr⁻¹ max(Cᵏ ℓ √e, κᵇ), κᵇ),
 
 with `Pr⁻¹` from the `stability_function`. Where `N² < 0`, `κᶜ = κᵉᵛᵈ` and `ν ≥ νᵉᵛᵈ`
-(NEMO's enhanced vertical diffusion of convecting water).
+(NEMO's enhanced vertical diffusion of convecting water; `κᵉᵛᵈ = 0` switches it off).
 
 The defaults are NEMO's reference values. NEMO 3.1 fixes the surface length at 0.4 m
 (`Cᴿ = 0`, `ℓ₀ᵐⁱⁿ = 0.4`) and uses `ℓᵐⁱⁿ = 0.1`.
@@ -56,7 +56,7 @@ Base.@kwdef struct GradientLimitedMixingLength{FT, S}
     ℓ₀ᵐⁱⁿ              :: FT = 0.01                      # Minimum mixing length at the surface
     νᵇ                 :: FT = 1.2e-4                    # Background viscosity
     κᵇ                 :: FT = 1.2e-5                    # Background tracer diffusivity
-    κᵉᵛᵈ               :: FT = 100.0                     # Tracer diffusivity where N² < 0
+    κᵉᵛᵈ               :: FT = 100.0                     # Tracer diffusivity where N² < 0 (0: off)
     νᵉᵛᵈ               :: FT = 0.0                       # Minimum viscosity where N² < 0
     stability_function :: S  = CriticalRichardsonStabilityFunction() # Inverse Prandtl number as a function of Ri
 end
@@ -296,7 +296,8 @@ end
     Pr⁻¹ = inverse_prandtl_numberᶜᶜᶠ(i, j, k, grid, mixing_length.stability_function, velocities, tracers, buoyancy)
     κc = max(Pr⁻¹ * max(K, κᵇ), κᵇ)
     unstable = unstable_columnᶜᶜᶠ(i, j, k, grid, buoyancy, tracers)
-    κc = ifelse(unstable, mixing_length.κᵉᵛᵈ, κc)
+    κᵉᵛᵈ = mixing_length.κᵉᵛᵈ
+    κc = ifelse(unstable & (κᵉᵛᵈ > 0), κᵉᵛᵈ, κc)
     κc★ = min(κc, closure.maximum_tracer_diffusivity)
     FT = eltype(grid)
     return FT(κc★)
