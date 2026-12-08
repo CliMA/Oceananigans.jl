@@ -602,13 +602,14 @@ end
     factor = 8.5
     j₀     = 5
 
-    for (location, A, scale, implicit_w, transport, Az, Δzᶠ) in
-        ((:u, :Azᶠᶜᵃ, explicit_velocity_scaleᶠᶜᶠ, implicit_vertical_velocityᶠᶜᶠ, symmetric_interpolate_xᶠᶜᶠ, Azᶠᶜᶠ, Δzᶠᶜᶠ),
-         (:v, :Azᶜᶠᵃ, explicit_velocity_scaleᶜᶠᶠ, implicit_vertical_velocityᶜᶠᶠ, symmetric_interpolate_yᶜᶠᶠ, Azᶜᶠᶠ, Δzᶜᶠᶠ))
+    for (location, A, A⁻¹, scale, implicit_w, transport, Az, Δzᶠ) in
+        ((:u, :Azᶠᶜᵃ, :Az⁻¹ᶠᶜᵃ, explicit_velocity_scaleᶠᶜᶠ, implicit_vertical_velocityᶠᶜᶠ, symmetric_interpolate_xᶠᶜᶠ, Azᶠᶜᶠ, Δzᶠᶜᶠ),
+         (:v, :Azᶜᶠᵃ, :Az⁻¹ᶜᶠᵃ, explicit_velocity_scaleᶜᶠᶠ, implicit_vertical_velocityᶜᶠᶠ, symmetric_interpolate_yᶜᶠᶠ, Azᶜᶠᶠ, Δzᶜᶠᶠ))
 
         grid = LatitudeLongitudeGrid(CPU(); size=(6, 10, 8), longitude=(0, 12), latitude=(-10, 10), z=(-80, 0),
                                      halo=(4, 4, 4), topology=(Periodic, Bounded, Bounded))
         narrow_velocity_cells!(getproperty(grid, A), j₀, factor)
+        narrow_velocity_cells!(getproperty(grid, A⁻¹), j₀, 1 / factor) # the grid stores the inverse areas too
 
         td = AdaptiveVerticallyImplicitDiscretization(cfl=cfl)
         scheme = WENO(; time_discretization = td, weight_computation = Oceananigans.Utils.NormalDivision)
