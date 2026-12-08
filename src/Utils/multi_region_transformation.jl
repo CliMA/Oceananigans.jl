@@ -1,8 +1,5 @@
-using Oceananigans.Architectures: Architectures, on_architecture, CPU
-
-import Oceananigans: prognostic_state, restore_prognostic_state!
-
-import KernelAbstractions as KA
+using Oceananigans: prognostic_state, restore_prognostic_state!
+using Oceananigans.Architectures: Architectures, CPU, on_architecture
 
 #####
 ##### Multi Region Object
@@ -57,6 +54,52 @@ end
 
 @inline getregion(nt::NamedTuple, i)  = NamedTuple{keys(nt)}(_getregion(Tuple(nt), i))
 @inline _getregion(nt::NamedTuple, i) = NamedTuple{keys(nt)}(getregion(Tuple(nt), i))
+
+"""
+    @regional T
+    @regional T{P₁, P₂, ...}
+    @regional T₁, T₂{P₁, P₂, ...}, ...
+
+Define `getregion` and `_getregion` for the container type `T`, so that a `T` holding multi-region
+objects can be passed to `@apply_regionally`. Both rebuild a `T` from the regions of its fields: each
+field, in the order of `fieldnames(T)`, goes through `getregion` (or `_getregion`) to the positional
+constructor of `T`. A field that is not regional is passed unchanged. `@apply_regionally` splits a `T`
+when the call is regional; for a `T` that should make the call regional by itself, also extend `isregional`.
+
+The second form is for a type whose constructor takes leading type parameters that its fields do not
+determine. `@regional XZReducedCondition{D}` defines the methods for `x::XZReducedCondition{D}` and
+rebuilds `x` with `XZReducedCondition{D}(...)`.
+
+The third form defines the methods for each of several comma-separated types, each in either of the first two forms.
+
+`T` must be defined where the macro is expanded.
+"""
+macro regional(types)
+    types = types isa Expr && types.head === :tuple ? types.args : [types]
+
+    definitions = map(types) do T
+        type, parameters = T isa Expr && T.head === :curly ? (T.args[1], T.args[2:end]) : (T, [])
+        names = fieldnames(Core.eval(__module__, type))
+
+        # `getregion` and `_getregion` alternate down nested containers, as for `Tuple` and `NamedTuple`,
+        # so that the compiler can infer through the recursion
+        outer_arguments = [:($_getregion(getfield(x, $(QuoteNode(name))), r)) for name in names]
+        inner_arguments = [:($getregion(getfield(x, $(QuoteNode(name))), r)) for name in names]
+
+        container = esc(T)
+        where_parameters = map(esc, parameters)
+        signature(f) = isempty(where_parameters) ? :($f(x::$container, r)) :
+                                                   Expr(:where, :($f(x::$container, r)), where_parameters...)
+        definition(f, arguments) = Expr(:(=), signature(f), Expr(:block, :($container($(arguments...)))))
+
+        return quote
+            @inline $(definition(:($Utils.getregion), outer_arguments))
+            @inline $(definition(:($Utils._getregion), inner_arguments))
+        end
+    end
+
+    return Expr(:block, definitions...)
+end
 
 @inline isregional(a)                   = false
 @inline isregional(::MultiRegionObject) = true
@@ -219,11 +262,11 @@ end
 ##### Checkpointing
 #####
 
-function prognostic_state(mo::MultiRegionObject)
+function Oceananigans.prognostic_state(mo::MultiRegionObject)
     return Tuple(prognostic_state(regional_obj) for regional_obj in mo.regional_objects)
 end
 
-function restore_prognostic_state!(restored::MultiRegionObject, from)
+function Oceananigans.restore_prognostic_state!(restored::MultiRegionObject, from)
     regional_states = from isa MultiRegionObject ? from.regional_objects : from
 
     for (regional_obj, regional_state) in zip(restored.regional_objects, regional_states)
@@ -232,4 +275,4 @@ function restore_prognostic_state!(restored::MultiRegionObject, from)
     return restored
 end
 
-restore_prognostic_state!(::MultiRegionObject, ::Nothing) = nothing
+Oceananigans.restore_prognostic_state!(::MultiRegionObject, ::Nothing) = nothing

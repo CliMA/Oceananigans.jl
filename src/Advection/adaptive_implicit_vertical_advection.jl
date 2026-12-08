@@ -1,7 +1,9 @@
-using Oceananigans.Operators: Δzᶜᶜᶜ, Δzᶜᶜᶠ, Δzᶠᶜᶠ, Δzᶜᶠᶠ, Az_qᶜᶜᶠ, Azᶜᶜᶠ, Azᶠᶜᶠ, Azᶜᶠᶠ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ
-using Oceananigans.Grids: Center, Face
 using Oceananigans.BoundaryConditions: BoundaryConditions, _unwrap_for_gpu
-using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper, RungeKutta3TimeStepper
+using Oceananigans.Grids: Center, Face
+using Oceananigans.Operators: Δz⁻¹ᶜᶜᶜ, Δz⁻¹ᶜᶜᶠ, Δz⁻¹ᶠᶜᶠ, Δz⁻¹ᶜᶠᶠ, Az_qᶜᶜᶠ, Azᶜᶜᶠ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ
+using Oceananigans.Operators: Az⁻¹ᶜᶜᶜ, Az⁻¹ᶠᶜᶠ, Az⁻¹ᶜᶠᶠ
+using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper, RungeKutta3TimeStepper
+using Oceananigans.Utils: foreach_name
 
 const AVID = AdaptiveVerticallyImplicitDiscretization
 
@@ -13,55 +15,45 @@ const AVID = AdaptiveVerticallyImplicitDiscretization
 ##### This ensures the explicit CFL is always ≤ cfl.
 #####
 
+@inline explicit_velocity_scaleᶜᶜᶠ(i, j, k, grid, args...) = one(grid)
+@inline explicit_velocity_scaleᶠᶜᶠ(i, j, k, grid, args...) = one(grid)
+@inline explicit_velocity_scaleᶜᶠᶠ(i, j, k, grid, args...) = one(grid)
+@inline explicit_velocity_scaleᶜᶜᶜ(i, j, k, grid, args...) = one(grid)
+
 # Scale factor: min(1, cfl * Δz / (|w| * Δt))
 # When |w| * Δt / Δz ≤ cfl: scale = 1 (fully explicit)
 # When |w| * Δt / Δz > cfl: scale = cfl * Δz / (|w| * Δt) < 1
-@inline function explicit_velocity_scaleᶜᶜᶠ(i, j, k, grid, scheme, td, W)
+@inline function explicit_velocity_scaleᶜᶜᶠ(i, j, k, grid, scheme, td::AVID, W)
     Δt = _unwrap_for_gpu(td.Δt)
-    Δz = Δzᶜᶜᶠ(i, j, k, grid)
+    Δz⁻¹ = Δz⁻¹ᶜᶜᶠ(i, j, k, grid)
     w  = @inbounds W[i, j, k]
-    α  = abs(w) * Δt / Δz
+    α  = abs(w) * Δt * Δz⁻¹
     return ifelse(α > td.cfl, td.cfl / α, one(α))
 end
 
-# Computed the vertical veloicty from the transport to correctly compute
-# on curvilinear grids
-@inline function vertical_velocityᶠᶜᶠ(i, j, k, grid, scheme, W)
-    transport = _symmetric_interpolate_xᶠᵃᵃ(i, j, k, grid, scheme, Az_qᶜᶜᶠ, W)
-    Az = Azᶠᶜᶠ(i, j, k, grid)
-    return ifelse(Az > 0, transport / Az, zero(transport))
-end
-
-@inline function vertical_velocityᶜᶠᶠ(i, j, k, grid, scheme, W)
-    transport = _symmetric_interpolate_yᵃᶠᵃ(i, j, k, grid, scheme, Az_qᶜᶜᶠ, W)
-    Az = Azᶜᶠᶠ(i, j, k, grid)
-    return ifelse(Az > 0, transport / Az, zero(transport))
-end
-
-@inline vertical_velocityᶠᶜᶠ(i, j, k, grid, scheme::CenteredScheme, W) = _symmetric_interpolate_xᶠᵃᵃ(i, j, k, grid, scheme, W)
-@inline vertical_velocityᶜᶠᶠ(i, j, k, grid, scheme::CenteredScheme, W) = _symmetric_interpolate_yᵃᶠᵃ(i, j, k, grid, scheme, W)
-
-@inline function explicit_velocity_scaleᶠᶜᶠ(i, j, k, grid, scheme, td, W)
+# The momentum scales use the velocity of the transport the flux carries, as the implicit split does, so
+# that the explicit and implicit parts add up where a velocity cell's area differs from its tracer columns'
+@inline function explicit_velocity_scaleᶠᶜᶠ(i, j, k, grid, scheme, td::AVID, W)
     Δt = _unwrap_for_gpu(td.Δt)
-    Δz = Δzᶠᶜᶠ(i, j, k, grid)
-    w  = vertical_velocityᶠᶜᶠ(i, j, k, grid, scheme, W)
-    α  = abs(w) * Δt / Δz
+    Δz⁻¹ = Δz⁻¹ᶠᶜᶠ(i, j, k, grid)
+    w  = symmetric_interpolate_xᶠᶜᶠ(i, j, k, grid, scheme, Az_qᶜᶜᶠ, W) * Az⁻¹ᶠᶜᶠ(i, j, k, grid)
+    α  = abs(w) * Δt * Δz⁻¹
     return ifelse(α > td.cfl, td.cfl / α, one(α))
 end
 
-@inline function explicit_velocity_scaleᶜᶠᶠ(i, j, k, grid, scheme, td, W)
+@inline function explicit_velocity_scaleᶜᶠᶠ(i, j, k, grid, scheme, td::AVID, W)
     Δt = _unwrap_for_gpu(td.Δt)
-    Δz = Δzᶜᶠᶠ(i, j, k, grid)
-    w  = vertical_velocityᶜᶠᶠ(i, j, k, grid, scheme, W)
-    α  = abs(w) * Δt / Δz
+    Δz⁻¹ = Δz⁻¹ᶜᶠᶠ(i, j, k, grid)
+    w  = symmetric_interpolate_yᶜᶠᶠ(i, j, k, grid, scheme, Az_qᶜᶜᶠ, W) * Az⁻¹ᶜᶠᶠ(i, j, k, grid)
+    α  = abs(w) * Δt * Δz⁻¹
     return ifelse(α > td.cfl, td.cfl / α, one(α))
 end
 
-@inline function explicit_velocity_scaleᶜᶜᶜ(i, j, k, grid, scheme, td, W)
+@inline function explicit_velocity_scaleᶜᶜᶜ(i, j, k, grid, scheme, td::AVID, W)
     Δt = _unwrap_for_gpu(td.Δt)
-    Δz = Δzᶜᶜᶜ(i, j, k, grid)
-    w  = _symmetric_interpolate_zᵃᵃᶜ(i, j, k, grid, scheme, W)
-    α  = abs(w) * Δt / Δz
+    Δz⁻¹ = Δz⁻¹ᶜᶜᶜ(i, j, k, grid)
+    w  = symmetric_interpolate_zᶜᶜᶜ(i, j, k, grid, scheme, W)
+    α  = abs(w) * Δt * Δz⁻¹
     return ifelse(α > td.cfl, td.cfl / α, one(α))
 end
 
@@ -120,18 +112,39 @@ field the scheme advects, or `nothing` for the `momentum` entry.
 """
 update_advection!(advection, model) = nothing
 
-# `advection` is `(momentum, tracer_names...)`, with the tracer entries in `model.tracers` order.
+# Split in two so that a model can refresh the bounds-preserving limiters, which read the tracer halos,
+# once the halo communication has completed. `advection` is `(momentum, tracer_names...)`.
+update_adaptive_timesteps!(advection, model) = nothing
+update_bounds_preserving_limiters!(advection, model) = nothing
+
 @inline function update_advection!(advection::NamedTuple, model)
-    update_advection!(advection.momentum, model, nothing)
-    return update_tracer_advection!(Base.tail(values(advection)), values(model.tracers), model)
+    update_adaptive_timesteps!(advection, model)
+    return update_bounds_preserving_limiters!(advection, model)
 end
 
-@inline update_tracer_advection!(::Tuple{}, ::Tuple{}, model) = nothing
+@inline function update_adaptive_timesteps!(advection::NamedTuple, model)
+    update_adaptive_timestep!(advection.momentum, model)
 
-@inline function update_tracer_advection!(schemes::Tuple, tracers::Tuple, model)
-    update_advection!(first(schemes), model, first(tracers))
-    return update_tracer_advection!(Base.tail(schemes), Base.tail(tracers), model)
+    foreach_name(model.tracers) do _, val_name
+        update_tracer_adaptive_timestep!(advection, model, val_name)
+    end
+
+    return nothing
 end
+
+@inline update_tracer_adaptive_timestep!(advection, model, ::Val{name}) where name =
+    update_adaptive_timestep!(advection[name], model)
+
+@inline function update_bounds_preserving_limiters!(advection::NamedTuple, model)
+    foreach_name(model.tracers) do _, val_name
+        update_tracer_bounds_preserving_limiter!(advection, model, val_name)
+    end
+
+    return nothing
+end
+
+@inline update_tracer_bounds_preserving_limiter!(advection, model, ::Val{name}) where name =
+    update_bounds_preserving_limiter!(advection[name], model.grid, model.tracers[name])
 
 @inline function update_advection!(scheme, model, tracer)
     update_adaptive_timestep!(scheme, model)
@@ -139,9 +152,9 @@ end
     return nothing
 end
 
-update_advection!(scheme::FluxFormAdvection, model, tracer) = update_advection!(scheme.z, model, tracer)
-
 update_adaptive_timestep!(scheme, model) = nothing
+
+update_adaptive_timestep!(scheme::FluxFormAdvection, model) = update_adaptive_timestep!(scheme.z, model)
 
 @inline function update_adaptive_timestep!(scheme::AdaptiveImplicitVerticalAdvection, model)
     td = TimeSteppers.time_discretization(scheme)
@@ -158,6 +171,8 @@ end
     nstage = ifelse(stage < timestepper.Nstages, stage + 1, 1)
     return Δt / timestepper.β[nstage]
 end
+
+@inline adaptive_advection_timestep(timestepper::SSPRungeKutta3TimeStepper, clock) = clock.last_stage_Δt
 
 @inline sum_rk3_coefficients(ts, ::Val{1}) = ts.γ¹
 @inline sum_rk3_coefficients(ts, ::Val{2}) = ts.γ² + ts.ζ²

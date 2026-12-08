@@ -16,13 +16,7 @@ mutable struct Checkpointer{T} <: AbstractOutputWriter
 end
 
 """
-    Checkpointer(model;
-                 schedule,
-                 dir = ".",
-                 prefix = "checkpoint",
-                 overwrite_files = false,
-                 verbose = false,
-                 cleanup = false)
+$(SIGNATURES)
 
 Construct a `Checkpointer` that checkpoints the `model` to a JLD2 file on `schedule.`
 The `model.clock.iteration` is included in the filename to distinguish between multiple checkpoint files.
@@ -58,6 +52,7 @@ function Checkpointer(model; schedule,
                       verbose = false,
                       cleanup = false)
 
+    dir, prefix = splitdir(joinpath(dir, prefix))
     mkpath(dir)
     filename = with_architecture_suffix(architecture(model), string(prefix, ".jld2"), ".jld2")
     prefix = String(chop(filename, tail=length(".jld2")))
@@ -230,7 +225,7 @@ function load_nested_data(obj)
 end
 
 """
-    load_checkpoint_state(filepath; base_path="simulation")
+$(SIGNATURES)
 
 Load checkpoint data from a JLD2 file and return it as a nested NamedTuple.
 """
@@ -346,6 +341,17 @@ function Oceananigans.prognostic_state(writer::NonCheckpointingOutputWriters)
             time_derivatives = isempty(derivative_outputs) ? nothing : derivative_outputs)
 end
 
+function sync_writer_schedule!(writer_schedule, average_schedule::AveragedTimeInterval)
+    writer_schedule.first_actuation_time = average_schedule.first_actuation_time
+    writer_schedule.actuations = average_schedule.actuations
+    return nothing
+end
+
+function sync_writer_schedule!(writer_schedule, average_schedule::AveragedSpecifiedTimes)
+    writer_schedule.actuations = average_schedule.specified_times.previous_actuation
+    return nothing
+end
+
 function Oceananigans.restore_prognostic_state!(restored::NonCheckpointingOutputWriters, from)
     restore_prognostic_state!(restored.schedule, from.schedule)
     restored.part = from.part
@@ -373,8 +379,7 @@ function Oceananigans.restore_prognostic_state!(restored::NonCheckpointingOutput
                             if output isa WindowedTimeAverage]
         if !isempty(averaged_outputs)
             first_average = first(averaged_outputs)::WindowedTimeAverage
-            restored.schedule.first_actuation_time = first_average.schedule.first_actuation_time
-            restored.schedule.actuations = first_average.schedule.actuations
+            sync_writer_schedule!(restored.schedule, first_average.schedule)
         end
     end
 
@@ -427,12 +432,12 @@ function reconcile_restored_output_schedule!(writer::NonCheckpointingOutputWrite
     return nothing
 end
 
-function Oceananigans.restore_prognostic_state!(restored::OffsetArray, from::AbstractArray)
+function Oceananigans.restore_prognostic_state!(restored::AbstractOffsetArray, from::AbstractArray)
     restored_parent = parent(restored)
     return restore_prognostic_state!(restored_parent, from)
 end
 
-function Oceananigans.restore_prognostic_state!(restored::OffsetArray, from::OffsetArray)
+function Oceananigans.restore_prognostic_state!(restored::AbstractOffsetArray, from::AbstractOffsetArray)
     restored_parent = parent(restored)
     from_parent = parent(from)
     return restore_prognostic_state!(restored_parent, from_parent)
@@ -451,7 +456,7 @@ Oceananigans.restore_prognostic_state!(::Symbol, from::Symbol) = from
 #####
 
 """
-    checkpoint(simulation; filepath=nothing)
+$(SIGNATURES)
 
 Manually checkpoint `simulation` state to a JLD2 file.
 

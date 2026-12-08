@@ -1,8 +1,6 @@
-using Oceananigans.Fields: OneField
 using Base: @propagate_inbounds
-
 using Oceananigans.Architectures: Architectures, architecture, on_architecture
-import Oceananigans.Fields: condition_operand, conditional_length, set!, compute_at!, indices
+using Oceananigans.Fields: OneField, compute_at!, condition_operand, conditional_length, indices, set!
 
 # For conditional reductions such as mean(u * v, condition = u .> 0))
 struct ConditionalOperation{LX, LY, LZ, F, C, O, G, M, T} <: AbstractOperation{LX, LY, LZ, G, T}
@@ -37,10 +35,7 @@ const NoConditionCO = ConditionalOperation{<:Any, <:Any, <:Any, <:Any, Nothing}
 const NoFuncNoConditionCO = ConditionalOperation{<:Any, <:Any, <:Any, Nothing, Nothing}
 
 """
-    ConditionalOperation(operand::AbstractField;
-                         func = nothing,
-                         condition = nothing,
-                         mask = 0)
+$(SIGNATURES)
 
 Return an abstract representation of a masking procedure applied when `condition` is satisfied on a field
 described by `func(operand)`.
@@ -65,7 +60,7 @@ Keyword arguments
 `condition_operand` is a convenience function used to construct a `ConditionalOperation`, e.g.,
 
 ```julia
-condition_operand(func::Function, operand::AbstractField, condition, mask) =
+Fields.condition_operand(func::Function, operand::AbstractField, condition, mask) =
     ConditionalOperation(operand; func, condition, mask)
 ```
 
@@ -162,18 +157,18 @@ end
 @inline evaluate_condition(::Nothing, i, j, k, grid, args...) = true
 @propagate_inbounds evaluate_condition(condition::AbstractArray, i, j, k, grid, args...) = @inbounds condition[i, j, k]
 
-@inline condition_operand(func, op, condition, mask) = ConditionalOperation(op; func, condition, mask)
+@inline Fields.condition_operand(func, op, condition, mask) = ConditionalOperation(op; func, condition, mask)
 
-@inline condition_operand(func, op::ConditionalOperation, ::Nothing, mask) = op
-@inline condition_operand(::typeof(identity), op::ConditionalOperation, ::Nothing, mask) = op
-@inline condition_operand(::Nothing, op::ConditionalOperation, ::Nothing, mask) = op
-@inline condition_operand(op::ConditionalOperation, ::Nothing, mask) = op
+@inline Fields.condition_operand(func, op::ConditionalOperation, ::Nothing, mask) = op
+@inline Fields.condition_operand(::typeof(identity), op::ConditionalOperation, ::Nothing, mask) = op
+@inline Fields.condition_operand(::Nothing, op::ConditionalOperation, ::Nothing, mask) = op
+@inline Fields.condition_operand(op::ConditionalOperation, ::Nothing, mask) = op
 
-@inline condition_operand(func, op::ConditionalOperation, condition, mask) = error("not supported")
-@inline condition_operand(func, op::ConditionalOperation, condition::AbstractArray, mask) = error("not supported")
-@inline condition_operand(op::ConditionalOperation, condition, mask) = error("not supported")
+@inline Fields.condition_operand(func, op::ConditionalOperation, condition, mask) = error("not supported")
+@inline Fields.condition_operand(func, op::ConditionalOperation, condition::AbstractArray, mask) = error("not supported")
+@inline Fields.condition_operand(op::ConditionalOperation, condition, mask) = error("not supported")
 
-@inline function condition_operand(func, operand::AbstractField, condition::AbstractArray, mask)
+@inline function Fields.condition_operand(func, operand::AbstractField, condition::AbstractArray, mask)
     condition = validate_condition(condition, operand)
     condition = on_architecture(architecture(operand.grid), condition)
     return ConditionalOperation(operand; func, condition, mask)
@@ -205,13 +200,13 @@ end
     return ConditionalOperation{LX, LY, LZ}(one_field, nothing, grid, c.condition, mask)
 end
 
-@inline conditional_length(c::ConditionalOperation) = sum(conditional_one(c, 0))
-@inline conditional_length(c::ConditionalOperation, ::Colon) = conditional_length(c)
-@inline conditional_length(c::ConditionalOperation, dims::Int) = sum(conditional_one(c, 0); dims)
-@inline conditional_length(c::ConditionalOperation, dims::Tuple) = sum(conditional_one(c, 0); dims)
+@inline Fields.conditional_length(c::ConditionalOperation) = sum(conditional_one(c, 0))
+@inline Fields.conditional_length(c::ConditionalOperation, ::Colon) = conditional_length(c)
+@inline Fields.conditional_length(c::ConditionalOperation, dims::Int) = sum(conditional_one(c, 0); dims)
+@inline Fields.conditional_length(c::ConditionalOperation, dims::Tuple) = sum(conditional_one(c, 0); dims)
 
-compute_at!(c::ConditionalOperation, time) = compute_at!(c.operand, time)
-indices(c::ConditionalOperation) = indices(c.operand)
+Fields.compute_at!(c::ConditionalOperation, time) = compute_at!(c.operand, time)
+Fields.indices(c::ConditionalOperation) = indices(c.operand)
 
 Adapt.adapt_structure(to, c::ConditionalOperation{LX, LY, LZ}) where {LX, LY, LZ} =
     ConditionalOperation{LX, LY, LZ}(adapt(to, c.operand),
@@ -237,3 +232,50 @@ Base.show(io::IO, operation::ConditionalOperation) =
               "├── func: ", summary(operation.func), '\n',
               "├── condition: ", summary(operation.condition), '\n',
               "└── mask: ", operation.mask)
+
+#####
+##### Dot products
+#####
+
+@inline field_product(i, j, k, grid, a, b) = @inbounds a[i, j, k] * b[i, j, k]
+
+# The condition of `condition_operand(a, condition, 0) * condition_operand(b, condition, 0)`:
+# `condition` is evaluated with each conditioned operand, as it is when `a` and `b` are conditioned separately
+struct OperandPairCondition{C, A, B} <: Function
+    condition :: C
+    a :: A
+    b :: B
+end
+
+@inline evaluate_condition(pc::OperandPairCondition, i, j, k, grid, args...) =
+    evaluate_condition(pc.condition, i, j, k, grid, pc.a) & evaluate_condition(pc.condition, i, j, k, grid, pc.b)
+
+Adapt.adapt_structure(to, pc::OperandPairCondition) =
+    OperandPairCondition(adapt(to, pc.condition), adapt(to, pc.a), adapt(to, pc.b))
+
+Architectures.on_architecture(to, pc::OperandPairCondition) =
+    OperandPairCondition(on_architecture(to, pc.condition), on_architecture(to, pc.a), on_architecture(to, pc.b))
+
+Base.summary(pc::OperandPairCondition) = string("OperandPairCondition(", summary(pc.condition), ")")
+
+# Conditions that do not depend on the operand need not be evaluated per operand
+product_condition(::Nothing, a, b) = nothing
+product_condition(condition::AbstractArray, a, b) = condition
+product_condition(condition, a, b) = OperandPairCondition(condition, condition_operand(a, condition, 0),
+                                                                      condition_operand(b, condition, 0))
+
+# For two fields at the same location, the masks of `a` and `b` (immersed and `condition`) hold at
+# the same points, so the product is conditioned once rather than each operand: `ifelse(c, a * b, 0)`
+# equals `ifelse(c, a, 0) * ifelse(c, b, 0)`. This also avoids building a `BinaryOperation`, whose
+# interpolation operators are not inferrable.
+function Fields.dot_operand(a::Field, b::Field, condition)
+    if instantiated_location(a) != instantiated_location(b) || a.grid !== b.grid
+        return condition_operand(a, condition, 0) * condition_operand(b, condition, 0)
+    end
+
+    LX, LY, LZ = location(a)
+    T = Base.promote_op(*, eltype(a), eltype(b))
+    ab = KernelFunctionOperation{LX, LY, LZ}(field_product, a.grid, (a, b), T)
+
+    return condition_operand(ab, product_condition(condition, a, b), zero(T))
+end

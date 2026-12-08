@@ -9,6 +9,9 @@ using Oceananigans.MultiRegion: MultiRegionGrid, XPartition
 using Statistics: mean
 using Test
 
+# The 3D normal velocity on an Open side needs a condition; these tests prescribe zero, as for a wall
+zero_normal_flow(sides...) = FieldBoundaryConditions(; NamedTuple(side => NormalFlowBoundaryCondition(0) for side in sides)...)
+
 #####
 ##### Test 1: Barotropic gravity wave radiation
 #####
@@ -23,7 +26,7 @@ function test_barotropic_gravity_wave_radiation()
                            x = (0, Lx),
                            y = (0, Ly),
                            z = (-H, 0),
-                           topology = (Bounded, Periodic, Bounded))
+                           topology = (Open, Periodic, Bounded))
 
     # NormalRadiation OBC on 3D velocity, GravityWaveRadiation on barotropic transport
     u_bcs = FieldBoundaryConditions(east  = NormalFlowBoundaryCondition(0; scheme = NormalRadiation(outflow_timescale = 100.0)),
@@ -74,7 +77,7 @@ function test_tidal_bay_gravity_wave()
                            x = (0, Lx),
                            y = (0, Ly),
                            z = (-H, 0),
-                           topology = (Bounded, Periodic, Bounded))
+                           topology = ((Closed, Open), Periodic, Bounded))
 
     g = 9.81
     c = sqrt(g * H)
@@ -92,7 +95,7 @@ function test_tidal_bay_gravity_wave()
 
     model = HydrostaticFreeSurfaceModel(grid;
         free_surface = free_surface,
-        boundary_conditions = (U = U_bcs,),
+        boundary_conditions = (u = zero_normal_flow(:east), U = U_bcs),
         buoyancy = nothing,
         tracers = ())
 
@@ -129,7 +132,7 @@ function test_coastal_kelvin_wave()
                            x = (0, Lx),
                            y = (0, Ly),
                            z = (-H, 0),
-                           topology = (Bounded, Bounded, Bounded))
+                           topology = (Open, Bounded, Bounded))
 
     g = 9.81
     c = sqrt(g * H)
@@ -150,7 +153,7 @@ function test_coastal_kelvin_wave()
     model = HydrostaticFreeSurfaceModel(grid;
         free_surface = free_surface,
         coriolis = FPlane(f = f₀),
-        boundary_conditions = (U = U_bcs,),
+        boundary_conditions = (u = zero_normal_flow(:west, :east), U = U_bcs),
         buoyancy = nothing,
         tracers = ())
 
@@ -206,7 +209,7 @@ function test_orlanski_analytical_verification()
     # --- Small domain with NormalRadiation BCs ---
     grid_small = RectilinearGrid(size = (Nx_small, 1, 1),
                                  x = (0, Lx_small), y = (0, 100.0), z = (-H, 0),
-                                 topology = (Bounded, Periodic, Bounded))
+                                 topology = (Open, Periodic, Bounded))
 
     # NormalRadiation OBC on 3D velocity, GravityWaveRadiation on barotropic transport
     u_bcs = FieldBoundaryConditions(east  = NormalFlowBoundaryCondition(0; scheme = NormalRadiation(inflow_timescale = Δt)),
@@ -284,32 +287,38 @@ end
 ##### Test 5: Substepping halo strategy selection
 #####
 # The split-explicit solver must pick the per-substep fill path automatically when the
-# barotropic velocities have prescribed normal-flow boundaries, and the complete-fill
-# path when extend_halos = false.
+# grid has an `Open` side or the barotropic velocities have a non-zero normal flow, and the
+# complete-fill path when extend_halos = false.
 
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces:
     SplitExplicitFreeSurfaces, ExtendedHalos, LocalHaloFilling, CompleteHaloFilling
 
 function test_substep_halo_filling_strategy()
-    grid = RectilinearGrid(size = (8, 1, 1),
-                           x = (0, 1000.0), y = (0, 100.0), z = (-100.0, 0),
-                           topology = (Bounded, Periodic, Bounded))
+    grid_kwargs = (size = (8, 1, 1), x = (0, 1000.0), y = (0, 100.0), z = (-100.0, 0))
+    grid = RectilinearGrid(; topology = (Bounded, Periodic, Bounded), grid_kwargs...)
+    open_grid = RectilinearGrid(; topology = ((Closed, Open), Periodic, Bounded), grid_kwargs...)
 
-    U_bcs = FieldBoundaryConditions(grid, (Face(), Center(), nothing);
+    U_bcs = FieldBoundaryConditions(open_grid, (Face(), Center(), nothing);
                                     east = GravityWaveRadiationBoundaryCondition((0.0, 0.0)))
 
     walls(; extend_halos = true) = HydrostaticFreeSurfaceModel(grid;
         free_surface = SplitExplicitFreeSurface(grid; substeps = 4, extend_halos),
         buoyancy = nothing, tracers = ())
 
-    open = HydrostaticFreeSurfaceModel(grid;
-        free_surface = SplitExplicitFreeSurface(grid; substeps = 4),
-        boundary_conditions = (; U = U_bcs),
+    open = HydrostaticFreeSurfaceModel(open_grid;
+        free_surface = SplitExplicitFreeSurface(open_grid; substeps = 4),
+        boundary_conditions = (u = zero_normal_flow(:east), U = U_bcs),
+        buoyancy = nothing, tracers = ())
+
+    open_without_flow = HydrostaticFreeSurfaceModel(open_grid;
+        free_surface = SplitExplicitFreeSurface(open_grid; substeps = 4),
+        boundary_conditions = (u = zero_normal_flow(:east), U = zero_normal_flow(:east)),
         buoyancy = nothing, tracers = ())
 
     return walls().free_surface                      isa SplitExplicitFreeSurface{ExtendedHalos} &&
            walls(extend_halos = false).free_surface  isa SplitExplicitFreeSurface{CompleteHaloFilling} &&
-           open.free_surface                         isa SplitExplicitFreeSurface{LocalHaloFilling}
+           open.free_surface                         isa SplitExplicitFreeSurface{LocalHaloFilling} &&
+           open_without_flow.free_surface            isa SplitExplicitFreeSurface{LocalHaloFilling}
 end
 
 #####
@@ -329,7 +338,7 @@ function test_tracer_radiation_value_scheme()
                            x = (0, Lx),
                            y = (0, 100.0),
                            z = (-100.0, 0),
-                           topology = (Bounded, Periodic, Bounded))
+                           topology = (Open, Periodic, Bounded))
 
     radiation = NormalRadiation(outflow_timescale = Inf, inflow_timescale = 1.0)
     c_bcs = FieldBoundaryConditions(east = ValueBoundaryCondition(0; scheme = radiation),
@@ -380,7 +389,7 @@ end
 # which contaminates the boundary with Inf/Inf = NaN.
 
 function test_radiation_instant_relaxation()
-    grid = RectilinearGrid(size = 64, x = (0, 10.0), topology = (Bounded, Flat, Flat))
+    grid = RectilinearGrid(size = 64, x = (0, 10.0), topology = (Open, Flat, Flat))
 
     # Offset background c̄ = 1 catches stale-halo initialization: the first fill happens
     # before set!, so a boundary value initialized from the halo (0) rather than the
@@ -426,7 +435,7 @@ function test_implicit_gravity_wave_radiation()
 
     grid = RectilinearGrid(size = (Nx, Ny, Nz),
                            x = (0, Lx), y = (0, Ly), z = (-H, 0),
-                           topology = (Bounded, Periodic, Bounded))
+                           topology = (Open, Periodic, Bounded))
 
     u_bcs = FieldBoundaryConditions(east = NormalFlowBoundaryCondition(0; scheme = NormalRadiation(outflow_timescale = 100.0)),
                                     west = NormalFlowBoundaryCondition(0; scheme = NormalRadiation(outflow_timescale = 100.0)))
@@ -465,9 +474,10 @@ end
 is_implicit_gravity_wave_bc(bc) = bc isa Oceananigans.BoundaryConditions.IGWVBC
 
 function test_gravity_wave_pairing()
-    grid = RectilinearGrid(size = (8, 8, 1),
-                           x = (0, 1000.0), y = (0, 1000.0), z = (-100.0, 0),
-                           topology = (Bounded, Bounded, Bounded))
+    grid_kwargs = (size = (8, 8, 1), x = (0, 1000.0), y = (0, 1000.0), z = (-100.0, 0))
+    wall_grid = RectilinearGrid(; topology = (Bounded, Bounded, Bounded), grid_kwargs...)
+    grid = RectilinearGrid(; topology = (Open, (Closed, Open), Bounded), grid_kwargs...)
+    walls_at_open_sides = (u = zero_normal_flow(:west, :east), v = zero_normal_flow(:north))
 
     U_bcs = FieldBoundaryConditions(grid, (Face(), Center(), nothing);
                                     west = GravityWaveRadiationBoundaryCondition((0.0, 0.0)),
@@ -478,7 +488,7 @@ function test_gravity_wave_pairing()
     # (a) GravityWaveRadiation on U (west/east) and V (north), default η → SurfaceWaveRadiation on those sides only.
     paired = HydrostaticFreeSurfaceModel(grid;
         free_surface = SplitExplicitFreeSurface(grid; substeps = 4),
-        boundary_conditions = (U = U_bcs, V = V_bcs),
+        boundary_conditions = (; U = U_bcs, V = V_bcs, walls_at_open_sides...),
         buoyancy = nothing, tracers = ())
 
     η = paired.free_surface.displacement.boundary_conditions
@@ -490,13 +500,13 @@ function test_gravity_wave_pairing()
                                      west = GradientBoundaryCondition(0))
     explicit = HydrostaticFreeSurfaceModel(grid;
         free_surface = SplitExplicitFreeSurface(grid; substeps = 4),
-        boundary_conditions = (U = U_bcs, V = V_bcs, η = η_user),
+        boundary_conditions = (; U = U_bcs, V = V_bcs, η = η_user, walls_at_open_sides...),
         buoyancy = nothing, tracers = ())
     user_respected = !is_implicit_gravity_wave_bc(explicit.free_surface.displacement.boundary_conditions.west)
 
     # (c) No GravityWaveRadiation barotropic boundaries → η keeps its default (no SurfaceWaveRadiation).
-    walls = HydrostaticFreeSurfaceModel(grid;
-        free_surface = SplitExplicitFreeSurface(grid; substeps = 4),
+    walls = HydrostaticFreeSurfaceModel(wall_grid;
+        free_surface = SplitExplicitFreeSurface(wall_grid; substeps = 4),
         buoyancy = nothing, tracers = ())
     no_pairing = !is_implicit_gravity_wave_bc(walls.free_surface.displacement.boundary_conditions.west)
 
@@ -529,7 +539,7 @@ end
 # Mirroring the initial tracer and the tangential velocity mirrors the solution.
 function test_oblique_radiation_mirror_symmetry()
     grid = RectilinearGrid(size = (24, 16, 1), x = (0, 1), y = (0, 1), z = (0, 1),
-                           topology = (Bounded, Periodic, Bounded))
+                           topology = (Open, Periodic, Bounded))
 
     function tracer_after_outflow(v, c₀)
         bc = ValueBoundaryCondition(0; scheme = ObliqueRadiation())
@@ -643,8 +653,9 @@ function test_tracer_reservoir_recovers_exported_water()
     T = 1day
 
     function mean_tracer(scheme, side)
+        x_topology = side == :east ? (Closed, Open) : (Open, Closed)
         grid = RectilinearGrid(size = (100, 4), x = (0, 200kilometers), z = (-100.0, 0),
-                               halo = (5, 4), topology = (Bounded, Flat, Bounded))
+                               halo = (5, 4), topology = (x_topology, Flat, Bounded))
 
         U = side == :east ? 0.5 : -0.5
         bc = ValueBoundaryCondition(0; scheme)
@@ -687,8 +698,11 @@ end
 function test_gravity_wave_target_transport()
     Nx, Ny, H = 8, 8, 10.0
     Lx = Ly = 1e4
+    wall_grid = RectilinearGrid(size = (Nx, Ny, 1), x = (0, Lx), y = (0, Ly), z = (-H, 0),
+                                topology = (Bounded, Bounded, Bounded))
     grid = RectilinearGrid(size = (Nx, Ny, 1), x = (0, Lx), y = (0, Ly), z = (-H, 0),
-                           topology = (Bounded, Bounded, Bounded))
+                           topology = (Open, Open, Bounded))
+    walls_at_open_sides = (u = zero_normal_flow(:west, :east), v = zero_normal_flow(:south, :north))
     Δx, Δy = Lx / Nx, Ly / Ny
     Q = 200.0
     Δt, steps = 30.0, 10
@@ -696,8 +710,8 @@ function test_gravity_wave_target_transport()
     flather(target) = GravityWaveRadiationBoundaryCondition((0, 0); target_transport = target)
 
     function run_model(west, east, south, north)
-        boundary_conditions = (U = FieldBoundaryConditions(west = flather(west), east = flather(east)),
-                               V = FieldBoundaryConditions(south = south, north = north))
+        boundary_conditions = (; U = FieldBoundaryConditions(west = flather(west), east = flather(east)),
+                                 V = FieldBoundaryConditions(south = south, north = north), walls_at_open_sides...)
         model = HydrostaticFreeSurfaceModel(grid; boundary_conditions, free_surface = SplitExplicitFreeSurface(grid; substeps = 4),
                                             buoyancy = nothing, tracers = ())
         for _ in 1:steps
@@ -725,17 +739,17 @@ function test_gravity_wave_target_transport()
     # `nothing` is the default, so these two models must be identical
     with_nothing = run_model(Q, Q, flather(nothing), flather(nothing))
     plain = run_model(Q, Q, GravityWaveRadiationBoundaryCondition((0, 0)), GravityWaveRadiationBoundaryCondition((0, 0)))
-    untargeted = HydrostaticFreeSurfaceModel(grid; free_surface = SplitExplicitFreeSurface(grid; substeps = 4), buoyancy = nothing, tracers = ())
+    untargeted = HydrostaticFreeSurfaceModel(wall_grid; free_surface = SplitExplicitFreeSurface(wall_grid; substeps = 4), buoyancy = nothing, tracers = ())
     inert = interior(with_nothing.free_surface.barotropic_velocities.V) == interior(plain.free_surface.barotropic_velocities.V) &&
             interior(with_nothing.free_surface.barotropic_velocities.U) == interior(plain.free_surface.barotropic_velocities.U) &&
             isnothing(untargeted.free_surface.boundary_transport)
 
     # on an immersed grid only the wet columns carry the target; here the southern half of every face is land
     underlying_grid = RectilinearGrid(size = (Nx, Ny, 1), halo = (3, 3, 2), x = (0, Lx), y = (0, Ly), z = (-H, 0),
-                                      topology = (Bounded, Bounded, Bounded))
+                                      topology = (Open, Open, Bounded))
     immersed_grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom((x, y) -> y < Ly / 2 ? 0 : -H))
-    boundary_conditions = (U = FieldBoundaryConditions(west = flather(Q), east = flather(Q)),
-                           V = FieldBoundaryConditions(south = flather(0), north = flather(0)))
+    boundary_conditions = (; U = FieldBoundaryConditions(west = flather(Q), east = flather(Q)),
+                             V = FieldBoundaryConditions(south = flather(0), north = flather(0)), walls_at_open_sides...)
     immersed = HydrostaticFreeSurfaceModel(immersed_grid; boundary_conditions, free_surface = SplitExplicitFreeSurface(immersed_grid; substeps = 4),
                                            buoyancy = nothing, tracers = ())
     for _ in 1:steps
@@ -748,7 +762,7 @@ function test_gravity_wave_target_transport()
     # the face integral is region-local, so a target on a multi-region grid is refused at construction
     multi_region_grid = MultiRegionGrid(grid; partition = XPartition(2))
     rejected = try
-        HydrostaticFreeSurfaceModel(multi_region_grid; boundary_conditions = (; U = FieldBoundaryConditions(west = flather(Q))),
+        HydrostaticFreeSurfaceModel(multi_region_grid; boundary_conditions,
                                     free_surface = SplitExplicitFreeSurface(multi_region_grid; substeps = 4), buoyancy = nothing, tracers = ())
         false
     catch error
@@ -758,9 +772,271 @@ function test_gravity_wave_target_transport()
     return pinned && flat && drift && inert && wet_only && rejected
 end
 
+const latest_boundary_read_time = Ref(-Inf)
+const exterior_target_reads     = Ref(0)
+
+function record_boundary_read_time(j, k, grid, clock, model_fields)
+    latest_boundary_read_time[] = max(latest_boundary_read_time[], clock.time)
+    return zero(grid)
+end
+
+function count_exterior_target_read(j, k, grid, clock, model_fields)
+    exterior_target_reads[] += 1
+    return zero(grid)
+end
+
+# The latest time one time step reads barotropic boundary data at, in units of Δt from tⁿ
+function latest_boundary_read(timestepper; Δt = 0.5)
+    grid  = RectilinearGrid(size = (20, 1, 1), x = (0, 1000), y = (0, 100), z = (-100, 0),
+                            topology = ((Closed, Open), Periodic, Bounded))
+    u_bcs = FieldBoundaryConditions(east = NormalFlowBoundaryCondition(0; scheme = NormalRadiation(outflow_timescale = 100.0)))
+    U_bcs = FieldBoundaryConditions(grid, (Face(), Center(), nothing);
+                                    east = GravityWaveRadiationBoundaryCondition((0.0, record_boundary_read_time)))
+
+    model = HydrostaticFreeSurfaceModel(grid; timestepper, buoyancy = nothing, tracers = (),
+                                        free_surface = SplitExplicitFreeSurface(grid; substeps = 10),
+                                        boundary_conditions = (u = u_bcs, U = U_bcs))
+    time_step!(model, Δt)
+    latest_boundary_read_time[] = -Inf
+    tⁿ = model.clock.time
+    time_step!(model, Δt)
+
+    return (latest_boundary_read_time[] - tⁿ) / Δt
+end
+
+# Stepping is the only reader of a radiation target, and zero timescales send the exterior state to the target at once:
+# returns the exterior tracer after one step, starting from c = 1, and the reads of the normal velocity target per step
+function stepped_exterior_states(timestepper)
+    grid           = RectilinearGrid(size = (8, 1, 1), x = (0, 1000), y = (0, 100), z = (-100, 0),
+                                     topology = (Open, Periodic, Bounded))
+    relaxed        = NormalRadiation(inflow_timescale = 0, outflow_timescale = 0)
+    open_transport = GravityWaveRadiationBoundaryCondition((0.0, 0.0))
+
+    u_bcs = FieldBoundaryConditions(west = NormalFlowBoundaryCondition(count_exterior_target_read; discrete_form = true, scheme = relaxed),
+                                    east = NormalFlowBoundaryCondition(0; scheme = NormalRadiation(outflow_timescale = 100.0)))
+    U_bcs = FieldBoundaryConditions(grid, (Face(), Center(), nothing); west = open_transport, east = open_transport)
+    c_bcs = FieldBoundaryConditions(west = ValueBoundaryCondition(0; scheme = relaxed))
+
+    model = HydrostaticFreeSurfaceModel(grid; timestepper, buoyancy = nothing, tracers = :c,
+                                        free_surface = SplitExplicitFreeSurface(grid; substeps = 10),
+                                        boundary_conditions = (u = u_bcs, U = U_bcs, c = c_bcs))
+    set!(model, c = 1)
+    time_step!(model, 0.5)
+    exterior_target_reads[] = 0
+    time_step!(model, 0.5)
+
+    return model.tracers.c[0, 1, 1], exterior_target_reads[]
+end
+
+# The energy a model leaves in the domain after radiating a surface pulse
+function radiated_pulse_energy(timestepper; Lx = 1000.0)
+    grid  = RectilinearGrid(size = (60, 1, 1), x = (0, Lx), y = (0, 100), z = (-100, 0),
+                            topology = (Open, Periodic, Bounded))
+    u_bcs = FieldBoundaryConditions(east = NormalFlowBoundaryCondition(0; scheme = NormalRadiation(outflow_timescale = 100.0)),
+                                    west = NormalFlowBoundaryCondition(0; scheme = NormalRadiation(outflow_timescale = 100.0)))
+    U_bcs = FieldBoundaryConditions(grid, (Face(), Center(), nothing);
+                                    east = GravityWaveRadiationBoundaryCondition((0.0, 0.0)),
+                                    west = GravityWaveRadiationBoundaryCondition((0.0, 0.0)))
+    η_bcs = FieldBoundaryConditions(grid, (Center(), Center(), Face());
+                                    east = SurfaceWaveRadiationBoundaryCondition(),
+                                    west = SurfaceWaveRadiationBoundaryCondition())
+
+    model = HydrostaticFreeSurfaceModel(grid; timestepper, buoyancy = nothing, tracers = (),
+                                        free_surface = SplitExplicitFreeSurface(grid; substeps = 10),
+                                        boundary_conditions = (u = u_bcs, U = U_bcs, η = η_bcs))
+
+    set!(model, η = (x, y, z) -> 0.01 * exp(-(x - Lx/2)^2 / (2 * (Lx/10)^2)))
+
+    η  = model.free_surface.displacement
+    E₀ = sum(interior(η) .^ 2)
+
+    for _ in 1:100
+        time_step!(model, 0.5)
+    end
+
+    return sum(interior(η) .^ 2) / E₀
+end
+
+#####
+##### Radiating a steady baroclinic flow
+#####
+
+# A depth-uniform body force balanced by the free-surface slope keeps a two-layer, x-uniform flow steady.
+# The split-explicit predictor carries the force without the balancing pressure gradient, so a radiating
+# boundary that sees the predictor instead of the corrected velocity drifts on its outflow levels only.
+function test_radiating_steady_baroclinic_flow(timestepper)
+    Nx, Ny, Nz = 16, 1, 4
+    Lx, Ly, H = 1000.0, 100.0, 100.0
+    F = 1e-4
+    g = Oceananigans.defaults.gravitational_acceleration
+
+    grid = RectilinearGrid(size = (Nx, Ny, Nz), x = (0, Lx), y = (0, Ly), z = (-H, 0),
+                           topology = (Open, Periodic, Bounded))
+
+    Δx = Lx / Nx
+    ηᵇ(x) = F / g * (x - Lx / 2)
+    uᵇ(z) = ifelse(z > -H / 2, 0.1, -0.1)
+    uᵉˣᵗ(y, z, t) = uᵇ(z)
+
+    u_bcs = FieldBoundaryConditions(west = NormalFlowBoundaryCondition(uᵉˣᵗ; scheme = NormalRadiation()),
+                                    east = NormalFlowBoundaryCondition(uᵉˣᵗ; scheme = NormalRadiation()))
+
+    U_bcs = FieldBoundaryConditions(grid, (Face(), Center(), nothing);
+                                    west = GravityWaveRadiationBoundaryCondition((0.0, ηᵇ(Δx / 2))),
+                                    east = GravityWaveRadiationBoundaryCondition((0.0, ηᵇ(Lx - Δx / 2))))
+
+    model = HydrostaticFreeSurfaceModel(grid; timestepper,
+                                        free_surface = SplitExplicitFreeSurface(grid; substeps = 10),
+                                        boundary_conditions = (u = u_bcs, U = U_bcs),
+                                        forcing = (; u = (x, y, z, t) -> F),
+                                        momentum_advection = nothing,
+                                        buoyancy = nothing,
+                                        tracers = ())
+
+    set!(model, u = (x, y, z) -> uᵇ(z), η = (x, y, z) -> ηᵇ(x))
+
+    # Mirror the boundary-adjacent η into the halo, the state its radiating companion keeps
+    η = model.free_surface.displacement.data
+    view(η, 0:0, :, :)       .= view(η, 1:1, :, :)
+    view(η, Nx+1:Nx+1, :, :) .= view(η, Nx:Nx, :, :)
+
+    uᵢ = XFaceField(grid)
+    set!(uᵢ, (x, y, z) -> uᵇ(z))
+
+    for _ in 1:10
+        time_step!(model, 1.0)
+    end
+
+    return maximum(abs, interior(model.velocities.u) .- interior(uᵢ))
+end
+
+# Radiating boundaries extrapolate each level on its own; the boundary columns must still integrate to U
+function test_radiating_boundary_transport_consistency(timestepper)
+    Nx, Ny, Nz = 16, 1, 4
+    Lx, Ly, H = 1000.0, 100.0, 100.0
+
+    grid = RectilinearGrid(size = (Nx, Ny, Nz), x = (0, Lx), y = (0, Ly), z = (-H, 0),
+                           topology = (Open, Periodic, Bounded))
+
+    u_bcs = FieldBoundaryConditions(west = NormalFlowBoundaryCondition(0; scheme = NormalRadiation()),
+                                    east = NormalFlowBoundaryCondition(0; scheme = NormalRadiation()))
+
+    U_bcs = FieldBoundaryConditions(grid, (Face(), Center(), nothing);
+                                    west = GravityWaveRadiationBoundaryCondition((0.0, 0.0)),
+                                    east = GravityWaveRadiationBoundaryCondition((0.0, 0.0)))
+
+    model = HydrostaticFreeSurfaceModel(grid; timestepper,
+                                        free_surface = SplitExplicitFreeSurface(grid; substeps = 10),
+                                        boundary_conditions = (u = u_bcs, U = U_bcs),
+                                        momentum_advection = nothing,
+                                        buoyancy = nothing,
+                                        tracers = ())
+
+    uᵢ(x, y, z) = 0.1 * sin(π * x / Lx) * ifelse(z > -H / 2, 1, -0.5)
+    ηᵢ(x, y, z) = 0.1 * exp(-(x - Lx / 2)^2 / (Lx / 8)^2)
+    set!(model, u = uᵢ, η = ηᵢ)
+
+    for _ in 1:10
+        time_step!(model, 1.0)
+    end
+
+    u = Array(interior(model.velocities.u))
+    U = Array(interior(model.free_surface.barotropic_velocities.U))
+    Δz = H / Nz
+
+    return maximum(abs(sum(u[i, 1, :]) * Δz - U[i, 1, 1]) for i in (1, Nx + 1))
+end
+
+#####
+##### Test: GravityWaveRadiation sides sharing a NetInflow target
+#####
+# Flather alone lets the exterior transport Q in through the west side; sharing NetInflow(Q′) between the west and
+# east sides lets exactly Q′ in through the two together, so the mean free surface rises by Q′ Δt / A per step.
+
+function test_gravity_wave_net_inflow()
+    Nx, Ny, H = 8, 8, 10.0
+    Lx = Ly = 1e4
+    grid = RectilinearGrid(size = (Nx, Ny, 1), x = (0, Lx), y = (0, Ly), z = (-H, 0),
+                           topology = (Open, Bounded, Bounded))
+    Δy = Ly / Ny
+    Q = 200.0
+    Δt, steps = 30.0, 10
+
+    function run_model(target)
+        west = GravityWaveRadiationBoundaryCondition((Q / Ly, 0); target_transport = target)
+        east = GravityWaveRadiationBoundaryCondition((0, 0); target_transport = target)
+        boundary_conditions = (; U = FieldBoundaryConditions(; west, east), u = zero_normal_flow(:west, :east))
+        model = HydrostaticFreeSurfaceModel(grid; boundary_conditions, free_surface = SplitExplicitFreeSurface(grid; substeps = 4),
+                                            buoyancy = nothing, tracers = ())
+        for _ in 1:steps
+            time_step!(model, Δt)
+        end
+        return model
+    end
+
+    x_transport(F, i) = sum(Array(interior(F, i, :, 1))) * Δy
+    net_inflow(model) = x_transport(model.free_surface.barotropic_velocities.U, 1) - x_transport(model.free_surface.barotropic_velocities.U, Nx + 1)
+    mean_η(model) = sum(Array(interior(model.free_surface.displacement))) / (Nx * Ny)
+
+    closed = run_model(NetInflow(0))
+    U = closed.free_surface.barotropic_velocities.U
+    shared = abs(net_inflow(closed)) < 1e-12 * Q && x_transport(U, 1) > 0 && abs(mean_η(closed)) < 1e-12
+
+    filling = run_model(NetInflow(Q / 2))
+    η_before = mean_η(filling)
+    time_step!(filling, Δt)
+    rising = isapprox(net_inflow(filling), Q / 2; rtol = 1e-12) &&
+             isapprox(mean_η(filling) - η_before, Q / 2 * Δt / (Lx * Ly); rtol = 1e-8)
+
+    # A target held in a `Ref` is read at every step: changing it changes the inflow
+    target = Ref(0.0)
+    changing = run_model(NetInflow(target))
+    target[] = Q / 4
+    time_step!(changing, Δt)
+    following = isapprox(net_inflow(changing), Q / 4; rtol = 1e-12)
+
+    return shared && rising && following
+end
+
+# With the exterior free surface δ above the model's on both sides, Flather lets in √(gH) δ per unit length on every
+# column; a shift ∝ √H cancels it column by column, so a basin at rest stays at rest, while a shift uniform per unit
+# length moves water wherever the depth varies along the sides.
+function test_net_inflow_depth_exponent()
+    Nx, Ny, Nz, H = 8, 8, 4, 40.0
+    Lx = Ly = 1e4
+    underlying_grid = RectilinearGrid(size = (Nx, Ny, Nz), halo = (3, 3, 3), x = (0, Lx), y = (0, Ly), z = (-H, 0),
+                                      topology = (Open, Bounded, Bounded))
+    grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom((x, y) -> -H * (1 + 3y / Ly) / 4))
+    δ = 0.03
+
+    function run_model(depth_exponent)
+        target = NetInflow(0; depth_exponent)
+        west = GravityWaveRadiationBoundaryCondition((0, δ); target_transport = target)
+        east = GravityWaveRadiationBoundaryCondition((0, δ); target_transport = target)
+        boundary_conditions = (; U = FieldBoundaryConditions(; west, east), u = zero_normal_flow(:west, :east))
+        model = HydrostaticFreeSurfaceModel(grid; boundary_conditions, free_surface = SplitExplicitFreeSurface(grid; substeps = 4),
+                                            buoyancy = nothing, tracers = ())
+        for _ in 1:5
+            time_step!(model, 30.0)
+        end
+        return maximum(abs, Array(interior(model.free_surface.barotropic_velocities.U)))
+    end
+
+    scale = sqrt(9.81 * H) * δ
+    return run_model(1/2) < 1e-10 * scale && run_model(0) > 1e-3 * scale
+end
+
 @testset "Open Boundary Conditions for HydrostaticFreeSurfaceModel" begin
     @testset "GravityWaveRadiation with target_transport" begin
         @test test_gravity_wave_target_transport()
+    end
+
+    @testset "GravityWaveRadiation sides sharing a NetInflow" begin
+        @test test_gravity_wave_net_inflow()
+    end
+
+    @testset "NetInflow shifted ∝ √H moves no water for a common exterior datum" begin
+        @test test_net_inflow_depth_exponent()
     end
 
     @testset "Barotropic gravity wave radiation" begin
@@ -795,6 +1071,23 @@ end
         @test test_implicit_gravity_wave_radiation()
     end
 
+    @testset "SSPRungeKutta3 barotropic solves read boundary data from tⁿ at every stage" begin
+        # A solve starting at the time of stage 2, tⁿ + Δt, would read past tⁿ + 2Δt
+        @test latest_boundary_read(:SSPRungeKutta3) < 2
+    end
+
+    @testset "Multi-stage time steppers step the exterior states of open boundaries [$timestepper]" for
+        timestepper in (:SplitRungeKutta3, :SSPRungeKutta3)
+
+        exterior_tracer, velocity_target_reads = stepped_exterior_states(timestepper)
+        @test exterior_tracer == 0
+        @test velocity_target_reads == 3
+    end
+
+    @testset "SSPRungeKutta3 radiates a surface pulse" begin
+        @test radiated_pulse_energy(:SSPRungeKutta3) < 1e-3
+    end
+
     @testset "GravityWaveRadiation–SurfaceWaveRadiation default pairing" begin
         @test test_gravity_wave_pairing()
     end
@@ -817,5 +1110,17 @@ end
 
     @testset "TracerReservoir recovers exported water" begin
         @test test_tracer_reservoir_recovers_exported_water()
+    end
+
+    @testset "Radiating a steady baroclinic flow [$timestepper]" for timestepper in (:SplitRungeKutta3, :SSPRungeKutta3, :QuasiAdamsBashforth2)
+        δu = test_radiating_steady_baroclinic_flow(timestepper)
+        @info "  max|u - uᵢ| of a radiated steady baroclinic flow [$timestepper]: $δu"
+        @test δu < 1e-12
+    end
+
+    @testset "Radiating boundary columns integrate to the barotropic transport [$timestepper]" for timestepper in (:SplitRungeKutta3, :SSPRungeKutta3, :QuasiAdamsBashforth2)
+        δU = test_radiating_boundary_transport_consistency(timestepper)
+        @info "  max|∫u dz - U| on radiating boundaries [$timestepper]: $δU"
+        @test δU < 1e-12
     end
 end

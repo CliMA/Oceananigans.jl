@@ -26,12 +26,12 @@ calculation in the `VectorInvariant` advection formulation.
 
 Smoothness polynomials different from reconstructing polynomials can be specified _only_ for functional reconstructions:
 ```julia
-_biased_interpolate_xᶠᵃᵃ(i, j, k, grid, reconstruced_function::F, bias, smoothness_stencil, args...) where F<:Function
+biased_interpolate_xᶠᶜᶜ(i, j, k, grid, scheme, bias, reconstructed_function::F, smoothness_stencil, args...) where F<:Function
 ```
 
 For scalar reconstructions
 ```julia
-_biased_interpolate_xᶠᵃᵃ(i, j, k, grid, bias, reconstruced_field::F) where F<:AbstractField
+biased_interpolate_xᶠᶜᶜ(i, j, k, grid, scheme, bias, reconstructed_field::F) where F<:AbstractField
 ```
 the smoothness is _always_ diagnosed from the reconstructing polynomials of `reconstructed_field`
 
@@ -103,8 +103,8 @@ for FT in fully_supported_float_types
     end
 end
 
-# Reconstruction coefficients on the first differences `δ[i] = S[i+1] - S[i]`, relative to the anchor
-# `S[buffer]`. The change of basis is exact because `∑ⱼ cⱼ = 1`.
+# Reconstruction coefficients on the first differences `δ[i] = ψₛ[i+1] - ψₛ[i]`, relative to the anchor
+# `ψₛ[buffer]`. The change of basis is exact because `∑ⱼ cⱼ = 1`.
 function difference_reconstruction_coefficients(FT, buffer, stencil)
     c = stencil_coefficients(BigFloat, 50, stencil, collect(1:100), collect(1:100); order=buffer)
     d = zeros(BigFloat, buffer - 1)
@@ -113,7 +113,7 @@ function difference_reconstruction_coefficients(FT, buffer, stencil)
         i = buffer - stencil + k - 1 # the difference δ[i] that d[k] multiplies
 
         for j in 1:buffer
-            mⱼ = buffer - stencil + j - 1 # the stencil value S[mⱼ] that c[j] multiplies
+            mⱼ = buffer - stencil + j - 1 # the stencil value ψₛ[mⱼ] that c[j] multiplies
 
             if i ≥ buffer && mⱼ > i
                 d[k] += c[j]
@@ -156,7 +156,8 @@ for buffer in advection_buffers[2:end] # WENO{<:Any, 1} does not exist
 
             where ``dᵢ`` is computed from the function `coeff_p`
             """
-            @inline biased_p(scheme::WENO{$buffer}, ::Val{$stencil}, δ) = @inbounds sum(coeff_p(scheme, Val($stencil)) .* δ)
+            @inline biased_p(scheme::WENO{$buffer}, ::Val{$stencil}, δ) =
+                @inbounds @muladd $(Expr(:call, :+, (:(coeff_p(scheme, Val($stencil))[$i] * δ[$i]) for i in 1:buffer-1)...))
         end
     end
 end
@@ -172,7 +173,7 @@ const reference_smoothness_normalization = (1, 3, 6//25, 63//1250, 189//15625)
 """
     exact_smoothness_matrix(buffer, stencil)
 
-Return the `buffer × buffer` matrix `Q` of the Jiang & Shu smoothness indicator
+Return the `buffer × buffer` matrix `Q` of the [Jiang and Shu (1996)](@cite Jiang96) smoothness indicator
 
 ```math
 β = ∑ₗ₌₁ᵇᵘᶠᶠᵉʳ⁻¹ ∫ (dˡpᵣ / dxˡ)² dx = ψᵀ Q ψ
@@ -182,6 +183,11 @@ of the stencil number `stencil` of a WENO reconstruction of order `2buffer - 1`,
 arithmetic. `pᵣ` is the polynomial that reconstructs the cell averages `ψ` of the stencil (ordered from left to
 right), the integral spans the cell whose right face is reconstructed (of unit width), and `Q` is multiplied by
 the normalization of the reference tables.
+
+References
+==========
+* Jiang, G.-S., & Shu, C.-W. (1996). "Efficient implementation of weighted ENO schemes." Journal of
+  Computational Physics, 126(1), 202-228.
 """
 function exact_smoothness_matrix(buffer, stencil)
     R = Rational{BigInt}
@@ -366,29 +372,27 @@ stencil_differences(buffer, stencil) = Expr(:tuple, (:(δ[$i]) for i in (buffer 
     return :($(elem...),)
 end
 
-# ZWENO α weights C★ᵣ * (1 + (τ₂ᵣ₋₁ / (βᵣ + ϵ))ᵖ) multiplied by σ², which cancels when the weights are normalized
-@inline function metaprogrammed_zweno_alpha_loop(buffer, σ = 1)
+# ZWENO α weights C★ᵣ * (1 + (τ₂ᵣ₋₁ / (βᵣ + ϵ★))ᵖ), with the regularization ϵ★ = zweno_regularization(scheme, τ)
+@inline function metaprogrammed_zweno_alpha_loop(buffer)
     elem = Vector(undef, buffer)
     for stencil = 1:buffer
-        elem[stencil] = :(C★(scheme, Val($(stencil-1))) * (σ^2 + (newton_div(WCT, σ * τ, β[$stencil] + ϵ))^2))
+        elem[stencil] = :(C★(scheme, Val($(stencil-1))) * zweno_ratio_term(newton_div(WCT, τ, β[$stencil] + ϵ★)))
     end
 
     return quote
-        σ = $σ
+        ϵ★ = zweno_regularization(scheme, τ)
         ($(elem...),)
     end
 end
 
-# σ keeps σ τ / (βᵣ + ϵ) ≤ 2⁶⁰ in formats with 8 exponent bits (Float32, BFloat16), so its square cannot overflow.
-# σ² may underflow to zero, which is harmless: it is then negligible beside the ≥ 2²⁰ term of the smoothest stencil.
-# A threshold product may overflow to Inf when every β is large, which is also harmless: the comparison then
-# fails, and a large minimum(β) already bounds the ratio.
-@inline function metaprogrammed_zweno_rescaling(FT)
-    return quote
-        dmin = minimum(β) + ϵ
-        ifelse(τ > $(FT(2)^110) * dmin, $(inv(FT(2)^100)),
-        ifelse(τ > $(FT(2)^60)  * dmin, $(inv(FT(2)^50)), $(one(FT))))
-    end
+# 1 + r², fused
+@inline zweno_ratio_term(r) = muladd(r, r, 1)
+
+@inline zweno_regularization(scheme, τ) = oftype(τ, ϵ)
+
+# Float32 for BFloat16 schemes too, so that their weights use the fast approximate reciprocal of Float32
+for FT in (Float32, BFloat16)
+    @eval @inline zweno_regularization(::WENO{N, $FT}, τ) where N = max(ϵ, Float32(τ) * $(inv(Float32(2)^62)))
 end
 
 for buffer in advection_buffers[2:end]
@@ -397,19 +401,29 @@ for buffer in advection_buffers[2:end]
         @inline        beta_loop(scheme::WENO{$buffer, FT}, δ)         where FT = @inbounds $(metaprogrammed_beta_loop(buffer))
         @inline zweno_alpha_loop(scheme::WENO{$buffer, FT, WCT}, β, τ) where {FT, WCT} = @inbounds $(metaprogrammed_zweno_alpha_loop(buffer))
     end
-
-    for FT in (Float32, BFloat16)
-        @eval @inline zweno_alpha_loop(scheme::WENO{$buffer, $FT, WCT}, β, τ) where WCT =
-            @inbounds $(metaprogrammed_zweno_alpha_loop(buffer, metaprogrammed_zweno_rescaling(FT)))
-    end
 end
 
 # Global smoothness indicator τ₂ᵣ₋₁ from "Accuracy of the weighted essentially non-oscillatory conservative finite difference schemes", Don & Borges, 2013
 @inline global_smoothness_indicator(::Val{2}, β) = @inbounds abs(β[1] - β[2])
 @inline global_smoothness_indicator(::Val{3}, β) = @inbounds abs(β[1] - β[3])
-@inline global_smoothness_indicator(::Val{4}, β) = @inbounds abs(β[1] +  3β[2] -   3β[3] -    β[4])
-@inline global_smoothness_indicator(::Val{5}, β) = @inbounds abs(β[1] +  2β[2] -   6β[3] +   2β[4] + β[5])
-@inline global_smoothness_indicator(::Val{6}, β) = @inbounds abs(β[1] + 36β[2] + 135β[3] - 135β[4] - 36β[5] - β[6])
+@inline global_smoothness_indicator(::Val{4}, β) = @inbounds @muladd abs(β[1] +  3β[2] -   3β[3] -    β[4])
+@inline global_smoothness_indicator(::Val{5}, β) = @inbounds @muladd abs(β[1] +  2β[2] -   6β[3] +   2β[4] + β[5])
+@inline global_smoothness_indicator(::Val{6}, β) = @inbounds @muladd abs(β[1] + 36β[2] + 135β[3] - 135β[4] - 36β[5] - β[6])
+
+# 1 / ∑α. Ordinary division by default: the approximate reciprocal slows the Float64 tracer kernels on CUDA.
+@inline function weight_normalization(scheme, α)
+    Σα = sum(α)
+    return one(Σα) / Σα
+end
+
+# In Float32 and BFloat16, the division method of the weight computation is faster. ∑α ≲ 2¹²⁴
+# (see `zweno_regularization`), so its approximate reciprocal cannot flush to zero.
+for FT in (Float32, BFloat16)
+    @eval @inline function weight_normalization(::WENO{N, $FT, WCT}, α) where {N, WCT}
+        Σα = sum(α)
+        return newton_div(WCT, one(Σα), Σα)
+    end
+end
 
 """
 $(TYPEDSIGNATURES)
@@ -418,14 +432,15 @@ Biased weno weights ω used to weight the WENO reconstruction of the different s
 We use here a Z-WENO formulation where
 
 ```math
-    α = C★ ⋅ (1 + τ² / (β + ϵ)²)
+    α = C★ ⋅ (1 + τ² / (β + ϵ★)²)
 ```
 
 where
 - ``C★`` is the optimal weight that leads to an upwind reconstruction of order `N * 2 - 1`,
 - ``β`` is the smoothness indicator calculated by the `smoothness_indicator` function
 - ``τ`` is a global smoothness indicator, function of the ``β`` values, calculated by the `global_smoothness_indicator` function
-- ``ϵ`` is a regularization constant, typically equal to 1e-8
+- ``ϵ★`` is the regularization computed by `zweno_regularization`: the constant ``ϵ = 10⁻⁸``, which grows with
+  ``τ`` beside large jumps in Float32 and BFloat16 so that ``α`` cannot overflow
 
 The ``α`` values are normalized before returning
 """
@@ -433,109 +448,32 @@ The ``α`` values are normalized before returning
     β = beta_loop(scheme, δ)
     τ = global_smoothness_indicator(Val(N), β)
     α = zweno_alpha_loop(scheme, β, τ)
-    Σα⁻¹ =  1 / sum(α)
+    Σα⁻¹ = weight_normalization(scheme, α)
     return α .* Σα⁻¹
 end
 
-@inline function biased_weno_weights(ijk, grid, scheme::WENO{N, FT}, bias, dir, ::VelocityStencil, u, v) where {N, FT}
-    i, j, k = ijk
-
-    uₛ = tangential_stencil_u(i, j, k, grid, scheme, bias, dir, u)
-    vₛ = tangential_stencil_v(i, j, k, grid, scheme, bias, dir, v)
-    βᵤ = beta_loop(scheme, weno_differences(scheme, uₛ))
-    βᵥ = beta_loop(scheme, weno_differences(scheme, vₛ))
-    β  = beta_sum(scheme, βᵤ, βᵥ)
-
+# `VelocityStencil`: the smoothness of both u and v
+@inline function biased_weno_weights((δᵤ, δᵥ)::Tuple{Tuple, Tuple}, grid, scheme::WENO{N, FT}, args...) where {N, FT}
+    β = beta_sum(scheme, beta_loop(scheme, δᵤ), beta_loop(scheme, δᵥ))
     τ = global_smoothness_indicator(Val(N), β)
     α = zweno_alpha_loop(scheme, β, τ)
-    Σα⁻¹ =  1 / sum(α)
+    Σα⁻¹ = weight_normalization(scheme, α)
     return α .* Σα⁻¹
 end
 
-"""
-    load_weno_stencil(buffer, dir, func::Bool = false)
+@inline      weno_anchor(::WENO{N}, ψₛ) where N = @inbounds ψₛ[N]
+@inline weno_differences(::WENO{N}, ψₛ) where N = @inbounds ntuple(i -> ψₛ[i+1] - ψₛ[i], Val(2N - 2))
 
-Stencils for WENO reconstruction calculations
-
-The first argument is the `buffer`, not the `order`!
-- `order = 2 * buffer - 1` for WENO reconstruction
-
-Examples
-========
-
-```jldoctest
-julia> using Oceananigans.Advection: load_weno_stencil
-
-julia> load_weno_stencil(3, :x)
-:((ψ[i + -3, j, k], ψ[i + -2, j, k], ψ[i + -1, j, k], ψ[i + 0, j, k], ψ[i + 1, j, k], ψ[i + 2, j, k]))
-
-julia> load_weno_stencil(2, :x)
-:((ψ[i + -2, j, k], ψ[i + -1, j, k], ψ[i + 0, j, k], ψ[i + 1, j, k]))
-```
-"""
-@inline function load_weno_stencil(buffer, dir, func::Bool = false)
-    N = buffer * 2 - 1
-    stencil = Vector(undef, N+1)
-
-    for (idx, c) in enumerate(-buffer:buffer-1)
-        if func
-            stencil[idx] =  dir == :x ?
-                            :(ψ(i + $c, j, k, grid, args...)) :
-                            dir == :y ?
-                            :(ψ(i, j + $c, k, grid, args...)) :
-                            :(ψ(i, j, k + $c, grid, args...))
-        else
-            stencil[idx] =  dir == :x ?
-                            :(ψ[i + $c, j, k]) :
-                            dir == :y ?
-                            :(ψ[i, j + $c, k]) :
-                            :(ψ[i, j, k + $c])
-        end
-    end
-
-    return :($(stencil...),)
+@inline function upwind_stencil(i, j, k, grid, scheme::WENO, bias, dir, ℓ, ψ, args...)
+    ψₛ = stencil_values(i, j, k, grid, scheme, dir, ℓ, ψ, args...)
+    return ifelse(bias == LeftBias, ψₛ, reverse(ψₛ))
 end
 
-# The right-biased stencil is the mirror of the left-biased one, so both use the left-biased coefficients
-for dir in (:x, :y, :z), (T, f) in zip((:Any, :Function), (false, true))
-    stencil = Symbol(:weno_stencil_, dir)
-    @eval begin
-        @inline function $stencil(i, j, k, grid, ::WENO{2}, bias, ψ::$T, args...)
-            S = @inbounds $(load_weno_stencil(2, dir, f))
-            return @inbounds ifelse(bias == LeftBias, (S[1], S[2], S[3]), (S[4], S[3], S[2]))
-        end
-
-        @inline function $stencil(i, j, k, grid, ::WENO{3}, bias, ψ::$T, args...)
-            S = @inbounds $(load_weno_stencil(3, dir, f))
-            return @inbounds ifelse(bias == LeftBias, (S[1], S[2], S[3], S[4], S[5]), (S[6], S[5], S[4], S[3], S[2]))
-        end
-
-        @inline function $stencil(i, j, k, grid, ::WENO{4}, bias, ψ::$T, args...)
-            S = @inbounds $(load_weno_stencil(4, dir, f))
-            return @inbounds ifelse(bias == LeftBias, (S[1], S[2], S[3], S[4], S[5], S[6], S[7]), (S[8], S[7], S[6], S[5], S[4], S[3], S[2]))
-        end
-
-        @inline function $stencil(i, j, k, grid, ::WENO{5}, bias, ψ::$T, args...)
-            S = @inbounds $(load_weno_stencil(5, dir, f))
-            return @inbounds ifelse(bias == LeftBias, (S[1], S[2], S[3], S[4], S[5], S[6], S[7], S[8], S[9]), (S[10], S[9], S[8], S[7], S[6], S[5], S[4], S[3], S[2]))
-        end
-
-        @inline function $stencil(i, j, k, grid, ::WENO{6}, bias, ψ::$T, args...)
-            S = @inbounds $(load_weno_stencil(6, dir, f))
-            return @inbounds ifelse(bias == LeftBias, (S[1], S[2], S[3], S[4], S[5], S[6], S[7], S[8], S[9], S[10], S[11]), (S[12], S[11], S[10], S[9], S[8], S[7], S[6], S[5], S[4], S[3], S[2]))
-        end
-    end
-end
-
-@inline weno_anchor(::WENO{N}, S) where N = @inbounds S[N]
-@inline weno_differences(::WENO{N}, S) where N = @inbounds ntuple(i -> S[i+1] - S[i], Val(2N - 2))
-
-# Stencil for vector invariant calculation of smoothness indicators in the horizontal direction
-# Parallel to the interpolation direction! (same as left/right stencil)
-@inline tangential_stencil_u(i, j, k, grid, scheme, bias, ::Val{1}, u) = weno_stencil_x(i, j, k, grid, scheme, bias, ℑyᵃᶠᵃ, u)
-@inline tangential_stencil_u(i, j, k, grid, scheme, bias, ::Val{2}, u) = weno_stencil_y(i, j, k, grid, scheme, bias, ℑyᵃᶠᵃ, u)
-@inline tangential_stencil_v(i, j, k, grid, scheme, bias, ::Val{1}, v) = weno_stencil_x(i, j, k, grid, scheme, bias, ℑxᶠᵃᵃ, v)
-@inline tangential_stencil_v(i, j, k, grid, scheme, bias, ::Val{2}, v) = weno_stencil_y(i, j, k, grid, scheme, bias, ℑxᶠᵃᵃ, v)
+# The differences that set the weights
+@inline smoothness_differences(i, j, k, grid, scheme, bias, dir, ℓ, ::AbstractSmoothnessStencil, args...) =  nothing
+@inline smoothness_differences(i, j, k, grid, scheme, bias, dir, ℓ,    stencil::FunctionStencil, args...) =  weno_differences(scheme, upwind_stencil(i, j, k, grid, scheme, bias, dir, ℓ, stencil.func, args...))
+@inline smoothness_differences(i, j, k, grid, scheme, bias, dir, ℓ,     ::VelocityStencil, u, v, args...) = (weno_differences(scheme, upwind_stencil(i, j, k, grid, scheme, bias, dir, ℓ, ℑyᵃᶠᵃ, u)),
+                                                                                                             weno_differences(scheme, upwind_stencil(i, j, k, grid, scheme, bias, dir, ℓ, ℑxᶠᵃᵃ, v)))
 
 # Trick to force compilation of Val(stencil-1) and avoid loops on the GPU
 @inline function metaprogrammed_weno_reconstruction(buffer)
@@ -543,7 +481,6 @@ end
     for stencil = 1:buffer
         elem[stencil] = :(ω[$stencil] * biased_p(scheme, Val($(stencil-1)), $(stencil_differences(buffer, stencil-1))))
     end
-
     return Expr(:call, :+, :ψ₀, elem...)
 end
 
@@ -572,55 +509,13 @@ for buffer in advection_buffers[2:end]
     @eval @inline weno_reconstruction(scheme::WENO{$buffer}, ψ₀, δ, ω) = @inbounds @muladd $(metaprogrammed_weno_reconstruction(buffer))
 end
 
-# Interpolation functions
-for (interp, dir, val) in zip([:xᶠᵃᵃ, :yᵃᶠᵃ, :zᵃᵃᶠ], [:x, :y, :z], [1, 2, 3])
-    interpolate_func = Symbol(:biased_interpolate_, interp)
-    stencil          = Symbol(:weno_stencil_, dir)
-
-    @eval begin
-        @inline function $interpolate_func(i, j, k, grid,
-                                            scheme::WENO{N, FT}, bias,
-                                            ψ, args...) where {N, FT}
-
-            S  = $stencil(i, j, k, grid, scheme, bias, ψ, args...)
-            ψ₀ = weno_anchor(scheme, S)
-            δ  = weno_differences(scheme, S)
-            ω  = biased_weno_weights(δ, grid, scheme, bias, args...)
-            return weno_reconstruction(scheme, ψ₀, δ, ω)
-        end
-
-        @inline function $interpolate_func(i, j, k, grid,
-                                            scheme::WENO{N, FT}, bias,
-                                            ψ, VI::AbstractSmoothnessStencil, args...) where {N, FT}
-
-            S  = $stencil(i, j, k, grid, scheme, bias, ψ, args...)
-            ψ₀ = weno_anchor(scheme, S)
-            δ  = weno_differences(scheme, S)
-            ω  = biased_weno_weights(δ, grid, scheme, bias, VI, args...)
-            return weno_reconstruction(scheme, ψ₀, δ, ω)
-        end
-
-        @inline function $interpolate_func(i, j, k, grid,
-                                            scheme::WENO{N, FT}, bias,
-                                            ψ, VI::VelocityStencil, u, v, args...) where {N, FT}
-
-            S  = $stencil(i, j, k, grid, scheme, bias, ψ, u, v, args...)
-            ψ₀ = weno_anchor(scheme, S)
-            δ  = weno_differences(scheme, S)
-            ω  = biased_weno_weights((i, j, k), grid, scheme, bias, Val($val), VI, u, v)
-            return weno_reconstruction(scheme, ψ₀, δ, ω)
-        end
-
-        @inline function $interpolate_func(i, j, k, grid,
-                                            scheme::WENO{N, FT}, bias,
-                                            ψ, VI::FunctionStencil, args...) where {N, FT}
-
-            S  = $stencil(i, j, k, grid, scheme, bias, ψ, args...)
-            ψ₀ = weno_anchor(scheme, S)
-            δ  = weno_differences(scheme, S)
-            Sₛ = $stencil(i, j, k, grid, scheme, bias, VI.func, args...)
-            ω  = biased_weno_weights(weno_differences(scheme, Sₛ), grid, scheme, bias, VI, args...)
-            return weno_reconstruction(scheme, ψ₀, δ, ω)
-        end
-    end
+@inline function weno_interpolate(i, j, k, grid, scheme::WENO, bias, dir, ℓ, stencil, ψ, args...)
+    ψₛ = upwind_stencil(i, j, k, grid, scheme, bias, dir, ℓ, ψ, args...)
+    δ  = weno_differences(scheme, ψₛ)
+    δˢ = smoothness_differences(i, j, k, grid, scheme, bias, dir, ℓ, stencil, args...)
+    ω  = biased_weno_weights(something(δˢ, δ), grid, scheme)
+    return weno_reconstruction(scheme, weno_anchor(scheme, ψₛ), δ, ω)
 end
+
+@inline biased_interpolate(i, j, k, grid, scheme::WENO, bias, dir, ℓ, ψ, args...) = weno_interpolate(i, j, k, grid, scheme, bias, dir, ℓ, DefaultStencil(), ψ, args...)
+@inline biased_interpolate(i, j, k, grid, scheme::WENO, bias, dir, ℓ, ψ, stencil::AbstractSmoothnessStencil, args...) = weno_interpolate(i, j, k, grid, scheme, bias, dir, ℓ, stencil, ψ, args...)

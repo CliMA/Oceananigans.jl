@@ -26,6 +26,29 @@ using Oceananigans.TurbulenceClosures: implicit_diffusion_solver, VerticallyImpl
     @test td_f32.cfl == 0.4f0
 end
 
+# An adaptor that converts Float64 to Float32, to check that adapting
+# AdaptiveVerticallyImplicitDiscretization passes its fields through `adapt`
+# (as is needed, for example, to convert a traced Δt for a Reactant kernel).
+struct Float32Adaptor end
+Adapt.adapt_storage(::Float32Adaptor, x::Float64) = Float32(x)
+
+@testset "Adapting AdaptiveVerticallyImplicitDiscretization" begin
+    td = AdaptiveVerticallyImplicitDiscretization(Float64; cfl=0.3)
+    td.Δt[] = 2.0
+
+    adapted = Adapt.adapt(Float32Adaptor(), td)
+    @test adapted isa AdaptiveVerticallyImplicitDiscretization
+    @test adapted.cfl isa Float32
+    @test adapted.Δt isa Float32
+    @test adapted.cfl == 0.3f0
+    @test adapted.Δt == 2.0f0
+
+    # Adapting for the CPU leaves the fields unchanged, but unwraps the Ref.
+    adapted = Adapt.adapt(Array, td)
+    @test adapted.cfl === 0.3
+    @test adapted.Δt === 2.0
+end
+
 @testset "AIVA scheme dispatch" begin
     for scheme in (WENO, Centered, UpwindBiased)
         extra_kw = scheme == WENO ? (; weight_computation = Oceananigans.Utils.NormalDivision) : (; )
@@ -186,6 +209,12 @@ end
     @test column_momentum(q) ≈ momentum₀
     @test minimum(q[1, 1, k] for k in 1:Nz) ≥ -sqrt(eps(eltype(grid)))
     @test momentum_height(q) > height₀
+
+    # A downdraft carries the top-face value into the column, so a uniform q stays uniform
+    set!(W, -5)
+    set!(q, 1)
+    implicit_step!(q, solver, nothing, nothing, nothing, clock, (;), Δt, scheme, (; w=W))
+    @test all(≈(1), interior(q))
 end
 
 @testset "NonhydrostaticModel steps w at vertical CFL ≫ 1" begin
@@ -551,10 +580,9 @@ end
 ##### Velocity cells whose area differs from the tracer columns either side (a narrowed strait face)
 #####
 
-using Oceananigans.Advection: vertical_velocityᶠᶜᶠ, vertical_velocityᶜᶠᶠ,
-                              explicit_velocity_scaleᶠᶜᶠ, explicit_velocity_scaleᶜᶠᶠ,
+using Oceananigans.Advection: explicit_velocity_scaleᶠᶜᶠ, explicit_velocity_scaleᶜᶠᶠ,
                               implicit_vertical_velocityᶠᶜᶠ, implicit_vertical_velocityᶜᶠᶠ,
-                              _symmetric_interpolate_xᶠᵃᵃ, _symmetric_interpolate_yᵃᶠᵃ
+                              symmetric_interpolate_xᶠᶜᶠ, symmetric_interpolate_yᶜᶠᶠ
 using Oceananigans.Operators: Az_qᶜᶜᶠ, Azᶠᶜᶠ, Azᶜᶠᶠ, Δzᶠᶜᶠ, Δzᶜᶠᶠ
 
 # Shrink the area of one row of u- or v-cells by `factor`, leaving the tracer columns and the face widths alone.
@@ -574,9 +602,9 @@ end
     factor = 8.5
     j₀     = 5
 
-    for (location, A, scale, implicit_w, velocity, transport, Az, Δzᶠ) in
-        ((:u, :Azᶠᶜᵃ, explicit_velocity_scaleᶠᶜᶠ, implicit_vertical_velocityᶠᶜᶠ, vertical_velocityᶠᶜᶠ, _symmetric_interpolate_xᶠᵃᵃ, Azᶠᶜᶠ, Δzᶠᶜᶠ),
-         (:v, :Azᶜᶠᵃ, explicit_velocity_scaleᶜᶠᶠ, implicit_vertical_velocityᶜᶠᶠ, vertical_velocityᶜᶠᶠ, _symmetric_interpolate_yᵃᶠᵃ, Azᶜᶠᶠ, Δzᶜᶠᶠ))
+    for (location, A, scale, implicit_w, transport, Az, Δzᶠ) in
+        ((:u, :Azᶠᶜᵃ, explicit_velocity_scaleᶠᶜᶠ, implicit_vertical_velocityᶠᶜᶠ, symmetric_interpolate_xᶠᶜᶠ, Azᶠᶜᶠ, Δzᶠᶜᶠ),
+         (:v, :Azᶜᶠᵃ, explicit_velocity_scaleᶜᶠᶠ, implicit_vertical_velocityᶜᶠᶠ, symmetric_interpolate_yᶜᶠᶠ, Azᶜᶠᶠ, Δzᶜᶠᶠ))
 
         grid = LatitudeLongitudeGrid(CPU(); size=(6, 10, 8), longitude=(0, 12), latitude=(-10, 10), z=(-80, 0),
                                      halo=(4, 4, 4), topology=(Periodic, Bounded, Bounded))
@@ -598,7 +626,6 @@ end
             s  = scale(i, j, k, grid, scheme, td, W)
 
             @testset "$location cell (j = $j, α = $(round(α, digits=2)))" begin
-                @test velocity(i, j, k, grid, scheme, W) ≈ T / Azᵥ rtol=1e-12
                 @test s ≈ min(1, cfl / α) rtol=1e-12
                 @test s * α ≤ cfl * (1 + 1e-12)
                 # explicit and implicit transports add up to the explicit flux's transport

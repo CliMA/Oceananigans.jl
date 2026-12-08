@@ -1,7 +1,5 @@
-using Oceananigans.TurbulenceClosures: implicit_step!
-using Oceananigans.ImmersedBoundaries: peripheral_node, MutableGridOfSomeKind
-
-import Oceananigans.TimeSteppers: rk_substep!, cache_current_fields!
+using Oceananigans.ImmersedBoundaries: MutableGridOfSomeKind, peripheral_node
+using Oceananigans.TimeSteppers: cache_current_fields!, implicit_step!, rk_substep!
 
 """
 $(TYPEDSIGNATURES)
@@ -11,7 +9,7 @@ Perform a single split Runge-Kutta substep for `HydrostaticFreeSurfaceModel`.
 Dispatches to the appropriate method based on the free surface type (explicit or implicit).
 The substep advances the state from the cached initial fields `Ψ⁻` using: `U = Ψ⁻ + Δτ * Gⁿ`.
 """
-rk_substep!(model::HydrostaticFreeSurfaceModel, Δτ, callbacks) =
+TimeSteppers.rk_substep!(model::HydrostaticFreeSurfaceModel, Δτ, callbacks) =
     rk_substep!(model, model.free_surface, model.grid, Δτ, callbacks)
 
 """
@@ -24,13 +22,14 @@ The order of operations for explicit free surfaces is:
 1. Compute momentum tendencies (baroclinic)
 2. Advance the free surface (barotropic step)
 3. Compute transport velocities for tracer advection
-4. Compute tracer tendencies
+4. Compute tracer tendencies and execute the `TracerTendencyCallsite` callbacks
 5. Advance grid scaling (for z-star coordinates)
 6. Advance velocities
 7. Correct barotropic mode to reconcile baroclinic and barotropic velocities
-8. Advance tracers
+8. Step open boundary conditions of the corrected velocities and correct the radiated boundary columns
+9. Advance tracers
 """
-@inline function rk_substep!(model, free_surface, grid, Δτ, callbacks)
+@inline function TimeSteppers.rk_substep!(model, free_surface, grid, Δτ, callbacks)
     @apply_regionally begin
         update_transport_velocities!(model.transport_velocities, model.velocities, free_surface)
 
@@ -48,13 +47,20 @@ The order of operations for explicit free surfaces is:
     u, v, _ = model.velocities
     fill_halo_regions!((u, v), model.clock, fields(model); async=true)
 
-    @apply_regionally begin
-        compute_tracer_tendencies!(model)
+    @apply_regionally compute_tracer_tendencies!(model)
+    execute_tracer_tendency_callbacks!(model, callbacks)
 
+    @apply_regionally begin
         # The barotropic correction integrates over the column, so it must follow the grid update
         rk_substep_grid!(grid, model, model.vertical_coordinate, Δτ)
 
         correct_barotropic_mode!(model, Δτ)
+
+        # Open boundaries see the corrected velocity, which the interior keeps
+        step_boundary_conditions!((u, v), model.clock, fields(model), Δτ)
+
+        # Bring the radiated boundary columns back onto the barotropic transport
+        correct_radiating_boundary_columns!(model, free_surface)
         rk_substep_tracers!(model.tracers, model, Δτ)
     end
 
@@ -70,10 +76,13 @@ For implicit free surfaces, a predictor-corrector approach is used:
 2. Enforce targeted open boundary transports on the predictor velocity
 3. Solve implicit free surface equation
 4. Correct velocities for the updated barotropic pressure gradient
-5. Advance grid scaling (for z-star coordinates)
-6. Advance tracers
+5. Compute tracer tendencies and execute the `TracerTendencyCallsite` callbacks
+6. Advance grid scaling (for z-star coordinates)
+7. Advance tracers
 """
-@inline function rk_substep!(model, free_surface::ImplicitFreeSurface, grid, Δτ, callbacks)
+@inline function TimeSteppers.rk_substep!(model, free_surface::ImplicitFreeSurface, grid, Δτ, callbacks)
+
+    u, v, _ = model.velocities
 
     @apply_regionally begin
         update_transport_velocities!(model.transport_velocities, model.velocities, free_surface)
@@ -83,6 +92,7 @@ For implicit free surfaces, a predictor-corrector approach is used:
 
         # Finally Substep! Advance grid, tracers, (predictor) momentum
         rk_substep_velocities!(model.velocities, model, Δτ)
+        step_boundary_conditions!((u, v), model.clock, fields(model), Δτ)
     end
 
     # Enforce targeted open boundary transports on the predictor velocity, before the
@@ -99,13 +109,15 @@ For implicit free surfaces, a predictor-corrector approach is used:
     end
 
     # Fill velocity halos
-    u, v, _ = model.velocities
     fill_halo_regions!((u, v), model.clock, fields(model))
 
     @apply_regionally begin
         compute_transport_velocities!(model, free_surface)
         compute_tracer_tendencies!(model)
+    end
+    execute_tracer_tendency_callbacks!(model, callbacks)
 
+    @apply_regionally begin
         # Advance grid (z-star scaling)
         rk_substep_grid!(model.grid, model, model.vertical_coordinate, Δτ)
 
@@ -148,10 +160,11 @@ function rk_substep_velocities!(velocities, model, Δt)
     rk_substep_velocity!(velocities, model, Δt, Val(:u))
     rk_substep_velocity!(velocities, model, Δt, Val(:v))
 
-    add_deferred_barotropic_acceleration!(velocities, model.grid, model.free_surface, Δt)
+    ηⁿ = get(model.timestepper.Ψ⁻, :η, nothing)
+    add_barotropic_acceleration!(velocities, model.grid, model.free_surface, ηⁿ, Δt)
     implicit_substep_velocity!(model, Δt, Val(:u))
     implicit_substep_velocity!(model, Δt, Val(:v))
-    add_deferred_barotropic_acceleration!(velocities, model.grid, model.free_surface, -Δt)
+    add_barotropic_acceleration!(velocities, model.grid, model.free_surface, ηⁿ, -Δt)
 
     return nothing
 end
@@ -181,7 +194,9 @@ end
                    fields(model),
                    Δt,
                    model.advection.momentum,
-                   model.velocities)
+                   model.velocities,
+                   nothing,
+                   model.forcing[name])
     return nothing
 end
 
@@ -207,6 +222,7 @@ function rk_substep_tracers!(tracers, model, Δt)
     foreach_name(tracers) do val_tracer_index, val_tracer_name
         rk_substep_tracer!(model, Δt, val_tracer_index, val_tracer_name)
     end
+    step_boundary_conditions!(tracers, model.clock, fields(model), Δt)
     return nothing
 end
 
@@ -237,7 +253,9 @@ end
                    fields(model),
                    Δt,
                    c_advection,
-                   c_velocities)
+                   c_velocities,
+                   nothing,
+                   model.forcing[tracer_name])
     return nothing
 end
 
@@ -255,6 +273,6 @@ end
 # accounting for the stretching factors from the new and the previous time step.
 @kernel function _rk_substep_tracer_field!(c, grid, Δt, Gⁿ, σc⁻)
     i, j, k = @index(Global, NTuple)
-    σᶜᶜⁿ = σⁿ(i, j, k, grid, Center(), Center(), Center())
-    @inbounds c[i, j, k] = (σc⁻[i, j, k] + Δt * Gⁿ[i, j, k]) / σᶜᶜⁿ
+    σ⁻¹ᶜᶜⁿ = σ⁻¹ⁿ(i, j, k, grid, Center(), Center(), Center())
+    @inbounds c[i, j, k] = (σc⁻[i, j, k] + Δt * Gⁿ[i, j, k]) * σ⁻¹ᶜᶜⁿ
 end

@@ -26,20 +26,16 @@
 @inline Σ₂₂(i, j, k, grid, v) = ∂yᵣᶜᶜᶜ(i, j, k, grid, v)
 @inline Σ₃₃(i, j, k, grid, w) = ∂zᶜᶜᶜ(i, j, k, grid, w)
 
-@inline tr_Σ(i, j, k, grid, u, v, w) =
-    Σ₁₁(i, j, k, grid, u) + Σ₂₂(i, j, k, grid, v) + Σ₃₃(i, j, k, grid, w)
+@inline tr_Σ(i, j, k, grid, u, v, w) = Σ₁₁(i, j, k, grid, u) + Σ₂₂(i, j, k, grid, v) + Σ₃₃(i, j, k, grid, w)
 
 # ffc
-@inline Σ₁₂(i, j, k, grid::AbstractGrid{FT}, u, v) where FT =
-    FT(0.5) * (∂y_u(i, j, k, grid, u) + ∂x_v(i, j, k, grid, v))
+@inline Σ₁₂(i, j, k, grid::AbstractGrid{FT}, u, v) where FT = FT(0.5) * (∂y_u(i, j, k, grid, u) + ∂x_v(i, j, k, grid, v))
 
 # fcf
-@inline Σ₁₃(i, j, k, grid::AbstractGrid{FT}, u, w) where FT =
-    FT(0.5) * (∂z_u(i, j, k, grid, u) + ∂x_w(i, j, k, grid, w))
+@inline Σ₁₃(i, j, k, grid::AbstractGrid{FT}, u, w) where FT = FT(0.5) * (∂z_u(i, j, k, grid, u) + ∂x_w(i, j, k, grid, w))
 
 # cff
-@inline Σ₂₃(i, j, k, grid::AbstractGrid{FT}, v, w) where FT =
-    FT(0.5) * (∂z_v(i, j, k, grid, v) + ∂y_w(i, j, k, grid, w))
+@inline Σ₂₃(i, j, k, grid::AbstractGrid{FT}, v, w) where FT = FT(0.5) * (∂z_v(i, j, k, grid, v) + ∂y_w(i, j, k, grid, w))
 
 @inline Σ₁₂²(i, j, k, grid, u, v) = Σ₁₂(i, j, k, grid, u, v)^2
 @inline Σ₁₃²(i, j, k, grid, u, w) = Σ₁₃(i, j, k, grid, u, w)^2
@@ -128,25 +124,16 @@ const norm_∂y_v = ∂y_v
 const norm_∂z_w = ∂z_w
 
 # ffc
-@inline norm_∂x_v(i, j, k, grid, v) =
-    Δᶠx_ffc(i, j, k, grid) / Δᶠy_ffc(i, j, k, grid) * ∂x_v(i, j, k, grid, v)
-
-@inline norm_∂y_u(i, j, k, grid, u) =
-    Δᶠy_ffc(i, j, k, grid) / Δᶠx_ffc(i, j, k, grid) * ∂y_u(i, j, k, grid, u)
+@inline norm_∂x_v(i, j, k, grid, v) = Δᶠx_ffc(i, j, k, grid) * Δᶠy⁻¹_ffc(i, j, k, grid) * ∂x_v(i, j, k, grid, v)
+@inline norm_∂y_u(i, j, k, grid, u) = Δᶠy_ffc(i, j, k, grid) * Δᶠx⁻¹_ffc(i, j, k, grid) * ∂y_u(i, j, k, grid, u)
 
 # fcf
-@inline norm_∂x_w(i, j, k, grid, w) =
-    Δᶠx_fcf(i, j, k, grid) / Δᶠz_fcf(i, j, k, grid) * ∂x_w(i, j, k, grid, w)
-
-@inline norm_∂z_u(i, j, k, grid, u) =
-    Δᶠz_fcf(i, j, k, grid) / Δᶠx_fcf(i, j, k, grid) * ∂z_u(i, j, k, grid, u)
+@inline norm_∂x_w(i, j, k, grid, w) = Δᶠx_fcf(i, j, k, grid) * Δᶠz⁻¹_fcf(i, j, k, grid) * ∂x_w(i, j, k, grid, w)
+@inline norm_∂z_u(i, j, k, grid, u) = Δᶠz_fcf(i, j, k, grid) * Δᶠx⁻¹_fcf(i, j, k, grid) * ∂z_u(i, j, k, grid, u)
 
 # cff
-@inline norm_∂y_w(i, j, k, grid, w) =
-    Δᶠy_cff(i, j, k, grid) / Δᶠz_cff(i, j, k, grid) * ∂y_w(i, j, k, grid, w)
-
-@inline norm_∂z_v(i, j, k, grid, v) =
-    Δᶠz_cff(i, j, k, grid) / Δᶠy_cff(i, j, k, grid) * ∂z_v(i, j, k, grid, v)
+@inline norm_∂y_w(i, j, k, grid, w) = Δᶠy_cff(i, j, k, grid) * Δᶠz⁻¹_cff(i, j, k, grid) * ∂y_w(i, j, k, grid, w)
+@inline norm_∂z_v(i, j, k, grid, v) = Δᶠz_cff(i, j, k, grid) * Δᶠy⁻¹_cff(i, j, k, grid) * ∂z_v(i, j, k, grid, v)
 
 # tracers
 @inline norm_∂x_c(i, j, k, grid, c) = Δᶠx_fcc(i, j, k, grid) * ∂xᵣᶠᶜᶜ(i, j, k, grid, c)

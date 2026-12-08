@@ -11,9 +11,9 @@ using Oceananigans.TurbulenceClosures: ExplicitTimeDiscretization
     δᶻc★ = δzᶜᶜᶠ(i, j, k, grid, c★, cⁿ⁺¹, cⁿ)
 
     @inbounds begin
-        vx₁ = C₁ * Vⁿ.x[i, j, k] / σⁿ(i, j, k, grid, f, c, c)
-        vy₁ = C₁ * Vⁿ.y[i, j, k] / σⁿ(i, j, k, grid, c, f, c)
-        vz₁ = C₁ * Vⁿ.z[i, j, k] / σⁿ(i, j, k, grid, c, c, f)
+        vx₁ = C₁ * Vⁿ.x[i, j, k] * σ⁻¹ⁿ(i, j, k, grid, f, c, c)
+        vy₁ = C₁ * Vⁿ.y[i, j, k] * σ⁻¹ⁿ(i, j, k, grid, c, f, c)
+        vz₁ = C₁ * Vⁿ.z[i, j, k] * σ⁻¹ⁿ(i, j, k, grid, c, c, f)
 
         vx₂ = C₂ * Vⁿ⁻¹.x[i, j, k] / σ⁻(i, j, k, grid, f, c, c)
         vy₂ = C₂ * Vⁿ⁻¹.y[i, j, k] / σ⁻(i, j, k, grid, c, f, c)
@@ -33,9 +33,9 @@ end
     δᶻc★ = δzᶜᶜᶠ(i, j, k, grid, c★, cⁿ⁺¹, cⁿ)
 
     @inbounds begin
-        vx₁ = Vⁿ.x[i, j, k] / σⁿ(i, j, k, grid, f, c, c)
-        vy₁ = Vⁿ.y[i, j, k] / σⁿ(i, j, k, grid, c, f, c)
-        vz₁ = Vⁿ.z[i, j, k] / σⁿ(i, j, k, grid, c, c, f)
+        vx₁ = Vⁿ.x[i, j, k] * σ⁻¹ⁿ(i, j, k, grid, f, c, c)
+        vy₁ = Vⁿ.y[i, j, k] * σ⁻¹ⁿ(i, j, k, grid, c, f, c)
+        vz₁ = Vⁿ.z[i, j, k] * σ⁻¹ⁿ(i, j, k, grid, c, c, f)
 
         K.x[i, j, k] = 2 * δˣc★ * vx₁
         K.y[i, j, k] = 2 * δʸc★ * vy₁
@@ -67,6 +67,23 @@ end
     Vⁿ.z[i, j, k] = zero(grid)
 
     compute_diffusive_fluxes!(Vⁿ, i, j, k, grid, clo, K, b, c, c_id, clk, fields)
+end
+
+# Vᵐ holds the stage flux and Vⁿ the running sum Σₘ βₘ Vᵐ
+@kernel function _accumulate_ssp_diffusive_fluxes!(Vⁿ, Vᵐ, grid::AbstractGrid, clo, K, b, c, c_id, clk, fields, β, keep)
+    i, j, k = @index(Global, NTuple)
+
+    Vᵐ.x[i, j, k] = zero(grid)
+    Vᵐ.y[i, j, k] = zero(grid)
+    Vᵐ.z[i, j, k] = zero(grid)
+
+    compute_diffusive_fluxes!(Vᵐ, i, j, k, grid, clo, K, b, c, c_id, clk, fields)
+
+    @inbounds begin
+        Vⁿ.x[i, j, k] = keep * Vⁿ.x[i, j, k] + β * Vᵐ.x[i, j, k]
+        Vⁿ.y[i, j, k] = keep * Vⁿ.y[i, j, k] + β * Vᵐ.y[i, j, k]
+        Vⁿ.z[i, j, k] = keep * Vⁿ.z[i, j, k] + β * Vᵐ.z[i, j, k]
+    end
 end
 
 # Deal with tuples of closures and closure_fields

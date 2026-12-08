@@ -3,14 +3,16 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 using Adapt: Adapt
 using Dates: Millisecond
 using TimesDates: TimeDate
-using Oceananigans: UpdateStateCallsite
+using Oceananigans: TracerTendencyCallsite, UpdateStateCallsite
 using Oceananigans.Grids: topological_tuple_length
-using Oceananigans.TimeSteppers: Clock
+using Oceananigans.TimeSteppers: Clock, AbstractLagrangianParticles
 using Oceananigans.Utils: kernel_time_step
 using Oceananigans.Advection: EnergyConserving, EnstrophyConserving
 using Oceananigans.TurbulenceClosures: CATKEVerticalDiffusivity
 using Oceananigans.TurbulenceClosures.Smagorinskys: LagrangianAveraging, DynamicSmagorinsky, Smagorinsky
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: ImplicitFreeSurface
+
+import Oceananigans.TimeSteppers: step_lagrangian_particles!, update_lagrangian_particle_state!
 
 function time_stepping_works_with_flat_dimensions(arch, topology)
     size = Tuple(1 for i = 1:topological_tuple_length(topology...))
@@ -27,6 +29,47 @@ mutable struct ΔtTypeRecorder
 end
 
 (recorder::ΔtTypeRecorder)(particles, model, Δt) = (recorder.Δt_type = typeof(Δt); nothing)
+
+η_cosine_forcing(i, j, k, grid, clock, model_fields) = cos(2π * clock.time / 20)
+
+# z-star reads the same forcing for the grid motion, so a constant tracer stays constant only if the solve and the grid agree
+function η_forcing_constancy_drift(arch, timestepper)
+    grid  = RectilinearGrid(arch; size=(4, 4, 4), x=(0, 1000), y=(0, 1000), z=MutableVerticalDiscretization((-100, 0)),
+                            topology=(Periodic, Periodic, Bounded))
+    model = HydrostaticFreeSurfaceModel(grid; timestepper, buoyancy=nothing, tracers=:c, vertical_coordinate=ZStarCoordinate(),
+                                        free_surface=SplitExplicitFreeSurface(grid; substeps=20),
+                                        forcing=(; η=Forcing(η_cosine_forcing; discrete_form=true)))
+    set!(model, c=1)
+    for _ in 1:40
+        time_step!(model, 0.5)
+    end
+    return maximum(abs, Array(interior(model.tracers.c)) .- 1)
+end
+
+# η(T) = (20 / 2π) sin(2π T / 20) for a uniform forcing: no pressure gradient, so only the time quadrature matters
+function η_forcing_error(arch, timestepper, Δt; stop_time = 5)
+    grid  = RectilinearGrid(arch; size=(4, 4, 1), x=(0, 1000), y=(0, 1000), z=(-100, 0), topology=(Periodic, Periodic, Bounded))
+    model = HydrostaticFreeSurfaceModel(grid; timestepper, buoyancy=nothing, tracers=(),
+                                        free_surface=SplitExplicitFreeSurface(grid; substeps=20),
+                                        forcing=(; η=Forcing(η_cosine_forcing; discrete_form=true)))
+    for _ in 1:round(Int, stop_time / Δt)
+        time_step!(model, Δt)
+    end
+    η = first(Array(interior(model.free_surface.displacement)))
+    return abs(η - 20 / 2π * sin(2π * stop_time / 20))
+end
+
+# Particles that advance their own state by `clock.last_stage_Δt` in `update_lagrangian_particle_state!`
+mutable struct ElapsedTimeParticles <: AbstractLagrangianParticles
+    elapsed_time :: Float64
+end
+
+step_lagrangian_particles!(::ElapsedTimeParticles, model, Δt) = nothing
+
+function update_lagrangian_particle_state!(particles::ElapsedTimeParticles, model)
+    particles.elapsed_time += model.clock.last_stage_Δt
+    return nothing
+end
 
 # ∂c/∂t = -c + t with c(0) = 0 has the exact solution c(t) = t - 1 + exp(-t).
 # The right-hand side is affine in (t, c), so an N-stage SplitRungeKutta scheme is
@@ -349,6 +392,69 @@ stokes_drifts = (UniformStokesDrift(),
 
 timesteppers = (:QuasiAdamsBashforth2, :RungeKutta3)
 
+#####
+##### A minimal model that is stepped by SSPRungeKutta3TimeStepper through its extension interface
+#####
+
+using Oceananigans: AbstractModel
+using Oceananigans.TimeSteppers: SSPRungeKutta3TimeStepper
+
+import Oceananigans: prognostic_fields, fields
+import Oceananigans.TimeSteppers: ssp_substep!, cache_current_fields!, update_state!,
+                                  update_stage_state!, finalize_time_step!
+
+# ∂c/∂t = -λ c, with every stage and every step recorded
+mutable struct DecayModel{TS, A, G, K, C, F} <: AbstractModel{TS, A}
+    architecture :: A
+    grid :: G
+    clock :: K
+    timestepper :: TS
+    c :: C
+    λ :: F
+    stages :: Vector{Int}
+    finished_iterations :: Vector{Int}
+end
+
+function DecayModel(grid; λ = 1, rounding = nothing)
+    c = CenterField(grid)
+    timestepper = SSPRungeKutta3TimeStepper(grid, (; c); rounding)
+    clock = Clock{eltype(grid)}(time = 0)
+    return DecayModel(grid.architecture, grid, clock, timestepper, c, convert(eltype(grid), λ), Int[], Int[])
+end
+
+prognostic_fields(model::DecayModel) = (; c = model.c)
+fields(model::DecayModel) = prognostic_fields(model)
+update_state!(model::DecayModel, callbacks = []; kw...) = nothing
+cache_current_fields!(model::DecayModel) = parent(model.timestepper.Ψ⁻.c) .= parent(model.c)
+
+function ssp_substep!(model::DecayModel, Δt, a, b, callbacks)
+    c⁻ = interior(model.timestepper.Ψ⁻.c)
+    c = interior(model.c)
+    c .= a .* c⁻ .+ b .* (c .- Δt .* model.λ .* c)
+    return nothing
+end
+
+function update_stage_state!(model::DecayModel, stage, callbacks)
+    push!(model.stages, stage)
+    return nothing
+end
+
+function finalize_time_step!(model::DecayModel, Δt, callbacks)
+    push!(model.finished_iterations, model.clock.iteration)
+    return nothing
+end
+
+function decay_error(Δt; T = 1)
+    grid = RectilinearGrid(CPU(), size = (1, 1, 1), extent = (1, 1, 1))
+    model = DecayModel(grid)
+    set!(model.c, 1)
+    Nt = round(Int, T / Δt)
+    for _ in 1:Nt
+        time_step!(model, Δt)
+    end
+    return abs(model.c[1, 1, 1] - exp(-T))
+end
+
 @testset "Time stepping" begin
     @testset "Clock equality and isapprox" begin
         clock1 = Clock(time=1.0, last_Δt=1.0, last_stage_Δt=1.0, iteration=1, stage=1)
@@ -476,6 +582,57 @@ timesteppers = (:QuasiAdamsBashforth2, :RungeKutta3)
         end
     end
 
+    @testset "Lagrangian particle state advances with the clock" begin
+        for arch in archs
+            grid = RectilinearGrid(arch, size=(2, 2, 2), extent=(1, 1, 1))
+
+            for timestepper in (:QuasiAdamsBashforth2, :RungeKutta3)
+                model = NonhydrostaticModel(grid; timestepper, particles=ElapsedTimeParticles(0))
+                time_step!(model, 1)
+                time_step!(model, 2)
+                @test model.particles.elapsed_time ≈ model.clock.time
+            end
+
+            for timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta2, :SplitRungeKutta3, :SplitRungeKutta4, :SplitRungeKutta5)
+                model = HydrostaticFreeSurfaceModel(grid; timestepper, particles=ElapsedTimeParticles(0))
+                time_step!(model, 1)
+                time_step!(model, 2)
+                @test model.particles.elapsed_time ≈ model.clock.time
+            end
+        end
+    end
+
+    @testset "SSPRungeKutta3 integrates the η forcing with the stage quadrature [$arch]" for arch in archs
+        errors = [η_forcing_error(arch, :SSPRungeKutta3, Δt) for Δt in (0.2, 0.1, 0.05)]
+        @test all(log2(errors[i] / errors[i+1]) > 3 for i in 1:length(errors)-1)
+        @test η_forcing_constancy_drift(arch, :SSPRungeKutta3) < 1e-10
+    end
+
+    @testset "Multi-stage time steppers execute TracerTendencyCallsite callbacks at every stage [$arch, $timestepper]" for
+        arch in archs, timestepper in (:SplitRungeKutta3, :SSPRungeKutta3)
+
+        grid = RectilinearGrid(arch; size=(4, 4, 4), extent=(1, 1, 1), topology=(Periodic, Periodic, Bounded))
+        model = HydrostaticFreeSurfaceModel(grid; timestepper, tracers=:c, buoyancy=nothing,
+                                            free_surface=SplitExplicitFreeSurface(grid; substeps=4))
+        simulation = Simulation(model; Δt=1e-3, stop_iteration=2, verbose=false)
+        executions = Ref(0)
+        add_callback!(simulation, sim -> (executions[] += 1; nothing), IterationInterval(1); callsite=TracerTendencyCallsite())
+        run!(simulation)
+        @test executions[] == 6
+    end
+
+    @testset "CATKE steps with multi-stage time steppers [$arch, $timestepper]" for
+        arch in archs, timestepper in (:SplitRungeKutta3, :SSPRungeKutta3)
+
+        grid = RectilinearGrid(arch; size=(4, 4, 8), extent=(1000, 1000, 100), topology=(Periodic, Periodic, Bounded))
+        model = HydrostaticFreeSurfaceModel(grid; timestepper, tracers=:b, buoyancy=BuoyancyTracer(),
+                                            closure=CATKEVerticalDiffusivity(),
+                                            free_surface=SplitExplicitFreeSurface(grid; substeps=4))
+        set!(model, b=(x, y, z) -> 1e-5 * z, e=1e-5)
+        time_step!(model, 10)
+        @test all(isfinite, Array(interior(model.tracers.e)))
+    end
+
     @testset "SplitRungeKutta stages evaluate time-dependent forcing at the stage time" begin
         split_runge_kutta_timesteppers = (:SplitRungeKutta2, :SplitRungeKutta3, :SplitRungeKutta4, :SplitRungeKutta5)
 
@@ -487,7 +644,7 @@ timesteppers = (:QuasiAdamsBashforth2, :RungeKutta3)
             # If every stage sees tⁿ instead, c(t) = t (t - Δt) / 2.
             forcing = Forcing((x, y, z, t) -> t)
 
-            for timestepper in split_runge_kutta_timesteppers
+            for timestepper in (split_runge_kutta_timesteppers..., :SSPRungeKutta3)
                 model = HydrostaticFreeSurfaceModel(grid; timestepper, tracers=:c, forcing=(; c=forcing),
                                                     velocities=PrescribedVelocityFields())
                 for n in 1:3
@@ -503,7 +660,7 @@ timesteppers = (:QuasiAdamsBashforth2, :RungeKutta3)
             # Float32 round-off (~1e-7) requires coarse steps to resolve the 4th- and 5th-order errors.
             Δts = FT == Float32 ? (1.0, 0.5, 0.25) : (0.2, 0.1, 0.05)
 
-            for (timestepper, order) in zip(split_runge_kutta_timesteppers, (2, 3, 4, 5))
+            for (timestepper, order) in zip((split_runge_kutta_timesteppers..., :SSPRungeKutta3), (2, 3, 4, 5, 3))
                 errors = [time_dependent_forcing_error(arch, FT, timestepper, Δt) for Δt in Δts]
                 observed_orders = [log2(errors[i] / errors[i+1]) for i in 1:length(Δts)-1]
                 @test all(observed_orders .> order - 0.3)
@@ -732,5 +889,25 @@ timesteppers = (:QuasiAdamsBashforth2, :RungeKutta3)
 
     @testset "Tracer conservation in channel [$(summary(arch)), $FT]" for arch in archs, FT in float_types
         tracer_conserved_in_channel(arch, FT, 10)
+    end
+
+    @testset "SSPRungeKutta3TimeStepper extension interface" begin
+        grid = RectilinearGrid(CPU(), size = (1, 1, 1), extent = (1, 1, 1))
+
+        @test isnothing(DecayModel(grid).timestepper.rounding)
+        @test DecayModel(grid; rounding = :stochastic).timestepper.rounding === :stochastic
+
+        model = DecayModel(grid)
+        set!(model.c, 1)
+        for _ in 1:2
+            time_step!(model, 0.1)
+        end
+
+        @test model.stages == [1, 2, 3, 1, 2, 3]
+        @test model.finished_iterations == [1, 2]
+        @test model.clock.time ≈ 0.2
+
+        errors = [decay_error(Δt) for Δt in (0.1, 0.05)]
+        @test log2(errors[1] / errors[2]) ≈ 3 atol = 0.1
     end
 end

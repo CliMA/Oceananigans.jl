@@ -33,15 +33,37 @@ struct VerticallyImplicitTimeDiscretization <: AbstractTimeDiscretization end
 
 Base.summary(::VerticallyImplicitTimeDiscretization) = "VerticallyImplicitTimeDiscretization"
 
+"""
+    IMEXTimeDiscretization(implicit_coefficient=nothing)
+
+Time discretization of a term split as `Fₑ + λ φ`, where `Fₑ` is integrated explicitly and `λ φ`
+by the vertical tridiagonal solver.
+
+For a `Flux` boundary condition the split is `J ≈ Fₑ + λ φᵦ`, where `φᵦ` is the boundary-cell value.
+Without `implicit_coefficient`, the condition chooses the split; otherwise the flux is `Fₑ` and
+`λ = implicit_coefficient`. A [`Relaxation`](@ref) always chooses its own split.
+"""
+struct IMEXTimeDiscretization{C} <: AbstractTimeDiscretization
+    implicit_coefficient :: C
+end
+
+IMEXTimeDiscretization() = IMEXTimeDiscretization(nothing)
+
+Base.summary(::IMEXTimeDiscretization) = "IMEXTimeDiscretization"
+
+Adapt.adapt_structure(to, td::IMEXTimeDiscretization) =
+    IMEXTimeDiscretization(Adapt.adapt(to, td.implicit_coefficient))
+
 struct AdaptiveVerticallyImplicitDiscretization{FT, R} <: AbstractTimeDiscretization
     cfl :: FT
     Δt  :: R
 end
 
 """
-    AdaptiveVerticallyImplicitDiscretization([FT = Oceananigans.defaults.FloatType]; cfl = 0.5)
+$(SIGNATURES)
 
-An adaptively implicit vertical discretization scheme following Shchepetkin (2015) / CROCO.
+An adaptively implicit vertical discretization scheme following [Shchepetkin (2015)](@cite Shchepetkin2015),
+as implemented in the [Coastal and Regional Ocean COmmunity model (CROCO)](https://www.croco-ocean.org).
 
 Splits vertical advection into explicit and implicit parts based on the local vertical Courant number
 `α = |w| Δt / Δz`. When `α ≤ cfl`, advection is fully explicit using `explicit_scheme`. When `α > cfl`,
@@ -69,6 +91,11 @@ julia> AdaptiveVerticallyImplicitDiscretization(cfl=0.3)
 AdaptiveVerticallyImplicitDiscretization:
 └── cfl: 0.3
 ```
+
+References
+==========
+* Shchepetkin, A. F. (2015). "An adaptive, Courant-number-dependent implicit scheme for vertical
+  advection in oceanic modeling." Ocean Modelling, 91, 38-69.
 """
 function AdaptiveVerticallyImplicitDiscretization(FT::DataType = Oceananigans.defaults.FloatType; cfl = 0.5)
     cfl = convert(FT, cfl)
@@ -77,7 +104,7 @@ function AdaptiveVerticallyImplicitDiscretization(FT::DataType = Oceananigans.de
 end
 
 Adapt.adapt_structure(to, a::AdaptiveVerticallyImplicitDiscretization) =
-    AdaptiveVerticallyImplicitDiscretization(a.cfl, a.Δt[])
+    AdaptiveVerticallyImplicitDiscretization(Adapt.adapt(to, a.cfl), Adapt.adapt(to, a.Δt[]))
 
 Base.summary(a::AdaptiveVerticallyImplicitDiscretization) =
     string("AdaptiveVerticallyImplicitDiscretization(cfl=$(a.cfl))")

@@ -32,7 +32,7 @@ to an increase of the quantity in the interior of the domain. The same logic hol
 west, north, and south boundaries.
 
 The type parameter `TD` records the `time_discretization` of the flux: `ExplicitTimeDiscretization`
-for an ordinary flux, or `IMEXFluxTimeDiscretization` for an affine flux whose linear part
+for an ordinary flux, or `IMEXTimeDiscretization` for an affine flux whose linear part
 is integrated implicitly by the vertical solver.
 """
 struct Flux{TD} <: AbstractBoundaryConditionClassification
@@ -99,6 +99,14 @@ struct NormalFlow{MS} <: AbstractBoundaryConditionClassification
 end
 
 NormalFlow() = NormalFlow(nothing)
+
+"""
+    struct BalancedTransport
+
+A [`NormalFlow`](@ref) `scheme` that imposes the given value and lets the net-zero transport
+correction adjust it, for prescribed inflow and outflow that need not balance exactly.
+"""
+struct BalancedTransport end
 
 (normal_flow::NormalFlow)() = normal_flow
 
