@@ -442,6 +442,18 @@ end
         @test_throws OverflowError StaticStridesOffsetArray(array_slice, typemax(Int), 0)
     end
 
+    @testset "StaticStridesOffsetArray indexing" begin
+        underlying_data = reshape(collect(1.0:60.0), 3, 4, 5)
+        array = StaticStridesOffsetArray(copy(underlying_data), -1, 2, 0)
+        @test all(array[i, j, k] == underlying_data[i + 1, j - 2, k] for i in 0:2, j in 3:6, k in 1:5)
+
+        array[2, 6, 5] = -1
+        @test parent(array)[3, 4, 5] == -1
+
+        @test_throws BoundsError(array, (3, 3, 1)) array[3, 3, 1]
+        @test_throws BoundsError(array, (0, 2, 1)) array[0, 2, 1] = 0
+    end
+
     @testset "Field initialization" begin
         @info "  Testing Field initialization..."
 
