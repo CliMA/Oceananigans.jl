@@ -12,7 +12,7 @@ using Printf
 
 Lx = 200kilometers
 H  = 2000meters
-Nx = 400
+Nx = 200
 Nz = 100
 
 shelf_depth = 500meters
@@ -24,12 +24,12 @@ function bathymetry(x)
     return - shelf_depth - (H - shelf_depth) * ξ
 end
 
-underlying_grid = RectilinearGrid(size = (Nx, Nz), halo = (4, 4),
+underlying_grid = RectilinearGrid(size = (Nx, Nz), halo = (7, 7),
                                   x = (0, Lx),
                                   z = MutableVerticalDiscretization((-H, 0)),
                                   topology = (Bounded, Flat, Bounded))
 
-bottoms = CutCellBottom(bathymetry; minimum_fractional_cell_height=0.001)
+bottom = CutCellBottom(bathymetry; minimum_fractional_cell_height=0.001)
 
 thermal_expansion = 2e-4
 reference_density = 1027
@@ -40,7 +40,7 @@ dense_temperature   = 0
 ambient_temperature = 10
 initial_temperature(x, z) = x < slope_start ? dense_temperature : ambient_temperature
 
-stop_time = 1day
+stop_time = 40hours
 save_interval = 10minutes
 
 function run_overflow(name, bottom, tracer_advection)
@@ -56,7 +56,7 @@ function run_overflow(name, bottom, tracer_advection)
 
     set!(model, T=initial_temperature)
 
-    simulation = Simulation(model; Δt=2minutes, stop_time)
+    simulation = Simulation(model; Δt=0.4minutes, stop_time)
 
     progress(sim) = @info @sprintf("%7s | iter %4d | t = %s | max|u| = %.2e m s⁻¹ | max|w| = %.2e m s⁻¹", name,
                                    iteration(sim), prettytime(sim), maximum(abs, sim.model.velocities.u),
@@ -121,8 +121,8 @@ titles = (weno = "WENO", thinc = "THINCBVD") # partial = "partial cells", cut = 
 
 timeseries = NamedTuple(name => NamedTuple(variable => FieldTimeSeries("cut_cell_overflow_$name.jld2", string(variable))
                                            for variable in (:ρ, :ω, :w))
-                        for name in keys(bottoms))
-times = timeseries.full.ρ.times
+                        for name in keys(advections))
+times = timeseries.weno.ρ.times
 
 function masked(field_timeseries, n)
     data = copy(interior(field_timeseries[n], :, 1, :))
@@ -151,7 +151,7 @@ for (row, variable) in enumerate(keys(variables))
     attributes = variables[variable]
     local heatmap_plot
 
-    for (column, name) in enumerate(keys(bottoms))
+    for (column, name) in enumerate(keys(advections))
         field_timeseries = timeseries[name][variable]
         ℓx, _, ℓz = Oceananigans.Fields.instantiated_location(field_timeseries)
         x = xnodes(underlying_grid, ℓx) ./ 1e3

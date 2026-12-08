@@ -42,7 +42,7 @@ function TimeSteppers.ssp_substep!(model::HydrostaticFreeSurfaceModel, Δt, a, b
     u, v, _ = model.velocities
     fill_halo_regions!((u, v), model.clock, fields(model); async=true)
 
-    @apply_regionally compute_tracer_tendencies!(model)
+    @apply_regionally compute_tracer_tendencies!(model, Δt)
     execute_tracer_tendency_callbacks!(model, callbacks)
 
     @apply_regionally begin
