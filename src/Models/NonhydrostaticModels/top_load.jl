@@ -112,23 +112,17 @@ function top_load_potential(grid::ImmersedTopIBG, buoyancy, reference_tracers::N
     buoyancy = materialize_buoyancy(buoyancy, grid)
     arch = architecture(grid)
     names = keys(reference_tracers)
-    underlying_grid = grid.underlying_grid
 
-    reference_tracer_fields = NamedTuple{names}(ntuple(n -> CenterField(underlying_grid), length(names)))
-    masked_tracers          = NamedTuple{names}(ntuple(n -> CenterField(grid), length(names)))
+    masked_tracers = NamedTuple{names}(ntuple(n -> CenterField(grid), length(names)))
 
     for name in names
-        set!(reference_tracer_fields[name], reference_tracers[name])
-        fill_halo_regions!(reference_tracer_fields[name])
-
         set!(masked_tracers[name], reference_tracers[name])
         mask_immersed_field!(masked_tracers[name])
         fill_halo_regions!(masked_tracers[name])
     end
 
-    reference_pressure = CenterField(underlying_grid)
+    reference_pressure = reference_hydrostatic_pressure(grid, buoyancy, reference_tracers)
     masked_pressure    = CenterField(grid)
-    launch!(arch, grid, :xy, _compute_reference_hydrostatic_pressure!, reference_pressure, grid, buoyancy, reference_tracer_fields)
     launch!(arch, grid, :xy, _compute_unloaded_hydrostatic_pressure!, masked_pressure, grid, buoyancy, masked_tracers)
 
     Φ = Field{Center, Center, Nothing}(grid)
@@ -136,6 +130,28 @@ function top_load_potential(grid::ImmersedTopIBG, buoyancy, reference_tracers::N
     fill_halo_regions!(Φ)
 
     return Φ
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Return the hydrostatic pressure anomaly of `reference_tracers` on the underlying grid of `grid`,
+integrated from the top of the domain as if there were no immersed top.
+"""
+function reference_hydrostatic_pressure(grid::ImmersedTopIBG, buoyancy, reference_tracers::NamedTuple)
+    names = keys(reference_tracers)
+    underlying_grid = grid.underlying_grid
+    reference_tracer_fields = NamedTuple{names}(ntuple(n -> CenterField(underlying_grid), length(names)))
+
+    for name in names
+        set!(reference_tracer_fields[name], reference_tracers[name])
+        fill_halo_regions!(reference_tracer_fields[name])
+    end
+
+    p = CenterField(underlying_grid)
+    launch!(architecture(grid), grid, :xy, _compute_reference_hydrostatic_pressure!, p, grid, buoyancy, reference_tracer_fields)
+
+    return p
 end
 
 @kernel function _compute_reference_hydrostatic_pressure!(p, grid, buoyancy, C)

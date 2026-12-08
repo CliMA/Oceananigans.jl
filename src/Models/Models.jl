@@ -15,7 +15,7 @@ export
     LinearFormulation, QuadraticFormulation,
     BoundaryAdjacentMean, boundary_total_area,
     initialize_boundary_transport, enforce_net_zero_transport!,
-    TopLoad, top_load_potential
+    TopLoad, top_load_potential, PorousFlux
 
 using Adapt: Adapt, adapt
 using GPUArraysCore: GPUArraysCore
@@ -136,7 +136,7 @@ using .NonhydrostaticModels: NonhydrostaticModel, PressureField, BackgroundField
 using .HydrostaticFreeSurfaceModels:
     HydrostaticFreeSurfaceModel,
     ExplicitFreeSurface, ImplicitFreeSurface, SplitExplicitFreeSurface,
-    PrescribedVelocityFields, ZStarCoordinate, ZCoordinate
+    PrescribedVelocityFields, ZStarCoordinate, ZCoordinate, PorousFlux
 
 using .ShallowWaterModels: ShallowWaterModel, ConservativeFormulation, VectorInvariantFormulation
 using .LagrangianParticleTracking: LagrangianParticles, DroguedParticleDynamics, CountingSort, ComparisonSort,

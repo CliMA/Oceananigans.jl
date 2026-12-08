@@ -16,7 +16,7 @@ For static grids, only step 2 is performed. The `velocities` argument can be eit
 """
 function update_vertical_velocities!(velocities, grid, model; parameters = surface_kernel_parameters(grid))
     update_grid_vertical_velocity!(velocities, model, grid, model.vertical_coordinate; parameters)
-    compute_w_from_continuity!(velocities, grid; parameters)
+    compute_w_from_continuity!(velocities, grid, get(model.forcing, :η, nothing); parameters)
     return nothing
 end
 
@@ -32,7 +32,7 @@ update_grid_vertical_velocity!(velocities, model, grid, ztype; kw...) = nothing
 
 """
     compute_w_from_continuity!(model; kwargs...)
-    compute_w_from_continuity!(velocities, grid; parameters=surface_kernel_parameters(grid))
+    compute_w_from_continuity!(velocities, grid, volume_forcing=nothing; parameters=surface_kernel_parameters(grid))
 
 Compute the vertical velocity `w` by integrating the continuity equation from the bottom upwards:
 
@@ -40,7 +40,8 @@ Compute the vertical velocity `w` by integrating the continuity equation from th
 w^{n+1} = -\\int [\\partial u / \\partial x + \\partial v / \\partial y + \\partial_t \\sigma] dz
 ```
 
-where `∂t_σ` is the time derivative of the grid stretching factor (zero for static grids).
+where `∂t_σ` is the time derivative of the grid stretching factor (zero for static grids),
+plus the cell volume sources of `volume_forcing`, such as a [`PorousFlux`](@ref).
 
 The first method dispatches on `model.velocities` and `model.grid`. The second method
 allows computing `w` for arbitrary velocity fields (e.g., `model.transport_velocities`).
@@ -48,8 +49,11 @@ allows computing `w` for arbitrary velocity fields (e.g., `model.transport_veloc
 compute_w_from_continuity!(model; kwargs...) =
     compute_w_from_continuity!(model.velocities, model.grid; kwargs...)
 
-compute_w_from_continuity!(velocities, grid; parameters = surface_kernel_parameters(grid)) =
-    launch!(architecture(grid), grid, parameters, _compute_w_from_continuity!, velocities, grid)
+compute_w_from_continuity!(velocities, grid, volume_forcing=nothing; parameters = surface_kernel_parameters(grid)) =
+    launch!(architecture(grid), grid, parameters, _compute_w_from_continuity!, velocities, grid, volume_forcing)
+
+# Volume added to cell `(i, j, k)` per unit horizontal area, extended by `PorousVolumeFlux`
+@inline volume_sourceᶜᶜᶜ(i, j, k, grid, volume_forcing) = zero(grid)
 
 # If the grid is following the free surface, then the derivative of the moving grid is:
 #
@@ -75,7 +79,7 @@ compute_w_from_continuity!(velocities, grid; parameters = surface_kernel_paramet
 # Restart the integral in immersed cells, so `w` vanishes inside an immersed top
 @inline reset_immersed_w(wᵏ, immersed, grid::ImmersedTopIBG) = ifelse(immersed, zero(grid), wᵏ)
 
-@kernel function _compute_w_from_continuity!(U, grid)
+@kernel function _compute_w_from_continuity!(U, grid, volume_forcing)
     i, j = @index(Global, NTuple)
 
     u, v, w = U
@@ -85,7 +89,7 @@ compute_w_from_continuity!(velocities, grid; parameters = surface_kernel_paramet
     Nz = size(grid, 3)
     for k in 2:Nz+1
         δ = flux_div_xyᶜᶜᶜ(i, j, k-1, grid, u, v) * Az⁻¹ᶜᶜᶜ(i, j, k-1, grid)
-        w̃ = Δrᶜᶜᶜ(i, j, k-1, grid) * ∂t_σ(i, j, k-1, grid)
+        w̃ = Δrᶜᶜᶜ(i, j, k-1, grid) * ∂t_σ(i, j, k-1, grid) - volume_sourceᶜᶜᶜ(i, j, k-1, grid, volume_forcing)
 
         # We do not account for grid changes in immersed cells
         immersed = immersed_cell(i, j, k-1, grid)

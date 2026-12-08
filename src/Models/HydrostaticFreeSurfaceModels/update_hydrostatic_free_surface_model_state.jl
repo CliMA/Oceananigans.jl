@@ -75,6 +75,8 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
     fill_halo_regions!(model.closure_fields; only_local_halos=true)
     fill_halo_regions!(model.pressure.pHY′; only_local_halos=true)
 
+    @apply_regionally compute_porous_flux!(get(model.forcing, :η, nothing), model)
+
     [callback(model) for callback in callbacks if callback.callsite isa UpdateStateCallsite]
 
     update_biogeochemical_state!(model.biogeochemistry, model)
