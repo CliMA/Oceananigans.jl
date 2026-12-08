@@ -427,6 +427,22 @@ end
             end
         end
 
+        mixed_float_types = ((Float64, Float32), (Float32, Float64))
+
+        @testset "SmagorinskyLilly($closure_FT) on $grid_FT [$(typeof(arch))]" for arch in archs, (closure_FT, grid_FT) in mixed_float_types
+            grid =RectilinearGrid(arch, grid_FT; size=(2, 2, 2), extent=(1, 1, 1))
+
+            function eddy_viscosity(closure)
+                model = NonhydrostaticModel(grid; closure, buoyancy=BuoyancyTracer(), tracers=:b)
+                set!(model, u=(x, y, z) -> z, b=(x, y, z) -> z / 10)
+                return Array(interior(model.closure_fields.νₑ))
+            end
+
+            νₑ = eddy_viscosity(SmagorinskyLilly(closure_FT))
+            @test νₑ ≈ eddy_viscosity(SmagorinskyLilly(grid_FT)) rtol=sqrt(eps(Float32))
+            @test all(0 .< νₑ .< eddy_viscosity(SmagorinskyLilly(closure_FT, Cb=0)))
+        end
+
         c = Center()
         f = Face()
         ri_based = @test_logs (:warn, r"^RiBasedVerticalDiffusivity is an experimental turbulence closure") RiBasedVerticalDiffusivity()
@@ -720,12 +736,12 @@ end
             Δt = 1
 
             # The trailing arguments are advection, w, density, the top, bottom and immersed boundary
-            # conditions, and the field being stepped; none of them contribute here.
+            # conditions, the field being stepped, and the forcing; none of them contribute here.
             coefficient(marker, k) =
                 get_coefficient(1, 1, k, grid, marker, nothing, ZDirection(),
                                 closure, nothing, nothing, LX(), Center(), LZ(),
                                 Δt, clock, NamedTuple(),
-                                nothing, nothing, nothing, nothing, nothing, nothing, nothing)
+                                nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing)
 
             # Assembling the rows on the host reads grid metrics one level at a time, which on a
             # stretched GPU grid are device arrays. `runtests.jl` happens to wrap the whole suite in
