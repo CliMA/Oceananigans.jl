@@ -7,6 +7,10 @@ env:
   XLA_REACTANT_GPU_PREALLOCATE: false
   OCEANANIGANS_DIR: "$HOME/Oceananigans.jl-$BUILDKITE_BUILD_NUMBER"
   JULIA_CUDA_USE_COMPAT: false
+  # Path at which `.buildkite/run-at-fixed-path.sh` mounts the checkout of each job
+  OCEANANIGANS_FIXED_DIR: "$BUILDKITE_HOME/Oceananigans.jl-fixed"
+  # Size of Julia's native code cache (Julia >= 1.14, default 512 MiB): one CPU test run alone writes ~5 GiB
+  JULIA_OBJCACHE_CAPACITY: "17179869184"
 agents:
   queue: "Oceananigans"
 with:
@@ -151,7 +155,7 @@ steps:
 
       # Run tests (but don't exit immediately so we can upload coverage even if tests fail)
       set +e
-      julia +$JULIA_VERSION -O0 --color=yes --project -e \
+      .buildkite/run-at-fixed-path.sh julia +$JULIA_VERSION -O0 --color=yes --project -e \
         'using Pkg;
          Pkg.test("Oceananigans";
            coverage=true,
@@ -219,7 +223,7 @@ steps:
       # Run tests (but don't exit immediately so we can upload coverage even if tests fail)
       set +e
       # Remove --check-bounds=auto when https://github.com/EnzymeAD/Reactant.jl/issues/2347 is fixed
-      julia +$JULIA_VERSION_ENZYME -O0 --color=yes --project -e \
+      .buildkite/run-at-fixed-path.sh julia +$JULIA_VERSION_ENZYME -O0 --color=yes --project -e \
         'using Pkg;
          Pkg.test("Oceananigans";
            coverage=true,
