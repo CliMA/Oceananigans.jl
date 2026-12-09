@@ -64,7 +64,7 @@ Oceananigans.Architectures.unified_array(::ReactantState, a) = a
 function Oceananigans.Distributed(arch::ReactantState; devices=nothing,
                                   partition=nothing, communicator=nothing, synchronized_communication=true, kw...)
 
-    # MPIReactantDistributed case
+    # ReactantMPI case
     if !isnothing(communicator)
         synchronized_communication || throw(ArgumentError("Asynchronous communication is not supported for Distributed(ReactantState(); communicator)."))
         mpi_arch = DistributedComputations.distributed_architecture(arch; devices, partition, communicator, synchronized_communication, kw...)
