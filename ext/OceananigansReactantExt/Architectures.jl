@@ -152,7 +152,7 @@ function DistributedComputations.irecv!(state, array::AnyConcreteReactantArray, 
     return nothing
 end
 
-# One `Waitall` for all sides lets Reactant fuse (dag fusion of jit calls) each pass's sends, receives and 
+# One `Waitall` for all sides lets Reactant fuse (dag fusion of jit calls) each pass's sends, receives and
 # wait into a single call.
 function DistributedComputations.waitall_requests!(sides::Tuple{Vararg{Union{Nothing, ReactantRequests}}})
     active_sides = filter(side -> side isa ReactantRequests, sides)
