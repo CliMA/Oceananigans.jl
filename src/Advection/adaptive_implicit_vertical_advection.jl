@@ -31,8 +31,7 @@ const AVID = AdaptiveVerticallyImplicitDiscretization
     return ifelse(α > td.cfl, td.cfl / α, one(α))
 end
 
-# The momentum scales use the velocity of the transport the flux carries, as the implicit split does, so
-# that the explicit and implicit parts add up where a velocity cell's area differs from its tracer columns'
+# Average transport instead of velocity like in the implicit part
 @inline function explicit_velocity_scaleᶠᶜᶠ(i, j, k, grid, scheme, td::AVID, W)
     Δt = _unwrap_for_gpu(td.Δt)
     Δz⁻¹ = Δz⁻¹ᶠᶜᶠ(i, j, k, grid)
