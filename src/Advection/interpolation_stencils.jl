@@ -132,7 +132,7 @@ end
     reconstruction = calc_reconstruction_stencil(FT, M ÷ 2, shift, :stencil)
     return quote
         $(Expr(:meta, :inline))
-        @inbounds @muladd $reconstruction
+        @inbounds @fused_muladd $reconstruction
     end
 end
 

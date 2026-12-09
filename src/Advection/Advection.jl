@@ -20,7 +20,6 @@ export
     EnstrophyConserving
 
 using Adapt: Adapt
-using MuladdMacro: @muladd
 
 using Oceananigans: Oceananigans, fully_supported_float_types
 using Oceananigans.Architectures: Architectures, architecture, on_architecture, CPU
