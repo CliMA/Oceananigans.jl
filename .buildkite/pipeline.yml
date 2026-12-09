@@ -27,7 +27,32 @@ paths:
   agents:        &agents_paths         "AGENTS.md"
 
 steps:
+  - label: "💨 DROP ME: smoke test of the fixed checkout path"
+    agents:
+      queue: "Oceananigans-nautilus"
+    parallelism: 2
+    timeout_in_minutes: 15
+    command: |
+      juliaup add $JULIA_VERSION
+      echo "Real checkout: $$PWD, fixed path: $$OCEANANIGANS_FIXED_DIR"
+
+      # Julia must see the checkout at the fixed path, also after resolving symlinks
+      .buildkite/run-at-fixed-path.sh julia +$JULIA_VERSION --startup-file=no --color=yes --project -e '
+        fixed = ENV["OCEANANIGANS_FIXED_DIR"]
+        @show pwd() realpath(pwd()) Base.active_project() Sys.BINDIR
+        pwd() == fixed || error("Julia runs in $$(pwd()), not at the fixed path $$fixed")
+        realpath(pwd()) == fixed || error("The fixed path resolves to $$(realpath(pwd()))")
+        Base.active_project() == joinpath(fixed, "Project.toml") || error("The active project is not at the fixed path")
+        '
+
+      # A file written at the fixed path must land in this job's own checkout
+      # (left behind on purpose, the next checkout cleans it up)
+      marker="smoke-$$BUILDKITE_JOB_ID"
+      .buildkite/run-at-fixed-path.sh sh -c "touch $$marker"
+      test -f "$$marker"
+
   - label: "🏕️ initialize general environment"
+    skip: "DROP ME: only running the fixed-path smoke test"
     concurrency_group: gate
     concurrency: 6
     key: "init"
@@ -60,6 +85,7 @@ steps:
           limit: 1
 
   - label: "🏕️ initialize enzyme environment"
+    skip: "DROP ME: only running the fixed-path smoke test"
     concurrency_group: gate
     concurrency: 6
     key: "init_enzyme"
@@ -90,6 +116,7 @@ steps:
           limit: 1
 
   - label: "🦉 documentation"
+    skip: "DROP ME: only running the fixed-path smoke test"
     concurrency_group: gate
     concurrency: 6
     depends_on: "init"
@@ -124,6 +151,7 @@ steps:
       - "$OCEANANIGANS_DIR/docs/docs-build.tar.gz"
 
   - label: "🧪 {{ matrix.architecture }} - all tests"
+    skip: "DROP ME: only running the fixed-path smoke test"
     concurrency_group: gate
     concurrency: 6
     key: "tests"
@@ -191,6 +219,7 @@ steps:
           - "CPU"
 
   - label: "☣ {{ matrix.architecture }} - Enzyme/Reactant tests"
+    skip: "DROP ME: only running the fixed-path smoke test"
     concurrency_group: gate
     concurrency: 6
     key: "tests_enzyme_reactant"
@@ -269,6 +298,7 @@ steps:
   #####
 
   - label: "📊 Upload coverage to Codecov"
+    skip: "DROP ME: only running the fixed-path smoke test"
     agents:
       queue: "Oceananigans-nautilus"
     timeout_in_minutes: 20
@@ -315,6 +345,7 @@ steps:
   #####
 
   - label: "🧹 clean up environment"
+    skip: "DROP ME: only running the fixed-path smoke test"
     agents:
       queue: "Oceananigans-nautilus"
     commands:
