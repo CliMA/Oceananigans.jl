@@ -41,6 +41,11 @@ tripolar_reconstructed_grid_script(fold_topology, pivot) = """
         # A caller that assembles its own global grid must get the slice the constructor would build.
         @test distribute_tripolar_grid(arch, global_grid) == local_grid
 
+        # Like the serial constructor, the distributed one follows the default float type
+        Oceananigans.defaults.FloatType = Float32
+        @test eltype(TripolarGrid(arch; size = (12, 20, 1), z = (-1000, 0), halo = (2, 2, 2), fold_topology = $fold_topology, pivot = $pivot)) == Float32
+        Oceananigans.defaults.FloatType = Float64
+
         nx, ny, _ = size(local_grid)
         rx, ry, _ = arch.local_index .- 1
 
