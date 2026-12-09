@@ -74,7 +74,7 @@ fold_configurations = ((CenterFolded, UPivot), (FaceFolded, FPivot))
             set!(reactant_field, data)
 
             fill_halo_regions!(vanilla_field)
-            compiled_fill! = @compile raise=true raise_first=true fill_halo_regions!(reactant_field)
+            compiled_fill! = @compile compile_options=reactant_compile_options() fill_halo_regions!(reactant_field)
             compiled_fill!(reactant_field)
             @test compare_parent("halo", vanilla_field, reactant_field)
         end
@@ -96,8 +96,8 @@ fold_configurations = ((CenterFolded, UPivot), (FaceFolded, FPivot))
             time_step!(model, Δt)
         end
 
-        compiled_first_time_step! = @compile raise=true raise_first=true sync=true first_time_step!(reactant_model, Δt)
-        compiled_run! = @compile raise=true raise_first=true sync=true run_timesteps!(reactant_model, Δt, Nt - 1)
+        compiled_first_time_step! = @compile compile_options=reactant_compile_options() first_time_step!(reactant_model, Δt)
+        compiled_run! = @compile compile_options=reactant_compile_options() run_timesteps!(reactant_model, Δt, Nt - 1)
         compiled_first_time_step!(reactant_model, Δt)
         compiled_run!(reactant_model, Δt, Nt - 1)
 
@@ -112,8 +112,8 @@ fold_configurations = ((CenterFolded, UPivot), (FaceFolded, FPivot))
         set!(η₀, ηᵢ)
         dmodel = Enzyme.make_zero(reactant_model)
 
-        compiled_loss = @compile raise=true raise_first=true sync=true free_surface_loss(reactant_model, η₀, Δt, Nt)
-        compiled_gradient = @compile raise=true raise_first=true sync=true free_surface_gradient(reactant_model, dmodel, η₀, dη₀, Δt, Nt)
+        compiled_loss = @compile compile_options=reactant_compile_options() free_surface_loss(reactant_model, η₀, Δt, Nt)
+        compiled_gradient = @compile compile_options=reactant_compile_options() free_surface_gradient(reactant_model, dmodel, η₀, dη₀, Δt, Nt)
 
         compiled_gradient(reactant_model, dmodel, η₀, dη₀, Δt, Nt)
         G = Array(interior(dη₀))

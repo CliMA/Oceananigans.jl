@@ -1,6 +1,6 @@
 name = "Oceananigans"
 uuid = "9e8cae18-63c1-5223-a75c-80ca9d6e9a09"
-version = "0.118.2"
+version = "0.120.0"
 authors = ["Climate Modeling Alliance and contributors"]
 
 [deps]
@@ -39,7 +39,6 @@ AMDGPU = "21141c5a-9bdb-4563-92ae-f87d6854732e"
 AbstractFFTs = "621f4979-c628-5d54-868e-fcf4e3e8185c"
 CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
 ConstructionBase = "187b0558-2788-49d3-abe0-74a17ed4e7c9"
-ConservativeRegridding = "8e50ac2c-eb48-49bc-a402-07c87b949343"
 Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
 Metal = "dde4c033-4e86-420c-a63e-0dd931031962"
@@ -52,7 +51,6 @@ oneAPI = "8f75cd03-7ff8-4ecb-9b8f-daf728133b1b"
 [extensions]
 OceananigansAMDGPUExt = ["AMDGPU", "AbstractFFTs"]
 OceananigansCUDAExt = ["CUDA", "GPUArraysCore"]
-OceananigansConservativeRegriddingExt = "ConservativeRegridding"
 OceananigansEnzymeExt = "Enzyme"
 OceananigansMakieExt = "Makie"
 OceananigansMetalExt = ["Metal", "AbstractFFTs"]
@@ -69,7 +67,6 @@ Adapt = "4.1.1"
 BFloat16s = "0.6.3"
 CUDA = "=5.8.5, 5.9.1, 6"
 ConstructionBase = "1"
-ConservativeRegridding = "0.2"
 Crayons = "4"
 CubedSphere = "0.3.6"
 Dates = "1.9"
