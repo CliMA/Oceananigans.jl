@@ -6,7 +6,6 @@ using Reactant: Reactant, ConcreteRArray, Sharding
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: CPU, ReactantState, ReshapedHostArray, child_architecture, on_architecture
 using Oceananigans.DistributedComputations: DistributedComputations, Distributed, OneDBuffer, TwoDBuffer, CornerBuffer, MPI
-using Oceananigans.Utils: Utils
 using Oceananigans.Grids: LatitudeLongitudeGrid, topology
 using Oceananigans.OrthogonalSphericalShellGrids: TripolarXBuffer, TwoDZipperBuffer, ZipperCornerBuffer
 
@@ -53,8 +52,6 @@ Oceananigans.Architectures.on_architecture(::ReactantState, a::Union{Array{Union
 # `Base.ReshapedArray` around one, which kernels cannot take (EnzymeAD/Reactant.jl#3204)
 Oceananigans.Architectures.on_architecture(arch::ReactantState, a::ReshapedHostArray{<:Union{Missing, Real}}) = on_architecture(arch, collect(a))
 Oceananigans.Architectures.cpu_architecture(arch::ShardedDistributed) = CPU()
-
-Utils.sync_device!(::ReactantState) = nothing
 
 Oceananigans.Architectures.unified_array(::ReactantState, a) = a
 

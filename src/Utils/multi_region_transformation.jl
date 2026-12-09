@@ -1,5 +1,5 @@
 using Oceananigans: prognostic_state, restore_prognostic_state!
-using Oceananigans.Architectures: Architectures, CPU, on_architecture
+using Oceananigans.Architectures: Architectures, CPU, ReactantState, on_architecture
 
 #####
 ##### Multi Region Object
@@ -185,8 +185,9 @@ end
     end
 end
 
-@inline sync_device!(::Nothing)  = nothing
-@inline sync_device!(::CPU)      = nothing
+@inline sync_device!(::Nothing)       = nothing
+@inline sync_device!(::CPU)           = nothing
+@inline sync_device!(::ReactantState) = nothing
 
 # TODO: The macro errors when there is a return and the function has (args...) in the
 # signature (example using a macro on `multi_region_boundary_conditions:L74)
