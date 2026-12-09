@@ -56,9 +56,6 @@ Pkg = "<0.0.1, 1"
 ParallelTestRunner = "2.10"
 Printf = "<0.0.1, 1"
 Random = "1.9"
-# TODO: Reactant requires CUDA 5.11.3, ~6.2 or 6.4.1. Within the CUDA bounds above that means
-# CUDA >= 5.11.3 for every distributed group, not just distributed_reactant, which conflicts
-# with the =5.8.5 pin if that pin is intentional.
 Reactant = "0.2.312"
 SafeTestsets = "0.1"
 SeawaterPolynomials = "0.3.9"
