@@ -179,8 +179,7 @@ const TS = AbstractRotation{<:TriadScheme}
 @inline triad_f_flux_xᶠᶜᶜ(i, j, k, grid, coriolis, v) = triad_flux_xᶠᶜᶜ(i, j, k, grid, v, fᶠᶠᵃ, coriolis) * Ay⁻¹ᶠᶜᶜ(i, j, k, grid)
 @inline triad_f_flux_yᶜᶠᶜ(i, j, k, grid, coriolis, u) = triad_flux_yᶜᶠᶜ(i, j, k, grid, u, fᶠᶠᵃ, coriolis) * Ax⁻¹ᶜᶠᶜ(i, j, k, grid)
 
-# As for EnergyConserving, where Δz varies horizontally the triads use q = f / h and the flux divides by the
-# horizontal spacing only, so that each u-v pair does equal and opposite work for any Δz (Arakawa & Lamb, 1981).
+# As for EnergyConserving, with laterally varying Δz use q = f / h and divide by the horizontal spacing only
 @inline triad_f_flux_xᶠᶜᶜ(i, j, k, grid::LaterallyVaryingΔzGrid, coriolis, v) =
     triad_flux_xᶠᶜᶜ(i, j, k, grid, v, corner_potential_vorticityᶠᶠᶜ, fᶠᶠᵃ, coriolis) * Δx⁻¹ᶠᶜᶜ(i, j, k, grid)
 

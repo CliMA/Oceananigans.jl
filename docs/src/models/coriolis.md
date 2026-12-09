@@ -248,8 +248,7 @@ The price of using a single corner ``q`` for both velocity components is that wh
 Coriolis strength changes. A thin face next to thicker ones feels its neighbors' Coriolis acceleration
 amplified by up to a factor of 4, and a thick face next to thinner ones feels it reduced.
 
-The default `EnstrophyConserving()` and the active-weighted schemes are unchanged on these grids and still
-do net work there. With partial cells, especially in single-level models, use `EnergyConserving()` or `TriadScheme()`.
+The default `EnstrophyConserving()` is unchanged on these grids and still does net work there. With partial cells, especially in single-level models, use `EnergyConserving()` or `TriadScheme()`.
 
 ### Triad (Energy- and Enstrophy-Conserving) scheme
 

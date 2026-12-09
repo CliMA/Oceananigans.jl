@@ -5,9 +5,7 @@
 @inline active_Ax_qᶠᶜᶜ(i, j, k, grid, u) = ifelse(immersed_peripheral_node(i, j, k, grid, Face(), Center(), Center()), zero(grid), Ax_qᶠᶜᶜ(i, j, k, grid, u))
 @inline active_Ay_qᶜᶠᶜ(i, j, k, grid, v) = ifelse(immersed_peripheral_node(i, j, k, grid, Center(), Face(), Center()), zero(grid), Ay_qᶜᶠᶜ(i, j, k, grid, v))
 
-# Mean thickness of the active velocity faces meeting at the corner (i, j): u-faces at (i, j) and (i, j-1),
-# v-faces at (i, j) and (i-1, j). If none is active, the mean thickness of the active cells around the corner,
-# which the triads of TriadScheme pair with transports of those cells. Zero if no cell is active either.
+# Mean Δz of the active velocity faces at corner (i, j), else of the active cells around it (used by TriadScheme)
 @inline function corner_thicknessᶠᶠᶜ(i, j, k, grid)
     a₁ = !peripheral_node(i, j,   k, grid, Face(), Center(), Center())
     a₂ = !peripheral_node(i, j-1, k, grid, Face(), Center(), Center())
