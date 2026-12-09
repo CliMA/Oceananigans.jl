@@ -69,15 +69,18 @@ const ConcreteReactantBuffer = Union{OneDBuffer{<:AnyConcreteReactantArray},
 
 struct ReactantRequests
     requests :: Vector{Any}
-    host_receives :: Vector{Any} # (device array, host array) pairs of receives posted outside a trace
+    host_receives :: Vector{Any} # only needed outside a trace - (device array, host array) pairs of receives
 end
 
+# MPI.UnsafeMultiRequest(2) is not supported in Reactant
 DistributedComputations.side_requests(::ConcreteReactantBuffer) = ReactantRequests([], [])
 
+# The generic methods submit! a HaloMessage to the progress-worker thread - not
+# supported on Reactant. Post the call directly on the calling thread instead.
 DistributedComputations.isend!(state, array, rank, tag, communicator, side::ReactantRequests) = push!(side.requests, MPI.Isend(array, rank, tag, communicator))
 DistributedComputations.irecv!(state, array, rank, tag, communicator, side::ReactantRequests) = push!(side.requests, MPI.Irecv!(array, rank, tag, communicator))
 
-# Outside a trace MPI cannot use Reactant arrays, so messages go through host copies
+# Outside a trace messages go through host copies and regular MPI.jl
 DistributedComputations.isend!(state, array::AnyConcreteReactantArray, rank, tag, communicator, side::ReactantRequests) =
     push!(side.requests, MPI.Isend(Array(array), rank, tag, communicator))
 
@@ -88,8 +91,8 @@ function DistributedComputations.irecv!(state, array::AnyConcreteReactantArray, 
     return nothing
 end
 
-# One `Waitall` for all sides lets Reactant fuse each pass's sends, receives and wait into a single call.
-# The requests are emptied so that no request outlives the trace that created it
+# One `Waitall` for all sides lets Reactant fuse (dag fusion of jit calls) each pass's sends, receives and 
+# wait into a single call.
 function DistributedComputations.waitall_requests!(sides::Tuple{Vararg{Union{Nothing, ReactantRequests}}})
     active_sides = filter(side -> side isa ReactantRequests, sides)
     requests = [request for side in active_sides for request in side.requests]
@@ -97,6 +100,7 @@ function DistributedComputations.waitall_requests!(sides::Tuple{Vararg{Union{Not
 
     for side in active_sides
         foreach(((device_array, host_array),) -> copyto!(device_array, host_array), side.host_receives)
+        # cleanup requests and host buffers
         empty!(side.requests)
         empty!(side.host_receives)
     end
