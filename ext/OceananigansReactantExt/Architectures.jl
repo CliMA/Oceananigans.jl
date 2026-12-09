@@ -56,6 +56,70 @@ Oceananigans.Architectures.cpu_architecture(arch::ShardedDistributed) = CPU()
 
 Utils.sync_device!(::ReactantState) = nothing
 
+Oceananigans.Architectures.unified_array(::ReactantState, a) = a
+
+@inline Oceananigans.Architectures.device_copy_to!(dst::AnyConcreteReactantArray, src::AnyConcreteReactantArray; kw...) = Base.copyto!(dst, src)
+
+#####
+##### Distributed architectures
+#####
+
+function Oceananigans.Distributed(arch::ReactantState; devices=nothing,
+                                  partition=nothing, communicator=nothing, synchronized_communication=true, kw...)
+
+    # MPIReactantDistributed case
+    if !isnothing(communicator)
+        synchronized_communication || throw(ArgumentError("Asynchronous communication is not supported for Distributed(ReactantState(); communicator)."))
+        mpi_arch = DistributedComputations.distributed_architecture(arch; devices, partition, communicator, synchronized_communication, kw...)
+        DistributedComputations.validate_distributed_configuration(mpi_arch)
+        return mpi_arch
+    end
+
+    # ShardedDistributed case
+    if devices === nothing
+        devices = Reactant.devices()
+
+        if any(!Reactant.XLA.is_addressable, devices)
+            # This means we are using a distributed environment
+            if !Reactant.Distributed.is_initialized()
+                # Try to setup the distributed environment. This will automatically
+                # fail if not possible
+                Reactant.Distributed.initialize()
+            end
+            devices = Reactant.devices()
+        end
+    end
+
+    if partition === nothing
+        partition = Oceananigans.Partition(length(devices))
+    end
+
+    ranks = Rx, Ry, Rz = size(partition)
+    total_ranks = Rx * Ry * Rz
+
+    if total_ranks != length(devices)
+        throw(ArgumentError("Partition($Rx, $Ry, $Rz) [$total_ranks ranks] \
+                             inconsistent with $(length(devices)) devices"))
+    end
+
+    local_rank = Reactant.Distributed.local_rank()
+    local_index = Oceananigans.DistributedComputations.rank2index(local_rank, Rx, Ry, Rz)
+
+    partition_size = size(partition)
+    @assert length(partition_size) == 3
+    if partition_size[3] == 1
+        mesh = Sharding.Mesh(
+            reshape(devices, partition_size[1], partition_size[2]), (:x, :y),
+        )
+    else
+        mesh = Sharding.Mesh(reshape(devices, partition_size...), (:x, :y, :z))
+    end
+
+    # Syncronized communication does not mean anything in this case so we set it to nothing
+    return Oceananigans.Distributed{nothing}(arch, partition, ranks, local_rank, local_index,
+                                             mesh, nothing, Threads.Atomic{UInt64}(0), devices)
+end
+
 #####
 ##### MPI halo requests
 #####
@@ -108,67 +172,9 @@ function DistributedComputations.waitall_requests!(sides::Tuple{Vararg{Union{Not
     return nothing
 end
 
-Oceananigans.Architectures.unified_array(::ReactantState, a) = a
-
-@inline Oceananigans.Architectures.device_copy_to!(dst::AnyConcreteReactantArray, src::AnyConcreteReactantArray; kw...) = Base.copyto!(dst, src)
-
-# Distributed computations
-function Oceananigans.Distributed(arch::ReactantState; devices=nothing,
-                                  partition=nothing, communicator=nothing, synchronized_communication=true, kw...)
-
-    # MPIReactantDistributed case
-    if !isnothing(communicator)
-        synchronized_communication || throw(ArgumentError("Asynchronous communication is not supported for Distributed(ReactantState(); communicator)."))
-        mpi_arch = DistributedComputations.distributed_architecture(arch; devices, partition, communicator, synchronized_communication, kw...)
-        DistributedComputations.validate_distributed_configuration(mpi_arch)
-        return mpi_arch
-    end
-
-    # ShardedDistributed case
-
-    if devices === nothing
-        devices = Reactant.devices()
-
-        if any(!Reactant.XLA.is_addressable, devices)
-            # This means we are using a distributed environment
-            if !Reactant.Distributed.is_initialized()
-                # Try to setup the distributed environment. This will automatically
-                # fail if not possible
-                Reactant.Distributed.initialize()
-            end
-            devices = Reactant.devices()
-        end
-    end
-
-    if partition === nothing
-        partition = Oceananigans.Partition(length(devices))
-    end
-
-    ranks = Rx, Ry, Rz = size(partition)
-    total_ranks = Rx * Ry * Rz
-
-    if total_ranks != length(devices)
-        throw(ArgumentError("Partition($Rx, $Ry, $Rz) [$total_ranks ranks] \
-                             inconsistent with $(length(devices)) devices"))
-    end
-
-    local_rank = Reactant.Distributed.local_rank()
-    local_index = Oceananigans.DistributedComputations.rank2index(local_rank, Rx, Ry, Rz)
-
-    partition_size = size(partition)
-    @assert length(partition_size) == 3
-    if partition_size[3] == 1
-        mesh = Sharding.Mesh(
-            reshape(devices, partition_size[1], partition_size[2]), (:x, :y),
-        )
-    else
-        mesh = Sharding.Mesh(reshape(devices, partition_size...), (:x, :y, :z))
-    end
-
-    # Syncronized communication does not mean anything in this case so we set it to nothing
-    return Oceananigans.Distributed{nothing}(arch, partition, ranks, local_rank, local_index,
-                                             mesh, nothing, Threads.Atomic{UInt64}(0), devices)
-end
+#####
+##### Grids
+#####
 
 Oceananigans.Grids.unwrapped_eltype(T::Type{<:Reactant.TracedRNumber}) = Reactant.unwrapped_eltype(T)
 Oceananigans.Grids.unwrapped_eltype(T::Type{<:Reactant.ConcretePJRTNumber}) = Reactant.unwrapped_eltype(T)
