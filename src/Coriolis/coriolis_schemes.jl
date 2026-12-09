@@ -14,7 +14,7 @@ Near walls and immersed boundaries, each pair of a u-face and a v-face is weight
 ``2 / (N^u + N^v)``, where ``N^u`` is the number of active v-faces around the u-face and
 ``N^v`` the number of active u-faces around the v-face. This compensates for missing neighbors
 and reduces to the plain 1/4 average in open water. The weight is the same in both momentum
-equations, so the scheme does no work on an f-plane with uniform ``Δz``.
+equations, so the scheme does no work on an f-plane.
 
 References
 ==========
@@ -32,7 +32,7 @@ Near walls and immersed boundaries, each pair of a u-face and a v-face is weight
 ``2 / (N^u + N^v)``, where ``N^u`` is the number of active v-faces around the u-face and
 ``N^v`` the number of active u-faces around the v-face. This compensates for missing neighbors
 and reduces to the plain 1/4 average in open water. The weight is the same in both momentum
-equations, so the scheme does no work for any ``f`` with uniform ``Δz``.
+equations, so the scheme does no work for any ``f``.
 
 References
 ==========
@@ -121,26 +121,25 @@ const ENC = AbstractRotation{<:EnergyConserving}
 @inline active_u_neighborsᶜᶠᶜ(i, j, k, grid) = not_peripheral_nodeᶠᶜᶜ(i, j-1, k, grid) + not_peripheral_nodeᶠᶜᶜ(i+1, j-1, k, grid) +
                                                not_peripheral_nodeᶠᶜᶜ(i, j,   k, grid) + not_peripheral_nodeᶠᶜᶜ(i+1, j,   k, grid)
 
-# The weight of a u-v pair is the same in both momentum equations, so the pair does no net work.
-# It is 1/4 in open water and grows where either face has missing neighbors.
-@inline wet_point_weight(grid, nᵃ, nᵇ) = 2 * one(grid) / max(1, nᵃ + nᵇ)
+# Same pair weight in both momentum equations, so each u-v pair does no net work; 1/4 in open water
+@inline wet_point_weight(grid, Nᵃ, Nᵇ) = 2 * one(grid) / max(1, Nᵃ + Nᵇ)
 
-@inline weighted_Ay_vᶜᶠᶜ(i, j, k, grid, nᵘ, v) = wet_point_weight(grid, nᵘ, active_u_neighborsᶜᶠᶜ(i, j, k, grid)) * masked_Ay_qᶜᶠᶜ(i, j, k, grid, v)
-@inline weighted_Ax_uᶠᶜᶜ(i, j, k, grid, nᵛ, u) = wet_point_weight(grid, nᵛ, active_v_neighborsᶠᶜᶜ(i, j, k, grid)) * masked_Ax_qᶠᶜᶜ(i, j, k, grid, u)
+@inline weighted_Ay_vᶜᶠᶜ(i, j, k, grid, Nᵘ, v) = wet_point_weight(grid, Nᵘ, active_u_neighborsᶜᶠᶜ(i, j, k, grid)) * masked_Ay_qᶜᶠᶜ(i, j, k, grid, v)
+@inline weighted_Ax_uᶠᶜᶜ(i, j, k, grid, Nᵛ, u) = wet_point_weight(grid, Nᵛ, active_v_neighborsᶠᶜᶜ(i, j, k, grid)) * masked_Ax_qᶠᶜᶜ(i, j, k, grid, u)
 
 # Weighted v-transports at the south (i, j) and north (i, j+1) corners of a u-face
 @inline function wet_weighted_Ay_vᶠᶜᶜ(i, j, k, grid, v)
-    nᵘ = active_v_neighborsᶠᶜᶜ(i, j, k, grid)
-    Vˢ = weighted_Ay_vᶜᶠᶜ(i-1, j,   k, grid, nᵘ, v) + weighted_Ay_vᶜᶠᶜ(i, j,   k, grid, nᵘ, v)
-    Vⁿ = weighted_Ay_vᶜᶠᶜ(i-1, j+1, k, grid, nᵘ, v) + weighted_Ay_vᶜᶠᶜ(i, j+1, k, grid, nᵘ, v)
+    Nᵘ = active_v_neighborsᶠᶜᶜ(i, j, k, grid)
+    Vˢ = weighted_Ay_vᶜᶠᶜ(i-1, j,   k, grid, Nᵘ, v) + weighted_Ay_vᶜᶠᶜ(i, j,   k, grid, Nᵘ, v)
+    Vⁿ = weighted_Ay_vᶜᶠᶜ(i-1, j+1, k, grid, Nᵘ, v) + weighted_Ay_vᶜᶠᶜ(i, j+1, k, grid, Nᵘ, v)
     return Vˢ, Vⁿ
 end
 
 # Weighted u-transports at the west (i, j) and east (i+1, j) corners of a v-face
 @inline function wet_weighted_Ax_uᶜᶠᶜ(i, j, k, grid, u)
-    nᵛ = active_u_neighborsᶜᶠᶜ(i, j, k, grid)
-    Uʷ = weighted_Ax_uᶠᶜᶜ(i,   j-1, k, grid, nᵛ, u) + weighted_Ax_uᶠᶜᶜ(i,   j, k, grid, nᵛ, u)
-    Uᵉ = weighted_Ax_uᶠᶜᶜ(i+1, j-1, k, grid, nᵛ, u) + weighted_Ax_uᶠᶜᶜ(i+1, j, k, grid, nᵛ, u)
+    Nᵛ = active_u_neighborsᶜᶠᶜ(i, j, k, grid)
+    Uʷ = weighted_Ax_uᶠᶜᶜ(i,   j-1, k, grid, Nᵛ, u) + weighted_Ax_uᶠᶜᶜ(i,   j, k, grid, Nᵛ, u)
+    Uᵉ = weighted_Ax_uᶠᶜᶜ(i+1, j-1, k, grid, Nᵛ, u) + weighted_Ax_uᶠᶜᶜ(i+1, j, k, grid, Nᵛ, u)
     return Uʷ, Uᵉ
 end
 

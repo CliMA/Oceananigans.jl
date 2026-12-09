@@ -252,9 +252,8 @@ amplified by up to a factor of 4, and a thick face next to thinner ones feels it
 
 On these grids the active-weighted schemes likewise divide each ``u``-``v`` pair by the thickness ``h``
 of the corner it shares and by the horizontal spacing, so their pair weights still cancel in the work.
-The default `EnstrophyConserving()` and `TriadScheme()` are unchanged on these grids and still
-do net work there. With partial cells, especially in single-level models, use `EnergyConserving()`
-or one of the active-weighted schemes.
+The default `EnstrophyConserving()` is unchanged on these grids and still does net work there.
+With partial cells, especially in single-level models, use `EnergyConserving()` or `ActiveWeightedEnergyConserving()`.
 
 ### Triad (Energy- and Enstrophy-Conserving) scheme
 
