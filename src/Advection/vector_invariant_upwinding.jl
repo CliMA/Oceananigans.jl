@@ -23,8 +23,8 @@ end
 # `cross_scheme` is used only for `_symmetric_interpolate`s (i.e., only where we do not allow upwinding of the tangetial term)
 # Therefore, for `@show` purposes it is better to convert an upwind scheme to it's centered counterpart
 # when it is passed as `cross_scheme`
-@inline extract_centered_scheme(scheme)       = scheme
-extract_centered_scheme(::AUAS{N, FT}) where {N, FT} = Centered(FT; order = max(2, 2N - 2))
+@inline extract_centered_scheme(scheme) = scheme
+extract_centered_scheme(scheme::AUAS{N, FT}) where {N, FT} = Centered(FT; order = max(2, 2N - 2), scheme.boundary_extrapolation)
 
 """
 $(SIGNATURES)

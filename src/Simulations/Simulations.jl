@@ -16,6 +16,7 @@ using OrderedCollections: OrderedDict
 
 using Oceananigans: Oceananigans, AbstractDiagnostic, AbstractOutputWriter
 using Oceananigans.Advection: Advection
+using Oceananigans.Diagnostics: Diagnostics
 using Oceananigans.OutputWriters: OutputWriters, Checkpointer, checkpoint
 using Oceananigans.TimeSteppers: TimeSteppers
 using Oceananigans.Utils: Utils, IterationInterval, ordered_dict_show, SIGNATURES, TYPEDSIGNATURES
