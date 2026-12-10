@@ -15,8 +15,8 @@ using Oceananigans.Utils: launch!
 """
 $(TYPEDEF)
 
-A `top_load` for `HydrostaticFreeSurfaceModel` or `NonhydrostaticModel` on a grid with an immersed top,
-computed by [`top_load_potential`](@ref) from the model's buoyancy and `reference_tracers` when the model is built.
+A `top_pressure` for `HydrostaticFreeSurfaceModel` or `NonhydrostaticModel` on a grid with an immersed top,
+computed by [`top_pressure_potential`](@ref) from the model's buoyancy and `reference_tracers` when the model is built.
 A fluid whose stratification equals `reference_tracers` is then at rest.
 
 $(TYPEDFIELDS)
@@ -33,11 +33,11 @@ julia> top_height(x, y) = y < 2 ? -40 : 0;
 
 julia> grid = ImmersedBoundaryGrid(underlying_grid, GridFittedVerticalBoundaries(bottom_height=-100, top_height=top_height));
 
-julia> top_load = TopLoad((; b = (x, y, z) -> 1e-5 * z));
+julia> top_pressure = TopPressure((; b = (x, y, z) -> 1e-5 * z));
 
-julia> model = HydrostaticFreeSurfaceModel(grid; buoyancy=BuoyancyTracer(), tracers=:b, top_load);
+julia> model = HydrostaticFreeSurfaceModel(grid; buoyancy=BuoyancyTracer(), tracers=:b, top_pressure);
 
-julia> model.pressure.top_load[1, 1:4, 1]
+julia> model.pressure.top_pressure[1, 1:4, 1]
 4-element Vector{Float64}:
  0.008
  0.008
@@ -45,28 +45,28 @@ julia> model.pressure.top_load[1, 1:4, 1]
  0.0
 ```
 """
-struct TopLoad{R}
-    "Tracers whose stratification the load balances, in any form accepted by `set!`"
+struct TopPressure{R}
+    "Tracers whose stratification the top pressure balances, in any form accepted by `set!`"
     reference_tracers :: R
 end
 
-materialize_top_load(::Nothing, grid, buoyancy) = nothing
-materialize_top_load(load::TopLoad, grid, buoyancy) = top_load_potential(validate_top_load_grid(grid), buoyancy, load.reference_tracers)
+materialize_top_pressure(::Nothing, grid, buoyancy) = nothing
+materialize_top_pressure(p::TopPressure, grid, buoyancy) = top_pressure_potential(validate_top_pressure_grid(grid), buoyancy, p.reference_tracers)
 
-function materialize_top_load(load, grid, buoyancy)
-    Φ = Field{Center, Center, Nothing}(validate_top_load_grid(grid))
-    set!(Φ, load)
+function materialize_top_pressure(p, grid, buoyancy)
+    Φ = Field{Center, Center, Nothing}(validate_top_pressure_grid(grid))
+    set!(Φ, p)
     fill_halo_regions!(Φ)
     return Φ
 end
 
-validate_top_load_grid(grid::ImmersedTopIBG) = grid
-validate_top_load_grid(grid) = throw(ArgumentError("A top_load requires an ImmersedBoundaryGrid with a top_height."))
+validate_top_pressure_grid(grid::ImmersedTopIBG) = grid
+validate_top_pressure_grid(grid) = throw(ArgumentError("A top_pressure requires an ImmersedBoundaryGrid with a top_height."))
 
 """
 $(TYPEDSIGNATURES)
 
-Return a two-dimensional `Field{Center, Center, Nothing}` containing the static top-load
+Return a two-dimensional `Field{Center, Center, Nothing}` containing the static top-pressure
 potential `Φ = pʳ - pᵐ` for a grid with an immersed top, evaluated at the topmost wet cell of each column.
 
 Here `pʳ` is the hydrostatic pressure anomaly of `reference_tracers` integrated from the top of
@@ -74,9 +74,9 @@ the domain as if there were no immersed top, and `pᵐ` is the hydrostatic press
 computes for the same tracers, which excludes the top-covered levels. `Φ` is the weight of the
 solid top expressed as the water it displaces, in units of kinematic pressure (m² s⁻²), and vanishes in open columns or columns without wet cells.
 
-Passing `Φ` as the `top_load` of a model adds it to the hydrostatic pressure of every column,
+Passing `Φ` as the `top_pressure` of a model adds it to the hydrostatic pressure of every column,
 which keeps a fluid whose stratification equals `reference_tracers` at rest.
-[`TopLoad`](@ref) does this when the model is built.
+[`TopPressure`](@ref) does this when the model is built.
 
 Arguments
 =========
@@ -98,7 +98,7 @@ julia> top_height(x, y) = y < 2 ? -40 : 0;
 
 julia> grid = ImmersedBoundaryGrid(underlying_grid, GridFittedVerticalBoundaries(bottom_height=-100, top_height=top_height));
 
-julia> Φ = top_load_potential(grid, BuoyancyTracer(), (; b = (x, y, z) -> 1e-5 * z));
+julia> Φ = top_pressure_potential(grid, BuoyancyTracer(), (; b = (x, y, z) -> 1e-5 * z));
 
 julia> Φ[1, 1:4, 1]
 4-element Vector{Float64}:
@@ -108,7 +108,7 @@ julia> Φ[1, 1:4, 1]
  0.0
 ```
 """
-function top_load_potential(grid::ImmersedTopIBG, buoyancy, reference_tracers::NamedTuple)
+function top_pressure_potential(grid::ImmersedTopIBG, buoyancy, reference_tracers::NamedTuple)
     buoyancy = materialize_buoyancy(buoyancy, grid)
     arch = architecture(grid)
     names = keys(reference_tracers)
@@ -132,7 +132,7 @@ function top_load_potential(grid::ImmersedTopIBG, buoyancy, reference_tracers::N
     launch!(arch, grid, :xy, _compute_unloaded_hydrostatic_pressure!, masked_pressure, grid, buoyancy, masked_tracers)
 
     Φ = Field{Center, Center, Nothing}(grid)
-    launch!(arch, grid, :xy, _compute_top_load_potential!, Φ, grid, reference_pressure, masked_pressure)
+    launch!(arch, grid, :xy, _compute_top_pressure_potential!, Φ, grid, reference_pressure, masked_pressure)
     fill_halo_regions!(Φ)
 
     return Φ
@@ -153,7 +153,7 @@ end
     integrate_immersed_top_hydrostatic_pressure!(p, i, j, grid, kᵗ, rᵗ, zero(grid), buoyancy, C)
 end
 
-@kernel function _compute_top_load_potential!(Φ, grid, pʳ, pᵐ)
+@kernel function _compute_top_pressure_potential!(Φ, grid, pʳ, pᵐ)
     i, j = @index(Global, NTuple)
     Φᵢⱼ = zero(grid)
     for k in 1:grid.Nz
