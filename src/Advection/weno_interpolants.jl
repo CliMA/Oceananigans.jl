@@ -1,5 +1,5 @@
 using Oceananigans.Operators: ℑyᵃᶠᵃ, ℑxᶠᵃᵃ
-using Oceananigans.Utils: newton_div
+using Oceananigans.Utils: newton_div, ConvertingDivision
 using BFloat16s: BFloat16
 
 # WENO reconstruction of order `M` entails reconstructions of order `N`
@@ -388,12 +388,14 @@ end
 # 1 + r², fused
 @inline zweno_ratio_term(r) = muladd(r, r, 1)
 
-@inline zweno_regularization(scheme, τ) = oftype(τ, ϵ)
+@inline zweno_regularization(::WENO{N, FT, WCT}, τ) where {N, FT, WCT} = max(oftype(τ, ϵ) * τ, smallest_divisor(WCT, τ))
 
-# Float32 for BFloat16 schemes too, so that their weights use the fast approximate reciprocal of Float32
-for FT in (Float32, BFloat16)
-    @eval @inline zweno_regularization(::WENO{N, $FT}, τ) where N = max(ϵ, Float32(τ) * $(inv(Float32(2)^62)))
-end
+# Float32 for BFloat16 schemes, so that their weights use the fast approximate reciprocal of Float32
+@inline zweno_regularization(::WENO{N, BFloat16, WCT}, τ) where {N, WCT} = max(ϵ * Float32(τ), smallest_divisor(WCT, Float32(τ)))
+
+# The smallest β + ϵ★ whose reciprocal is finite in the type that takes it
+@inline smallest_divisor(WCT, τ) = floatmin(τ)
+@inline smallest_divisor(::Type{ConvertingDivision{T}}, τ) where T = max(floatmin(τ), oftype(τ, floatmin(T)))
 
 for buffer in advection_buffers[2:end]
     @eval begin
@@ -416,7 +418,7 @@ end
     return one(Σα) / Σα
 end
 
-# In Float32 and BFloat16, the division method of the weight computation is faster. ∑α ≲ 2¹²⁴
+# In Float32 and BFloat16, the division method of the weight computation is faster. ∑α ≲ 10¹⁶
 # (see `zweno_regularization`), so its approximate reciprocal cannot flush to zero.
 for FT in (Float32, BFloat16)
     @eval @inline function weight_normalization(::WENO{N, $FT, WCT}, α) where {N, WCT}
@@ -439,8 +441,9 @@ where
 - ``C★`` is the optimal weight that leads to an upwind reconstruction of order `N * 2 - 1`,
 - ``β`` is the smoothness indicator calculated by the `smoothness_indicator` function
 - ``τ`` is a global smoothness indicator, function of the ``β`` values, calculated by the `global_smoothness_indicator` function
-- ``ϵ★`` is the regularization computed by `zweno_regularization`: the constant ``ϵ = 10⁻⁸``, which grows with
-  ``τ`` beside large jumps in Float32 and BFloat16 so that ``α`` cannot overflow
+- ``ϵ★ = 10⁻⁸ τ``, at least the `floatmin` of the type the weights are divided in, is the regularization computed
+  by `zweno_regularization`, so that the weights depend on the shape of the stencil values, not their amplitude,
+  and ``τ / (β + ϵ★) ≤ 10⁸``
 
 The ``α`` values are normalized before returning
 """

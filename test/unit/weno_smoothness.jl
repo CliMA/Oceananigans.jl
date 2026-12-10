@@ -3,11 +3,11 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 using Oceananigans: fully_supported_float_types
 using Oceananigans.Advection: BFloat16, beta_loop, biased_weno_weights, global_smoothness_indicator, weno_reconstruction,
                               zweno_regularization, C★, ϵ
-using Oceananigans.Utils: NormalDivision, BackendOptimizedDivision
+using Oceananigans.Utils: NormalDivision, BackendOptimizedDivision, ConvertingDivision
 
 # ZWENO weights evaluated in BigFloat from the smoothness indicators of `scheme`, so that only the α computation
 # is compared and not the precision of β, which carries 8 significant bits in BFloat16. The regularization ϵ★
-# defaults to that of `scheme`, which in formats with 8 exponent bits grows with τ beside large jumps.
+# defaults to that of `scheme`.
 function reference_weno_weights(scheme, β, τ, ϵ★ = zweno_regularization(scheme, τ))
     α = ntuple(r -> big(C★(scheme, Val(r - 1))) * (1 + (big(τ) / (big(β[r]) + big(ϵ★)))^2), length(β))
     return α ./ sum(α)
@@ -20,9 +20,8 @@ jump_stencil(FT, buffer, slope, jump) = ntuple(i -> FT(slope * (i - 1) + jump * 
 smooth_stencil(FT, buffer) = ntuple(i -> FT(300 + 0.1 * sinpi((i - 1) / buffer)), 2buffer - 1)
 
 @testset "WENO weights beside a jump and on a smooth profile [$FT]" for FT in fully_supported_float_types
-    # The jumps span τ / (β + ϵ) from O(1) up to ≈ 2¹²⁰, whose square overflows every 8-exponent-bit format
-    # but never Float64 or BigFloat, which use the unscaled weights.
-    # A background slope keeps every β large enough that the rescaling thresholds themselves overflow.
+    # Beside a flat stencil β = 0, and on a background slope the jumps take τ / β up to 2⁹⁶, whose square
+    # overflows every 8-exponent-bit format.
     # Third order matters because it is the fallback near immersed boundaries.
     for order in (3, 5, 7, 9)
         buffer = (order + 1) ÷ 2
@@ -52,9 +51,8 @@ smooth_stencil(FT, buffer) = ntuple(i -> FT(300 + 0.1 * sinpi((i - 1) / buffer))
             reference = reference_weno_weights(big_scheme, βᵇ, τᵇ, zweno_regularization(scheme, FT(τᵇ)))
             @test all(isapprox.(ω, reference; rtol=30eps(FT), atol=floatmin(eltype(ω))))
 
-            # The regularization only redistributes weight among stencils that are smooth to within 2⁻⁶² of τ,
-            # so the reconstruction agrees with the unregularized BigFloat one to the precision of FT,
-            # relative to the magnitude of the stencil values
+            # The reconstruction agrees with the BigFloat one to the precision of FT, relative to the magnitude
+            # of the stencil values
             ψ̂ = weno_reconstruction(scheme, S[buffer], δ, ω)
             ψ̂ᵇ = weno_reconstruction(big_scheme, big(S[buffer]), big.(δ), biased_weno_weights(big.(δ), nothing, big_scheme))
             @test abs(ψ̂ - ψ̂ᵇ) ≤ 10eps(FT) * maximum(abs, big.(S))
@@ -94,5 +92,24 @@ end
         δ = ntuple(i -> S[i+1] - S[i], Val(2buffer - 2))
         ω = biased_weno_weights(δ, nothing, WENO(FT; order, weight_computation))
         @test eltype(ω) === weight_type
+    end
+end
+
+@testset "WENO weights do not depend on the amplitude of the stencil [$FT]" for FT in fully_supported_float_types
+    for order in (3, 5, 7, 9), weight_computation in (NormalDivision, BackendOptimizedDivision, ConvertingDivision{Float32})
+        buffer = (order + 1) ÷ 2
+        scheme = WENO(FT; order, weight_computation)
+        flat = ntuple(_ -> zero(FT), 2buffer - 1)
+
+        for S in (jump_stencil(FT, buffer, 0, 1), jump_stencil(FT, buffer, 1, 4), smooth_stencil(FT, buffer), flat)
+            δ = ntuple(i -> S[i+1] - S[i], Val(2buffer - 2))
+            ω = biased_weno_weights(δ, nothing, scheme)
+            @test all(isfinite, ω)
+
+            # powers of two scale the stencil exactly, so the weights must not change at all
+            for A in exp2.((-26, -13, 13))
+                @test biased_weno_weights(FT(A) .* δ, nothing, scheme) == ω
+            end
+        end
     end
 end
