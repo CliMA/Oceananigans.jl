@@ -25,7 +25,7 @@ top cell. The new top is the reference face nearest `zᵗ + η`, so `threshold �
 from being remeshed back. A merge leaves at least one reference cell of fluid, and only columns whose top lies
 below the top of the domain are remeshed.
 
-The physical top `zᵗ + η` is unchanged: `η` is reduced by the change `Δzᵗ` of the top height, the `top_load`
+The physical top `zᵗ + η` is unchanged: `η` is reduced by the change `Δzᵗ` of the top height, the `top_pressure`
 is raised by `g Δzᵗ`, and tracers and horizontal velocities are remapped conservatively onto the new cells.
 
 With `physical_top = true`, the new top is `zᵗ + η` itself and `η` returns to zero; any `threshold ≥ 0`
@@ -33,7 +33,7 @@ is then allowed, in units of the reference cell at the top. A top cell thinner t
 of its reference cell moves to the face beneath it if thinner than half that fraction, and is thickened to
 that fraction otherwise. A physical top requires `PartialCellVerticalBoundaries`.
 
-`model` must have a buoyancy, a `top_load` and a `ZStarCoordinate` on a grid with an immersed top.
+`model` must have a buoyancy, a `top_pressure` and a `ZStarCoordinate` on a grid with an immersed top.
 A remesh discards the tendencies of the previous time step, so a `QuasiAdamsBashforth2` model takes an Euler step next.
 
 Example
@@ -50,7 +50,7 @@ julia> underlying_grid = RectilinearGrid(; size=(2, 2, 5), x=(0, 1), y=(0, 1), z
 
 julia> grid = ImmersedBoundaryGrid(underlying_grid, GridFittedVerticalBoundaries(bottom_height=-5, top_height=-2));
 
-julia> model = HydrostaticFreeSurfaceModel(grid; tracers=:b, buoyancy=BuoyancyTracer(), top_load=0,
+julia> model = HydrostaticFreeSurfaceModel(grid; tracers=:b, buoyancy=BuoyancyTracer(), top_pressure=0,
                                            vertical_coordinate=ZStarCoordinate(), timestepper=:SplitRungeKutta3);
 
 julia> set!(model, η=1.2);
@@ -66,9 +66,9 @@ julia> interior(model.free_surface.displacement)[:, 1, 1]
 """
 function remesh_immersed_top!(model; threshold=1, physical_top=false, minimum_top_fraction=1/2)
     grid = model.grid
-    top_load = model.pressure.top_load
+    top_pressure = model.pressure.top_pressure
     validate_remeshing(model.vertical_coordinate, grid)
-    validate_remeshing_top_load(top_load)
+    validate_remeshing_top_pressure(top_pressure)
     validate_remeshing_buoyancy(model.buoyancy)
     physical_top && validate_physical_top(grid.immersed_boundary)
 
@@ -93,9 +93,9 @@ function remesh_immersed_top!(model; threshold=1, physical_top=false, minimum_to
         set_top_height!(grid, interior(new_top_height))
 
         g = model.free_surface.gravitational_acceleration
-        launch!(arch, grid, :xy, _shift_free_surface_and_top_load!, η, top_load, grid, old_top_height, g)
+        launch!(arch, grid, :xy, _shift_free_surface_and_top_pressure!, η, top_pressure, grid, old_top_height, g)
         fill_halo_regions!(η)
-        fill_halo_regions!(top_load)
+        fill_halo_regions!(top_pressure)
         match_free_surface_grid!(model.free_surface, grid)
         reconcile_vertical_coordinate!(model.vertical_coordinate, model, grid)
 
@@ -115,8 +115,8 @@ end
 validate_remeshing(::ZStarCoordinate, grid::ImmersedTopIBG) = nothing
 validate_remeshing(vertical_coordinate, grid) = throw(ArgumentError("Remeshing requires a ZStarCoordinate and an immersed top."))
 
-validate_remeshing_top_load(top_load) = nothing
-validate_remeshing_top_load(::Nothing) = throw(ArgumentError("Remeshing requires a `top_load`."))
+validate_remeshing_top_pressure(top_pressure) = nothing
+validate_remeshing_top_pressure(::Nothing) = throw(ArgumentError("Remeshing requires a `top_pressure`."))
 
 validate_remeshing_buoyancy(buoyancy) = nothing
 validate_remeshing_buoyancy(::Nothing) = throw(ArgumentError("Remeshing requires a buoyancy."))
@@ -200,7 +200,7 @@ end
     return zⁿ
 end
 
-@kernel function _shift_free_surface_and_top_load!(η, Φ, grid, old_top_height, g)
+@kernel function _shift_free_surface_and_top_pressure!(η, Φ, grid, old_top_height, g)
     i, j = @index(Global, NTuple)
     Nz = size(grid, 3)
     zᵗ = top_height(i, j, grid)

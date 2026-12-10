@@ -16,7 +16,7 @@ first_rank_free_surface(x, y, z) = x < remeshing_domain_length / 8 ? 1.9 : 0
 function remeshing_model(grid)
     model = HydrostaticFreeSurfaceModel(grid; free_surface = SplitExplicitFreeSurface(grid; substeps=8),
                                         timestepper = :SplitRungeKutta3, vertical_coordinate = ZStarCoordinate(),
-                                        tracers = (:b, :c), buoyancy = BuoyancyTracer(), top_load = 0)
+                                        tracers = (:b, :c), buoyancy = BuoyancyTracer(), top_pressure = 0)
     set!(model, c=(x, y, z) -> 2 + z, b=(x, y, z) -> 1e-4 * z, η=first_rank_free_surface)
     return model
 end
