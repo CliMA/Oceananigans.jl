@@ -529,7 +529,7 @@ function test_checkpointing_zstar_coordinate(arch, timestepper)
     return nothing
 end
 
-function test_checkpointing_implicit_free_surface(arch, solver_method)
+function test_checkpointing_free_surface(arch, free_surface, timestepper)
     Nx, Ny, Nz = 16, 16, 16
     Lx, Ly, Lz = 1000, 1000, 1000
     Δt = 0.1
@@ -539,8 +539,7 @@ function test_checkpointing_implicit_free_surface(arch, solver_method)
     function make_model()
         grid = RectilinearGrid(arch, size=(Nx, Ny, Nz), extent=(Lx, Ly, Lz),
                                topology=(Bounded, Bounded, Bounded))
-        free_surface = ImplicitFreeSurface(solver_method=solver_method)
-        return HydrostaticFreeSurfaceModel(grid; free_surface,
+        return HydrostaticFreeSurfaceModel(grid; free_surface, timestepper,
                                            buoyancy = SeawaterBuoyancy(),
                                            tracers = (:T, :S))
     end
@@ -556,7 +555,7 @@ function test_checkpointing_implicit_free_surface(arch, solver_method)
     set!(model, T=bubble, S=bubble)
     simulation = Simulation(model; Δt=Δt, stop_iteration=5, verbose=false)
 
-    prefix = "implicit_free_surface_checkpointing_$(typeof(arch))_$(solver_method)"
+    prefix = "$(nameof(typeof(free_surface)))_checkpointing_$(typeof(arch))_$(timestepper)"
     simulation.output_writers[:checkpointer] = Checkpointer(model,
                                                             schedule = IterationInterval(5),
                                                             prefix = prefix)
@@ -2492,9 +2491,14 @@ for arch in archs
         end
     end
 
-    for solver_method in (:PreconditionedConjugateGradient,)
-        @testset "ImplicitFreeSurface checkpointing [$(typeof(arch)), $solver_method]" begin
-            test_checkpointing_implicit_free_surface(arch, solver_method)
+    @testset "ImplicitFreeSurface checkpointing [$(typeof(arch)), PreconditionedConjugateGradient]" begin
+        free_surface = ImplicitFreeSurface(solver_method=:PreconditionedConjugateGradient)
+        test_checkpointing_free_surface(arch, free_surface, :QuasiAdamsBashforth2)
+    end
+
+    for timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+        @testset "ExplicitFreeSurface checkpointing [$(typeof(arch)), $timestepper]" begin
+            test_checkpointing_free_surface(arch, ExplicitFreeSurface(), timestepper)
         end
     end
 
