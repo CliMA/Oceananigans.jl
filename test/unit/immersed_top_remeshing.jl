@@ -145,18 +145,18 @@ capped_top(x, y) = x < remeshing_domain_length / 2 ? -2 : 0
 capped_column(x, y) = x < remeshing_domain_length / 6 ? -2 : 0
 remeshing_free_surface(x, y, z) = x < remeshing_domain_length / 6 ? 1.2 : x < remeshing_domain_length / 3 ? -1.1 : x < remeshing_domain_length / 2 ? 0.5 : 0.3
 
-function remeshing_model(FT, arch, Boundary; top_height=capped_top, top_load=0, buoyancy=BuoyancyTracer(), active_cells_map=false, kw...)
+function remeshing_model(FT, arch, Boundary; top_height=capped_top, top_pressure=0, buoyancy=BuoyancyTracer(), active_cells_map=false, kw...)
     z = MutableVerticalDiscretization(collect(-5:0))
     underlying_grid = RectilinearGrid(arch, FT; size=(6, 2, 5), x=(0, remeshing_domain_length), y=(0, 2kilometers), z,
                                       topology=(Bounded, Periodic, Bounded))
     ibg = ImmersedBoundaryGrid(underlying_grid, Boundary(; bottom_height=-5, top_height); active_cells_map)
     tracers = isnothing(buoyancy) ? (:c,) : (:b, :c)
-    return HydrostaticFreeSurfaceModel(ibg; free_surface = SplitExplicitFreeSurface(ibg; substeps=8), tracers, buoyancy, top_load, kw...)
+    return HydrostaticFreeSurfaceModel(ibg; free_surface = SplitExplicitFreeSurface(ibg; substeps=8), tracers, buoyancy, top_pressure, kw...)
 end
 
 surface_state(model) = (vec(Array(interior(model.free_surface.displacement))),
                         vec(heights(model.grid)[2]),
-                        vec(Array(interior(model.pressure.top_load))))
+                        vec(Array(interior(model.pressure.top_pressure))))
 
 function test_remesh_immersed_top(FT, arch, Boundary)
     model = remeshing_model(FT, arch, Boundary; timestepper=:SplitRungeKutta3, vertical_coordinate=ZStarCoordinate())
@@ -776,7 +776,7 @@ end
 
 function test_remesh_immersed_top_validation(FT, arch, Boundary)
     @test_throws ArgumentError remesh_immersed_top!(remeshing_model(FT, arch, Boundary; vertical_coordinate=ZCoordinate()))
-    @test_throws ArgumentError remesh_immersed_top!(remeshing_model(FT, arch, Boundary; top_load=nothing, vertical_coordinate=ZStarCoordinate()))
+    @test_throws ArgumentError remesh_immersed_top!(remeshing_model(FT, arch, Boundary; top_pressure=nothing, vertical_coordinate=ZStarCoordinate()))
     @test_throws ArgumentError remesh_immersed_top!(remeshing_model(FT, arch, Boundary; buoyancy=nothing, vertical_coordinate=ZStarCoordinate()))
     return nothing
 end

@@ -15,7 +15,7 @@ export
     LinearFormulation, QuadraticFormulation,
     BoundaryAdjacentMean, boundary_total_area,
     initialize_boundary_transport, enforce_net_zero_transport!,
-    TopLoad, top_load_potential
+    TopPressure, top_pressure_potential
 
 using Adapt: Adapt, adapt
 using GPUArraysCore: GPUArraysCore
@@ -131,7 +131,7 @@ include("HydrostaticFreeSurfaceModels/HydrostaticFreeSurfaceModels.jl")
 include("ShallowWaterModels/ShallowWaterModels.jl")
 include("LagrangianParticleTracking/LagrangianParticleTracking.jl")
 
-using .NonhydrostaticModels: NonhydrostaticModel, PressureField, BackgroundField, BackgroundFields, TopLoad, top_load_potential
+using .NonhydrostaticModels: NonhydrostaticModel, PressureField, BackgroundField, BackgroundFields, TopPressure, top_pressure_potential
 
 using .HydrostaticFreeSurfaceModels:
     HydrostaticFreeSurfaceModel,
