@@ -488,6 +488,8 @@ function test_coriolis_work_with_partial_cells(FT)
 
         # Exact up to roundoff for EnergyConserving, which uses the thickness-weighted flux on partial cells
         @test relative_coriolis_work(grid, coriolis(EnergyConserving()), U) < 100 * eps(FT)
+        @test relative_coriolis_work(grid, coriolis(ActiveWeightedEnergyConserving()), U) < 100 * eps(FT)
+        @test relative_coriolis_work(grid, FPlane(FT; f=1e-4, scheme=ActiveWeightedEnstrophyConserving()), U) < 100 * eps(FT)
 
         # Not for EnstrophyConserving, whose work vanishes only for uniform Δz
         @test relative_coriolis_work(grid, coriolis(EnstrophyConserving()), U) > 1e-3
@@ -525,8 +527,29 @@ function test_coriolis_work_with_zstar(FT)
         U = random_masked_velocities(grid)
 
         @test relative_coriolis_work(grid, coriolis(EnergyConserving()), U) < 100 * eps(FT)
+        @test relative_coriolis_work(grid, coriolis(ActiveWeightedEnergyConserving()), U) < 100 * eps(FT)
+        @test relative_coriolis_work(grid, FPlane(FT; f=1e-4, scheme=ActiveWeightedEnstrophyConserving()), U) < 100 * eps(FT)
         @test relative_coriolis_work(grid, coriolis(EnstrophyConserving()), U) > 1e-3
         @test relative_vorticity_work(grid, VectorInvariant(vorticity_scheme=EnergyConserving()), U) < 100 * eps(FT)
+    end
+end
+
+# With uniform Δz, the active-weighted schemes do no work next to walls and immersed land
+function test_active_weighted_coriolis_work(FT)
+    for TX in (Periodic, Bounded)
+        underlying_grid = RectilinearGrid(CPU(), FT; size=(16, 12, 1), halo=(3, 3, 3), x=(0, 1e6), y=(0, 1e6), z=(-4000, 0),
+                                          topology=(TX, Bounded, Bounded))
+        Random.seed!(7)
+        bottom_height = [rand() < 0.25 ? zero(FT) : FT(-4000) for i in 1:16, j in 1:12]
+        immersed_grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(bottom_height))
+
+        for grid in (underlying_grid, immersed_grid)
+            U = random_masked_velocities(grid)
+            for scheme in (ActiveWeightedEnergyConserving(), ActiveWeightedEnstrophyConserving())
+                @test relative_coriolis_work(grid, FPlane(FT; f=1e-4, scheme), U) < 100 * eps(FT)
+            end
+            @test relative_coriolis_work(grid, BetaPlane(FT; f₀=1e-4, β=1e-11, scheme=ActiveWeightedEnergyConserving()), U) < 100 * eps(FT)
+        end
     end
 end
 
@@ -593,6 +616,36 @@ function energy_growth_with_partial_cells(scheme, timestepper; N=24, steps=500, 
     return total_energy(model) / E₀
 end
 
+velocity_norm(model) = sqrt(sum(abs2, Array(interior(model.velocities.u))) + sum(abs2, Array(interior(model.velocities.v))))
+
+function velocity_growth_next_to_land(arch, scheme; Δt=3600, Nwarmup=30, Nsteps=100)
+    Nx, Ny = 16, 12
+    rng = Random.Xoshiro(20261126)
+    bottom_height = [rand(rng) < 0.15 ? 0.0 : -4000.0 for i in 1:Nx, j in 1:Ny]
+    underlying_grid = RectilinearGrid(arch; size=(Nx, Ny, 4), x=(0, 4e5), y=(0, 3e5), z=(-4000, 0),
+                                      topology=(Periodic, Bounded, Bounded))
+    grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(bottom_height))
+
+    model = HydrostaticFreeSurfaceModel(grid; coriolis = FPlane(f=-1.409e-4; scheme),
+                                        free_surface = SplitExplicitFreeSurface(grid; cfl=0.7, fixed_Δt=Δt),
+                                        closure = VerticalScalarDiffusivity(ν=1e-3),
+                                        momentum_advection = nothing, tracer_advection = nothing,
+                                        buoyancy = nothing, tracers = ())
+
+    rng = Random.Xoshiro(20260927)
+    set!(model, u = 1e-6 .* randn(rng, size(model.velocities.u)), v = 1e-6 .* randn(rng, size(model.velocities.v)))
+
+    for _ in 1:Nwarmup
+        time_step!(model, Δt)
+    end
+    n₀ = velocity_norm(model)
+    for _ in Nwarmup+1:Nsteps
+        time_step!(model, Δt)
+    end
+
+    return (velocity_norm(model) / n₀)^(1 / (Nsteps - Nwarmup))
+end
+
 #####
 ##### 1. Instantiation tests for new scheme types
 #####
@@ -648,6 +701,10 @@ for arch in archs
                 test_coriolis_work_with_zstar(FT)
             end
 
+            @testset "Active-weighted Coriolis work [$FT]" begin
+                test_active_weighted_coriolis_work(FT)
+            end
+
             @testset "EnergyConserving on PartialCellBottom with uniform Δz [$FT]" begin
                 test_partial_cell_energy_conserving_uniform_Δz(FT)
             end
@@ -683,6 +740,12 @@ for arch in archs
             @testset "scheme=$(summary(scheme))" begin
                 test_inertial_oscillation(FT, arch, scheme)
             end
+        end
+    end
+
+    for scheme in (ActiveWeightedEnergyConserving(), ActiveWeightedEnstrophyConserving())
+        @testset "No growing mode next to land [$(summary(scheme))]" begin
+            @test velocity_growth_next_to_land(arch, scheme) < 1
         end
     end
 

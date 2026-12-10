@@ -206,8 +206,12 @@ near boundaries, creating spurious numerical boundary layers
 [JamartOzer1986](@citep).
 
 The `ActiveWeightedEnstrophyConserving` and `ActiveWeightedEnergyConserving` schemes correct this by
-dividing the interpolated result by the number of active (non-masked) nodes in the stencil,
-rather than the full stencil size:
+weighting each pair of a ``u``-face and a ``v``-face by ``2 / (N^u + N^v)`` instead of ``1/4``,
+where ``N^u`` is the number of active ``v``-faces around the ``u``-face and ``N^v`` the number of
+active ``u``-faces around the ``v``-face. Because the pair weight is the same in both momentum
+equations, the Coriolis term does no work, for any ``f`` with `ActiveWeightedEnergyConserving`
+and on an ``f``-plane with `ActiveWeightedEnstrophyConserving`. This also holds on partial-cell and
+z-star grids (see below):
 
 ```jldoctest
 julia> coriolis = FPlane(f=1e-4, scheme=Oceananigans.Coriolis.ActiveWeightedEnstrophyConserving())
@@ -221,7 +225,7 @@ SphericalCoriolis
 ```
 
 !!! warning "When to use active-weighted schemes"
-    The active-weighted correction can reduce spurious numerical boundary layers along simple, flat immersed boundaries. However, for complex topography (narrow passages, sharp capes, jagged coastlines) or large ``\beta`` values, the amplification factor ``1/N_{\text{active}}`` can inject energy and produce grid-scale checkerboard artifacts along coastlines. For this reason, the standard (non-active-weighted) schemes are the default. Users should test the active-weighted  schemes carefully before adopting them
+    The active-weighted correction can reduce spurious numerical boundary layers along simple, flat immersed boundaries. However, the larger coastal weights change the discretization next to every coastline, so results near complex topography (narrow passages, sharp capes, jagged coastlines) can differ from the standard schemes. For this reason, the standard (non-active-weighted) schemes are the default. Users should test the active-weighted schemes carefully before adopting them
     in production simulations.
 
 ### Partial cells and z-star
@@ -246,8 +250,10 @@ The price of using a single corner ``q`` for both velocity components is that wh
 Coriolis strength changes. A thin face next to thicker ones feels its neighbors' Coriolis acceleration
 amplified by up to a factor of 4, and a thick face next to thinner ones feels it reduced.
 
-The default `EnstrophyConserving()` and the other schemes are unchanged on these grids and still
-do net work there. With partial cells, especially in single-level models, use `EnergyConserving()`.
+On these grids the active-weighted schemes likewise divide each ``u``-``v`` pair by the thickness ``h``
+of the corner it shares and by the horizontal spacing, so their pair weights still cancel in the work.
+The default `EnstrophyConserving()` is unchanged on these grids and still does net work there.
+With partial cells, especially in single-level models, use `EnergyConserving()` or `ActiveWeightedEnergyConserving()`.
 
 ### Triad (Energy- and Enstrophy-Conserving) scheme
 
