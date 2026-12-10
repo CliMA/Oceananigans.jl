@@ -13,49 +13,72 @@
 # least as accurate (`RungeKutta3Scheme`). Kernels with μ₂ = 0 are less stable at strong stratification.
 #
 # - `nothing`: no averaging, only for simple tests
-# - `ConstantAveragingKernel()`:            μ₂ ≫ 0
-# - `CosineAveragingKernel()`:              μ₂ > 0, μ₃ = 0
-# - `averaging_shape_function`:             μ₂ > 0, Shchepetkin and McWilliams (2005), the default
-# - `LowDissipationAveragingKernel()`:      μ₂ = 0, the same shape with `r` retuned
-# - `OptimizedAsymmetricAveragingKernel()`: μ₂ = μ₃ = 0, minimax shape
+# - `ConstantAveragingKernel()`:                  μ₂ ≫ 0
+# - `CosineAveragingKernel()`:                    μ₂ > 0, μ₃ = 0
+# - `LowDissipationAveragingKernel()`:            μ₂ > 0, Shchepetkin and McWilliams (2005), the default
+# - `LowDissipationAveragingKernel(r = 0.28453)`: μ₂ → 0 as the substeps increase
+# - `OptimizedAsymmetricAveragingKernel()`:       μ₂ = μ₃ = 0, minimax shape
 
-struct ConstantAveragingKernel            <: Function end
-struct CosineAveragingKernel              <: Function end
-struct LowDissipationAveragingKernel      <: Function end
-struct OptimizedAsymmetricAveragingKernel <: Function end
+struct ConstantAveragingKernel end
+struct CosineAveragingKernel end
+struct OptimizedAsymmetricAveragingKernel end
 
-#####
-##### From a shape function to the substep weights
-#####
-
-# Sample `shape` on the substep grid, keep the leading weights that `retain` accepts, normalize them, and
-# rescale the substep so that μ₁ = 1.
-function trimmed_weights(FT, substeps, shape, retain = !=(0))
-    τᶠ  = range(FT(0), FT(2), length = substeps+1)
-    raw = map(shape, τᶠ[2:end])
-    M★  = something(findlast(retain, raw), firstindex(raw))
-
-    w = collect(raw[1:M★])
-    w ./= sum(w)
-
-    Δτ = τᶠ[2] - τᶠ[1]
-    return FT(Δτ / (sum(w .* (1:M★)) * Δτ)), w
+struct LowDissipationAveragingKernel{FT}
+    r :: FT
 end
 
-@inline kernel_moment(Δτ, w, p) = sum(w[m] * (m * Δτ - 1)^p for m in eachindex(w))
+"""
+$(SIGNATURES)
 
-# The transport weights are the reversed cumulative sum of the averaging weights.
-function weights_from_shape(FT, substeps, shape, retain = !=(0))
-    Δτ, w = trimmed_weights(FT, substeps, shape, retain)
-    t = [Δτ * sum(@view w[m:end]) for m in eachindex(w)]
-    return Δτ, FT.(w), FT.(t)
+The averaging kernel `(τ / τ₀)ᵖ (1 - (τ / τ₀)^q) - r τ / τ₀` of Shchepetkin and McWilliams (2005), with `p = 2`
+and `q = 4`, which minimize the dispersion error, and `τ₀ = (p + 2) (p + q + 2) / (p + 1) / (p + q + 1)`.
+With `r = 0.28453` the second moment μ₂ of the weights tends to zero as the number of substeps increases.
+"""
+LowDissipationAveragingKernel(; r = 0.18927) = LowDissipationAveragingKernel(r)
+
+(::ConstantAveragingKernel)(τ::FT) where FT = convert(FT, 1)
+(::CosineAveragingKernel)(τ::FT)   where FT = τ ≥ 1//2 && τ ≤ 3//2 ? convert(FT, 1 + cos(2π * (τ - 1))) : zero(FT)
+
+# https://doi.org/10.1016/j.ocemod.2004.08.002
+function (kernel::LowDissipationAveragingKernel)(τ::FT) where FT
+    p  = 2
+    q  = 4
+    r  = convert(FT, kernel.r)
+    τ₀ = (p + 2) * (p + q + 2) / (p + 1) / (p + q + 1)
+    return (τ / τ₀)^p * (1 - (τ / τ₀)^q) - r * (τ / τ₀)
 end
 
-# A user-supplied kernel is trimmed where it turns negative, rather than at the end of its support.
-weights_from_substeps(FT, substeps, averaging_kernel) = weights_from_shape(FT, substeps, averaging_kernel, >(0))
+#####
+##### From the samples of a kernel to the substep weights
+#####
+
+# The averaging weights wₘ are the samples of the kernel at the substep times τₘ = m Δτ, normalized to ∑ wₘ = 1.
+# Dividing the substep Δτ by the first moment μ₁ = ∑ wₘ m Δτ sets μ₁ = 1.
+# The transport weights are the reversed cumulative sums ∑ₙ₌ₘ wₙ times the fractional step.
+function weights_from_samples(FT, Δτ, samples)
+    M★ = length(samples)
+    w  = samples ./ sum(samples)
+    μ₁ = sum(w .* (1:M★)) * Δτ
+    fractional_step   = FT(Δτ / μ₁)
+    transport_weights = [fractional_step * sum(w[m:M★]) for m in 1:M★]
+    return fractional_step, FT.(w), FT.(transport_weights)
+end
+
+# The kernel is sampled up to its last positive sample.
+function weights_from_substeps(FT, substeps, averaging_kernel)
+    τ = range(FT(0), FT(2), length = substeps+1)
+    samples = map(averaging_kernel, τ[2:end])
+
+    M★ = findlast(sample -> sample > 0, samples)
+    M★ = isnothing(M★) ? 1 : M★
+
+    Δτ = τ[2] - τ[1]
+
+    return weights_from_samples(FT, Δτ, samples[1:M★])
+end
 
 # Without an averaging kernel we take the endpoint.
-@inline function weights_from_substeps(FT, substeps, ::Nothing)
+function weights_from_substeps(FT, substeps, ::Nothing)
     fractional_step   = one(FT) / substeps
     averaging_weights = FT[m == substeps ? one(FT) : zero(FT) for m in 1:substeps]
     transport_weights = FT[one(FT) / substeps for _ in 1:substeps]
@@ -63,58 +86,42 @@ weights_from_substeps(FT, substeps, averaging_kernel) = weights_from_shape(FT, s
 end
 
 #####
-##### Shchepetkin and McWilliams (2005), and its μ₂ = 0 retuning
-#####
-
-@inline (::CosineAveragingKernel)(τ::FT) where FT = τ ≥ 0.5 && τ ≤ 1.5 ? convert(FT, 1 + cos(2π * (τ - 1))) : zero(FT)
-@inline (::ConstantAveragingKernel)(τ::FT) where FT = convert(FT, 1)
-
-# (p = 2, q = 4) minimize dispersion error from Shchepetkin and McWilliams (2005): https://doi.org/10.1016/j.ocemod.2004.08.002
-@inline function averaging_shape_function(τ::FT; p = 2, q = 4, r = FT(0.18927)) where FT
-    τ₀ = (p + 2) * (p + q + 2) / (p + 1) / (p + q + 1)
-    return (τ / τ₀)^p * (1 - (τ / τ₀)^q) - r * (τ / τ₀)
-end
-
-# `r` is bisected for μ₂ = 0, or set to 0.285 when μ₂ keeps its sign over [rₗ, rₕ].
-function weights_from_substeps(FT, substeps, ::LowDissipationAveragingKernel)
-    shape(r) = τ -> averaging_shape_function(τ; r = convert(FT, r))
-    μ₂(r) = kernel_moment(trimmed_weights(FT, substeps, shape(r), >(0))..., 2)
-
-    rₗ, rₕ = FT(0.18927), FT(0.9)
-    μ₂ₗ = μ₂(rₗ)
-    μ₂ₗ * μ₂(rₕ) > 0 && return weights_from_shape(FT, substeps, shape(FT(0.285)), >(0))
-
-    for _ in 1:80
-        r   = (rₗ + rₕ) / 2
-        μ₂ᵣ = μ₂(r)
-        if μ₂ₗ * μ₂ᵣ ≤ 0
-            rₕ = r
-        else
-            rₗ, μ₂ₗ = r, μ₂ᵣ
-        end
-    end
-
-    return weights_from_shape(FT, substeps, shape((rₗ + rₕ) / 2), >(0))
-end
-
-#####
 ##### Minimax-optimized μ₂ = μ₃ = 0 kernel
 #####
 
-# v(τ) = (1 - u²)^p ∑_{k=0}^{4} bₖ uᵏ with u = (τ - c)/R. The moments are linear in b, so μ₀ = 1 and
-# μ₁ = μ₂ = μ₃ = 0 are four equations on the five bₖ, solved on the substep grid itself: the moments are
+# v(τ) = ∑_{k=0}^{4} bₖ φₖ(τ) with φₖ = (1 - u²)ᵖ uᵏ and u = (τ - c)/R. The moments are linear in b, so μ₀ = 1
+# and μ₁ = μ₂ = μ₃ = 0 are four equations on the five bₖ, solved on the substep grid itself: the moments are
 # exact for every `substeps`.
 const optimized_asymmetric_radius = 0.864972
 const optimized_asymmetric_center = 0.909165
 const optimized_asymmetric_power  = 0.595115
 
 function weights_from_substeps(FT, substeps, ::OptimizedAsymmetricAveragingKernel)
-    R, c, p = FT(optimized_asymmetric_radius), FT(optimized_asymmetric_center), FT(optimized_asymmetric_power)
-    basis(τ, k) = (u = (τ - c) / R; abs(u) ≤ 1 ? (1 - u^2)^p * u^k : zero(FT))
+    R = FT(optimized_asymmetric_radius)
+    c = FT(optimized_asymmetric_center)
+    p = FT(optimized_asymmetric_power)
 
-    τᶠ = collect(range(FT(0), FT(2), length = substeps+1)[2:end])
-    A  = FT[sum(basis.(τᶠ, k) .* (τᶠ .- 1).^(j-1)) for j in 1:4, k in 0:4]
-    b  = A \ FT[1, 0, 0, 0]
+    function φ(τ, k)
+        u = (τ - c) / R
+        return abs(u) ≤ 1 ? (1 - u^2)^p * u^k : zero(FT)
+    end
 
-    return weights_from_shape(FT, substeps, τ -> sum(b[k+1] * basis(τ, k) for k in 0:4))
+    τ = range(FT(0), FT(2), length = substeps+1)
+    substep_times = collect(τ[2:end])
+
+    A = zeros(FT, 4, 5)
+    for j in 1:4, k in 0:4
+        A[j, k+1] = sum(φ.(substep_times, k) .* (substep_times .- 1).^(j-1))
+    end
+    b = A \ FT[1, 0, 0, 0]
+
+    # v changes sign inside its support, so the samples are kept up to the last nonzero one.
+    samples = [sum(b[k+1] * φ(τₘ, k) for k in 0:4) for τₘ in substep_times]
+
+    M★ = findlast(sample -> sample != 0, samples)
+    M★ = isnothing(M★) ? 1 : M★
+
+    Δτ = τ[2] - τ[1]
+
+    return weights_from_samples(FT, Δτ, samples[1:M★])
 end

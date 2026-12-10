@@ -15,6 +15,7 @@ using Oceananigans.Simulations: Simulations, Callback, validate_schedule
 using Oceananigans.TimeSteppers: MultiStageTimeStepper,
                                  SSPRungeKutta3TimeStepper,
                                  ssp_quadrature_weights,
+                                 number_of_stages,
                                  QuasiAdamsBashforth2TimeStepper,
                                  RungeKutta3TimeStepper,
                                  SplitRungeKuttaTimeStepper

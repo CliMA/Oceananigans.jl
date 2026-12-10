@@ -201,7 +201,7 @@ function Oceananigans.prognostic_state(fs::ExplicitFreeSurface)
 end
 
 function Oceananigans.restore_prognostic_state!(restored::ExplicitFreeSurface, from)
-    restore_prognostic_state!(restored.η, from.η)
+    restore_prognostic_state!(restored.displacement, from.η)
     return restored
 end
 

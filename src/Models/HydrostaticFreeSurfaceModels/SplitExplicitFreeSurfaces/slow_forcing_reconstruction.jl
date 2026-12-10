@@ -3,7 +3,7 @@ using StaticArrays: SMatrix
 using Oceananigans.Grids: Face, Center
 using Oceananigans.Operators: ∂xᶠᶜᶜ, ∂yᶜᶠᶜ
 using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper,
-                                 MultiStageTimeStepper, ssp_stage_fractions
+                                 MultiStageTimeStepper, number_of_stages, ssp_stage_fractions
 
 #####
 ##### Time reconstruction of the slow forcing across the barotropic sub-cycle
@@ -66,7 +66,7 @@ function ProgressiveSlowForcing(timestepper = SplitRungeKuttaTimeStepper(stages 
                         reconstructed_terms === :pressure_gradient ? HydrostaticPressureGradient() :
                         throw(ArgumentError("reconstructed_terms must be :all or :pressure_gradient, got $reconstructed_terms."))
 
-    M = timestepper.Nstages
+    M = number_of_stages(timestepper)
     M > 1 || throw(ArgumentError("A slow-forcing reconstruction needs at least two stages, got $M."))
 
     τ = stage_sample_times(timestepper)

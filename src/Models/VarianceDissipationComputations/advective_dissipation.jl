@@ -30,7 +30,7 @@ end
 ##### The vertical face area does not stretch; the horizontal ones are taken back to the stretching `σᵐ⁻¹`.
 #####
 
-@kernel function _accumulate_advective_fluxes!(F, U★, grid, advection, U, tracer, σᵐ⁻¹, weight, keep)
+@kernel function _accumulate_advective_fluxes!(F̄, Ū, grid, advection, U, tracer, σᵐ⁻¹, β)
     i, j, k = @index(Global, NTuple)
 
     rˣ = @inbounds σᵐ⁻¹.x[i, j, 1] / σⁿ(i, j, k, grid, f, c, c)
@@ -41,12 +41,12 @@ end
     fz = _advective_tracer_flux_z(i, j, k, grid, advection, U.w, tracer)
 
     @inbounds begin
-        F.x[i, j, k] = keep * F.x[i, j, k] + weight * fx
-        F.y[i, j, k] = keep * F.y[i, j, k] + weight * fy
-        F.z[i, j, k] = keep * F.z[i, j, k] + weight * fz
+        F̄.x[i, j, k] += β * fx
+        F̄.y[i, j, k] += β * fy
+        F̄.z[i, j, k] += β * fz
 
-        U★.u[i, j, k] = keep * U★.u[i, j, k] + weight * U.u[i, j, k] * Axᶠᶜᶜ(i, j, k, grid) * rˣ
-        U★.v[i, j, k] = keep * U★.v[i, j, k] + weight * U.v[i, j, k] * Ayᶜᶠᶜ(i, j, k, grid) * rʸ
-        U★.w[i, j, k] = keep * U★.w[i, j, k] + weight * U.w[i, j, k] * Azᶜᶜᶠ(i, j, k, grid)
+        Ū.u[i, j, k] += β * U.u[i, j, k] * Axᶠᶜᶜ(i, j, k, grid) * rˣ
+        Ū.v[i, j, k] += β * U.v[i, j, k] * Ayᶜᶠᶜ(i, j, k, grid) * rʸ
+        Ū.w[i, j, k] += β * U.w[i, j, k] * Azᶜᶜᶠ(i, j, k, grid)
     end
 end

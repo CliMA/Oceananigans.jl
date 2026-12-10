@@ -60,20 +60,20 @@ end
 """
     stage_weights(timestepper, stage, timing, FT)
 
-The weight with which the flux cached at the end of `stage` enters the flux of the step, and whether the sum
-already under way is kept, or `nothing` if that flux does not enter the step.
+The weight βₘ with which the flux cached at the end of `stage` enters the flux of the step `F̄ = Σₘ βₘ Fᵐ`,
+and whether it is the first term of that sum, or `nothing` if that flux does not enter the step.
 """
-stage_weights(::QuasiAdamsBashforth2TimeStepper, stage, timing, FT) = (one(FT), zero(FT))
+stage_weights(::QuasiAdamsBashforth2TimeStepper, stage, timing, FT) = (one(FT), true)
 
 stage_weights(ts::SplitRungeKuttaTimeStepper, stage, ::StageTransport, FT) =
-    stage == ts.Nstages ? (one(FT), zero(FT)) : nothing
+    stage == number_of_stages(ts) ? (one(FT), true) : nothing
 
 stage_weights(ts::SplitRungeKuttaTimeStepper, stage, ::NextStageTransport, FT) =
-    stage == ts.Nstages - 1 ? (one(FT), zero(FT)) : nothing
+    stage == number_of_stages(ts) - 1 ? (one(FT), true) : nothing
 
 function stage_weights(ts::SSPRungeKutta3TimeStepper, stage, ::StageTransport, FT)
     β = ssp_quadrature_weights(ts.coefficients)
-    return convert(FT, β[stage]), convert(FT, stage == 1 ? 0 : 1)
+    return convert(FT, β[stage]), stage == 1
 end
 
 stage_weights(ts::SSPRungeKutta3TimeStepper, stage, ::NextStageTransport, FT) = ssp_accumulation_weights(ts, stage, FT)
@@ -81,18 +81,18 @@ stage_weights(ts::SSPRungeKutta3TimeStepper, stage, ::NextStageTransport, FT) = 
 """
     ssp_accumulation_weights(ts, stage, FT)
 
-The weight this stage's flux carries in the running sum `F̄ = Σₘ βₘ Fᵐ`, and whether the sum already
-under way is kept or restarted.
+The weight this stage's flux carries in the running sum `F̄ = Σₘ βₘ Fᵐ`, and whether it is the first term of
+that sum.
 
 The callback fires at the end of stage `m`, where the state is `yᵐ`, the argument of the tendency of
 stage `m+1`, hence weight `β_{m+1}`. At the final stage the assembly has already consumed the sum, so
-that flux restarts it with `β₁` and seeds the next step.
+that flux is the first term, with weight `β₁`, of the sum of the next step.
 """
 @inline function ssp_accumulation_weights(ts::SSPRungeKutta3TimeStepper, stage, FT)
-    β     = ssp_quadrature_weights(ts.coefficients)
-    seeds = stage == ts.Nstages
-    w     = seeds ? β[1] : β[stage+1]
-    return convert(FT, w), convert(FT, seeds ? 0 : 1)
+    β          = ssp_quadrature_weights(ts.coefficients)
+    first_term = stage == number_of_stages(ts)
+    w          = first_term ? β[1] : β[stage+1]
+    return convert(FT, w), first_term
 end
 
 # Adams-Bashforth combines the flux of the step with the one of the previous step
@@ -118,14 +118,21 @@ function cache_advective_fluxes!(dissipation, model, timing)
     advection = getadvection(model.advection, dissipation.tracer_name)
     advection isa Nothing && return nothing
 
-    weight, keep = weights
+    weight, first_term = weights
     state = dissipation.previous_state
+    F̄ = dissipation.advective_fluxes.Fⁿ
+    Ū = state.Uⁿ
 
     store_previous_advective_fluxes!(dissipation, timestepper)
 
+    if first_term
+        for field in (F̄..., Ū...)
+            fill!(field, 0)
+        end
+    end
+
     launch!(architecture(grid), grid, flux_parameters(grid), _accumulate_advective_fluxes!,
-            dissipation.advective_fluxes.Fⁿ, state.Uⁿ, grid, advection, advecting_velocities(model),
-            state.cᵐ⁻¹, state.σᵐ⁻¹, weight, keep)
+            F̄, Ū, grid, advection, advecting_velocities(model), state.cᵐ⁻¹, state.σᵐ⁻¹, weight)
 
     return nothing
 end
@@ -150,19 +157,26 @@ cache_diffusive_fluxes(Vⁿ, Vⁿ⁻¹, grid, params, ::QuasiAdamsBashforth2Time
     launch!(architecture(grid), grid, params, _cache_diffusive_fluxes!, Vⁿ, Vⁿ⁻¹, grid, clo, D, B, c, tracer_id, clk, model_fields)
 
 function cache_diffusive_fluxes(Vⁿ, Vⁿ⁻¹, grid, params, ts::SplitRungeKuttaTimeStepper, stage, clo, D, B, c, tracer_id, clk, model_fields)
-    if stage == ts.Nstages-1
+    if stage == number_of_stages(ts) - 1
         launch!(architecture(grid), grid, params, _cache_diffusive_fluxes!, Vⁿ, grid, clo, D, B, c, tracer_id, clk, model_fields)
     end
 end
 
 function cache_diffusive_fluxes(Vⁿ, V̄, grid, params, ts::SSPRungeKutta3TimeStepper, stage, clo, D, B, c, tracer_id, clk, model_fields)
-    β, keep = ssp_accumulation_weights(ts, stage, eltype(grid))
+    β, first_term = ssp_accumulation_weights(ts, stage, eltype(grid))
+
+    if first_term
+        for field in V̄
+            fill!(field, 0)
+        end
+    end
+
     launch!(architecture(grid), grid, params, _accumulate_ssp_diffusive_fluxes!,
-            V̄, Vⁿ, grid, clo, D, B, c, tracer_id, clk, model_fields, β, keep)
+            V̄, Vⁿ, grid, clo, D, B, c, tracer_id, clk, model_fields, β)
 end
 
 end_of_step(::QuasiAdamsBashforth2TimeStepper, stage) = true
-end_of_step(ts::MultiStageTimeStepper, stage) = stage == ts.Nstages
+end_of_step(ts::MultiStageTimeStepper, stage) = stage == number_of_stages(ts)
 
 function store_stage_state!(dissipation, model)
     grid  = model.grid

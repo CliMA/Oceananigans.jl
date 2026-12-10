@@ -510,6 +510,13 @@ end
             @test test_function_scalar_diffusivity()
             @test test_discrete_function_scalar_diffusivity()
         end
+
+        @testset "Continuous-form diffusivities reject `parameters`" begin
+            ν(x, y, z, t) = 1
+            @test_throws ArgumentError ScalarDiffusivity(; ν, parameters=(; ν₀=1))
+            @test_throws ArgumentError ScalarDiffusivity(; κ=(; c=ν), parameters=(; ν₀=1))
+            @test_throws ArgumentError ScalarBiharmonicDiffusivity(; ν, parameters=(; ν₀=1))
+        end
     end
 
     @testset "HorizontalScalarDiffusivity" begin
@@ -599,6 +606,69 @@ end
             @test all(Σ .≈ γ)
             @test all(Σ̄ .≈ γ)
         end
+    end
+
+    @testset "Strain is computed at constant z on MutableVerticalDiscretization" begin
+        # For u = z, (∂u/∂x)_z = 0 but (∂u/∂x)_r ≠ 0 when the free surface is sloped.
+        z = MutableVerticalDiscretization(collect(range(-100, 0, length=17)))
+        grid = RectilinearGrid(CPU(); size=(16, 4, 16), x=(0, 1000), y=(0, 1000), z,
+                               topology=(Periodic, Periodic, Bounded))
+
+        free_surface = SplitExplicitFreeSurface(grid; substeps=10)
+        model = HydrostaticFreeSurfaceModel(grid; free_surface)
+        set!(model, η = (x, y, z) -> 20 * sin(2π * x / 1000))
+
+        u = XFaceField(grid)
+        set!(u, (x, y, z) -> z)
+        fill_halo_regions!(u)
+
+        r_derivative = maximum(abs(Oceananigans.Operators.∂xᵣᶜᶜᶜ(i, 1, k, grid, u)) for i in 1:16, k in 3:14)
+        strain = maximum(abs(Oceananigans.TurbulenceClosures.Σ₁₁(i, 1, k, grid, u)) for i in 1:16, k in 3:14)
+
+        @test r_derivative > 0.01
+        @test strain < 1e-12
+    end
+
+    @testset "AMD tracer and buoyancy gradients are computed at constant z on MutableVerticalDiscretization" begin
+        # For c = b = z, horizontal gradients at constant z vanish, but those at constant r
+        # do not when the free surface is sloped in x and y.
+        z = MutableVerticalDiscretization(collect(range(-100, 0, length=17)))
+        grid = RectilinearGrid(CPU(); size=(16, 16, 16), x=(0, 1000), y=(0, 1000), z,
+                               topology=(Periodic, Periodic, Bounded))
+
+        free_surface = SplitExplicitFreeSurface(grid; substeps=10)
+        model = HydrostaticFreeSurfaceModel(grid; free_surface, buoyancy=BuoyancyTracer(), tracers=:b)
+        set!(model, η = (x, y, z) -> 20 * sin(2π * x / 1000) + 20 * sin(2π * y / 1000))
+
+        c = CenterField(grid)
+        set!(c, (x, y, z) -> z)
+        set!(model.tracers.b, (x, y, z) -> z)
+
+        # w varies only horizontally, so ∂w/∂z = 0 and AMD's buoyancy term reduces to
+        # the horizontal products (∂w/∂x)(∂b/∂x) + (∂w/∂y)(∂b/∂y), which vanish for b = z.
+        w = ZFaceField(grid)
+        set!(w, (x, y, z) -> 1e-3 * (sin(2π * x / 1000) + cos(2π * y / 1000)))
+
+        fill_halo_regions!(c)
+        fill_halo_regions!(model.tracers.b)
+        fill_halo_regions!(w)
+
+        TC = Oceananigans.TurbulenceClosures
+        indices = [(i, j, k) for i in 1:16, j in 1:16, k in 3:14]
+
+        r_derivative = maximum(abs(Oceananigans.Operators.∂xᵣᶠᶜᶜ(i, j, k, grid, c)) +
+                               abs(Oceananigans.Operators.∂yᵣᶜᶠᶜ(i, j, k, grid, c)) for (i, j, k) in indices)
+
+        tracer_gradient = maximum(abs(TC.norm_∂x_c(i, j, k, grid, c)) +
+                                  abs(TC.norm_∂y_c(i, j, k, grid, c)) for (i, j, k) in indices)
+
+        closure = AnisotropicMinimumDissipation()
+        buoyancy_term = maximum(abs(TC.Cb_norm_wᵢ_bᵢᶜᶜᶜ(i, j, k, grid, 1, closure, model.buoyancy, w, model.tracers))
+                                for (i, j, k) in indices)
+
+        @test r_derivative > 0.01
+        @test tracer_gradient < 1e-10
+        @test buoyancy_term < 1e-12
     end
 
     @testset "Time-stepping with CATKE closure" begin
@@ -736,12 +806,12 @@ end
             Δt = 1
 
             # The trailing arguments are advection, w, density, the top, bottom and immersed boundary
-            # conditions, and the field being stepped; none of them contribute here.
+            # conditions, the field being stepped, and the forcing; none of them contribute here.
             coefficient(marker, k) =
                 get_coefficient(1, 1, k, grid, marker, nothing, ZDirection(),
                                 closure, nothing, nothing, LX(), Center(), LZ(),
                                 Δt, clock, NamedTuple(),
-                                nothing, nothing, nothing, nothing, nothing, nothing, nothing)
+                                nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing)
 
             # Assembling the rows on the host reads grid metrics one level at a time, which on a
             # stretched GPU grid are device arrays. `runtests.jl` happens to wrap the whole suite in

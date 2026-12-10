@@ -773,11 +773,11 @@ function test_gravity_wave_target_transport()
     return pinned && flat && drift && inert && wet_only && rejected
 end
 
-const boundary_read_times   = Float64[]
-const exterior_target_reads = Ref(0)
+const latest_boundary_read_time = Ref(-Inf)
+const exterior_target_reads     = Ref(0)
 
 function record_boundary_read_time(j, k, grid, clock, model_fields)
-    push!(boundary_read_times, clock.time)
+    latest_boundary_read_time[] = max(latest_boundary_read_time[], clock.time)
     return zero(grid)
 end
 
@@ -798,11 +798,11 @@ function latest_boundary_read(timestepper; Δt = 0.5)
                                         free_surface = SplitExplicitFreeSurface(grid; substeps = 10),
                                         boundary_conditions = (u = u_bcs, U = U_bcs))
     time_step!(model, Δt)
-    empty!(boundary_read_times)
+    latest_boundary_read_time[] = -Inf
     tⁿ = model.clock.time
     time_step!(model, Δt)
 
-    return (maximum(boundary_read_times) - tⁿ) / Δt
+    return (latest_boundary_read_time[] - tⁿ) / Δt
 end
 
 # Stepping is the only reader of a radiation target, and zero timescales send the exterior state to the target at once:

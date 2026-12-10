@@ -149,10 +149,9 @@ Keyword Arguments
                       the summation occurs for ``m = 1, ..., M_*``. Here, ``m = 0`` and ``m = M`` correspond
                       to the two consecutive baroclinic timesteps between which the barotropic timestepping
                       occurs and ``M_*`` corresponds to the last barotropic time step for which the
-                      `averaging_kernel > 0`. By default, the averaging kernel described by
-                      [Shchepetkin and McWilliams (2005)](@cite Shchepetkin2005) is used. The alternatives are
-                      `ConstantAveragingKernel()`, `CosineAveragingKernel()`, `LowDissipationAveragingKernel()`
-                      and `OptimizedAsymmetricAveragingKernel()`.
+                      `averaging_kernel > 0`. Default: `LowDissipationAveragingKernel()`, the averaging kernel
+                      of [Shchepetkin and McWilliams (2005)](@cite Shchepetkin2005). The alternatives are
+                      `ConstantAveragingKernel()`, `CosineAveragingKernel()` and `OptimizedAsymmetricAveragingKernel()`.
 
 - `timestepper`: Time stepping scheme used for the barotropic advancement. Only one supported:
   * `ForwardBackwardScheme()` (default): `η = f(U)` then `U = f(η)`,
@@ -168,7 +167,7 @@ function SplitExplicitFreeSurface(grid = nothing;
                                   cfl = nothing,
                                   fixed_Δt = nothing,
                                   extend_halos = true,
-                                  averaging_kernel = averaging_shape_function,
+                                  averaging_kernel = LowDissipationAveragingKernel(),
                                   timestepper = ForwardBackwardScheme(),
                                   slow_forcing = FrozenSlowForcing())
 
@@ -373,7 +372,7 @@ Adapt.adapt_structure(to, s::FixedSubstepNumber) = FixedSubstepNumber(s.fraction
 
 function FixedTimeStepSize(grid;
                            cfl = 0.7,
-                           averaging_kernel = averaging_shape_function,
+                           averaging_kernel = LowDissipationAveragingKernel(),
                            gravitational_acceleration = Oceananigans.defaults.gravitational_acceleration)
 
     FT = eltype(grid)
@@ -455,13 +454,13 @@ materialized_kernel_parameters(::LocalHaloFilling, grid, kernel_sizes) = KernelP
 Adapt.adapt_structure(to, free_surface::SplitExplicitFreeSurface{extend_halos}) where {extend_halos} =
     SplitExplicitFreeSurface{extend_halos}(Adapt.adapt(to, free_surface.displacement),
                                            Adapt.adapt(to, free_surface.barotropic_velocities),
-                                           Adapt.adapt(to, free_surface.filtered_state),
+                                           nothing,
                                            free_surface.gravitational_acceleration,
                                            nothing,
-                                           Adapt.adapt(to, free_surface.substepping),
-                                           Adapt.adapt(to, free_surface.timestepper),
-                                           Adapt.adapt(to, free_surface.slow_forcing),
-                                           Adapt.adapt(to, free_surface.boundary_transport))
+                                           nothing,
+                                           nothing,
+                                           nothing,
+                                           nothing)
 
 for Type in (SplitExplicitFreeSurface,
              FixedTimeStepSize,

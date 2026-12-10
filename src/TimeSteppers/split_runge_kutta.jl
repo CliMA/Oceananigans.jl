@@ -117,9 +117,10 @@ function SplitRungeKuttaTimeStepper(; coefficients = nothing, stages = 3)
 end
 
 """
-    ModifiedRungeKutta4TimeStepper(; a = 0.22)
+    ModifiedRungeKutta4TimeStepper(; a = 0.23)
 
-Return the four-stage `SplitRungeKuttaTimeStepper` of Silvestri et al. (2026), with stage fractions
+Return the four-stage `SplitRungeKuttaTimeStepper` of Silvestri et al. (2026): the `:SplitRungeKutta4` scheme,
+`β = (4, 3, 2, 1)`, with its first stage fraction modified from `Δt/4` to `a Δt`. The stage fractions are
 `γ = a Δt, Δt/3, Δt/2, Δt`, that is `β = (1/a, 3, 2, 1)`.
 
 The composition is third order for every `a`, which sets the free quartic coefficient `c₄ = a/6` of the
@@ -140,7 +141,7 @@ julia> using Oceananigans.TimeSteppers
 julia> ModifiedRungeKutta4TimeStepper()
 SplitRungeKuttaTimeStepper
 ├── stages: 4
-├── β: (4.545454545454546, 3, 2, 1)
+├── β: (4.3478260869565215, 3, 2, 1)
 └── implicit_solver: nothing
 ```
 
@@ -150,7 +151,7 @@ References
 * Silvestri, S., Campin, J.-M., Wagner, G. L., Constantinou, N. C., Lee, X. K., and Ferrari, R. (2026).
     A low-storage Runge-Kutta framework for nonlinear free-surface ocean models. J. Adv. Model. Earth Sy.
 """
-ModifiedRungeKutta4TimeStepper(; a = 0.22) = SplitRungeKuttaTimeStepper(coefficients = (1/a, 3, 2, 1))
+ModifiedRungeKutta4TimeStepper(; a = 0.23) = SplitRungeKuttaTimeStepper(coefficients = (1/a, 3, 2, 1))
 
 """
 $(TYPEDSIGNATURES)
@@ -314,6 +315,8 @@ Oceananigans.restore_prognostic_state!(restored::SplitRungeKuttaTimeStepper, ::N
 #####
 ##### Show methods
 #####
+
+@inline number_of_stages(ts::SplitRungeKuttaTimeStepper) = ts.Nstages
 
 Base.summary(ts::SplitRungeKuttaTimeStepper) = string("SplitRungeKuttaTimeStepper(", ts.Nstages, ")")
 

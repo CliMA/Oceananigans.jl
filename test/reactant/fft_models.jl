@@ -36,7 +36,7 @@ using Reactant: @trace
             @info "    Compiling and running time_step!..."
             Δt = 0.001
             Nt = 4
-            compiled_run! = @compile run_timesteps!(model, Δt, Nt)
+            compiled_run! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) run_timesteps!(model, Δt, Nt)
             compiled_run!(model, Δt, Nt)
             @test model.clock.iteration == Nt
         end
@@ -56,7 +56,7 @@ using Reactant: @trace
             @info "    Compiling and running time_step!..."
             Δt = 0.001
             Nt = 4
-            compiled_run! = @compile run_timesteps!(model, Δt, Nt)
+            compiled_run! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) run_timesteps!(model, Δt, Nt)
             compiled_run!(model, Δt, Nt)
             @test model.clock.iteration == Nt
         end
@@ -85,7 +85,7 @@ using Reactant: @trace
 
         u₀r = Reactant.to_rarray(u₀)
         v₀r = Reactant.to_rarray(v₀)
-        compiled_run! = @compile run_from!(reactant_model, u₀r, v₀r, Δt, Nt)
+        compiled_run! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) run_from!(reactant_model, u₀r, v₀r, Δt, Nt)
         compiled_run!(reactant_model, u₀r, v₀r, Δt, Nt)
 
         set!(cpu_model, u=u₀, v=v₀)

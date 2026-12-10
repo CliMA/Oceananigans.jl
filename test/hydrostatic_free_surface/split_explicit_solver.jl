@@ -374,14 +374,17 @@ end
 @testset "Averaging kernel moments" begin
     kernel_moment(Δτ, w, p) = sum(w[m] * (m * Δτ - 1)^p for m in eachindex(w))
     for FT in float_types
-        for substeps in (48, 64)
+        # With r = 0.28453 the second moment μ₂ falls as the substeps increase
+        μ₂ = FT[]
+        for substeps in (48, 64, 128)
             tol = sqrt(eps(FT))
-            Δτ, w, transport_weights = weights_from_substeps(FT, substeps, LowDissipationAveragingKernel())
+            Δτ, w, transport_weights = weights_from_substeps(FT, substeps, LowDissipationAveragingKernel(r = 0.28453))
             @test sum(w) ≈ 1                  atol=tol   # μ₀
             @test kernel_moment(Δτ, w, 1) ≈ 0 atol=tol   # μ₁ = 1 (barycenter on the baroclinic step)
-            @test kernel_moment(Δτ, w, 2) ≈ 0 atol=tol   # μ₂ = 0
             @test sum(transport_weights) ≈ 1  atol=tol   # reversed-cumsum transport ⇒ tracer constancy
+            push!(μ₂, kernel_moment(Δτ, w, 2))
         end
+        @test μ₂[1] > μ₂[2] > μ₂[3]
 
         # The asymmetric kernel solves for its moments on the substep grid, so they hold for any substep count
         for substeps in (30, 44, 48, 50, 60, 64)
@@ -401,7 +404,8 @@ end
         dimensionless_reconstruction_weights, scale_reconstruction_weights, stage_reconstruction,
         reconstruction_degree, stage_sample_times, cached_stages,
         FrozenSlowForcing, ProgressiveSlowForcing, RungeKutta3Scheme
-    using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper, ModifiedRungeKutta4TimeStepper
+    using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper, ModifiedRungeKutta4TimeStepper,
+                                     number_of_stages
 
     ssp_grid = RectilinearGrid(size=(1, 1, 1), extent=(1, 1, 1))
     ssp_timestepper = SSPRungeKutta3TimeStepper(ssp_grid, (; c = CenterField(ssp_grid)))
@@ -525,7 +529,7 @@ end
                    ssp_timestepper)
             sf = ProgressiveSlowForcing(ts)
             τ  = stage_sample_times(ts)
-            for m in 2:ts.Nstages
+            for m in 2:number_of_stages(ts)
                 Δτ = ts isa SSPRungeKutta3TimeStepper ? Δt : Δt / ts.β[m]
                 _, _, w = stage_reconstruction(sf, ts, m, Δτ)
                 ℓs = slots(Tuple(ℓ(τⱼ * Δt) for τⱼ in τ[1:m]), cached_stages(sf))

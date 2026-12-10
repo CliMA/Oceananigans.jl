@@ -65,7 +65,7 @@ function assemble_advective_dissipation!(P, grid, ts::QuasiAdamsBashforth2TimeSt
 end
 
 function assemble_advective_dissipation!(P, grid, ts::MultiStageTimeStepper, substep, Fⁿ, Fⁿ⁻¹, Uⁿ, Uⁿ⁻¹, cⁿ⁺¹, cⁿ)
-    if substep == ts.Nstages
+    if substep == number_of_stages(ts)
         FT = eltype(grid)
         launch!(architecture(grid), grid, :xyz, _assemble_advective_dissipation!, P, grid, one(FT), zero(FT),
                 Fⁿ, Fⁿ⁻¹, Uⁿ, Uⁿ⁻¹, cⁿ⁺¹, cⁿ)
@@ -77,7 +77,7 @@ assemble_diffusive_dissipation!(K, grid, ts::QuasiAdamsBashforth2TimeStepper, su
     launch!(architecture(grid), grid, :xyz, _assemble_ab2_diffusive_dissipation!, K, grid, ts.χ, Vⁿ, Vⁿ⁻¹, cⁿ⁺¹, cⁿ)
 
 function assemble_diffusive_dissipation!(K, grid, ts::SplitRungeKuttaTimeStepper, substep, Vⁿ, Vⁿ⁻¹, cⁿ⁺¹, cⁿ)
-    if substep == ts.Nstages
+    if substep == number_of_stages(ts)
         launch!(architecture(grid), grid, :xyz, _assemble_rk3_diffusive_dissipation!, K, grid, Vⁿ, cⁿ⁺¹, cⁿ)
     end
     return nothing
@@ -85,7 +85,7 @@ end
 
 # As for the advective production: the β-weighted sum of the stage fluxes, at the endpoints of the step.
 function assemble_diffusive_dissipation!(K, grid, ts::SSPRungeKutta3TimeStepper, substep, Vⁿ, V̄, cⁿ⁺¹, cⁿ)
-    if substep == ts.Nstages
+    if substep == number_of_stages(ts)
         launch!(architecture(grid), grid, :xyz, _assemble_rk3_diffusive_dissipation!, K, grid, V̄, cⁿ⁺¹, cⁿ)
     end
     return nothing
