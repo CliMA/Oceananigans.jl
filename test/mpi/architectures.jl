@@ -67,9 +67,9 @@ end
 
 @testset "Distributed grids have the nodes of the global grid" begin
     kw = (size = (140, 92, 2), longitude = (-76 + 2/12, -64 - 2/12), latitude = (34 + 2/12, 42 - 2/12), z = (-10, 0), halo = (3, 3, 3))
-    grid = LatitudeLongitudeGrid(CPU(); kw...)
 
     for arch in archs
+        grid = LatitudeLongitudeGrid(child_architecture(arch); kw...)
         local_grid = LatitudeLongitudeGrid(arch; kw...)
         Nx, Ny, _ = size(local_grid)
 
