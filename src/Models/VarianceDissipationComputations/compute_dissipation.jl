@@ -62,7 +62,7 @@ assemble_advective_dissipation!(P, grid, ts::QuasiAdamsBashforth2TimeStepper, su
     launch!(architecture(grid), grid, :xyz, _assemble_ab2_advective_dissipation!, P, grid, ts.χ, Fⁿ, Fⁿ⁻¹, Uⁿ, Uⁿ⁻¹, cⁿ⁺¹, cⁿ)
 
 function assemble_advective_dissipation!(P, grid, ts::MultiStageTimeStepper, substep, Fⁿ, Fⁿ⁻¹, Uⁿ, Uⁿ⁻¹, cⁿ⁺¹, cⁿ)
-    if substep == ts.Nstages
+    if substep == number_of_stages(ts)
         launch!(architecture(grid), grid, :xyz, _assemble_rk3_advective_dissipation!, P, grid, Fⁿ, Uⁿ, cⁿ⁺¹, cⁿ)
     end
     return nothing
@@ -72,7 +72,7 @@ assemble_diffusive_dissipation!(K, grid, ts::QuasiAdamsBashforth2TimeStepper, su
     launch!(architecture(grid), grid, :xyz, _assemble_ab2_diffusive_dissipation!, K, grid, ts.χ, Vⁿ, Vⁿ⁻¹, cⁿ⁺¹, cⁿ)
 
 function assemble_diffusive_dissipation!(K, grid, ts::MultiStageTimeStepper, substep, Vⁿ, Vⁿ⁻¹, cⁿ⁺¹, cⁿ)
-    if substep == ts.Nstages
+    if substep == number_of_stages(ts)
         launch!(architecture(grid), grid, :xyz, _assemble_rk3_diffusive_dissipation!, K, grid, Vⁿ, cⁿ⁺¹, cⁿ)
     end
     return nothing
