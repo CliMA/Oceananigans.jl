@@ -616,6 +616,36 @@ function energy_growth_with_partial_cells(scheme, timestepper; N=24, steps=500, 
     return total_energy(model) / E₀
 end
 
+velocity_norm(model) = sqrt(sum(abs2, Array(interior(model.velocities.u))) + sum(abs2, Array(interior(model.velocities.v))))
+
+function velocity_growth_next_to_land(arch, scheme; Δt=3600, Nwarmup=30, Nsteps=100)
+    Nx, Ny = 16, 12
+    rng = Random.Xoshiro(20261126)
+    bottom_height = [rand(rng) < 0.15 ? 0.0 : -4000.0 for i in 1:Nx, j in 1:Ny]
+    underlying_grid = RectilinearGrid(arch; size=(Nx, Ny, 4), x=(0, 4e5), y=(0, 3e5), z=(-4000, 0),
+                                      topology=(Periodic, Bounded, Bounded))
+    grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(bottom_height))
+
+    model = HydrostaticFreeSurfaceModel(grid; coriolis = FPlane(f=-1.409e-4; scheme),
+                                        free_surface = SplitExplicitFreeSurface(grid; cfl=0.7, fixed_Δt=Δt),
+                                        closure = VerticalScalarDiffusivity(ν=1e-3),
+                                        momentum_advection = nothing, tracer_advection = nothing,
+                                        buoyancy = nothing, tracers = ())
+
+    rng = Random.Xoshiro(20260927)
+    set!(model, u = 1e-6 .* randn(rng, size(model.velocities.u)), v = 1e-6 .* randn(rng, size(model.velocities.v)))
+
+    for _ in 1:Nwarmup
+        time_step!(model, Δt)
+    end
+    n₀ = velocity_norm(model)
+    for _ in Nwarmup+1:Nsteps
+        time_step!(model, Δt)
+    end
+
+    return (velocity_norm(model) / n₀)^(1 / (Nsteps - Nwarmup))
+end
+
 #####
 ##### 1. Instantiation tests for new scheme types
 #####
@@ -710,6 +740,12 @@ for arch in archs
             @testset "scheme=$(summary(scheme))" begin
                 test_inertial_oscillation(FT, arch, scheme)
             end
+        end
+    end
+
+    for scheme in (ActiveWeightedEnergyConserving(), ActiveWeightedEnstrophyConserving())
+        @testset "No growing mode next to land [$(summary(scheme))]" begin
+            @test velocity_growth_next_to_land(arch, scheme) < 1
         end
     end
 
