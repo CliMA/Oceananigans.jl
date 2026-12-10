@@ -120,8 +120,7 @@ function update_exterior_state!(update!, bc, side, field, args...)
 end
 
 exterior_extent(side, size, offset, indices, loc, grid) = size, offset
-exterior_extent(side::Union{WEB, SNB}, size, offset, indices, loc, grid) =
-    tangential_extent(open_boundary_range, side, size, offset, indices, loc, grid)
+exterior_extent(side::Union{WEB, SNB}, size, offset, indices, loc, grid) = tangential_extent(open_boundary_range, side, size, offset, indices, loc, grid)
 
 step_boundary_condition!(bc::RBC, side, field, clock, model_fields, Δt) = update_exterior_state!(step_exterior_state!, bc, side, field, clock, model_fields, Δt)
 cache_boundary_condition!(bc::RBC, side, field, clock, model_fields) = update_exterior_state!(cache_exterior_state!, bc, side, field)
