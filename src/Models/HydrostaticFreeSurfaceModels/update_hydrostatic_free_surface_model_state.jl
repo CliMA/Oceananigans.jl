@@ -41,7 +41,8 @@ while for velocities they are filled in the time-stepping function.
 """
 TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, callbacks=[]) = update_state!(model, model.grid, callbacks)
 
-function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, callbacks)
+function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, callbacks;
+                                    vertical_coordinate = model.vertical_coordinate)
 
     arch = architecture(grid)
 
@@ -65,7 +66,7 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
         volume_params = volume_kernel_parameters(grid)
         κ_params = horizontally_extended_interior_kernel_parameters(grid)
         compute_buoyancy_gradients!(model.buoyancy, grid, tracers, parameters=volume_params)
-        update_vertical_velocities!(model.velocities, grid, model, parameters=surface_params)
+        update_vertical_velocities!(model.velocities, vertical_coordinate, grid, model, parameters=surface_params)
         update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers, parameters=surface_params)
         compute_closure_fields!(model.closure_fields, model.closure, model, parameters=κ_params)
     end
@@ -91,6 +92,10 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
 
     return nothing
 end
+
+# The restored grid velocity ∂t_σ depends on free-surface forcing that may have changed since the checkpoint, so it is kept
+TimeSteppers.update_restored_state!(model::HydrostaticFreeSurfaceModel) =
+    update_state!(model, model.grid, []; vertical_coordinate=nothing)
 
 """
 $(TYPEDSIGNATURES)
