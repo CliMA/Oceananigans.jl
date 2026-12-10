@@ -1,0 +1,21 @@
+# Pushes the commit of an approved fork pull request to the branch ci/pr-<N>, which every
+# Buildkite pipeline of this repository builds as a branch push, and deletes the branches
+# of closed pull requests. See https://github.com/JuliaCI/buildkite-pr-relay.
+name: Buildkite relay
+on:
+  workflow_run:
+    workflows: ["Buildkite approval"]
+    types: [completed]
+  schedule:
+    - cron: "37 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write       # push and delete ci/pr-<N>
+  pull-requests: read
+  statuses: write
+jobs:
+  relay:
+    uses: JuliaCI/buildkite-pr-relay/.github/workflows/relay.yml@3540b0e1cb2b55836879ab251d02734167928838 # v2.1.1
+    with:
+      organization: clima
+      pipeline: oceananigans

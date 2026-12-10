@@ -320,12 +320,18 @@ jobs:
         if: ${{ github.event.client_payload.branch != 'main' && steps.locate.outputs.path != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.client_payload.branch }}
         run: |
           PR_NUMBER="${{ github.event.client_payload.pr_number }}"
 
           # If no PR number from Buildkite, look it up by branch
           if [ -z "$PR_NUMBER" ] || [ "$PR_NUMBER" = "false" ]; then
-            PR_NUMBER=$(gh pr list --head "${{ github.event.client_payload.branch }}" --json number --jq '.[0].number')
+            if [[ "$BRANCH" =~ ^ci/pr-([0-9]+)$ ]]; then
+              # Approved fork pull requests are built from ci/pr-<N>, see BuildkiteRelay.yml
+              PR_NUMBER="${BASH_REMATCH[1]}"
+            else
+              PR_NUMBER=$(gh pr list --head "${{ github.event.client_payload.branch }}" --json number --jq '.[0].number')
+            fi
           fi
 
           if [ -z "$PR_NUMBER" ]; then
