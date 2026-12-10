@@ -1,11 +1,12 @@
 module Architectures
 
 using Adapt: Adapt
+using MPI: MPI
 using Reactant: Reactant, ConcreteRArray, Sharding
 
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: CPU, ReactantState, ReshapedHostArray, child_architecture, on_architecture
-using Oceananigans.DistributedComputations: DistributedComputations, Distributed, OneDBuffer, TwoDBuffer, CornerBuffer, MPI
+using Oceananigans.DistributedComputations: DistributedComputations, Distributed, OneDBuffer, TwoDBuffer, CornerBuffer
 using Oceananigans.Grids: LatitudeLongitudeGrid, topology
 using Oceananigans.OrthogonalSphericalShellGrids: TripolarXBuffer, TwoDZipperBuffer, ZipperCornerBuffer
 
