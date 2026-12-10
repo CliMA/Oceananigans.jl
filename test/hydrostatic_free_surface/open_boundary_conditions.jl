@@ -4,6 +4,7 @@ using Oceananigans
 using Oceananigans.BoundaryConditions: GravityWaveRadiation, NormalRadiation, GravityWaveRadiationBoundaryCondition, SurfaceWaveRadiationBoundaryCondition, fill_halo_regions!
 using Oceananigans.BoundaryConditions: ObliqueRadiation, oblique_radiation_update, normal_radiation_update
 using Oceananigans.BoundaryConditions: TracerReservoir, reservoir_update
+using Oceananigans.BoundaryConditions: TidalBoundaryValue, BoundaryValueSum, getbc
 using Oceananigans.Units
 using Oceananigans.MultiRegion: MultiRegionGrid, XPartition
 using Statistics: mean
@@ -623,6 +624,42 @@ function test_tidal_body_force()
     return 0.9 < gain < 1.15
 end
 
+# An atlas whose constants vary linearly with longitude and latitude, so each boundary point has its own
+struct LinearTidalAtlas end
+
+Oceananigans.BoundaryConditions.tidal_atlas_constants(::LinearTidalAtlas, nodes, constituent) =
+    (; sea_surface_height = [complex(0.1 * λ, 0.01 * φ) for (λ, φ) in nodes],
+       eastward_transport = [complex(λ, φ) for (λ, φ) in nodes],
+       northward_transport = [complex(φ, -λ) for (λ, φ) in nodes])
+
+# The tide of `tidal_boundary_conditions` at each boundary point is that of its atlas, alone or added to an outer exterior
+function test_tidal_boundary_values(arch)
+    grid = LatitudeLongitudeGrid(arch; size = (6, 4, 1), longitude = (-3, 3), latitude = (40, 44), z = (-100, 0),
+                                 topology = (Open, Open, Bounded))
+
+    ω, Θ = 1.405189e-4, 0.3
+    harmonics = TidalHarmonics(constituents = (:M2,), frequencies = (ω,), phases = (Θ,),
+                               equilibrium_amplitudes = (0.168,), species = (2,))
+
+    tide = tidal_boundary_conditions(grid, harmonics, LinearTidalAtlas())
+    clock = Clock(time = 1000.0)
+    rotation = cis(ω * clock.time + Θ)
+    λᶜ, λᶠ = λnodes(grid, Center()), λnodes(grid, Face())
+    φᶜ, φᶠ = φnodes(grid, Center()), φnodes(grid, Face())
+
+    U, η = on_architecture(CPU(), tide.U.east.condition)
+    V, _ = on_architecture(CPU(), tide.V.south.condition)
+    j, i = 3, 2
+    transport_east = getbc(U, j, 1, grid, clock) ≈ real(complex(last(λᶠ), φᶜ[j]) * rotation)
+    elevation_east = getbc(η, j, 1, grid, clock) ≈ real(complex(0.1 * last(λᶜ), 0.01 * φᶜ[j]) * rotation)
+    transport_south = getbc(V, i, 1, grid, clock) ≈ real(complex(first(φᶠ), -λᶜ[i]) * rotation)
+
+    exterior = BoundaryValueSum((1.5, U))
+    summed = getbc(exterior, j, 1, grid, clock) ≈ 1.5 + getbc(U, j, 1, grid, clock)
+
+    return transport_east && elevation_east && transport_south && summed
+end
+
 #####
 ##### Test: TracerReservoir
 #####
@@ -1102,6 +1139,10 @@ end
 
     @testset "Equilibrium tidal body force" begin
         @test test_tidal_body_force()
+    end
+
+    @testset "Tidal boundary values [$(typeof(arch))]" for arch in archs
+        @test test_tidal_boundary_values(arch)
     end
 
     @testset "TracerReservoir length-scale regimes" begin

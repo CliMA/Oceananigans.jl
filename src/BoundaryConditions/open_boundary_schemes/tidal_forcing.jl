@@ -121,38 +121,119 @@ also decides how to handle.
 """
 function tidal_atlas_constants end
 
-# Greenwich phase lags enter as complex constants, so a constituent contributes
-# real(f A e^{-iG} e^{i(ωt + V + u)}) to the transport and to the elevation alike.
-@inline function tidal_transport_and_elevation(i, j, grid, clock, fields, p)
-    t = clock.time
-    harmonics = p.harmonics
+"""
+$(TYPEDSIGNATURES)
 
-    U = zero(grid)
-    η = zero(grid)
+The tide of `harmonics` along one boundary, at the boundary points `first(along):last(along)`. `constants`
+holds the complex harmonic constants, one row per point and one column per constituent of `harmonics`, so
+that `getbc` at point `s` and time `t` returns
 
-    @inbounds for n in eachindex(harmonics.frequencies)
-        rotation = harmonics.nodal_factors[n] * cis(harmonics.frequencies[n] * t + harmonics.phases[n])
-        U += real(p.transport[i, n] * rotation)
-        η += real(p.elevation[i, n] * rotation)
-    end
+```math
+\\tanh(t / T) \\, \\mathrm{Re} \\sum_n f_n C_{s n} e^{i (ω_n t + V_n + u_n)} ,
+```
 
-    ramp = tidal_ramp(harmonics, t)
+for the ramp time ``T`` of `harmonics`, or without the ramp when ``T = 0``. Points beyond `along` take the
+value of the nearest end. A `TidalBoundaryValue` is a boundary condition value, such as the transport or the
+elevation of a [`GravityWaveRadiationBoundaryCondition`](@ref), and adds to other values through
+[`BoundaryValueSum`](@ref).
 
-    return (ramp * U, ramp * η)
+```jldoctest
+using Oceananigans
+using Oceananigans.BoundaryConditions: TidalBoundaryValue, getbc
+
+harmonics = TidalHarmonics(constituents = (:M2,),
+                           frequencies = (1.405189e-4,),
+                           phases = (0,),
+                           equilibrium_amplitudes = (0.168,),
+                           species = (2,))
+
+tide = TidalBoundaryValue(harmonics, reshape(ComplexF64[0.5, 0.25], 2, 1))
+grid = RectilinearGrid(size = (2, 2, 1), extent = (1, 1, 1))
+
+getbc(tide, 2, 1, grid, Clock(time = 0))
+
+# output
+0.25
+```
+"""
+struct TidalBoundaryValue{H, C}
+    harmonics :: H
+    constants :: C
+    along :: NTuple{2, Int}
 end
 
-# A (n_nodes, n_constituents) matrix of one field's constants, one column per constituent.
-constants_matrix(field, per_constituent) = reduce(hcat, getproperty.(per_constituent, field))
+TidalBoundaryValue(harmonics, constants) = TidalBoundaryValue(harmonics, constants, (1, size(constants, 1)))
 
-function flather_condition(harmonics, dataset, transport_field, arch, transport_nodes, elevation_nodes; kw...)
+Adapt.adapt_structure(to, b::TidalBoundaryValue) =
+    TidalBoundaryValue(adapt(to, b.harmonics), adapt(to, b.constants), b.along)
+
+Architectures.on_architecture(to, b::TidalBoundaryValue) =
+    TidalBoundaryValue(b.harmonics, on_architecture(to, b.constants), b.along)
+
+Base.summary(b::TidalBoundaryValue) = string("TidalBoundaryValue at ", b.along[2] - b.along[1] + 1, " points of ", summary(b.harmonics))
+Base.show(io::IO, b::TidalBoundaryValue) = print(io, summary(b))
+
+@inline tidal_time(clock) = clock.time
+@inline tidal_time(::Nothing) = 0
+
+# Greenwich phase lags enter as complex constants, so a constituent contributes real(f A e^{-iG} e^{i(ωt + V + u)}).
+@inline function getbc(b::TidalBoundaryValue, s::Integer, k::Integer, grid::AbstractGrid, clock=nothing, args...)
+    t = tidal_time(clock)
+    n = clamp(s, b.along...) - first(b.along) + 1
+    harmonics = b.harmonics
+    value = zero(grid)
+
+    @inbounds for c in eachindex(harmonics.frequencies)
+        rotation = harmonics.nodal_factors[c] * cis(harmonics.frequencies[c] * t + harmonics.phases[c])
+        value += real(b.constants[n, c] * rotation)
+    end
+
+    return convert(typeof(value), tidal_ramp(harmonics, t)) * value
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+The sum of boundary condition values `terms`, each evaluated with `getbc`, for a boundary whose exterior
+state is made of several parts, such as a tide added to the transport and elevation of an outer model.
+
+```jldoctest
+using Oceananigans
+using Oceananigans.BoundaryConditions: BoundaryValueSum, getbc
+
+grid = RectilinearGrid(size = (2, 2, 1), extent = (1, 1, 1))
+exterior = BoundaryValueSum((1, [2 3; 4 5]))
+
+getbc(exterior, 2, 1, grid)
+
+# output
+5
+```
+"""
+struct BoundaryValueSum{T}
+    terms :: T
+end
+
+Adapt.adapt_structure(to, b::BoundaryValueSum) = BoundaryValueSum(map(term -> adapt(to, term), b.terms))
+Architectures.on_architecture(to, b::BoundaryValueSum) = BoundaryValueSum(map(term -> on_architecture(to, term), b.terms))
+
+Base.summary(b::BoundaryValueSum) = string("BoundaryValueSum of ", length(b.terms), " terms")
+Base.show(io::IO, b::BoundaryValueSum) = print(io, summary(b))
+
+@inline getbc(b::BoundaryValueSum, i::Integer, j::Integer, grid::AbstractGrid, args...) =
+    sum(map(term -> getbc(term, i, j, grid, args...), b.terms))
+
+# A (Nnodes, Nconstituents) matrix of one field's constants, one column per constituent.
+constants_matrix(field, per_constituent, FT) = Complex{FT}.(reduce(hcat, getproperty.(per_constituent, field)))
+
+function flather_condition(harmonics, dataset, transport_field, arch, FT, transport_nodes, elevation_nodes; kw...)
     at_transport = map(name -> tidal_atlas_constants(dataset, transport_nodes, name; kw...), harmonics.constituents)
     at_elevation = map(name -> tidal_atlas_constants(dataset, elevation_nodes, name; kw...), harmonics.constituents)
 
-    parameters = (; harmonics,
-                  transport = on_architecture(arch, constants_matrix(transport_field, at_transport)),
-                  elevation = on_architecture(arch, constants_matrix(:sea_surface_height, at_elevation)))
+    U = TidalBoundaryValue(harmonics, on_architecture(arch, constants_matrix(transport_field, at_transport, FT)))
+    η = TidalBoundaryValue(harmonics, on_architecture(arch, constants_matrix(:sea_surface_height, at_elevation, FT)))
 
-    return GravityWaveRadiationBoundaryCondition(tidal_transport_and_elevation; discrete_form = true, parameters)
+    return GravityWaveRadiationBoundaryCondition((U, η))
 end
 
 """
@@ -180,19 +261,20 @@ References
 function tidal_boundary_conditions(grid, harmonics::TidalHarmonics, dataset; kw...)
 
     arch = architecture(grid)
+    FT = eltype(grid)
     λᶜ, λᶠ = λnodes(grid, Center()), λnodes(grid, Face())
     φᶜ, φᶠ = φnodes(grid, Center()), φnodes(grid, Face())
 
-    west = flather_condition(harmonics, dataset, :eastward_transport, arch,
+    west = flather_condition(harmonics, dataset, :eastward_transport, arch, FT,
                              [(first(λᶠ), φ) for φ in φᶜ], [(first(λᶜ), φ) for φ in φᶜ]; kw...)
 
-    east = flather_condition(harmonics, dataset, :eastward_transport, arch,
+    east = flather_condition(harmonics, dataset, :eastward_transport, arch, FT,
                              [(last(λᶠ), φ) for φ in φᶜ], [(last(λᶜ), φ) for φ in φᶜ]; kw...)
 
-    south = flather_condition(harmonics, dataset, :northward_transport, arch,
+    south = flather_condition(harmonics, dataset, :northward_transport, arch, FT,
                               [(λ, first(φᶠ)) for λ in λᶜ], [(λ, first(φᶜ)) for λ in λᶜ]; kw...)
 
-    north = flather_condition(harmonics, dataset, :northward_transport, arch,
+    north = flather_condition(harmonics, dataset, :northward_transport, arch, FT,
                               [(λ, last(φᶠ)) for λ in λᶜ], [(λ, last(φᶜ)) for λ in λᶜ]; kw...)
 
     U = FieldBoundaryConditions(grid, (Face(), Center(), nothing); west, east)
