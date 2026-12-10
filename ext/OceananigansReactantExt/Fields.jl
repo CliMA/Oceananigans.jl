@@ -3,10 +3,10 @@ module Fields
 using ..Grids: ReactantGrid, ShardedGrid
 using ..OceananigansReactantExt: OceananigansReactantExt, deconcretize
 using Oceananigans: Oceananigans
-using Oceananigans.AbstractOperations: AbstractOperation
+using Oceananigans.AbstractOperations: AbstractOperation, Average
 using Oceananigans.Architectures: CPU, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: Field, ReducedAbstractField, copyable_fields, interior, interpolate!, set!
+using Oceananigans.Fields: Field, ReducedAbstractField, ScannedComputedField, compute!, copyable_fields, interior, interpolate!, set!
 using Reactant: Reactant
 
 const ReactantField{LX, LY, LZ, O} = Field{LX, LY, LZ, O, <:ReactantGrid}
@@ -119,6 +119,19 @@ for reduction in (:sum, :maximum, :minimum, :all, :any, :prod)
         Base.$(reduction)(f::Function, a::ReactantOperation; kwargs...) =
             Base.$(reduction)(f, Field(a); kwargs...)
     end
+end
+
+# An average computed outside a compiled program divides its sum over the whole array, which Reactant
+# broadcasts: the interior is a `SubArray`, and a broadcast into it falls back to Base's, which
+# indexes the device array element by element. The halos are divided too, by the halos of a volume
+# that is a field, so they are filled afterwards.
+function Oceananigans.AbstractOperations.average!(avg::ReactantField{<:Any, <:Any, <:Any, <:Average}, operand)
+    sum!(avg, operand)
+    volume = avg.operand.type.volume
+    volume isa ScannedComputedField && compute!(volume)
+    parent(avg) ./= volume isa Field ? parent(volume) : volume
+    fill_halo_regions!(avg)
+    return avg
 end
 
 # No need to synchronize -> it should be implicit
