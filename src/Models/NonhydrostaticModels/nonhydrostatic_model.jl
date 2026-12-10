@@ -108,10 +108,10 @@ Keyword arguments
                                     represents only the part of pressure that deviates from the hydrostatic anomaly.
                                     If `nothing` (default), the anomaly is not computed. Note: for grids with periodic vertical topology,
                                     the hydrostatic pressure anomaly is set to `nothing` by default.
-  - `top_load`: The weight of a solid top on the fluid beneath it, as a kinematic pressure added to the
-                `hydrostatic_pressure_anomaly` of every column of a grid with an immersed top.
-                May be a [`TopLoad`](@ref), or anything that can `set!` a `Field{Center, Center, Nothing}`.
-                Default: `nothing`.
+  - `top_pressure`: The weight of a solid top on the fluid beneath it, as a kinematic pressure added to the
+                    `hydrostatic_pressure_anomaly` of every column of a grid with an immersed top.
+                    May be a [`TopPressure`](@ref), or anything that can `set!` a `Field{Center, Center, Nothing}`.
+                    Default: `nothing`.
   - `closure_fields`: Diffusivity fields. Default: `nothing`.
   - `pressure_solver`: Pressure solver to be used in the model. If `nothing` (default), the model constructor
     chooses the default based on the `grid` provide.
@@ -137,7 +137,7 @@ function NonhydrostaticModel(grid;
                              velocities = nothing,
                              hydrostatic_pressure_anomaly = DefaultHydrostaticPressureAnomaly(),
                              nonhydrostatic_pressure = nothing,
-                             top_load = nothing,
+                             top_pressure = nothing,
                              closure_fields = nothing,
                              pressure_solver = nothing,
                              auxiliary_fields = NamedTuple())
@@ -200,8 +200,8 @@ function NonhydrostaticModel(grid;
     isnothing(hydrostatic_pressure_anomaly) || hydrostatic_pressure_anomaly isa Field{Center, Center, Center} ||
         throw(ArgumentError("hydrostatic_pressure_anomaly must be `nothing` or `CenterField(grid)`."))
 
-    isnothing(top_load) || !isnothing(hydrostatic_pressure_anomaly) ||
-        throw(ArgumentError("A top_load requires a hydrostatic_pressure_anomaly."))
+    isnothing(top_pressure) || !isnothing(hydrostatic_pressure_anomaly) ||
+        throw(ArgumentError("A top_pressure requires a hydrostatic_pressure_anomaly."))
 
     # We don't support CAKTE for NonhydrostaticModel yet.
     closure = validate_closure(closure)
@@ -221,7 +221,7 @@ function NonhydrostaticModel(grid;
     # inferring `materialize_nonhydrostatic_model` with the names unknown as well.
     settings = (; clock, momentum_advection, tracer_advection, buoyancy, coriolis, stokes_drift, forcing, closure,
                   free_surface, boundary_conditions, tracers, background_fields, particles, biogeochemistry,
-                  velocities, hydrostatic_pressure_anomaly, nonhydrostatic_pressure, top_load, closure_fields,
+                  velocities, hydrostatic_pressure_anomaly, nonhydrostatic_pressure, top_pressure, closure_fields,
                   pressure_solver, auxiliary_fields)
 
     return Base.invokelatest(materialize_nonhydrostatic_model, grid, Val(tracernames(tracers)), timestepper_name(timestepper), settings)
@@ -232,7 +232,7 @@ function materialize_nonhydrostatic_model(grid, ::Val{tracer_names}, timestepper
 
     (; clock, momentum_advection, tracer_advection, buoyancy, coriolis, stokes_drift, forcing, closure,
        free_surface, boundary_conditions, tracers, background_fields, particles, biogeochemistry,
-       velocities, hydrostatic_pressure_anomaly, nonhydrostatic_pressure, top_load, closure_fields,
+       velocities, hydrostatic_pressure_anomaly, nonhydrostatic_pressure, top_pressure, closure_fields,
        pressure_solver, auxiliary_fields) = settings
 
     arch = architecture(grid)
@@ -296,7 +296,7 @@ function build_nonhydrostatic_model(grid, ::Val{tracer_names}, timestepper,
                                     advection, buoyancy, boundary_conditions, closure, settings) where tracer_names
 
     (; clock, coriolis, stokes_drift, forcing, free_surface, tracers, background_fields, particles, biogeochemistry,
-       velocities, hydrostatic_pressure_anomaly, nonhydrostatic_pressure, top_load, closure_fields, pressure_solver,
+       velocities, hydrostatic_pressure_anomaly, nonhydrostatic_pressure, top_pressure, closure_fields, pressure_solver,
        auxiliary_fields) = settings
 
     arch = architecture(grid)
@@ -309,8 +309,8 @@ function build_nonhydrostatic_model(grid, ::Val{tracer_names}, timestepper,
     # Either check grid-correctness, or construct tuples of fields
     velocities         = VelocityFields(velocities, grid, boundary_conditions)
     tracers            = materialize_tracers(tracers, tracer_names, grid, boundary_conditions)
-    top_load           = materialize_top_load(top_load, grid, buoyancy)
-    pressures          = (pNHS=nonhydrostatic_pressure, pHY′=hydrostatic_pressure_anomaly, top_load)
+    top_pressure           = materialize_top_pressure(top_pressure, grid, buoyancy)
+    pressures          = (pNHS=nonhydrostatic_pressure, pHY′=hydrostatic_pressure_anomaly, top_pressure)
     closure_fields = build_closure_fields(closure_fields, grid, clock, tracer_names, boundary_conditions, closure)
 
     if isnothing(pressure_solver)

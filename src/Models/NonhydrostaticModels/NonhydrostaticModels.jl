@@ -1,6 +1,6 @@
 module NonhydrostaticModels
 
-export NonhydrostaticModel, BackgroundField, BackgroundFields, TopLoad, top_load_potential
+export NonhydrostaticModel, BackgroundField, BackgroundFields, TopPressure, top_pressure_potential
 
 using Adapt: Adapt, adapt
 using KernelAbstractions: @index, @kernel
@@ -126,7 +126,7 @@ include("nonhydrostatic_rk3_substep.jl")
 include("solve_for_pressure.jl")
 include("update_hydrostatic_pressure.jl")
 include("immersed_top_hydrostatic_pressure.jl")
-include("top_load.jl")
+include("top_pressure.jl")
 include("immersed_top_free_surface.jl")
 include("update_nonhydrostatic_model_state.jl")
 include("pressure_correction.jl")
