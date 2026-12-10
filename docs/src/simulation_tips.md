@@ -182,8 +182,7 @@ For large simulations on the GPU, careful management of memory allocation may be
   on your GPU and how much of it you're using and you can run it from Julia via
 
   ```julia
-  julia> ;
-  shell> run(`nvidia-smi`)
+  julia> run(`nvidia-smi`)
   ```
 
 - Try to use higher-order advection schemes. In general when you use a higher-order scheme you need

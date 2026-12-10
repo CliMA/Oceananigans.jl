@@ -360,6 +360,9 @@ end
 ##### C-D scheme: the 2Δx meridional velocity, invisible to the averaged C-grid Coriolis, oscillates inertially
 #####
 
+# SSPRungeKutta3 does not support ImplicitFreeSurface
+dual_grid_free_surface(timestepper) = timestepper == :SSPRungeKutta3 ? ExplicitFreeSurface() : ImplicitFreeSurface()
+
 function test_dual_grid_scheme_inertial_oscillations(FT, arch, timestepper)
     grid = RectilinearGrid(arch, FT, size=(8, 4, 1), x=(0, 8e4), y=(0, 4e4), z=(-100, 0), topology=(Periodic, Periodic, Bounded))
 
@@ -367,7 +370,7 @@ function test_dual_grid_scheme_inertial_oscillations(FT, arch, timestepper)
     T = 2π / f₀
     Δt = T / 400
 
-    model = HydrostaticFreeSurfaceModel(grid; coriolis=FPlane(FT, f=f₀, scheme=DualGridScheme(grid)), timestepper,
+    model = HydrostaticFreeSurfaceModel(grid; coriolis=FPlane(FT, f=f₀, scheme=DualGridScheme(grid)), timestepper, free_surface=dual_grid_free_surface(timestepper),
                                         momentum_advection=nothing, buoyancy=nothing, tracers=nothing, closure=nothing)
 
     v₀ = FT(0.1)
@@ -375,7 +378,7 @@ function test_dual_grid_scheme_inertial_oscillations(FT, arch, timestepper)
     run!(Simulation(model; Δt, stop_time=T/4, verbose=false))
     @test maximum(abs, interior(model.velocities.v)) / v₀ < 0.01
 
-    model = HydrostaticFreeSurfaceModel(grid; coriolis=FPlane(FT, f=f₀, scheme=DualGridScheme(grid)), timestepper,
+    model = HydrostaticFreeSurfaceModel(grid; coriolis=FPlane(FT, f=f₀, scheme=DualGridScheme(grid)), timestepper, free_surface=dual_grid_free_surface(timestepper),
                                         momentum_advection=nothing, buoyancy=nothing, tracers=nothing, closure=nothing)
 
     u₀ = FT(0.1)
@@ -393,7 +396,7 @@ function test_dual_grid_scheme_checkpoint_restart(FT, arch, timestepper)
     stop_iteration = 2checkpoint_iteration
 
     function dual_grid_simulation()
-        model = HydrostaticFreeSurfaceModel(grid; coriolis=FPlane(FT, f=1e-4, scheme=DualGridScheme(grid)), timestepper,
+        model = HydrostaticFreeSurfaceModel(grid; coriolis=FPlane(FT, f=1e-4, scheme=DualGridScheme(grid)), timestepper, free_surface=dual_grid_free_surface(timestepper),
                                             momentum_advection=nothing, buoyancy=nothing, tracers=nothing, closure=nothing)
         set!(model, u=(x, y, z) -> sin(2π * x / 8e4) / 10, v=(x, y, z) -> cos(2π * y / 4e4) / 10)
         simulation = Simulation(model; Δt=100, stop_iteration, verbose=false)
@@ -704,7 +707,7 @@ for arch in archs
         end
     end
 
-    for FT in float_types, timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+    for FT in float_types, timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3, :SSPRungeKutta3)
         @testset "DualGridScheme inertial oscillations [$FT, $timestepper]" begin
             test_dual_grid_scheme_inertial_oscillations(FT, arch, timestepper)
         end
