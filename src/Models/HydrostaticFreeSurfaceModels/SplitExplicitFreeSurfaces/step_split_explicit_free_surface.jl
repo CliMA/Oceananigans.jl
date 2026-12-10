@@ -469,8 +469,8 @@ end
 end
 
 # `Δt` is the step of the current baroclinic stage and `Δτᴮ` the barotropic substep.
-function iterate_split_explicit!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, Δt, F, clock, weights, transport_weights,
-                                 baroclinic_timestepper, Nsubsteps::Int, start_time = clock.time)
+function iterate_split_explicit!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, Δt, F::Fη, clock, weights, transport_weights,
+                                 baroclinic_timestepper, Nsubsteps::Int, start_time = clock.time) where Fη
 
     # Note: `free_surface.displacement.grid` carries the extended halos, where `grid` may not.
     grid        = free_surface.displacement.grid
