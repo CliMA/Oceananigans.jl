@@ -217,6 +217,63 @@ end
     @test all(≈(1), interior(q))
 end
 
+@testset "AIVA keeps a uniform tracer uniform under a moving free surface" begin
+    for arch in archs, timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+        underlying_grid = RectilinearGrid(arch, size=(8, 8), x=(0, 8), z=(-8, 0), topology=(Bounded, Flat, Bounded))
+        immersed_grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(x -> x < 4 ? -8 : -4))
+
+        for grid in (underlying_grid, immersed_grid)
+            # With `cfl = 0` the vertical advection is fully implicit
+            time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl=0)
+            tracer_advection = UpwindBiased(; order=1, time_discretization)
+            model = HydrostaticFreeSurfaceModel(grid; tracer_advection, timestepper, momentum_advection=nothing, tracers=:c)
+            set!(model, u = (x, z) -> 0.1 * sinpi(x / 8), c = 1)
+            time_step!(model, 1)
+
+            @testset "[$(typeof(arch)), $timestepper, $(nameof(typeof(grid)))]" begin
+                @test maximum(abs, Array(interior(model.transport_velocities.w, :, :, size(grid, 3) + 1))) > 1e-3
+                @test minimum(model.tracers.c) ≈ 1
+                @test maximum(model.tracers.c) ≈ 1
+            end
+        end
+    end
+end
+
+@testset "AIVA implicit fluxes through the top and bottom faces" begin
+    Nz = 8
+    Δt = 3.0
+    for arch in archs, location in ((Center(), Center()), (Face(), Center()), (Center(), Face()))
+        grid = RectilinearGrid(arch, size=(1, 1, Nz), extent=(1, 1, Nz), topology=(Periodic, Periodic, Bounded))
+        time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl=0)
+        time_discretization.Δt[] = Δt
+        scheme = UpwindBiased(; order=1, time_discretization)
+        solver = implicit_diffusion_solver(VerticallyImplicitTimeDiscretization(), grid)
+
+        function advected_column(w)
+            W = ZFaceField(grid)
+            set!(W, w)
+            fill_halo_regions!(W)
+            q = Field((location..., Center()), grid)
+            set!(q, 1)
+            fill_halo_regions!(q)
+            implicit_step!(q, solver, nothing, nothing, nothing, Clock(grid), (;), Δt, scheme, (; w=W))
+            return Array(interior(q, 1, 1, :))
+        end
+
+        @testset "[$(typeof(arch)), $location]" begin
+            # Inflow and outflow balance, so a uniform column stays uniform
+            @test all(≈(1), advected_column(1))
+            @test all(≈(1), advected_column(-1))
+
+            # Without inflow the column drains through the far boundary, (1 + α) qₖ = 1 + α qₖ₋₁
+            # with α = |w| Δt / Δz = Δt and q₀ = 0
+            drained = [1 - (Δt / (1 + Δt))^k for k in 1:Nz]
+            @test advected_column((x, y, z) -> z > -Nz) ≈ drained
+            @test advected_column((x, y, z) -> -(z < 0)) ≈ reverse(drained)
+        end
+    end
+end
+
 @testset "NonhydrostaticModel steps w at vertical CFL ≫ 1" begin
     Nz = 32
     Δt = 100.0

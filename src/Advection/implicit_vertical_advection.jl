@@ -1,4 +1,4 @@
-using Oceananigans.Grids: peripheral_node, Center, Face
+using Oceananigans.Grids: immersed_peripheral_node, peripheral_node, Center, Face
 using Oceananigans.ImmersedBoundaries: MutableGridOfSomeKind
 using Oceananigans.Operators: Az, V⁻¹, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ, ℑzᵃᵃᶠ
 
@@ -86,6 +86,9 @@ end
 #####
 ##### With `density === nothing`, ρᶠ = ρᶜ = 1 and these reduce to the volume-conserving coefficients.
 #####
+##### The flux vanishes on immersed faces. On the top and bottom faces of the domain, an inflow couples
+##### rows Nz and 1 to the known halo values, which enter the right hand side.
+#####
 
 @inline implicit_vertical_velocity(::Center, ::Center, args...) = implicit_vertical_velocityᶜᶜᶠ(args...)
 @inline implicit_vertical_velocity(::Face,   ::Center, args...) = implicit_vertical_velocityᶠᶜᶠ(args...)
@@ -107,7 +110,7 @@ const AdvectionOrNothing = Union{Nothing, AbstractAdvectionScheme}
     ρᶠ  = densityᶜᶜᶠ(i, j, k+1, grid, density)
     ρᶜ  = densityᶜᶜᶜ(i, j, k+1, grid, density)
     V⁻¹ᵏ = V⁻¹(i, j, k, grid, ℓx, ℓy, Center())
-    return Δt * V⁻¹ᵏ * Azᵢ * ρᶠ / ρᶜ * min(wⁱ, zero(wⁱ)) * !peripheral_node(i, j, k+1, grid, ℓx, ℓy, Face())
+    return Δt * V⁻¹ᵏ * Azᵢ * ρᶠ / ρᶜ * min(wⁱ, zero(wⁱ)) * !immersed_peripheral_node(i, j, k+1, grid, ℓx, ℓy, Face())
 end
 
 # Lower diagonal: coefficient of q_{k-1} in the tridiagonal system
@@ -121,7 +124,7 @@ end
     ρᶠ  = densityᶜᶜᶠ(i, j, k, grid, density)
     ρᶜ  = densityᶜᶜᶜ(i, j, k-1, grid, density)
     V⁻¹ᵏ = V⁻¹(i, j, k, grid, ℓx, ℓy, Center())
-    return - Δt * V⁻¹ᵏ * Azᵢ * ρᶠ / ρᶜ * max(wⁱ, zero(wⁱ)) * !peripheral_node(i, j, k′, grid, ℓx, ℓy, Center())
+    return - Δt * V⁻¹ᵏ * Azᵢ * ρᶠ / ρᶜ * max(wⁱ, zero(wⁱ)) * !immersed_peripheral_node(i, j, k, grid, ℓx, ℓy, Face())
 end
 
 @inline function implicit_advection_diagonal(i, j, k, grid, advection::AIVA, w, Δt, ℓx, ℓy, ℓz::Center, density=nothing)
@@ -137,8 +140,8 @@ end
     ρᶠ⁻ = densityᶜᶜᶠ(i, j, k,   grid, density)
     ρᶜ  = densityᶜᶜᶜ(i, j, k,   grid, density)   # reconstructed value at cell k
 
-    active⁺ = !peripheral_node(i, j, k+1, grid, ℓx, ℓy, Face())
-    active⁻ = !peripheral_node(i, j, k,   grid, ℓx, ℓy, Face())
+    active⁺ = !immersed_peripheral_node(i, j, k+1, grid, ℓx, ℓy, Face())
+    active⁻ = !immersed_peripheral_node(i, j, k,   grid, ℓx, ℓy, Face())
 
     V⁻¹ᵏ = V⁻¹(i, j, k, grid, ℓx, ℓy, Center())
 
