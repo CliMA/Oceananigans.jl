@@ -2,7 +2,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Oceananigans.ImmersedBoundaries: GridFittedVerticalBoundaries, PartialCellVerticalBoundaries, immersed_cell, bottom_height_interior, mask_immersed_field!,
                                        set_top_height!, wet_vertical_spacings, remap_vertically!
-using Oceananigans.Models: remesh_immersed_top!, update_top_load!, grounded_ice
+using Oceananigans.Models: remesh_immersed_top!, update_top_pressure!, grounded_ice
 using Oceananigans.OutputWriters: checkpoint
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: update_zstar_scaling!
 using Oceananigans.Grids: static_column_depthᶠᶜᵃ, static_column_depthᶜᶠᵃ
@@ -282,34 +282,34 @@ function test_remesh_immersed_top_active_cells_map(FT, arch, Boundary)
     return nothing
 end
 
-function test_floating_top_load(FT, arch, Boundary)
+function test_floating_top_pressure(FT, arch, Boundary)
     reference_buoyancy(x, y, z) = 1e-4 * z
-    top_load = TopLoad((; b = reference_buoyancy))
-    model = remeshing_model(FT, arch, Boundary; top_load, timestepper=:SplitRungeKutta3, vertical_coordinate=ZStarCoordinate())
+    top_pressure = TopPressure((; b = reference_buoyancy))
+    model = remeshing_model(FT, arch, Boundary; top_pressure, timestepper=:SplitRungeKutta3, vertical_coordinate=ZStarCoordinate())
     grid = model.grid
 
-    # Reference tracers are evaluated on the unstretched grid, as by `TopLoad`
+    # Reference tracers are evaluated on the unstretched grid, as by `TopPressure`
     b = CenterField(grid.underlying_grid)
     set!(b, reference_buoyancy)
     set!(model, b=reference_buoyancy, η=remeshing_free_surface)
     ice_draft = Field{Center, Center, Nothing}(grid)
     set!(ice_draft, (x, y) -> -capped_top(x, y))
-    top_load_state(model) = surface_state(model)[3]
+    top_pressure_state(model) = surface_state(model)[3]
 
-    Φ₀ = top_load_state(model)
+    Φ₀ = top_pressure_state(model)
     @test maximum(abs, Φ₀) > 0
-    update_top_load!(model, ice_draft, (; b))
-    @test top_load_state(model) ≈ Φ₀ rtol=100eps(FT)
+    update_top_pressure!(model, ice_draft, (; b))
+    @test top_pressure_state(model) ≈ Φ₀ rtol=100eps(FT)
 
     @test remesh_immersed_top!(model)
-    Φ⁺ = top_load_state(model)
-    update_top_load!(model, ice_draft, (; b))
-    @test top_load_state(model) ≈ Φ⁺ rtol=100eps(FT)
+    Φ⁺ = top_pressure_state(model)
+    update_top_pressure!(model, ice_draft, (; b))
+    @test top_pressure_state(model) ≈ Φ⁺ rtol=100eps(FT)
 
     set!(ice_draft, 0)
-    update_top_load!(model, ice_draft, (; b))
+    update_top_pressure!(model, ice_draft, (; b))
     open = vec(heights(grid)[2]) .== 0
-    @test all(top_load_state(model)[open] .== 0)
+    @test all(top_pressure_state(model)[open] .== 0)
 
     return nothing
 end
@@ -408,11 +408,11 @@ total_content(c) = Array(interior(compute!(Field(Integral(c)))))[1]
 
 function test_remesh_immersed_top_open_and_cap_while_time_stepping(FT, arch, Boundary)
     reference_buoyancy(x, y, z) = 1e-4 * z
-    top_load = TopLoad((; b = reference_buoyancy))
+    top_pressure = TopPressure((; b = reference_buoyancy))
     Nramp, Nhold = 20, 40
 
     for timestepper in (:SplitRungeKutta3, :QuasiAdamsBashforth2)
-        model = remeshing_model(FT, arch, Boundary; top_height=capped_column, top_load, timestepper, vertical_coordinate=ZStarCoordinate())
+        model = remeshing_model(FT, arch, Boundary; top_height=capped_column, top_pressure, timestepper, vertical_coordinate=ZStarCoordinate())
         b = CenterField(model.grid.underlying_grid)
         set!(b, reference_buoyancy)
         set!(model, b=reference_buoyancy, c=(x, y, z) -> 2 + z)
@@ -431,7 +431,7 @@ function test_remesh_immersed_top_open_and_cap_while_time_stepping(FT, arch, Bou
             for n in 1:Nramp+Nhold
                 d = d⁻ + (d⁺ - d⁻) * min(n / Nramp, 1)
                 set!(ice_draft, column_value((d, 0, 0, 0, 0, 0)))
-                update_top_load!(model, ice_draft, (; b))
+                update_top_pressure!(model, ice_draft, (; b))
                 remesh_immersed_top!(model; ice_draft)
                 time_step!(model, 2minutes)
 
@@ -464,13 +464,13 @@ end
 
 function test_remesh_immersed_top_advancing_and_retreating_front(FT, arch, Boundary)
     reference_buoyancy(x, y, z) = 1e-4 * z
-    top_load = TopLoad((; b = reference_buoyancy))
+    top_pressure = TopPressure((; b = reference_buoyancy))
     Δx = remeshing_domain_length / 6
     dᶠ = 5//2
     Nramp, Nhold = 40, 60
 
     for timestepper in (:SplitRungeKutta3, :QuasiAdamsBashforth2)
-        model = remeshing_model(FT, arch, Boundary; top_height=capped_column, top_load, timestepper, vertical_coordinate=ZStarCoordinate())
+        model = remeshing_model(FT, arch, Boundary; top_height=capped_column, top_pressure, timestepper, vertical_coordinate=ZStarCoordinate())
         b = CenterField(model.grid.underlying_grid)
         set!(b, reference_buoyancy)
         set!(model, b=reference_buoyancy, c=(x, y, z) -> 2 + z)
@@ -490,7 +490,7 @@ function test_remesh_immersed_top_advancing_and_retreating_front(FT, arch, Bound
             for n in 1:Nramp+Nhold
                 xᶠ = x⁻ + (x⁺ - x⁻) * min(n / Nramp, 1)
                 set!(ice_draft, column_value(advancing_front_draft(xᶠ, dᶠ)))
-                update_top_load!(model, ice_draft, (; b))
+                update_top_pressure!(model, ice_draft, (; b))
                 remesh_immersed_top!(model; ice_draft)
                 time_step!(model, 2minutes)
 
@@ -518,14 +518,14 @@ end
 
 function test_remesh_immersed_top_flux_switching(FT, arch, Boundary)
     reference_buoyancy(x, y, z) = 1e-4 * z
-    top_load = TopLoad((; b = reference_buoyancy))
+    top_pressure = TopPressure((; b = reference_buoyancy))
     Qᵗ, Qⁱ = -1e-3, 3e-3
     c_bcs = FieldBoundaryConditions(top=FluxBoundaryCondition(Qᵗ), immersed=ImmersedBoundaryCondition(top=FluxBoundaryCondition(Qⁱ)))
     Nramp, Nhold = 20, 40
     Δt = 2minutes
 
     for timestepper in (:SplitRungeKutta3, :QuasiAdamsBashforth2)
-        model = remeshing_model(FT, arch, Boundary; top_height=capped_column, top_load, timestepper,
+        model = remeshing_model(FT, arch, Boundary; top_height=capped_column, top_pressure, timestepper,
                                 vertical_coordinate=ZStarCoordinate(), boundary_conditions=(; c=c_bcs))
         b = CenterField(model.grid.underlying_grid)
         set!(b, reference_buoyancy)
@@ -541,7 +541,7 @@ function test_remesh_immersed_top_flux_switching(FT, arch, Boundary)
             for n in 1:Nramp+Nhold
                 d = d⁻ + (d⁺ - d⁻) * min(n / Nramp, 1)
                 set!(ice_draft, column_value((d, 0, 0, 0, 0, 0)))
-                update_top_load!(model, ice_draft, (; b))
+                update_top_pressure!(model, ice_draft, (; b))
                 remesh_immersed_top!(model; ice_draft)
 
                 # Positive surface fluxes leave the fluid, positive immersed-top fluxes enter it
@@ -562,7 +562,7 @@ end
 
 function test_remesh_immersed_top_momentum_flux_switching(FT, arch, Boundary)
     reference_buoyancy(x, y, z) = 1e-4 * z
-    top_load = TopLoad((; b = reference_buoyancy))
+    top_pressure = TopPressure((; b = reference_buoyancy))
     τᵗ, τⁱ = -1e-4, 3e-4
     v_bcs = FieldBoundaryConditions(top=FluxBoundaryCondition(τᵗ), immersed=ImmersedBoundaryCondition(top=FluxBoundaryCondition(τⁱ)))
     Nramp, Nhold = 20, 40
@@ -570,7 +570,7 @@ function test_remesh_immersed_top_momentum_flux_switching(FT, arch, Boundary)
 
     # AB2 does not conserve momentum on a z-star grid whose free surface moves, even without remeshing
     for timestepper in (:SplitRungeKutta3,)
-        model = remeshing_model(FT, arch, Boundary; top_height=capped_column, top_load, timestepper, momentum_advection=nothing,
+        model = remeshing_model(FT, arch, Boundary; top_height=capped_column, top_pressure, timestepper, momentum_advection=nothing,
                                 vertical_coordinate=ZStarCoordinate(), boundary_conditions=(; v=v_bcs))
         b = CenterField(model.grid.underlying_grid)
         set!(b, reference_buoyancy)
@@ -584,7 +584,7 @@ function test_remesh_immersed_top_momentum_flux_switching(FT, arch, Boundary)
             for n in 1:Nramp+Nhold
                 d = d⁻ + (d⁺ - d⁻) * min(n / Nramp, 1)
                 set!(ice_draft, column_value((d, 0, 0, 0, 0, 0)))
-                update_top_load!(model, ice_draft, (; b))
+                update_top_pressure!(model, ice_draft, (; b))
                 remesh_immersed_top!(model; ice_draft)
 
                 top = surface_state(model)[2]
@@ -605,8 +605,8 @@ column_thicknesses(model) = surface_state(model)[2] .+ surface_state(model)[1] .
 
 function grounding_model(FT, arch, Boundary; top_height, timestepper=:SplitRungeKutta3, active_cells_map=false)
     reference_buoyancy(x, y, z) = 1e-4 * z
-    top_load = TopLoad((; b = reference_buoyancy))
-    model = remeshing_model(FT, arch, Boundary; top_height, top_load, timestepper, active_cells_map, vertical_coordinate=ZStarCoordinate())
+    top_pressure = TopPressure((; b = reference_buoyancy))
+    model = remeshing_model(FT, arch, Boundary; top_height, top_pressure, timestepper, active_cells_map, vertical_coordinate=ZStarCoordinate())
     b = CenterField(model.grid.underlying_grid)
     set!(b, reference_buoyancy)
     set!(model, b=reference_buoyancy, c=(x, y, z) -> 2 + z)
@@ -615,13 +615,13 @@ end
 
 grounded_ice_node(i, j, k, grid, ice_draft) = grounded_ice(i, j, grid, ice_draft)
 
-function test_grounded_top_load(FT, arch, Boundary)
+function test_grounded_top_pressure(FT, arch, Boundary)
     model, reference_tracers = grounding_model(FT, arch, Boundary; top_height=grounded_column)
     ice_draft = Field{Center, Center, Nothing}(model.grid)
     Nx, Ny = size(model.grid, 1), size(model.grid, 2)
     first_column = 1:Nx:Nx*Ny
 
-    load(d) = (set!(ice_draft, column_value((d, 2, 2, 0, 0, 0))); update_top_load!(model, ice_draft, reference_tracers); surface_state(model)[3])
+    load(d) = (set!(ice_draft, column_value((d, 2, 2, 0, 0, 0))); update_top_pressure!(model, ice_draft, reference_tracers); surface_state(model)[3])
 
     # The floating base is limited to the top of the film, one reference cell above the bottom
     Φᶠ = load(4)
@@ -662,7 +662,7 @@ function test_remesh_immersed_top_retreating_grounding_line(FT, arch, Boundary)
         for n in 1:Nramp+Nhold
             d = 5 - 3 * min(n / Nramp, 1)
             set!(ice_draft, column_value((d, 2, 2, 0, 0, 0)))
-            update_top_load!(model, ice_draft, reference_tracers)
+            update_top_pressure!(model, ice_draft, reference_tracers)
             remeshes += remesh_immersed_top!(model; ice_draft)
             time_step!(model, 2minutes)
             finite &= all(isfinite, surface_state(model)[1]) & all(isfinite, Array(interior(model.velocities.u)))
@@ -699,7 +699,7 @@ function test_remesh_immersed_top_advancing_grounding_line(FT, arch, Boundary)
         for n in 1:Nramp+Nhold
             d = 2 + 4 * min(n / Nramp, 1)
             set!(ice_draft, column_value((d, 2, 2, 0, 0, 0)))
-            update_top_load!(model, ice_draft, reference_tracers)
+            update_top_pressure!(model, ice_draft, reference_tracers)
             remesh_immersed_top!(model; ice_draft)
             time_step!(model, 2minutes)
             finite &= all(isfinite, surface_state(model)[1]) & all(isfinite, Array(interior(model.velocities.u)))
@@ -724,7 +724,7 @@ function test_remesh_immersed_top_retreat_active_cells_map(FT, arch, Boundary)
         model, reference_tracers = grounding_model(FT, arch, Boundary; top_height=grounded_column, active_cells_map)
         ice_draft = Field{Center, Center, Nothing}(model.grid)
         set!(ice_draft, column_value((2, 2, 2, 0, 0, 0)))
-        update_top_load!(model, ice_draft, reference_tracers)
+        update_top_pressure!(model, ice_draft, reference_tracers)
         for _ in 1:20
             remesh_immersed_top!(model; ice_draft)
             time_step!(model, 2minutes)
@@ -793,7 +793,7 @@ end
             @testset "$Boundary remesh between faces [$FT, $A]" test_remesh_immersed_top_between_faces(FT, arch, Boundary)
             @testset "$Boundary remesh checkpoint [$FT, $A]"    test_remesh_immersed_top_checkpoint(FT, arch, Boundary)
             @testset "$Boundary remesh active cells map [$FT, $A]" test_remesh_immersed_top_active_cells_map(FT, arch, Boundary)
-            @testset "$Boundary floating top load [$FT, $A]"   test_floating_top_load(FT, arch, Boundary)
+            @testset "$Boundary floating top pressure [$FT, $A]"   test_floating_top_pressure(FT, arch, Boundary)
             @testset "$Boundary remesh open and cap [$FT, $A]"  test_remesh_immersed_top_open_and_cap(FT, arch, Boundary)
             @testset "$Boundary remesh opens without ice [$FT, $A]" test_remesh_immersed_top_opens_without_ice(FT, arch, Boundary)
             @testset "$Boundary remesh follows ice [$FT, $A]" test_remesh_immersed_top_follows_ice(FT, arch, Boundary)
@@ -801,7 +801,7 @@ end
             @testset "$Boundary remesh advancing and retreating front [$FT, $A]" test_remesh_immersed_top_advancing_and_retreating_front(FT, arch, Boundary)
             @testset "$Boundary remesh flux switching [$FT, $A]" test_remesh_immersed_top_flux_switching(FT, arch, Boundary)
             @testset "$Boundary remesh momentum flux switching [$FT, $A]" test_remesh_immersed_top_momentum_flux_switching(FT, arch, Boundary)
-            @testset "$Boundary grounded top load [$FT, $A]"  test_grounded_top_load(FT, arch, Boundary)
+            @testset "$Boundary grounded top pressure [$FT, $A]"  test_grounded_top_pressure(FT, arch, Boundary)
             @testset "$Boundary remesh retreating grounding line [$FT, $A]" test_remesh_immersed_top_retreating_grounding_line(FT, arch, Boundary)
             @testset "$Boundary remesh advancing grounding line [$FT, $A]" test_remesh_immersed_top_advancing_grounding_line(FT, arch, Boundary)
             @testset "$Boundary remesh retreat active cells map [$FT, $A]" test_remesh_immersed_top_retreat_active_cells_map(FT, arch, Boundary)

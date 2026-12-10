@@ -26,9 +26,9 @@ from being remeshed back. A merge leaves at least one reference cell of fluid. W
 columns whose top lies below the top of the domain are remeshed.
 
 With a two-dimensional `ice_draft` field, the top follows the ice whatever the threshold: a capped column
-without ice (`ice_draft = 0`) opens to the top of the domain with zero `top_load`, and an open column beneath
+without ice (`ice_draft = 0`) opens to the top of the domain with zero `top_pressure`, and an open column beneath
 ice (`ice_draft > 0`) is capped. A column never closes: beneath grounded ice a merge leaves the reference cell
-above the bottom, a thin film of water (Goldberg et al., 2018), whose load `update_top_load!` limits.
+above the bottom, a thin film of water (Goldberg et al., 2018), whose load `update_top_pressure!` limits.
 
 The physical top `zᵗ + η` is unchanged: `η` is reduced by the change `Δzᵗ` of the top height, the `top_pressure`
 is raised by `g Δzᵗ`, and tracers and horizontal velocities are remapped conservatively onto the new cells.
