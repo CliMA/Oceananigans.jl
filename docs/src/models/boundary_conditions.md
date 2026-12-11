@@ -542,7 +542,8 @@ at a prescribed value, and the side where the flow leaves needs a scheme such as
 The flow has to be turbulent to begin with, for example from an initial condition taken from a simulation
 with periodic boundaries. The scheme assumes that the flow between the boundary and the recycling plane is
 statistically homogeneous along the boundary-normal direction, so the plane has to lie upstream of whatever
-slows down or disturbs the flow.
+slows down or disturbs the flow. On a distributed grid the plane has to lie on the rank that owns the boundary,
+and `averaging` needs a boundary that is not partitioned among ranks.
 
 ## Building boundary conditions on a field
 

@@ -1,5 +1,4 @@
-using Oceananigans.Architectures: AbstractSerialArchitecture
-using Oceananigans.Grids: nodes, peripheral_node
+using Oceananigans.Grids: CommunicatingSide, nodes, peripheral_node
 
 #####
 ##### TurbulenceRecycling open boundary scheme
@@ -34,7 +33,8 @@ value `φᵉˣᵗ` of the boundary condition:
     φᵇ = φᵉˣᵗ + damping * (φʳ - ⟨φʳ⟩)
 
 The flow between the boundary and the recycling plane is assumed to be statistically homogeneous along the
-boundary-normal direction.
+boundary-normal direction. On a distributed grid the recycling plane has to lie on the rank that owns the boundary,
+and `averaging` needs a boundary that is not partitioned among ranks.
 
 `TurbulenceRecycling` is used as the `scheme` of a [`NormalFlowBoundaryCondition`](@ref) for boundary-normal
 velocities, where it sets the boundary face, or of a [`ValueBoundaryCondition`](@ref) for fields that are
@@ -107,7 +107,18 @@ const RecyclingBC = Union{BoundaryCondition{<:Value{<:TurbulenceRecycling}}, Bou
 has_target_transport(r::TurbulenceRecycling) = !isnothing(r.target_transport)
 
 function materialize_radiation_storage(r::TurbulenceRecycling{FT}, grid, loc, dim, Side, args...) where FT
-    architecture(grid) isa AbstractSerialArchitecture || throw(ArgumentError("TurbulenceRecycling does not support distributed grids."))
+    tangential = filter(!=(dim), (1, 2, 3))
+
+    if !isnothing(r.averaging)
+        dim in r.averaging && throw(ArgumentError("averaging = $(r.averaging) includes the boundary-normal dimension $dim."))
+
+        partitioned = any(d -> topology(grid, d) <: Union{TwoSided{<:CommunicatingSide}, TwoSided{<:Any, <:CommunicatingSide}}, tangential)
+        partitioned && throw(ArgumentError("averaging = $(r.averaging) needs a boundary that is not partitioned among ranks."))
+    end
+
+    # A side that is not `Open`, such as one that borders another rank, carries no recycling
+    open_topology = Side === LeftBoundary ? TwoSided{Open} : TwoSided{<:Any, Open}
+    topology(grid, dim) <: open_topology || return r
 
     recycling_index = r.recycling_index
 
@@ -118,15 +129,13 @@ function materialize_radiation_storage(r::TurbulenceRecycling{FT}, grid, loc, di
         recycling_index = argmin(abs.(distances .- r.recycling_distance)) - 1
     end
 
-    0 < recycling_index < size(grid, dim) || throw(ArgumentError("recycling_index = $recycling_index does not place the recycling plane inside the domain."))
+    0 < recycling_index < size(grid, dim) || throw(ArgumentError("recycling_index = $recycling_index does not place the recycling plane inside the local grid, which has $(size(grid, dim)) cells along dimension $dim."))
 
     damping = regularize_boundary_condition(r.damping, grid, loc, dim, Side, args...)
 
     if isnothing(r.averaging)
         buffers = (nothing, nothing, nothing, nothing)
     else
-        dim in r.averaging && throw(ArgumentError("averaging = $(r.averaging) includes the boundary-normal dimension $dim."))
-        tangential = filter(!=(dim), (1, 2, 3))
         plane = map(d -> size(grid, loc)[d], tangential)
         reduced = map((d, N) -> ifelse(d in r.averaging, 1, N), tangential, plane)
         buffers = (zeros(grid, plane...), zeros(grid, plane...), zeros(grid, reduced...), zeros(grid, reduced...))
