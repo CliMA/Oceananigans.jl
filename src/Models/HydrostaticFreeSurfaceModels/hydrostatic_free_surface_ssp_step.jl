@@ -9,7 +9,7 @@ function validate_timestepper_free_surface(timestepper::MultiStageTimeStepper, f
     slow_forcing = free_surface.slow_forcing
     slow_forcing isa SplitExplicitFreeSurfaces.ProgressiveSlowForcing || return nothing
 
-    τ = SplitExplicitFreeSurfaces.stage_sample_times(timestepper)
+    τ = SplitExplicitFreeSurfaces.runge_kutta_nodes(timestepper)
     nodes = slow_forcing.nodes
     length(nodes) == length(τ) && all(isapprox.(nodes, τ; rtol=1e-12)) && return nothing
 

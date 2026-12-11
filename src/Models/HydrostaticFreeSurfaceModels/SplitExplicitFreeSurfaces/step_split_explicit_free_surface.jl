@@ -157,25 +157,8 @@ end
     return Gη, GU, GV
 end
 
-# The previous stage of the first stage is the substep-start state
-@kernel function _first_barotropic_stage!(sᵐ, Δτ, grid, filled_halos, substep_state, stage_state, slow_forcings, g, F, clock)
-
-    i, j = @index(Global, NTuple)
-    k_top = grid.Nz + 1
-
-    ηⁿ, Uⁿ, Vⁿ = substep_state
-    η,  U,  V  = stage_state
-
-    Gη, GU, GV = barotropic_stage_tendencies(i, j, grid, filled_halos, ηⁿ, Uⁿ, Vⁿ, slow_forcings, g, F, clock, sᵐ)
-
-    @inbounds begin
-        η[i, j, k_top] = ηⁿ[i, j, k_top] + Δτ * Gη
-        U[i, j, 1]     = Uⁿ[i, j, 1]     + Δτ * GU
-        V[i, j, 1]     = Vⁿ[i, j, 1]     + Δτ * GV
-    end
-end
-
-@kernel function _barotropic_stage!(sᵐ, Δτ, grid, filled_halos, substep_state, previous_state, stage_state, slow_forcings, g, F, clock)
+@kernel function _barotropic_stage!(averaging_weight, transport_weight, sᵐ, Δτ, grid, filled_halos,
+                                    substep_state, previous_state, stage_state, slow_forcings, g, F, clock, averages)
 
     i, j = @index(Global, NTuple)
     k_top = grid.Nz + 1
@@ -187,35 +170,29 @@ end
     Gη, GU, GV = barotropic_stage_tendencies(i, j, grid, filled_halos, ηᵖ, Uᵖ, Vᵖ, slow_forcings, g, F, clock, sᵐ)
 
     @inbounds begin
-        η[i, j, k_top] = ηⁿ[i, j, k_top] + Δτ * Gη
-        U[i, j, 1]     = Uⁿ[i, j, 1]     + Δτ * GU
-        V[i, j, 1]     = Vⁿ[i, j, 1]     + Δτ * GV
+        ηᵐ⁺¹ = ηⁿ[i, j, k_top] + Δτ * Gη
+        Uᵐ⁺¹ = Uⁿ[i, j, 1]     + Δτ * GU
+        Vᵐ⁺¹ = Vⁿ[i, j, 1]     + Δτ * GV
+
+        η[i, j, k_top] = ηᵐ⁺¹
+        U[i, j, 1]     = Uᵐ⁺¹
+        V[i, j, 1]     = Vᵐ⁺¹
     end
+
+    accumulate_barotropic_averages!(averages, i, j, grid, averaging_weight, transport_weight, ηᵐ⁺¹, Uᵐ⁺¹, Vᵐ⁺¹, Uᵖ, Vᵖ)
 end
 
-@kernel function _final_barotropic_stage!(averaging_weight, transport_weight, sᵐ, Δτ, grid, filled_halos, substep_state, previous_state, slow_forcings, g, F, clock, averages)
+# Only the last stage, which writes back into the substep-start state, accumulates the time averages
+@inline accumulate_barotropic_averages!(::Nothing, i, j, grid, averaging_weight, transport_weight, ηᵐ⁺¹, Uᵐ⁺¹, Vᵐ⁺¹, Uᵖ, Vᵖ) = nothing
 
-    i, j = @index(Global, NTuple)
-    k_top = grid.Nz + 1
-
-    η, U, V = substep_state
-    ηᵖ, Uᵖ, Vᵖ = previous_state
+@inline function accumulate_barotropic_averages!(averages, i, j, grid, averaging_weight, transport_weight, ηᵐ⁺¹, Uᵐ⁺¹, Vᵐ⁺¹, Uᵖ, Vᵖ)
     η̅, U̅, V̅, Ũ, Ṽ = averages
-
-    Gη, GU, GV = barotropic_stage_tendencies(i, j, grid, filled_halos, ηᵖ, Uᵖ, Vᵖ, slow_forcings, g, F, clock, sᵐ)
+    k_top = grid.Nz + 1
 
     @inbounds begin
-        ηⁿ⁺¹ = η[i, j, k_top] + Δτ * Gη
-        Uⁿ⁺¹ = U[i, j, 1]     + Δτ * GU
-        Vⁿ⁺¹ = V[i, j, 1]     + Δτ * GV
-
-        η[i, j, k_top] = ηⁿ⁺¹
-        U[i, j, 1]     = Uⁿ⁺¹
-        V[i, j, 1]     = Vⁿ⁺¹
-
-        η̅[i, j, k_top] += averaging_weight * ηⁿ⁺¹
-        U̅[i, j, 1]     += averaging_weight * Uⁿ⁺¹
-        V̅[i, j, 1]     += averaging_weight * Vⁿ⁺¹
+        η̅[i, j, k_top] += averaging_weight * ηᵐ⁺¹
+        U̅[i, j, 1]     += averaging_weight * Uᵐ⁺¹
+        V̅[i, j, 1]     += averaging_weight * Vᵐ⁺¹
 
         # The transport in the tracer-continuity average is the flux that advanced η, i.e. the previous stage.
         Ũ[i, j, 1] += transport_weight * Uᵖ[i, j, 1]
@@ -226,6 +203,8 @@ end
     Nx, Ny, _ = size(grid)
     accumulate_edge_U_transport!(TX(), i, j, Nx, transport_weight, Ũ, RungeKutta3Scheme(), grid, Uᵖ)
     accumulate_edge_V_transport!(TY(), i, j, Ny, transport_weight, Ṽ, RungeKutta3Scheme(), grid, Vᵖ)
+
+    return nothing
 end
 
 # Change name
@@ -286,7 +265,6 @@ end
 ##### A substepper collects, once per baroclinic step, everything that does not change from substep to substep.
 
 # Fixed arities: a vararg splat boxes the argument list on every launch
-@inline apply_barotropic_kernel!(kernel, args, w₁)         = kernel(w₁, args...)
 @inline apply_barotropic_kernel!(kernel, args, w₁, w₂)     = kernel(w₁, w₂, args...)
 @inline apply_barotropic_kernel!(kernel, args, w₁, w₂, w₃) = kernel(w₁, w₂, w₃, args...)
 
@@ -343,9 +321,7 @@ function barotropic_substepper(timestepper::RungeKutta3Scheme, free_surface, arc
     filled_halos = substep_filled_halos(free_surface)
 
     @apply_regionally workspec = Utils.possibly_load_active_cells_map(grid, parameters, false)
-    @apply_regionally first_stage_kernel!, _ = configure_kernel(arch, grid, workspec, _first_barotropic_stage!)
-    @apply_regionally stage_kernel!, _       = configure_kernel(arch, grid, workspec, _barotropic_stage!)
-    @apply_regionally final_stage_kernel!, _ = configure_kernel(arch, grid, workspec, _final_barotropic_stage!)
+    @apply_regionally stage_kernel!, _ = configure_kernel(arch, grid, workspec, _barotropic_stage!)
 
     stages_Δτ = (Δτᴮ / 3, Δτᴮ / 2, Δτᴮ)
     Nstages   = length(stages_Δτ)
@@ -357,18 +333,13 @@ function barotropic_substepper(timestepper::RungeKutta3Scheme, free_surface, arc
     # The buffers rotate in the three stages, the last one writing back into the substep-start state.
     previous_state = (substep_state, first_buffer, second_buffer)
     stage_state    = (first_buffer, second_buffer, substep_state)
+    stage_averages = (nothing, nothing, (η̅, U̅, V̅, Ũ, Ṽ))
 
     slow_forcings = (GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w)
-    averages      = (η̅, U̅, V̅, Ũ, Ṽ)
 
     stage_args = ntuple(Val(Nstages)) do stage
-        args = if stage == 1
-            (stages_Δτ[stage], grid, filled_halos, substep_state, stage_state[stage], slow_forcings, g, F, clock)
-        elseif stage == Nstages
-            (stages_Δτ[stage], grid, filled_halos, substep_state, previous_state[stage], slow_forcings, g, F, clock, averages)
-        else
-            (stages_Δτ[stage], grid, filled_halos, substep_state, previous_state[stage], stage_state[stage], slow_forcings, g, F, clock)
-        end
+        args = (stages_Δτ[stage], grid, filled_halos, substep_state, previous_state[stage], stage_state[stage],
+                slow_forcings, g, F, clock, stage_averages[stage])
 
         @apply_regionally converted_args = convert_to_device(arch, args)
         converted_args
@@ -393,9 +364,7 @@ function barotropic_substepper(timestepper::RungeKutta3Scheme, free_surface, arc
 
     barotropic_model_fields = (; U, V, η)
 
-    return (; first_stage_kernel!,
-              stage_kernel!,
-              final_stage_kernel!,
+    return (; stage_kernel!,
               stage_args,
               stage_halos,
               stage_pins,
@@ -428,22 +397,14 @@ end
 end
 
 # Recursion keeps every index into the heterogeneous stage tuples a literal
-@inline function barotropic_stages!(substepper, arch, substep_clock, args::Tuple{Any}, halos::Tuple{Any},
-                                    pins::Tuple{Any}, boundaries::Tuple{Any}, averaging_weight, transport_weight, sᵐ, halo_exchange)
-
-    fill_barotropic_halos!(arch, substep_clock, first(halos), halo_exchange)
-    pin_barotropic_faces!(first(pins))
-    @apply_regionally apply_barotropic_kernel!(substepper.final_stage_kernel!, first(args), averaging_weight, transport_weight, sᵐ)
-    step_stage_boundaries!(first(boundaries), substep_clock)
-    return nothing
-end
+@inline barotropic_stages!(substepper, arch, substep_clock, ::Tuple{}, ::Tuple{}, ::Tuple{}, ::Tuple{}, args...) = nothing
 
 @inline function barotropic_stages!(substepper, arch, substep_clock, args::Tuple, halos::Tuple,
                                     pins::Tuple, boundaries::Tuple, averaging_weight, transport_weight, sᵐ, halo_exchange)
 
     fill_barotropic_halos!(arch, substep_clock, first(halos), halo_exchange)
     pin_barotropic_faces!(first(pins))
-    @apply_regionally apply_barotropic_kernel!(substepper.stage_kernel!, first(args), sᵐ)
+    @apply_regionally apply_barotropic_kernel!(substepper.stage_kernel!, first(args), averaging_weight, transport_weight, sᵐ)
     step_stage_boundaries!(first(boundaries), substep_clock)
 
     return barotropic_stages!(substepper, arch, substep_clock, Base.tail(args), Base.tail(halos),
@@ -461,7 +422,7 @@ end
     fill_barotropic_halos!(arch, substep_clock, first(stage_halos), halo_exchange)
     pin_barotropic_faces!(first(stage_pins))
     @apply_regionally cache_boundary_conditions!(barotropic_model_fields, substep_clock, barotropic_model_fields)
-    @apply_regionally apply_barotropic_kernel!(substepper.first_stage_kernel!, first(stage_args), sᵐ)
+    @apply_regionally apply_barotropic_kernel!(substepper.stage_kernel!, first(stage_args), averaging_weight, transport_weight, sᵐ)
     step_stage_boundaries!(first(stage_boundaries), substep_clock)
 
     return barotropic_stages!(substepper, arch, substep_clock, Base.tail(stage_args), Base.tail(stage_halos),

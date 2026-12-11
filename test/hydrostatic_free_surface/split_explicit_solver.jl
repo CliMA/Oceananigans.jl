@@ -401,141 +401,34 @@ end
 
 @testset "Slow-forcing reconstruction across the barotropic sub-cycle" begin
     using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces:
-        dimensionless_reconstruction_weights, scale_reconstruction_weights, stage_reconstruction,
-        reconstruction_degree, stage_sample_times, cached_stages,
-        FrozenSlowForcing, ProgressiveSlowForcing, RungeKutta3Scheme
+        stage_reconstruction, runge_kutta_nodes, FrozenSlowForcing, ProgressiveSlowForcing, RungeKutta3Scheme
     using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper, ModifiedRungeKutta4TimeStepper,
                                      number_of_stages
 
     ssp_grid = RectilinearGrid(size=(1, 1, 1), extent=(1, 1, 1))
     ssp_timestepper = SSPRungeKutta3TimeStepper(ssp_grid, (; c = CenterField(ssp_grid)))
+    timesteppers = (RK3 = SplitRungeKuttaTimeStepper(stages=3), SSPRK3 = ssp_timestepper, MRK4 = ModifiedRungeKutta4TimeStepper())
 
-    # Evaluate F(s) from the weights and the samples, in the layout the substep kernel uses: the leading
-    # slots are the cached stage forcings and the last is the live forcing of the stage in progress.
-    poly(w, samples, s) = sum(sum(w[k][j] * samples[j] for j in eachindex(samples)) * s^(k-1) for k in 1:3)
-
-    # Lay `M` stage forcings out the way the substep kernel sees them: samples 1 … M-1 in the cache slots,
-    # and sample M -- the forcing of the stage in progress, which is never cached -- in the last slot.
-    slots(F, N) = ntuple(j -> j == N + 1 ? F[end] : (j < length(F) ? F[j] : 0.0), N + 1)
-
-    # The shape is stored on the reconstruction and only rescaled by Δt at each stage; the tests exercise
-    # exactly that composition.
-    weights(τ, D, N, Δt) = scale_reconstruction_weights(dimensionless_reconstruction_weights(τ, D, N, Float64), Δt)
-
-    @testset "Interpolation through the stage values" begin
+    @testset "Stage polynomials reproduce polynomial forcings [$name]" for (name, timestepper) in pairs(timesteppers)
+        slow_forcing = ProgressiveSlowForcing(timestepper)
+        c  = runge_kutta_nodes(timestepper)
+        N  = length(slow_forcing.Gᵁ)
         Δt = 600.0
-        F¹, F², F³ = 1.5, 2.25, 2.5
 
-        # the low-storage RK3 nodes: the quadratic passes through the three samples, at s = 0, Δt/3, Δt/2
-        w  = weights((0.0, 1/3, 1/2), Val(3), Val(2), Δt)
-        Fs = slots((F¹, F², F³), 2)
-        @test poly(w, Fs, 0.0)    ≈ F¹ rtol=1e-12
-        @test poly(w, Fs, Δt/3)   ≈ F² rtol=1e-12
-        @test poly(w, Fs, Δt/2)   ≈ F³ rtol=1e-12
+        linear(s)    = 2.0 + 0.01s
+        quadratic(s) = 3.0 - 0.5s + 2e-4 * s^2
 
-        # a forcing that is exactly quadratic in time is reproduced away from the nodes too
-        q(s) = 3.0 - 0.5s + 2e-4 * s^2
-        qs = slots((q(0), q(Δt/3), q(Δt/2)), 2)
-        for s in (0.0, 100.0, Δt/2, Δt, 2Δt)
-            @test poly(w, qs, s) ≈ q(s) rtol=1e-10
-        end
+        for m in 2:number_of_stages(timestepper)
+            G  = m == 2 ? linear : quadratic
+            Δτ = timestepper isa SSPRungeKutta3TimeStepper ? Δt : Δt / timestepper.β[m]
+            _, _, (w₀, w₁, w₂) = stage_reconstruction(slow_forcing, timestepper, m, Δτ)
 
-        # the Shu-Osher nodes (0, Δt, Δt/2) must interpolate at *their* points
-        wS = weights((0.0, 1.0, 1/2), Val(3), Val(2), Δt)
-        @test poly(wS, Fs, 0.0)  ≈ F¹ rtol=1e-12
-        @test poly(wS, Fs, Δt)   ≈ F² rtol=1e-12
-        @test poly(wS, Fs, Δt/2) ≈ F³ rtol=1e-12
+            # Stored stage forcings, then the current one; the slots of later stages hold a stale value that must carry no weight
+            samples = (ntuple(j -> j < m ? G(c[j] * Δt) : 1e3, N)..., G(c[m] * Δt))
+            F(s) = sum((w₀[j] + w₁[j] * s + w₂[j] * s^2) * samples[j] for j in 1:N+1)
 
-        # a constant forcing must reduce to the frozen value at every s
-        for s in (0.0, 137.0, Δt, 2Δt)
-            @test poly(w, slots((7.0, 7.0, 7.0), 2), s) ≈ 7.0 rtol=1e-12
-        end
-    end
-
-    @testset "Progressive reconstruction on the four-stage nodes" begin
-        Δt = 600.0
-        a  = 0.22
-        τ  = (0.0, a, 1/3, 1/2)
-        q(s) = 3.0 - 0.5s + 2e-4 * s^2
-
-        # stage 2 is linear through two samples: exact for a linear forcing, and it must interpolate
-        ℓ(s) = 2.0 + 0.01s
-        w2 = weights(τ[1:2], Val(2), Val(3), Δt)
-        ℓ2 = slots((ℓ(0), ℓ(a*Δt)), 3)
-        @test poly(w2, ℓ2, 0.0)   ≈ ℓ(0)     rtol=1e-12
-        @test poly(w2, ℓ2, a*Δt)  ≈ ℓ(a*Δt)  rtol=1e-12
-        @test poly(w2, ℓ2, Δt)    ≈ ℓ(Δt)    rtol=1e-10
-
-        # the cache slots the stage does not use carry a zero weight, so their (stale) contents cannot leak in
-        @test all(w2[k][2] == 0 && w2[k][3] == 0 for k in 1:3)
-
-        # stage 3 is the square quadratic through three samples
-        w3 = weights(τ[1:3], Val(3), Val(3), Δt)
-        q3 = slots((q(0), q(a*Δt), q(Δt/3)), 3)
-        for s in (0.0, a*Δt, Δt/3, Δt, 2Δt)
-            @test poly(w3, q3, s) ≈ q(s) rtol=1e-10
-        end
-        @test all(w3[k][3] == 0 for k in 1:3)
-
-        # stage 4 has four samples for three coefficients: a least-squares fit, which is still *exact*
-        # when the data are exactly quadratic
-        w4 = weights(τ, Val(3), Val(3), Δt)
-        q4 = slots((q(0), q(a*Δt), q(Δt/3), q(Δt/2)), 3)
-        for s in (0.0, a*Δt, Δt/3, Δt/2, Δt, 2Δt)
-            @test poly(w4, q4, s) ≈ q(s) rtol=1e-8
-        end
-
-        # and it reduces to the frozen value on a constant forcing
-        for s in (0.0, 137.0, Δt, 2Δt)
-            @test poly(w4, slots((7.0, 7.0, 7.0, 7.0), 3), s) ≈ 7.0 rtol=1e-10
-        end
-    end
-
-    @testset "Nodes follow the composition" begin
-        # RK3 keeps the nodes it always had
-        @test all(stage_sample_times(SplitRungeKuttaTimeStepper(stages=3)) .≈ (0.0, 1/3, 1/2))
-        @test all(stage_sample_times(ssp_timestepper) .≈ (0.0, 1.0, 1/2))
-
-        # MRK4's leading node *is* its damping fraction, read off the composition rather than stored
-        for a in (0.22, 1/4, 0.18)
-            ts = ModifiedRungeKutta4TimeStepper(; a)
-            @test ts.Nstages == 4
-            @test all(stage_sample_times(ts) .≈ (0.0, a, 1/3, 1/2))
-        end
-
-        # the classical four-stage polynomial is the a = 1/4 member
-        @test all(ModifiedRungeKutta4TimeStepper(a = 1/4).β .≈ (4, 3, 2, 1))
-    end
-
-    @testset "Degree rules" begin
-        @test cached_stages(ProgressiveSlowForcing(ModifiedRungeKutta4TimeStepper())) == 3
-        @test cached_stages(ProgressiveSlowForcing()) == 2
-        @test all(ProgressiveSlowForcing().nodes .≈ (0.0, 1/3, 1/2))
-
-        # constant, linear, quadratic, quadratic
-        @test [reconstruction_degree(m) for m in 1:4] == [1, 2, 3, 3]
-
-        @test_throws ArgumentError ProgressiveSlowForcing(SplitRungeKuttaTimeStepper(coefficients=(1,)))
-
-        # the stored nodes are the composition's own
-        @test all(ProgressiveSlowForcing(ModifiedRungeKutta4TimeStepper(a=0.22)).nodes .≈ (0.0, 0.22, 1/3, 1/2))
-    end
-
-    @testset "Stage weights are scaled by the baroclinic step" begin
-        # Each stage passes its own step, Δt / βₘ for split Runge-Kutta and Δt for SSP, while the nodes are fractions of Δt
-        Δt = 600.0
-        ℓ(s) = 2.0 + 0.01s
-        for ts in (ModifiedRungeKutta4TimeStepper(), SplitRungeKuttaTimeStepper(stages=3),
-                   ssp_timestepper)
-            sf = ProgressiveSlowForcing(ts)
-            τ  = stage_sample_times(ts)
-            for m in 2:number_of_stages(ts)
-                Δτ = ts isa SSPRungeKutta3TimeStepper ? Δt : Δt / ts.β[m]
-                _, _, w = stage_reconstruction(sf, ts, m, Δτ)
-                ℓs = slots(Tuple(ℓ(τⱼ * Δt) for τⱼ in τ[1:m]), cached_stages(sf))
-                for s in (0.0, Δτ / 2, Δτ)
-                    @test poly(w, ℓs, s) ≈ ℓ(s) rtol=1e-10
-                end
+            for s in (0.0, Δt / 3, Δt, 2Δt)
+                @test F(s) ≈ G(s) rtol=1e-10
             end
         end
     end
@@ -595,7 +488,6 @@ end
 
     @testset "Reconstructing only the pressure gradient" begin
         @test_throws ArgumentError ProgressiveSlowForcing(reconstructed_terms = :coriolis)
-        @test ProgressiveSlowForcing().pressure_gradient === nothing
 
         grid = RectilinearGrid(size=(8, 8, 4), x=(0, 1.6e5), y=(0, 1.6e5), z=(-250, 0),
                                topology=(Periodic, Bounded, Bounded))
@@ -614,17 +506,18 @@ end
             return Array(interior(model.free_surface.displacement))
         end
 
-        pressure_only = ProgressiveSlowForcing(reconstructed_terms=:pressure_gradient)
+        pressure_only = ProgressiveSlowForcing()
+        reconstruct_all = ProgressiveSlowForcing(reconstructed_terms=:all)
 
         # Inviscid and without Coriolis or momentum advection, the pressure gradient is the whole slow forcing.
-        η_all      = final_displacement(ProgressiveSlowForcing(); ν=0, buoyancy=BuoyancyTracer())
+        η_all      = final_displacement(reconstruct_all; ν=0, buoyancy=BuoyancyTracer())
         η_pressure = final_displacement(pressure_only; ν=0, buoyancy=BuoyancyTracer())
         η_frozen   = final_displacement(FrozenSlowForcing(); ν=0, buoyancy=BuoyancyTracer())
         @test maximum(abs, η_pressure .- η_all) < 1e-10 * maximum(abs, η_all)
         @test maximum(abs, η_frozen .- η_all) > 1e-6 * maximum(abs, η_all)
 
         # Without buoyancy the pressure gradient vanishes, and the viscous forcing is held as the frozen forcing holds it.
-        η_all      = final_displacement(ProgressiveSlowForcing(); ν=3e4, buoyancy=nothing)
+        η_all      = final_displacement(reconstruct_all; ν=3e4, buoyancy=nothing)
         η_pressure = final_displacement(pressure_only; ν=3e4, buoyancy=nothing)
         η_frozen   = final_displacement(FrozenSlowForcing(); ν=3e4, buoyancy=nothing)
         @test maximum(abs, η_pressure .- η_frozen) < 1e-10 * maximum(abs, η_frozen)

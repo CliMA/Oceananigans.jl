@@ -119,18 +119,14 @@ end
 """
     ModifiedRungeKutta4TimeStepper(; a = 0.23)
 
-Return the four-stage `SplitRungeKuttaTimeStepper` of Silvestri et al. (2026): the `:SplitRungeKutta4` scheme,
-`β = (4, 3, 2, 1)`, with its first stage fraction modified from `Δt/4` to `a Δt`. The stage fractions are
-`γ = a Δt, Δt/3, Δt/2, Δt`, that is `β = (1/a, 3, 2, 1)`.
+Return the modified four-stage Runge-Kutta scheme of [Silvestri et al. (2026)](@cite Silvestri2026RK3): the
+`:SplitRungeKutta4` scheme, `β = (4, 3, 2, 1)`, with two modifications.
 
-The composition is third order for every `a`, which sets the free quartic coefficient `c₄ = a/6` of the
-stability function `R(z) = 1 + z + z²/2 + z³/6 + c₄ z⁴`. `a = 1/4` recovers the classical fourth-order
-polynomial; smaller `a` trades that order, which the split-explicit coupling caps at two anyway, for the
-quartic dissipation `|R(iθ)| ≈ 1 - (1/24 - c₄) θ⁴` that absorbs the perturbation the barotropic sub-cycle
-injects into the first baroclinic mode. The band closes when `1/24 - c₄ ≥ σ₀`, i.e. `a ≤ 1/4 - 6 σ₀`, with
-`σ₀` the injection measured on the configuration at hand.
-
-Must be paired with `ProgressiveSlowForcing(ModifiedRungeKutta4TimeStepper())`.
+- The first stage advances by `a Δt` instead of `Δt/4`, so that `β = (1/a, 3, 2, 1)`. The scheme is third order for
+  every `a`, with stability function `R(z) = 1 + z + z²/2 + z³/6 + (a/6) z⁴`: `a = 1/4` recovers `:SplitRungeKutta4`,
+  and `a < 1/4` damps the perturbation that the barotropic sub-cycle injects into the first baroclinic mode.
+- The split-explicit free surface reconstructs the depth-integrated pressure gradient progressively across the stages,
+  with `slow_forcing = ProgressiveSlowForcing(ModifiedRungeKutta4TimeStepper())`.
 
 Examples
 ========
@@ -144,12 +140,6 @@ SplitRungeKuttaTimeStepper
 ├── β: (4.3478260869565215, 3, 2, 1)
 └── implicit_solver: nothing
 ```
-
-References
-==========
-
-* Silvestri, S., Campin, J.-M., Wagner, G. L., Constantinou, N. C., Lee, X. K., and Ferrari, R. (2026).
-    A low-storage Runge-Kutta framework for nonlinear free-surface ocean models. J. Adv. Model. Earth Sy.
 """
 ModifiedRungeKutta4TimeStepper(; a = 0.23) = SplitRungeKuttaTimeStepper(coefficients = (1/a, 3, 2, 1))
 
