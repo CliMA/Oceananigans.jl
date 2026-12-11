@@ -663,49 +663,15 @@ function ConformalConicGrid(arch::AbstractArchitecture = CPU(),
                             topology = (Bounded, Bounded, Bounded),
                             warn = true)
 
-    if !isnothing(center)
-        center = validate_conformal_conic_center(center, FT)
-    end
-
     TX, TY, TZ = validate_conformal_conic_topology(topology)
     size = validate_size(TX, TY, TZ, size)
     halo = validate_halo(TX, TY, TZ, size, halo)
     z = validate_dimension_specification(TZ, z, :z, size[3], FT)
 
-    if isnothing(central_longitude)
-        isnothing(center) && throw(ArgumentError("central_longitude is required when center is not supplied."))
-        central_longitude = center[1]
-    end
-
-    if isnothing(latitude_of_origin)
-        isnothing(center) && throw(ArgumentError("latitude_of_origin is required when center is not supplied."))
-        latitude_of_origin = center[2]
-    end
-
-    temporary_map = ConformalConic(FT;
-                                   standard_parallel,
-                                   standard_parallels,
-                                   central_longitude,
-                                   latitude_of_origin,
-                                   false_easting,
-                                   false_northing,
-                                   radius,
-                                   x₁ = zero(FT),
-                                   y₁ = zero(FT),
-                                   Δx = one(FT),
-                                   Δy = one(FT))
-
-    x₁, y₁, Δx, Δy = parse_conformal_conic_domain(FT, temporary_map, size; x, y, center, extent, spacing)
-
-    conformal_mapping = ConformalConic(FT;
-                                       standard_parallel,
-                                       standard_parallels,
-                                       central_longitude,
-                                       latitude_of_origin,
-                                       false_easting,
-                                       false_northing,
-                                       radius,
-                                       x₁, y₁, Δx, Δy)
+    conformal_mapping = conformal_conic_mapping(FT, size; center, spacing, extent, x, y,
+                                                standard_parallel, standard_parallels,
+                                                central_longitude, latitude_of_origin,
+                                                false_easting, false_northing, radius)
 
     validate_conformal_conic_projected_domain(conformal_mapping, size; warn)
 
@@ -719,6 +685,35 @@ function ConformalConicGrid(arch::AbstractArchitecture = CPU(),
 end
 
 ConformalConicGrid(FT::DataType; kwargs...) = ConformalConicGrid(CPU(), FT; kwargs...)
+
+# The map of a grid of `size` cells over the domain given by `center`, `spacing`, `extent`, `x` and `y`
+function conformal_conic_mapping(FT, size; center, spacing, extent, x, y,
+                                 standard_parallel, standard_parallels,
+                                 central_longitude, latitude_of_origin,
+                                 false_easting, false_northing, radius)
+
+    if !isnothing(center)
+        center = validate_conformal_conic_center(center, FT)
+    end
+
+    if isnothing(central_longitude)
+        isnothing(center) && throw(ArgumentError("central_longitude is required when center is not supplied."))
+        central_longitude = center[1]
+    end
+
+    if isnothing(latitude_of_origin)
+        isnothing(center) && throw(ArgumentError("latitude_of_origin is required when center is not supplied."))
+        latitude_of_origin = center[2]
+    end
+
+    projection = (; standard_parallel, standard_parallels, central_longitude, latitude_of_origin,
+                    false_easting, false_northing, radius)
+
+    temporary_map = ConformalConic(FT; projection..., x₁ = zero(FT), y₁ = zero(FT), Δx = one(FT), Δy = one(FT))
+    x₁, y₁, Δx, Δy = parse_conformal_conic_domain(FT, temporary_map, size; x, y, center, extent, spacing)
+
+    return ConformalConic(FT; projection..., x₁, y₁, Δx, Δy)
+end
 
 function fill_conformal_conic_coordinates_and_metrics!(grid::ConformalConicGrid)
     arch = architecture(grid)

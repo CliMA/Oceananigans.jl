@@ -109,4 +109,52 @@ function run_distributed_simulation(grid)
     return model
 end
 
+const conformal_conic_kwargs = (size = (24, 20, 2), center = (-100, 45), spacing = 1e5,
+                                standard_parallels = (30, 60), z = (-1000, 0), halo = (4, 4, 2))
+
+# A conformal conic grid with a seamount and a gaussian sea surface height next to it
+function run_conformal_conic_simulation(underlying_grid)
+    bottom_height(λ, φ) = -1000 + 600 * exp(-((λ + 100)^2 + (φ - 45)^2) / 2)
+    grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(bottom_height))
+
+    model = HydrostaticFreeSurfaceModel(grid;
+                                        free_surface = SplitExplicitFreeSurface(grid; substeps = 20),
+                                        tracers = :c,
+                                        tracer_advection = WENO(),
+                                        momentum_advection = WENOVectorInvariant(order=3),
+                                        coriolis = HydrostaticSphericalCoriolis())
+
+    ηᵢ(λ, φ, z) = exp(-((λ + 98)^2 + (φ - 46)^2) / 2)
+    set!(model, c=ηᵢ, η=ηᵢ)
+
+    Δt = 5minutes
+    first_time_step!(model, Δt)
+    for N in 2:20
+        time_step!(model, Δt)
+    end
+
+    return model
+end
+
+function run_distributed_conformal_conic_grid(arch, filename)
+    model = run_conformal_conic_simulation(ConformalConicGrid(arch; conformal_conic_kwargs...))
+
+    u = reconstruct_global_field(model.velocities.u)
+    v = reconstruct_global_field(model.velocities.v)
+    c = reconstruct_global_field(model.tracers.c)
+    η = reconstruct_global_field(model.free_surface.displacement)
+
+    if MPI.Comm_rank(MPI.COMM_WORLD) == 0
+        jldsave(filename; u = Array(interior(u, :, :, 1)),
+                          v = Array(interior(v, :, :, 1)),
+                          c = Array(interior(c, :, :, 1)),
+                          η = Array(interior(η, :, :, 1)))
+    end
+
+    MPI.Barrier(MPI.COMM_WORLD)
+    MPI.Finalize()
+
+    return nothing
+end
+
 end # if !@isdefined(_DISTRIBUTED_TESTS_UTILS_LOADED)
