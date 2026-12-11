@@ -64,8 +64,8 @@ function materialize_radiation_storage(scheme::AbstractRadiationScheme, grid, lo
     Hx, Hy, _ = halo_size(grid)
     arch = architecture(grid)
 
-    tangential_ranges = dim == 1 ? (connected_range(loc[2], topology(grid, 2), Sy, Hy), 1:Sz) :
-                        dim == 2 ? (connected_range(loc[1], topology(grid, 1), Sx, Hx), 1:Sz) :
+    tangential_ranges = dim == 1 ? (open_boundary_range(loc[2], topology(grid, 2), Sy, Hy), 1:Sz) :
+                        dim == 2 ? (open_boundary_range(loc[1], topology(grid, 1), Sx, Hx), 1:Sz) :
                                    (1:Sx, 1:Sy)
 
     buffer() = StaticStridesOffsetArray(zeros(arch, FT, map(length, tangential_ranges)...), map(r -> first(r) - 1, tangential_ranges)...)
@@ -82,15 +82,22 @@ function regularize_boundary_condition(bc::RBC, grid, loc, dim, args...)
 end
 
 #####
-##### The halo fill leaves the exterior state in place
+##### The halo fill keeps the exterior state; a normal velocity also fills the halo faces in the domain
 #####
 
-@inline   _fill_west_halo!(j, k, grid, c, ::RBC, loc, args...) = nothing
-@inline   _fill_east_halo!(j, k, grid, c, ::RBC, loc, args...) = nothing
-@inline  _fill_south_halo!(i, k, grid, c, ::RBC, loc, args...) = nothing
-@inline  _fill_north_halo!(i, k, grid, c, ::RBC, loc, args...) = nothing
-@inline _fill_bottom_halo!(i, j, grid, c, ::RBC, loc, args...) = nothing
-@inline    _fill_top_halo!(i, j, grid, c, ::RBC, loc, args...) = nothing
+@inline   _fill_west_halo!(j, k, grid, c, ::RVBC, loc, args...) = nothing
+@inline   _fill_east_halo!(j, k, grid, c, ::RVBC, loc, args...) = nothing
+@inline  _fill_south_halo!(i, k, grid, c, ::RVBC, loc, args...) = nothing
+@inline  _fill_north_halo!(i, k, grid, c, ::RVBC, loc, args...) = nothing
+@inline _fill_bottom_halo!(i, j, grid, c, ::RVBC, loc, args...) = nothing
+@inline    _fill_top_halo!(i, j, grid, c, ::RVBC, loc, args...) = nothing
+
+@inline   _fill_west_halo!(j, k, grid, c, ::RNFBC, loc, args...) = @inbounds c[1 - left_domain_halo(topology(grid, 1)), j, k]            = c[1, j, k]
+@inline   _fill_east_halo!(j, k, grid, c, ::RNFBC, loc, args...) = @inbounds c[grid.Nx + 1 + right_domain_halo(topology(grid, 1)), j, k] = c[grid.Nx + 1, j, k]
+@inline  _fill_south_halo!(i, k, grid, c, ::RNFBC, loc, args...) = @inbounds c[i, 1 - left_domain_halo(topology(grid, 2)), k]            = c[i, 1, k]
+@inline  _fill_north_halo!(i, k, grid, c, ::RNFBC, loc, args...) = @inbounds c[i, grid.Ny + 1 + right_domain_halo(topology(grid, 2)), k] = c[i, grid.Ny + 1, k]
+@inline _fill_bottom_halo!(i, j, grid, c, ::RNFBC, loc, args...) = @inbounds c[i, j, 1 - left_domain_halo(topology(grid, 3))]            = c[i, j, 1]
+@inline    _fill_top_halo!(i, j, grid, c, ::RNFBC, loc, args...) = @inbounds c[i, j, grid.Nz + 1 + right_domain_halo(topology(grid, 3))] = c[i, j, grid.Nz + 1]
 
 #####
 ##### Stepping, caching and initializing the exterior state, on the boundary plane of the halo fill
@@ -107,10 +114,13 @@ function update_exterior_state!(update!, bc, side, field, args...)
     loc = instantiated_location(field)
     size = fill_halo_size(field.data, side, field.indices, bc, loc, grid)
     offset = fill_halo_offset(size, side, field.indices)
-    size, offset = connected_fill_extent(side, bc, size, offset, field.indices, loc, grid)
+    size, offset = exterior_extent(side, size, offset, field.indices, loc, grid)
     launch!(architecture(grid), grid, kernel_parameters(size, offset), _update_exterior_state!, update!, field.data, side, bc, loc, grid, args)
     return nothing
 end
+
+exterior_extent(side, size, offset, indices, loc, grid) = size, offset
+exterior_extent(side::Union{WEB, SNB}, size, offset, indices, loc, grid) = tangential_extent(open_boundary_range, side, size, offset, indices, loc, grid)
 
 step_boundary_condition!(bc::RBC, side, field, clock, model_fields, Δt) = update_exterior_state!(step_exterior_state!, bc, side, field, clock, model_fields, Δt)
 cache_boundary_condition!(bc::RBC, side, field, clock, model_fields) = update_exterior_state!(cache_exterior_state!, bc, side, field)
@@ -132,7 +142,45 @@ end
     return nothing
 end
 
-# A `target_transport` is `nothing`, a fixed transport, or a callable of the grid (kept as is).
+"""
+    NetInflow(transport; depth_exponent = 0)
+
+A `target_transport` shared by every open side that carries it: a single shift, common to those sides and
+applied after the Flather fill of every barotropic substep, pins their net inflow, the sum of `∮U·n̂ dl` [m³ s⁻¹] counted
+positive into the domain, to `transport`, as the volume constraints of NEMO and ROMS do. Each side keeps the shape of
+its own Flather profile, and the split of the inflow between the sides is left to the Flather condition. Every side
+carrying a `NetInflow` must carry the same one. `transport` is a number, or a `Ref` to one that may change during a
+run (from a callback, say): the pin reads it at the start of every barotropic step.
+
+The shift of each column's transport is proportional to `H^depth_exponent`, with `H` the column depth: `0` (the default)
+shifts the transport uniformly per unit length, `1` shifts the velocity uniformly (as NEMO and ROMS do), and `1/2`
+shifts the exterior free surface of the Flather condition uniformly.
+
+```jldoctest
+using Oceananigans
+
+NetInflow(0.0; depth_exponent = 1/2)
+
+# output
+NetInflow{Float64, Float64}(0.0, 0.5)
+```
+"""
+struct NetInflow{T, P}
+    transport :: T
+    depth_exponent :: P
+end
+
+NetInflow(transport; depth_exponent = 0) = NetInflow(transport, depth_exponent)
+
+# Kernels never read the target, and a `Ref` cannot enter them
+Adapt.adapt_structure(to, target::NetInflow{<:Base.RefValue}) = NetInflow(target.transport[], target.depth_exponent)
+
+net_inflow_value(transport::Number) = transport
+net_inflow_value(transport::Base.RefValue) = transport[]
+
+# A `target_transport` is `nothing`, a fixed transport, a `NetInflow`, or a callable of the grid (kept as is).
 convert_target_transport(FT, ::Nothing) = nothing
 convert_target_transport(FT, target_transport::Number) = convert(FT, target_transport)
+convert_target_transport(FT, target_transport::NetInflow{<:Number}) = NetInflow(convert(FT, target_transport.transport), target_transport.depth_exponent)
+convert_target_transport(FT, target_transport::NetInflow) = target_transport
 convert_target_transport(FT, target_transport) = target_transport

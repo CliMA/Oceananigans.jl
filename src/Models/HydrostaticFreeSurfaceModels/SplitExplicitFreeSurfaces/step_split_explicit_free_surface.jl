@@ -11,6 +11,19 @@ using Oceananigans.DistributedComputations: maybe_distributed_fill_halo_regions!
     return (field_args..., f.communication_buffers, convert_to_device(arch, args)...)
 end
 
+# Fill-halos counterparts of `∂xᵣTᶠᶜᶠ`, `∂yᵣTᶜᶠᶠ`, `δxTᶜᵃᵃ` and `δyTᵃᶜᵃ`, with the same immersed-boundary masking
+@inline masked_∂xᵣᶠᶜᶠ(i, j, k, grid, args...) = ∂xᵣᶠᶜᶠ(i, j, k, grid, args...)
+@inline masked_∂yᵣᶜᶠᶠ(i, j, k, grid, args...) = ∂yᵣᶜᶠᶠ(i, j, k, grid, args...)
+@inline masked_δxᶜᵃᵃ(i, j, k, grid, args...) = δxᶜᵃᵃ(i, j, k, grid, args...)
+@inline masked_δyᵃᶜᵃ(i, j, k, grid, args...) = δyᵃᶜᵃ(i, j, k, grid, args...)
+
+@inline masked_∂xᵣᶠᶜᶠ(i, j, k, ibg::IBG, args...) = ifelse(inactive_node(i, j, k, ibg, Center(), Center(), Face()) | inactive_node(i-1, j, k, ibg, Center(), Center(), Face()),
+                                                           zero(ibg), ∂xᵣᶠᶜᶠ(i, j, k, ibg.underlying_grid, args...))
+@inline masked_∂yᵣᶜᶠᶠ(i, j, k, ibg::IBG, args...) = ifelse(inactive_node(i, j, k, ibg, Center(), Center(), Face()) | inactive_node(i, j-1, k, ibg, Center(), Center(), Face()),
+                                                           zero(ibg), ∂yᵣᶜᶠᶠ(i, j, k, ibg.underlying_grid, args...))
+@inline masked_δxᶜᵃᵃ(i, j, k, ibg::IBG, args...) = δxᶜᵃᵃ(i, j, k, ibg.underlying_grid, conditional_uᶠᶜᶜ, args...)
+@inline masked_δyᵃᶜᵃ(i, j, k, ibg::IBG, args...) = δyᵃᶜᵃ(i, j, k, ibg.underlying_grid, conditional_vᶜᶠᶜ, args...)
+
 # Selection between topology-aware and non-aware operators depending on
 # whether we fill halos or not in between substeps.
 #
@@ -20,14 +33,14 @@ end
 # filled_halos = Val(true): halos ARE filled each substep (fill_halos mode).
 #   → Use non-topology-aware operators because halo data is always fresh.
 @inline x_derivative_operator(::Val{false}) = ∂xᵣTᶠᶜᶠ
-@inline x_derivative_operator(::Val{true})  = ∂xᵣᶠᶜᶠ
+@inline x_derivative_operator(::Val{true})  = masked_∂xᵣᶠᶜᶠ
 @inline y_derivative_operator(::Val{false}) = ∂yᵣTᶜᶠᶠ
-@inline y_derivative_operator(::Val{true})  = ∂yᵣᶜᶠᶠ
+@inline y_derivative_operator(::Val{true})  = masked_∂yᵣᶜᶠᶠ
 
 @inline x_difference_operator(::Val{false}) = δxTᶜᵃᵃ
-@inline x_difference_operator(::Val{true})  = δxᶜᶜᶜ
+@inline x_difference_operator(::Val{true})  = masked_δxᶜᵃᵃ
 @inline y_difference_operator(::Val{false}) = δyTᵃᶜᵃ
-@inline y_difference_operator(::Val{true})  = δyᶜᶜᶜ
+@inline y_difference_operator(::Val{true})  = masked_δyᵃᶜᵃ
 
 @inline x_column_depth(i, j, k, grid, ::Val{false}, η) = column_depthTᶠᶜᵃ(i, j, k, grid, η)
 @inline x_column_depth(i, j, k, grid, ::Val{true},  η) =  column_depthᶠᶜᵃ(i, j, k, grid, η)
@@ -124,10 +137,10 @@ const MINIMUM_SUBSTEPS = 5
 @inline calculate_adaptive_settings(substepping::FNS, substeps) = substepping.fractional_step_size, substepping.averaging_weights, substepping.transport_weights
 @inline calculate_adaptive_settings(substepping::FTS, substeps) = weights_from_substeps(eltype(substepping.Δt_barotropic), substeps, substepping.averaging_kernel)
 
-iterate_split_explicit!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, ::Val{Nsubsteps}) where Nsubsteps =
+iterate_split_explicit!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, ::Val{Nsubsteps}, start_time = clock.time) where Nsubsteps =
     @apply_regionally iterate_split_explicit_in_halo!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, Val(Nsubsteps))
 
-function iterate_split_explicit!(free_surface::FillHaloSplitExplicit, grid, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, ::Val{Nsubsteps}) where Nsubsteps
+function iterate_split_explicit!(free_surface::FillHaloSplitExplicit, grid, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, ::Val{Nsubsteps}, start_time = clock.time) where Nsubsteps
     arch = architecture(grid)
 
     η           = free_surface.displacement
@@ -170,7 +183,7 @@ function iterate_split_explicit!(free_surface::FillHaloSplitExplicit, grid, GU�
             @inbounds averaging_weight = weights[substep]
             @inbounds transport_weight = transport_weights[substep]
 
-            substep_clock = (; time = add_time_interval(clock.time, Δτᴮ, substep - 1), iteration = clock.iteration, stage = 0, last_stage_Δt = Δτᴮ)
+            substep_clock = (; time = add_time_interval(start_time, Δτᴮ, substep - 1), iteration = clock.iteration, stage = 0, last_stage_Δt = Δτᴮ)
             only_local_halos = !exchange_halos(free_surface, substep, exchange_interval)
 
             maybe_distributed_fill_halo_regions!(arch, η_halo_args[1:end-1]..., substep_clock, η_halo_args[end]; only_local_halos)
@@ -254,9 +267,14 @@ end
 
 # Open boundaries read model fields while filling the barotropic halos; `ExtendedHalos` has none, so it
 # fills without threading them, which avoids a per-step allocation on distributed grids.
-@inline fill_barotropic_state_halos!(field, ::SplitExplicitFreeSurface{ExtendedHalos}, model; kwargs...) = fill_halo_regions!(field; async=true, kwargs...)
+# `ExtendedHalos` also steps the wall faces and the halos behind them, so every side is refilled.
+@inline fill_barotropic_state_halos!(field, ::SplitExplicitFreeSurface{ExtendedHalos}, model; kwargs...) = fill_halo_regions!(field; async=true)
 
 @inline fill_barotropic_state_halos!(field, ::FillHaloSplitExplicit, model; kwargs...) = fill_halo_regions!(field, model.clock, fields(model); async=true, kwargs...)
+
+# Every SSP solve restarts from ψⁿ at tⁿ, while the clock has reached the time of the previous stage
+@inline barotropic_start_time(clock, timestepper, Δt) = clock.time
+@inline barotropic_start_time(clock, ts::SSPRungeKutta3TimeStepper, Δt) = add_time_interval(clock.time, (0, ssp_stage_fractions(ts.coefficients)...)[clock.stage] * Δt, -1)
 
 function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExplicitFreeSurface, model, baroclinic_timestepper, Δt)
     # Note: free_surface.displacement.grid != model.grid for DistributedSplitExplicitFreeSurface since
@@ -296,14 +314,16 @@ function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExpl
     @apply_regionally initialize_free_surface_state!(free_surface, baroclinic_timestepper, barotropic_timestepper)
 
     # Substep halo fills read time series up to the last substep time, which can lie past tⁿ⁺¹
-    t = model.clock.time
+    t = barotropic_start_time(model.clock, baroclinic_timestepper, Δt)
     update_model_field_time_series!(model, Time(t), Time(add_time_interval(t, Δτᴮ, Nsubsteps - 1)))
 
     # Solve for the free surface at tⁿ⁺¹.
-    iterate_split_explicit!(free_surface, free_surface_grid, GUⁿ, GVⁿ, Δτᴮ, F, model.clock, weights, transport_weights, Val(Nsubsteps))
+    # Substep times start from `t`; the η forcing `F` reads `model.clock`, the time of the stage.
+    iterate_split_explicit!(free_surface, free_surface_grid, GUⁿ, GVⁿ, Δτᴮ, F, model.clock, weights, transport_weights, Val(Nsubsteps), t)
 
     # Update eta and velocities for the next timestep. The halos are updated in the `update_state!` function.
     @apply_regionally launch!(architecture(free_surface_grid), free_surface_grid, :xy, _update_split_explicit_state!, η, U, V, free_surface_grid, filtered_state)
+    @apply_regionally HydrostaticFreeSurfaceModels.blend_free_surface!(free_surface, baroclinic_timestepper, model.clock.stage)
 
     # Fill all the barotropic state. Ũ and Ṽ accumulate their boundary faces, so their normal-flow sides stay in place.
     fill_barotropic_state_halos!((filtered_state.Ũ, filtered_state.Ṽ), free_surface, model; fill_normal_flow_bcs = false)
