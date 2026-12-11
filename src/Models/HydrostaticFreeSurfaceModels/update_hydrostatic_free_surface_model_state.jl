@@ -66,7 +66,7 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
         κ_params = horizontally_extended_interior_kernel_parameters(grid)
         compute_buoyancy_gradients!(model.buoyancy, grid, tracers, parameters=volume_params)
         update_vertical_velocities!(model.velocities, grid, model, parameters=surface_params)
-        update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers, parameters=surface_params)
+        update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers, model.pressure.top_load, parameters=surface_params)
         compute_closure_fields!(model.closure_fields, model.closure, model, parameters=κ_params)
     end
 
@@ -74,6 +74,8 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
     # above include regions inside the (horizontal) halos.
     fill_halo_regions!(model.closure_fields; only_local_halos=true)
     fill_halo_regions!(model.pressure.pHY′; only_local_halos=true)
+
+    @apply_regionally compute_porous_flux!(get(model.forcing, :η, nothing), model)
 
     [callback(model) for callback in callbacks if callback.callsite isa UpdateStateCallsite]
 
