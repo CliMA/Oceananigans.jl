@@ -23,7 +23,7 @@ conformal_conic_grid_script = """
 
     include($(repr(distributed_tests_utils)))
 
-    using Oceananigans.Grids: Closed, Connected, TwoSided, halo_size, topology
+    using Oceananigans.Grids: Closed, Connected, TwoSided, halo_size, topology, with_halo
 
     kwargs = $conformal_conic_kwargs
     global_grid = ConformalConicGrid(; kwargs...)
@@ -54,8 +54,8 @@ conformal_conic_grid_script = """
             @test local_metric ≈ global_metric
         end
 
-        wide_grid = with_halo((6, 6, 2), local_grid)
-        @test halo_size(wide_grid) == (6, 6, 2)
+        wide_grid = with_halo((6, 6, 4), local_grid)
+        @test halo_size(wide_grid) == (6, 6, 4)
         @test wide_grid.λᶜᶜᵃ[1-6:nx+6, 1-6:ny+6] ≈ global_grid.λᶜᶜᵃ[i₀-5:i₀+nx+6, j₀-5:j₀+ny+6]
 
         reconstructed_grid = reconstruct_global_grid(local_grid)

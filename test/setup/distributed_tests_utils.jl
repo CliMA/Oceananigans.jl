@@ -110,7 +110,7 @@ function run_distributed_simulation(grid)
 end
 
 const conformal_conic_kwargs = (size = (24, 20, 2), center = (-100, 45), spacing = 1e5,
-                                standard_parallels = (30, 60), z = (-1000, 0), halo = (4, 4, 2))
+                                standard_parallels = (30, 60), z = (-1000, 0), halo = (4, 4, 4))
 
 # A conformal conic grid with a seamount and a gaussian sea surface height next to it
 function run_conformal_conic_simulation(underlying_grid)
