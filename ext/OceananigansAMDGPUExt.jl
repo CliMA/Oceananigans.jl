@@ -11,6 +11,7 @@ using Oceananigans.BoundaryConditions: BoundaryConditions as BC
 using Oceananigans.DistributedComputations: DistributedComputations as DC, Distributed
 using Oceananigans.Fields: Fields as FD, Field
 using Oceananigans.Grids: Grids as GD
+using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels as HFSM
 using Oceananigans.MultiRegion: MultiRegion as MR
 using Oceananigans.Solvers: Solvers as SO
 using Oceananigans.Utils: Utils as UT, apply_regionally!, linear_expand, __linear_ndrange, MappedCompilerMetadata
@@ -28,6 +29,8 @@ end
 
 const ROCGPU = AC.GPU{ROCBackend}
 ROCGPU() = AC.GPU(AMDGPU.ROCBackend())
+
+HFSM.split_momentum_advection(::ROCGPU) = true
 
 Base.summary(::ROCGPU) = "ROCGPU"
 AC.device!(::ROCGPU, i) = AMDGPU.device_id!(i + 1) # AMD devices are numbered 1..ndevices

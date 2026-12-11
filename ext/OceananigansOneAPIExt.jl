@@ -6,6 +6,8 @@ using oneAPI: oneAPI, oneArray
 const ONEGPU = GPU{<:oneAPI.oneAPIBackend}
 ONEGPU() = GPU(oneAPI.oneAPIBackend())
 
+Oceananigans.Models.HydrostaticFreeSurfaceModels.split_momentum_advection(::ONEGPU) = true
+
 Oceananigans.Architectures.architecture(::oneArray) = ONEGPU()
 Base.summary(::ONEGPU) = "ONEGPU"
 
