@@ -2,7 +2,8 @@ using Oceananigans: prognostic_state, restore_prognostic_state!
 using Oceananigans.Grids: AbstractGrid, Flat, column_depthᶜᶜᵃ, column_depthᶜᶠᵃ, column_depthᶠᶜᵃ, column_depthᶠᶠᵃ,
                           halo_size, static_column_depthᶜᶜᵃ, static_column_depthᶜᶠᵃ, static_column_depthᶠᶜᵃ,
                           static_column_depthᶠᶠᵃ, topology
-using Oceananigans.ImmersedBoundaries: MutableGridOfSomeKind
+using Oceananigans.ImmersedBoundaries: MutableGridOfSomeKind, ImmersedTopIBG, match_immersed_top!,
+                                       compute_vertical_boundary_indices!
 
 #####
 ##### Mutable-specific vertical spacings update
@@ -228,7 +229,16 @@ function Oceananigans.prognostic_state(::ZStarCoordinate, grid)
             σᶠᶜⁿ = prognostic_state(z.σᶠᶜⁿ),
             σᶜᶠⁿ = prognostic_state(z.σᶜᶠⁿ),
             σᶠᶠⁿ = prognostic_state(z.σᶠᶠⁿ),
-            σᶜᶜ⁻ = prognostic_state(z.σᶜᶜ⁻))
+            σᶜᶜ⁻ = prognostic_state(z.σᶜᶜ⁻),
+            immersed_top = immersed_top_state(grid))
+end
+
+immersed_top_state(grid) = nothing
+
+function immersed_top_state(grid::ImmersedTopIBG)
+    ib = grid.immersed_boundary
+    return (bottom_height = prognostic_state(ib.bottom_height),
+            top_height    = prognostic_state(ib.top_height))
 end
 
 function Oceananigans.restore_prognostic_state!(::ZStarCoordinate, grid, from)
@@ -243,5 +253,19 @@ function Oceananigans.restore_prognostic_state!(::ZStarCoordinate, grid, from)
     parent(z.σ⁻¹ᶠᶜⁿ) .= 1 ./ parent(z.σᶠᶜⁿ)
     parent(z.σ⁻¹ᶜᶠⁿ) .= 1 ./ parent(z.σᶜᶠⁿ)
     parent(z.σ⁻¹ᶠᶠⁿ) .= 1 ./ parent(z.σᶠᶠⁿ)
+    restore_immersed_top_state!(grid, get(from, :immersed_top, nothing))
     return ZStarCoordinate()
 end
+
+restore_immersed_top_state!(grid, from) = nothing
+
+function restore_immersed_top_state!(grid::ImmersedTopIBG, from)
+    ib = grid.immersed_boundary
+    restore_prognostic_state!(ib.bottom_height, from.bottom_height)
+    restore_prognostic_state!(ib.top_height,    from.top_height)
+    compute_vertical_boundary_indices!(grid)
+    return nothing
+end
+
+match_free_surface_grid!(::Nothing, grid) = nothing
+match_free_surface_grid!(free_surface, grid) = match_immersed_top!(free_surface.displacement.grid, grid)
