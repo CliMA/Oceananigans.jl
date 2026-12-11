@@ -97,7 +97,7 @@ end
 # clock is, so that it is an input of the compiled program rather than a constant of it.
 function device_step_count(model, steps)
     arch = architecture(model)
-    sharding = arch isa Distributed ? Sharding.Replicated(arch.connectivity) : Sharding.NoSharding()
+    sharding = arch isa ShardedDistributed ? Sharding.Replicated(arch.connectivity) : Sharding.NoSharding()
     return ConcreteRNumber(Int(steps); sharding)
 end
 
