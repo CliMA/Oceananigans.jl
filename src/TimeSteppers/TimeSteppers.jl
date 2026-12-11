@@ -4,6 +4,7 @@ export
     QuasiAdamsBashforth2TimeStepper,
     RungeKutta3TimeStepper,
     SplitRungeKuttaTimeStepper,
+    ModifiedRungeKutta4TimeStepper,
     SSPRungeKutta3TimeStepper,
     time_step!,
     Clock,
@@ -128,17 +129,15 @@ const SplitRungeKuttaName = Union{Val{:SplitRungeKutta2}, Val{:SplitRungeKutta3}
 
 for stages in 2:5
     coefficients = Tuple(stages:-1:1)
-    @eval TimeStepper(::Val{Symbol(:SplitRungeKutta, $stages)}, args...; kwargs...) =
-              SplitRungeKuttaTimeStepper(args...; coefficients=$coefficients, kwargs...)
+    @eval TimeStepper(::Val{Symbol(:SplitRungeKutta, $stages)}, args...; kwargs...) = SplitRungeKuttaTimeStepper(args...; coefficients=$coefficients, kwargs...)
 end
 
 TimeStepper(::Val{:SSPRungeKutta3}, args...; kwargs...) = SSPRungeKutta3TimeStepper(args...; kwargs...)
 
-TimeStepper(ts::SplitRungeKuttaTimeStepper, grid, prognostic_fields; kw...) =
-    SplitRungeKuttaTimeStepper(grid, prognostic_fields; coefficients=ts.β, kw...)
-
-TimeStepper(ts::QuasiAdamsBashforth2TimeStepper, grid, prognostic_fields; kw...) =
-    QuasiAdamsBashforth2TimeStepper(grid, prognostic_fields; χ=ts.χ, kw...)
+# The four-stage composition damped for split-explicit use
+TimeStepper(::Val{:ModifiedRungeKutta4}, args...; kwargs...)                     = SplitRungeKuttaTimeStepper(args...; coefficients=ModifiedRungeKutta4TimeStepper().β, kwargs...)
+TimeStepper(ts::SplitRungeKuttaTimeStepper, grid, prognostic_fields; kw...)      = SplitRungeKuttaTimeStepper(grid, prognostic_fields; coefficients=ts.β, kw...)
+TimeStepper(ts::QuasiAdamsBashforth2TimeStepper, grid, prognostic_fields; kw...) = QuasiAdamsBashforth2TimeStepper(grid, prognostic_fields; χ=ts.χ, kw...)
 
 function first_time_step!(model::AbstractModel, Δt)
     initialize!(model)

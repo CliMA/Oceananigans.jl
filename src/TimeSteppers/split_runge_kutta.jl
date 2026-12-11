@@ -117,6 +117,33 @@ function SplitRungeKuttaTimeStepper(; coefficients = nothing, stages = 3)
 end
 
 """
+    ModifiedRungeKutta4TimeStepper(; a = 0.23)
+
+Return the modified four-stage Runge-Kutta scheme of [Silvestri et al. (2026)](@cite Silvestri2026RK3): the
+`:SplitRungeKutta4` scheme, `β = (4, 3, 2, 1)`, with two modifications.
+
+- The first stage advances by `a Δt` instead of `Δt/4`, so that `β = (1/a, 3, 2, 1)`. The scheme is third order for
+  every `a`, with stability function `R(z) = 1 + z + z²/2 + z³/6 + (a/6) z⁴`: `a = 1/4` recovers `:SplitRungeKutta4`,
+  and `a < 1/4` damps the perturbation that the barotropic sub-cycle injects into the first baroclinic mode.
+- The split-explicit free surface reconstructs the depth-integrated pressure gradient progressively across the stages,
+  with `slow_forcing = ProgressiveSlowForcing(ModifiedRungeKutta4TimeStepper())`.
+
+Examples
+========
+
+```jldoctest
+julia> using Oceananigans.TimeSteppers
+
+julia> ModifiedRungeKutta4TimeStepper()
+SplitRungeKuttaTimeStepper
+├── stages: 4
+├── β: (4.3478260869565215, 3, 2, 1)
+└── implicit_solver: nothing
+```
+"""
+ModifiedRungeKutta4TimeStepper(; a = 0.23) = SplitRungeKuttaTimeStepper(coefficients = (1/a, 3, 2, 1))
+
+"""
 $(TYPEDSIGNATURES)
 
 Convert spectral Runge-Kutta coefficients `c` to low-storage coefficients `β` for use

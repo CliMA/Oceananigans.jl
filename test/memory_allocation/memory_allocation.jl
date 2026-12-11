@@ -6,6 +6,7 @@ using Oceananigans.DistributedComputations: @handshake, ranks
 using Oceananigans.Grids: Closed, Connected
 using Oceananigans.Models.NonhydrostaticModels: buffer_parameters
 using Oceananigans.Models.ShallowWaterModels: ShallowWaterScalarDiffusivity
+using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: FrozenSlowForcing, ProgressiveSlowForcing
 using Oceananigans.Fields: flattened_unique_values
 using Oceananigans.OutputReaders: extract_field_time_series, FieldTimeSeries
 using Oceananigans.Utils: pretty_filesize, work_layout, interior_work_layout, KernelParameters
@@ -27,13 +28,13 @@ hydrostatic_allocation_model(grid) = HydrostaticFreeSurfaceModel(grid;
                                                                  free_surface       = SplitExplicitFreeSurface(grid; substeps=8),
                                                                  tracers            = (:T, :S))
 
-hydrostatic_split_rk3_allocation_model(grid) = HydrostaticFreeSurfaceModel(grid;
+hydrostatic_split_rk3_allocation_model(grid, slow_forcing) = HydrostaticFreeSurfaceModel(grid;
                                                                            momentum_advection = WENOVectorInvariant(),
                                                                            tracer_advection   = WENO(),
                                                                            buoyancy           = SeawaterBuoyancy(),
                                                                            coriolis           = FPlane(f=1e-4),
                                                                            closure            = CATKEVerticalDiffusivity(),
-                                                                           free_surface       = SplitExplicitFreeSurface(grid; substeps=8),
+                                                                           free_surface       = SplitExplicitFreeSurface(grid; substeps=8, slow_forcing),
                                                                            tracers            = (:T, :S),
                                                                            timestepper        = :SplitRungeKutta3)
 
@@ -272,12 +273,12 @@ if !mpi_test
     @testset "SplitRungeKutta3 hydrostatic memory allocations" begin
         for arch in archs
             baseline = arch isa GPU ? serial_memory_gpu : serial_memory_cpu
-            for immersed in (:flat, :immersed, :active_immersed)
+            for immersed in (:flat, :immersed, :active_immersed), slow_forcing in (FrozenSlowForcing(), ProgressiveSlowForcing())
                 grid  = allocation_grid(arch; immersed_mode=immersed, size=(48, 48, 8))
-                model = hydrostatic_split_rk3_allocation_model(grid)
+                model = hydrostatic_split_rk3_allocation_model(grid, slow_forcing)
                 allocations = time_step_allocations(model, 1.0)
                 bound = ceil(Int, 1.1 * 3 * baseline[(:hydrostatic, immersed)])
-                @info "  hydrostatic_split_rk3 | $(summary(arch)) | $immersed : $(pretty_filesize(allocations)) (≤ $(pretty_filesize(bound)))"
+                @info "  hydrostatic_split_rk3 | $(nameof(typeof(slow_forcing))) | $(summary(arch)) | $immersed : $(pretty_filesize(allocations)) (≤ $(pretty_filesize(bound)))"
                 @test allocations ≤ bound
             end
         end

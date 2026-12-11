@@ -1,7 +1,20 @@
 using Oceananigans.TimeSteppers: _ssp_blend_tracer_field!, implicit_step!, ssp_stage_fractions
 
-step_free_surface!(::ImplicitFreeSurface, model, ::SSPRungeKutta3TimeStepper, Δt) =
+validate_timestepper_free_surface(timestepper, free_surface) = nothing
+
+validate_timestepper_free_surface(::SSPRungeKutta3TimeStepper, ::ImplicitFreeSurface) =
     throw(ArgumentError("SSPRungeKutta3TimeStepper does not support ImplicitFreeSurface"))
+
+function validate_timestepper_free_surface(timestepper::MultiStageTimeStepper, free_surface::SplitExplicitFreeSurface)
+    slow_forcing = free_surface.slow_forcing
+    slow_forcing isa SplitExplicitFreeSurfaces.ProgressiveSlowForcing || return nothing
+
+    τ = SplitExplicitFreeSurfaces.runge_kutta_nodes(timestepper)
+    nodes = slow_forcing.nodes
+    length(nodes) == length(τ) && all(isapprox.(nodes, τ; rtol=1e-12)) && return nothing
+
+    throw(ArgumentError("$(nameof(typeof(slow_forcing))) samples the slow forcing at $nodes, but the timestepper samples at $τ"))
+end
 
 """
 $(TYPEDSIGNATURES)
