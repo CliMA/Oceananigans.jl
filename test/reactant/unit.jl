@@ -626,6 +626,12 @@ end
         @test extrema(xnodes(reactant_stretched, ℓ; with_halos)) == extrema(xnodes(cpu_stretched, ℓ; with_halos))
         @test extrema(ynodes(reactant_stretched, ℓ; with_halos)) == extrema(ynodes(cpu_stretched, ℓ; with_halos))
         @test extrema(znodes(reactant_stretched, ℓ; with_halos)) == extrema(znodes(cpu_stretched, ℓ; with_halos))
+
+        # The CPU backend reads a device array element by element without complaint, so check the storage itself
+        for nodes in (λnodes(reactant_latlon, ℓ; with_halos), φnodes(reactant_latlon, ℓ; with_halos),
+                      znodes(reactant_latlon, ℓ; with_halos), xnodes(reactant_stretched, ℓ; with_halos))
+            @test Reactant.ancestor(nodes) isa Array
+        end
     end
 end
 
