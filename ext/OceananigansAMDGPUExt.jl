@@ -6,6 +6,7 @@ using AbstractFFTs: plan_fft!, plan_ifft!
 using KernelAbstractions: KernelAbstractions, __dynamic_checkbounds, __iterspace
 using SparseArrays: SparseMatrixCSC
 
+using Oceananigans.Advection: Advection as AD, WENOVectorInvariant
 using Oceananigans.Architectures: Architectures as AC
 using Oceananigans.BoundaryConditions: BoundaryConditions as BC
 using Oceananigans.DistributedComputations: DistributedComputations as DC, Distributed
@@ -28,6 +29,8 @@ end
 
 const ROCGPU = AC.GPU{ROCBackend}
 ROCGPU() = AC.GPU(AMDGPU.ROCBackend())
+
+AD.partial_momentum_advection(advection::WENOVectorInvariant, ::ROCGPU) = AD.PartialVectorInvariant(advection)
 
 Base.summary(::ROCGPU) = "ROCGPU"
 AC.device!(::ROCGPU, i) = AMDGPU.device_id!(i + 1) # AMD devices are numbered 1..ndevices

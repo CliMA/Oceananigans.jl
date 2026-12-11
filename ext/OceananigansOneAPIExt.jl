@@ -6,6 +6,9 @@ using oneAPI: oneAPI, oneArray
 const ONEGPU = GPU{<:oneAPI.oneAPIBackend}
 ONEGPU() = GPU(oneAPI.oneAPIBackend())
 
+Oceananigans.Advection.partial_momentum_advection(advection::Oceananigans.Advection.WENOVectorInvariant, ::ONEGPU) =
+    Oceananigans.Advection.PartialVectorInvariant(advection)
+
 Oceananigans.Architectures.architecture(::oneArray) = ONEGPU()
 Base.summary(::ONEGPU) = "ONEGPU"
 
