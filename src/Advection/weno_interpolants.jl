@@ -390,6 +390,9 @@ end
 
 @inline zweno_regularization(::WENO{N, FT, WCT}, τ) where {N, FT, WCT} = max(oftype(τ, ϵ) * τ, smallest_divisor(WCT, τ))
 
+# At least sqrt(floatmin) in Float64, so that 1 / (β + ϵ★)², which reverse-mode AD takes, is finite too
+@inline zweno_regularization(::WENO{N, Float64, WCT}, τ) where {N, WCT} = max(oftype(τ, ϵ) * τ, smallest_divisor(WCT, τ), sqrt(floatmin(τ)))
+
 # Float32 for BFloat16 schemes, so that their weights use the fast approximate reciprocal of Float32
 @inline zweno_regularization(::WENO{N, BFloat16, WCT}, τ) where {N, WCT} = max(ϵ * Float32(τ), smallest_divisor(WCT, Float32(τ)))
 
@@ -441,9 +444,9 @@ where
 - ``C★`` is the optimal weight that leads to an upwind reconstruction of order `N * 2 - 1`,
 - ``β`` is the smoothness indicator calculated by the `smoothness_indicator` function
 - ``τ`` is a global smoothness indicator, function of the ``β`` values, calculated by the `global_smoothness_indicator` function
-- ``ϵ★ = 10⁻⁸ τ``, at least the `floatmin` of the type the weights are divided in, is the regularization computed
-  by `zweno_regularization`, so that the weights depend on the shape of the stencil values, not their amplitude,
-  and ``τ / (β + ϵ★) ≤ 10⁸``
+- ``ϵ★ = 10⁻⁸ τ``, at least the `floatmin` of the type the weights are divided in (`sqrt(floatmin)` in Float64), is
+  the regularization computed by `zweno_regularization`, so that the weights depend on the shape of the stencil
+  values, not their amplitude, and ``τ / (β + ϵ★) ≤ 10⁸``
 
 The ``α`` values are normalized before returning
 """
