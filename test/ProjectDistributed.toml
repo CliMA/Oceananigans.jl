@@ -66,3 +66,11 @@ Test = "<0.0.1, 1"
 TimesDates = "0.3"
 Zarr = "0.10, 0.11"
 julia = "1.10"
+
+# CPU and GPU jobs share the Reactant_jll cache built by `initialize`, so pin the CUDA artifact (gpu_version is required with gpu)
+[extras]
+Reactant_jll = "0192cb87-2b54-54ad-80e0-3be72ad8a3c0"
+
+[preferences.Reactant_jll]
+gpu = "cuda"
+gpu_version = "12.9"
