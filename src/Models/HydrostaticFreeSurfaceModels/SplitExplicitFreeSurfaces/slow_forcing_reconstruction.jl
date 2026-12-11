@@ -17,14 +17,7 @@ Hold the slow forcing fixed across the barotropic sub-cycle [Shchepetkin and McW
 struct FrozenSlowForcing end
 
 # Selects the depth-integrated hydrostatic pressure gradient, -∫ ∇ₕ p′ dz, as the only reconstructed part of the slow forcing
-struct HydrostaticPressureGradient{U, V}
-    Pᵁ :: U   # the pressure gradient of the last stage
-    Pⱽ :: V
-end
-
-HydrostaticPressureGradient() = HydrostaticPressureGradient(nothing, nothing)
-
-Adapt.adapt_structure(to, pg::HydrostaticPressureGradient) = HydrostaticPressureGradient(Adapt.adapt(to, pg.Pᵁ), Adapt.adapt(to, pg.Pⱽ))
+struct HydrostaticPressureGradient end
 
 """
     ProgressiveSlowForcing(timestepper = SplitRungeKuttaTimeStepper(stages = 3); reconstructed_terms = :pressure_gradient)
@@ -38,7 +31,7 @@ model.
 the forcing held at its value at the current stage, or `:all`, the whole depth-integrated slow forcing.
 """
 struct ProgressiveSlowForcing{U, V, P, W, T}
-    Gᵁ :: U                 # the forcings of the stages before the last one
+    Gᵁ :: U                 # the forcing of every stage, one field each
     Gⱽ :: V
     pressure_gradient :: P  # `nothing` when the whole forcing is reconstructed
     weights :: W            # per stage, the weights of each stage forcing in (F₀, F₁, F₂)
@@ -57,28 +50,20 @@ function ProgressiveSlowForcing(timestepper = SplitRungeKuttaTimeStepper(stages 
     M = number_of_stages(timestepper)
     M > 1 || throw(ArgumentError("A slow-forcing reconstruction needs at least two stages, got $M."))
 
-    N = M - 1
     c = runge_kutta_nodes(timestepper)
-    weights = Tuple(stage_weights(c, m, N) for m in 1:M)
+    weights = Tuple(stage_weights(c, m, M) for m in 1:M)
 
-    return ProgressiveSlowForcing(Tuple(nothing for n in 1:N), Tuple(nothing for n in 1:N), pressure_gradient, weights, c)
+    return ProgressiveSlowForcing(Tuple(nothing for m in 1:M), Tuple(nothing for m in 1:M), pressure_gradient, weights, c)
 end
 
 materialize_slow_forcing(::FrozenSlowForcing, grid, args...) = FrozenSlowForcing()
 
 function materialize_slow_forcing(sf::ProgressiveSlowForcing, grid, u_bcs, v_bcs)
-    N  = length(sf.Gᵁ)
-    Gᵁ = ntuple(n -> Field{Face, Center, Nothing}(grid, boundary_conditions = u_bcs), N)
-    Gⱽ = ntuple(n -> Field{Center, Face, Nothing}(grid, boundary_conditions = v_bcs), N)
-    pressure_gradient = materialize_pressure_gradient(sf.pressure_gradient, grid, u_bcs, v_bcs)
-    return ProgressiveSlowForcing(Gᵁ, Gⱽ, pressure_gradient, sf.weights, sf.nodes)
+    M  = length(sf.Gᵁ)
+    Gᵁ = ntuple(m -> Field{Face, Center, Nothing}(grid, boundary_conditions = u_bcs), M)
+    Gⱽ = ntuple(m -> Field{Center, Face, Nothing}(grid, boundary_conditions = v_bcs), M)
+    return ProgressiveSlowForcing(Gᵁ, Gⱽ, sf.pressure_gradient, sf.weights, sf.nodes)
 end
-
-materialize_pressure_gradient(::Nothing, args...) = nothing
-
-materialize_pressure_gradient(::HydrostaticPressureGradient, grid, u_bcs, v_bcs) =
-    HydrostaticPressureGradient(Field{Face, Center, Nothing}(grid, boundary_conditions = u_bcs),
-                                Field{Center, Face, Nothing}(grid, boundary_conditions = v_bcs))
 
 Adapt.adapt_structure(to, sf::ProgressiveSlowForcing) =
     ProgressiveSlowForcing(Adapt.adapt(to, sf.Gᵁ),
@@ -100,15 +85,14 @@ runge_kutta_nodes(ts::SplitRungeKuttaTimeStepper) = (0.0, ntuple(m -> 1 / ts.β[
 runge_kutta_nodes(::SSPRungeKutta3TimeStepper)    = (0.0, 1.0, 1/2)
 
 # Weights of F(σ) = F₀ + F₁ σ + F₂ σ², with σ = s / Δt, fitted to the forcings of stages 1 to m. Row k holds the weights
-# of Fₖ₋₁: column j < m weighs the stored forcing of stage j, column N + 1 the forcing of stage m.
-function stage_weights(c, m, N)
+# of Fₖ₋₁ and column j the weight of the forcing of stage j, zero for the stages after m.
+function stage_weights(c, m, M)
     D = min(m, 3)
     V = SMatrix{m, D}([c[j]^(k - 1) for j in 1:m, k in 1:D])
     X = m == D ? inv(V) : inv(V' * V) * V'  # least squares past three stages
 
-    w = zeros(3, N + 1)
-    w[1:D, 1:m-1] .= X[:, 1:m-1]
-    w[1:D, N+1]   .= X[:, m]
+    w = zeros(3, M)
+    w[1:D, 1:m] .= X
 
     return ntuple(k -> Tuple(w[k, :]), 3)
 end
@@ -121,9 +105,6 @@ end
 @inline reconstruction_timestep(ts::SSPRungeKutta3TimeStepper,  stage, Δτ) = Δτ
 @inline reconstruction_timestep(ts::SplitRungeKuttaTimeStepper, stage, Δτ) = @inbounds Δτ * ts.β[stage]
 
-# Where stage m stores its forcing: cache slot m, or the pressure-gradient fields for the last stage, which has no slot
-stage_storage(sf, stage) = stage ≤ length(sf.Gᵁ) ? (sf.Gᵁ[stage], sf.Gⱽ[stage]) : (sf.pressure_gradient.Pᵁ, sf.pressure_gradient.Pⱽ)
-
 stage_reconstruction(slow_forcing, timestepper, stage, Δτ) = (nothing, nothing, nothing)
 
 function stage_reconstruction(sf::ProgressiveSlowForcing, timestepper::MultiStageTimeStepper, stage, Δτ)
@@ -134,8 +115,7 @@ function stage_reconstruction(sf::ProgressiveSlowForcing, timestepper::MultiStag
     if isnothing(sf.pressure_gradient)
         return sf.Gᵁ, sf.Gⱽ, w
     else
-        Pᵁ, Pⱽ = stage_storage(sf, stage)
-        return PressureGradientStages(sf.Gᵁ, Pᵁ), PressureGradientStages(sf.Gⱽ, Pⱽ), w
+        return PressureGradientStages(sf.Gᵁ, sf.Gᵁ[stage]), PressureGradientStages(sf.Gⱽ, sf.Gⱽ[stage]), w
     end
 end
 
@@ -144,8 +124,8 @@ end
 #####
 
 # `s` is the midpoint of the current barotropic substep, measured from tⁿ
-@inline slow_forcing(i, j, Gᴴ, ::Nothing, w, s) = @inbounds Gᴴ[i, j, 1]
-@inline slow_forcing(i, j, Gᴴ, Gᶜ::NTuple, w, s) = @inbounds reconstruction_polynomial(i, j, Gᴴ[i, j, 1], Gᶜ, w, s)
+@inline slow_forcing(i, j, Gᴴ, ::Nothing,  w, s) = @inbounds Gᴴ[i, j, 1]
+@inline slow_forcing(i, j, Gᴴ, Gᶜ::NTuple, w, s) = reconstruction_polynomial(i, j, Gᶜ, w, s)
 
 # The stored pressure gradients and the one of the current stage
 struct PressureGradientStages{S, C}
@@ -158,12 +138,12 @@ Adapt.adapt_structure(to, p::PressureGradientStages) = PressureGradientStages(Ad
 @inline function slow_forcing(i, j, Gᴴ, Pᶜ::PressureGradientStages, w, s)
     @inbounds Pᴹ = Pᶜ.current[i, j, 1]
     @inbounds Gᴹ = Gᴴ[i, j, 1]
-    return Gᴹ - Pᴹ + reconstruction_polynomial(i, j, Pᴹ, Pᶜ.stages, w, s)
+    return Gᴹ - Pᴹ + reconstruction_polynomial(i, j, Pᶜ.stages, w, s)
 end
 
-# F(s) = F₀ + F₁ s + F₂ s², each coefficient a weighted sum of the stored stage forcings and the current one, Gᴹ
-@inline function reconstruction_polynomial(i, j, Gᴹ, Gᶜ, w, s)
-    G = (map(Gⁿ -> @inbounds(Gⁿ[i, j, 1]), Gᶜ)..., Gᴹ)
+# F(s) = F₀ + F₁ s + F₂ s², each coefficient a weighted sum of the stage forcings
+@inline function reconstruction_polynomial(i, j, Gᶜ, w, s)
+    G = map(Gᵐ -> @inbounds(Gᵐ[i, j, 1]), Gᶜ)
     w₀, w₁, w₂ = w
     F₀ = sum(w₀ .* G)
     F₁ = sum(w₁ .* G)
@@ -204,13 +184,8 @@ end
 store_stage_slow_forcing!(::FrozenSlowForcing, args...) = nothing
 
 function store_stage_slow_forcing!(sf::ProgressiveSlowForcing, grid, Gᵁ, Gⱽ, p′, stage)
-    reconstruct_all = isnothing(sf.pressure_gradient)
-
-    # The last stage reads its forcing live, so it stores only its pressure gradient
-    reconstruct_all && stage > length(sf.Gᵁ) && return nothing
-
-    Fᵁ, Fⱽ = stage_storage(sf, stage)
-    p = reconstruct_all ? nothing : p′
+    Fᵁ, Fⱽ = sf.Gᵁ[stage], sf.Gⱽ[stage]
+    p = isnothing(sf.pressure_gradient) ? nothing : p′
     launch!(architecture(grid), grid, :xy, _store_stage_slow_forcing!, Fᵁ, Fⱽ, grid, Gᵁ, Gⱽ, p)
     fill_halo_regions!((Fᵁ, Fⱽ))
 

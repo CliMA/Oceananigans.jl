@@ -412,20 +412,20 @@ end
     @testset "Stage polynomials reproduce polynomial forcings [$name]" for (name, timestepper) in pairs(timesteppers)
         slow_forcing = ProgressiveSlowForcing(timestepper)
         c  = runge_kutta_nodes(timestepper)
-        N  = length(slow_forcing.Gᵁ)
+        M  = number_of_stages(timestepper)
         Δt = 600.0
 
         linear(s)    = 2.0 + 0.01s
         quadratic(s) = 3.0 - 0.5s + 2e-4 * s^2
 
-        for m in 2:number_of_stages(timestepper)
+        for m in 2:M
             G  = m == 2 ? linear : quadratic
             Δτ = timestepper isa SSPRungeKutta3TimeStepper ? Δt : Δt / timestepper.β[m]
             _, _, (w₀, w₁, w₂) = stage_reconstruction(slow_forcing, timestepper, m, Δτ)
 
-            # Stored stage forcings, then the current one; the slots of later stages hold a stale value that must carry no weight
-            samples = (ntuple(j -> j < m ? G(c[j] * Δt) : 1e3, N)..., G(c[m] * Δt))
-            F(s) = sum((w₀[j] + w₁[j] * s + w₂[j] * s^2) * samples[j] for j in 1:N+1)
+            # The forcings of stages 1 to m; the slots of later stages hold a stale value that must carry no weight
+            samples = ntuple(j -> j ≤ m ? G(c[j] * Δt) : 1e3, M)
+            F(s) = sum((w₀[j] + w₁[j] * s + w₂[j] * s^2) * samples[j] for j in 1:M)
 
             for s in (0.0, Δt / 3, Δt, 2Δt)
                 @test F(s) ≈ G(s) rtol=1e-10
