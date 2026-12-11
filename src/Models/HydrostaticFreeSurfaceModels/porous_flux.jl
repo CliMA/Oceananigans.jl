@@ -19,6 +19,21 @@ A volume flux between neighbouring columns of a grid with an immersed top, throu
 water that their vertical walls hide where the columns share less than `thickness` of open face.
 Pass it as the forcing of the free surface, `forcing = (; η = PorousFlux(; reference_tracers))`.
 
+Near a grounding line, the stepped ice base and bed can leave two wet columns that share no open face:
+
+```
+          column a       column b
+       ┌─────────────┬─────────────┐
+       │     ice     │     ice     │
+       ├─────────────┤             │
+       │    water    │             │   ← a's water faces b's ice
+       ├─────────────┼─────────────┤
+       │     bed     │    water    │   ← b's water faces a's bed
+       │             ├─────────────┤
+       │             │     bed     │
+       └─────────────┴─────────────┘
+```
+
 The transport per unit length across the face between columns `a` and `b` is
 
 ```math
