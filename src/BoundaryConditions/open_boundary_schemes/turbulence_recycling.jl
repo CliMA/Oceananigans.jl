@@ -139,10 +139,19 @@ end
 ##### The mean of the recycling plane
 #####
 
+# Along a periodic direction the boundary plane includes the halo, which takes the periodic image of the interior
+@inline interior_index(side, grid, i) = i
+
+@inline function interior_index(side::Union{WEB, SNB}, grid, i)
+    d = tangential_dimension(side)
+    return ifelse(topology(grid, d) === Grids.Periodic, mod1(i, size(grid, d)), i)
+end
+
 # The weight is the product of the spacings along the averaged dimensions, and vanishes on peripheral nodes
 @inline function weigh_recycled_state!(side, i, j, grid, c, bc, loc)
     r = bc.classification.scheme
-    iʳ, jʳ, kʳ = boundary_point(side, loc, grid, r.recycling_index, i, j)
+    i′ = interior_index(side, grid, i)
+    iʳ, jʳ, kʳ = boundary_point(side, loc, grid, r.recycling_index, i′, j)
 
     Δˣ = Δx(iʳ, jʳ, kʳ, grid, loc...)
     Δʸ = Δy(iʳ, jʳ, kʳ, grid, loc...)
@@ -151,8 +160,8 @@ end
     Δ = ifelse(1 in r.averaging, Δˣ, one(Δˣ)) * ifelse(2 in r.averaging, Δʸ, one(Δʸ)) * ifelse(3 in r.averaging, Δᶻ, one(Δᶻ))
     Δ = ifelse(peripheral_node(iʳ, jʳ, kʳ, grid, loc...), zero(Δ), Δ)
 
-    @inbounds r.Δʳ[i, j] = Δ
-    @inbounds r.φʳ[i, j] = Δ * c[iʳ, jʳ, kʳ]
+    @inbounds r.Δʳ[i′, j] = Δ
+    @inbounds r.φʳ[i′, j] = Δ * c[iʳ, jʳ, kʳ]
 
     return nothing
 end
@@ -168,13 +177,14 @@ end
 
 @inline function step_exterior_state!(side, i, j, grid, c, bc::RecyclingBC, loc, clock, model_fields, Δt)
     r = bc.classification.scheme
+    i′ = interior_index(side, grid, i)
     iᵇ, jᵇ, kᵇ = boundary_point(side, loc, grid, 0, i, j)
-    iʳ, jʳ, kʳ = boundary_point(side, loc, grid, r.recycling_index, i, j)
+    iʳ, jʳ, kʳ = boundary_point(side, loc, grid, r.recycling_index, i′, j)
 
-    φᵉˣᵗ = getbc(bc, i, j, grid, clock, model_fields)
-    damping = getbc(r.damping, i, j, grid, clock, model_fields)
+    φᵉˣᵗ = getbc(bc, i′, j, grid, clock, model_fields)
+    damping = getbc(r.damping, i′, j, grid, clock, model_fields)
 
-    φ′ = @inbounds c[iʳ, jʳ, kʳ] - recycled_mean(r.φ̄ʳ, i, j, grid)
+    φ′ = @inbounds c[iʳ, jʳ, kʳ] - recycled_mean(r.φ̄ʳ, i′, j, grid)
     φ′ = ifelse(peripheral_node(iʳ, jʳ, kʳ, grid, loc...), zero(grid), φ′)
 
     @inbounds c[iᵇ, jᵇ, kᵇ] = φᵉˣᵗ + damping * φ′
