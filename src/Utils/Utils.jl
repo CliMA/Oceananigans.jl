@@ -6,12 +6,12 @@ export tupleit, parenttuple, datatuple, datatuples, named_tuple
 export ordered_dict_show
 export instantiate
 export with_tracers
-export AbstractTimeDiscretization, ExplicitTimeDiscretization, VerticallyImplicitTimeDiscretization, AdaptiveVerticallyImplicitDiscretization
+export AbstractTimeDiscretization, ExplicitTimeDiscretization, IMEXTimeDiscretization, VerticallyImplicitTimeDiscretization, AdaptiveVerticallyImplicitDiscretization
 export versioninfo_with_gpu, oceananigans_versioninfo
 export seconds_to_nanosecond, period_to_seconds, time_difference_in_seconds, add_time_interval
 export TimeInterval, IterationInterval, WallTimeInterval, SpecifiedTimes, AndSchedule, OrSchedule, ConsecutiveIterations, PrecedingIterations, TimeOffset
 export apply_regionally!, construct_regionally, @apply_regionally, MultiRegionObject
-export isregional, getregion, _getregion, regions, sync_device!
+export isregional, getregion, _getregion, regions, sync_device!, @regional
 export newton_div, NormalDivision, ConvertingDivision, BackendOptimizedDivision
 export f32_safe_cbrt
 export TabulatedFunction
@@ -78,5 +78,6 @@ include("f32_safe_cbrt.jl")
 include("interpolation.jl")
 include("tabulated_function.jl")
 include("static_strides_offset_array.jl")
+include("getvalue.jl")
 
 end # module

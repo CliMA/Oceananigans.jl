@@ -22,7 +22,7 @@ using Statistics: mean
 
 using Oceananigans: Oceananigans, prettytime, pretty_filesize, AbstractModel, initialize!
 using Oceananigans.AbstractOperations: AbstractOperation
-using Oceananigans.Architectures: Architectures, CPU, GPU, architecture, on_architecture
+using Oceananigans.Architectures: Architectures, CPU, GPU, architecture, child_architecture, on_architecture
 using Oceananigans.Fields: Fields, AbstractField, Field, data, interior, set!, Reduction, location, indices
 using Oceananigans.Grids:
     Center, Face, TwoSided, grid, nodes, constructor_arguments,
@@ -81,6 +81,7 @@ using Oceananigans.OutputWriters:
     squeeze_reduced_dimensions,
     inflate_reduced_dimensions,
     materialize_serialized_output,
+    materialize_grid_arguments,
     serialize_vertical_coordinate,
     construct_ossg_halo_padded_array,
     halo_fill_2d_metric
