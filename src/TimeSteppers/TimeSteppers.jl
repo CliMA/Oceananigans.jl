@@ -84,6 +84,9 @@ update_lagrangian_particle_state!(model) = nothing
 # Allocate the per-particle storage that `timestepper` needs to advance `particles`.
 materialize_lagrangian_particles(particles, timestepper) = particles
 
+# Also allocate what `particles` need on `grid`, such as the workspace for migrating between the ranks of a distributed grid.
+materialize_lagrangian_particles(particles, timestepper, grid) = materialize_lagrangian_particles(particles, timestepper)
+
 # Materialize clock fields to avoid aliasing issues with Reactant.
 # For QAB2, last_Δt and last_stage_Δt must be distinct objects.
 materialize_clock!(clock, timestepper) = nothing
