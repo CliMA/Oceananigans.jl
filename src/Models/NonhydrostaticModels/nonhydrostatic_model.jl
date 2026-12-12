@@ -5,7 +5,6 @@ using Oceananigans.Biogeochemistry: AbstractBiogeochemistry, biogeochemical_auxi
 using Oceananigans.BoundaryConditions: MixedBoundaryCondition, needs_implicit_solver,
                                        regularize_field_boundary_conditions, validate_implicit_explicit_flux_locations
 using Oceananigans.BuoyancyFormulations: materialize_buoyancy, validate_buoyancy
-using Oceananigans.DistributedComputations: Distributed
 using Oceananigans.Fields: CenterField, Field, VelocityFields, ZFaceField, tracernames
 using Oceananigans.Forcings: model_forcing, penetrative_radiation
 using Oceananigans.Grids: architecture, topology
@@ -206,8 +205,6 @@ function NonhydrostaticModel(grid;
     validate_buoyancy(buoyancy, tracernames(tracers))
     buoyancy = materialize_buoyancy(buoyancy, grid)
 
-    !isnothing(particles) && arch isa Distributed && error("LagrangianParticles are not supported on Distributed architectures.")
-
     # Tracer and timestepper names become type parameters from here on, so that the
     # containers built from them can be inferred. `invokelatest` keeps the compiler from
     # inferring `materialize_nonhydrostatic_model` with the names unknown as well.
@@ -338,7 +335,7 @@ function build_nonhydrostatic_model(grid, ::Val{tracer_names}, timestepper,
     advecting_vertical_velocity = needs_implicit_solver(advection) ? ZFaceField(grid) : nothing
 
     timestepper = TimeStepper(timestepper, grid, prognostic_fields; implicit_solver)
-    particles = materialize_lagrangian_particles(particles, timestepper)
+    particles = materialize_lagrangian_particles(particles, timestepper, grid)
 
     # Materialize forcing for model tracer and velocity fields.
     closure = with_penetrative_radiation(closure, penetrative_radiation(forcing))
