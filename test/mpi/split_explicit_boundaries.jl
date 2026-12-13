@@ -6,7 +6,7 @@ MPI.Initialized() || MPI.Init(threadlevel=:multiple)
 using Oceananigans.Architectures: cpu_architecture
 using Oceananigans.DistributedComputations: child_architecture, partition, reconstruct_global_grid
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, GridFittedBottom, immersed_peripheral_node
-using Oceananigans.BoundaryConditions: NormalRadiation, GravityWaveRadiationBoundaryCondition
+using Oceananigans.BoundaryConditions: NormalRadiation, ObliqueRadiation, GravityWaveRadiationBoundaryCondition
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: LocalHaloFilling, CompleteHaloFilling
 
 # # Distributed SplitExplicitFreeSurface boundary handling
@@ -242,6 +242,80 @@ end
             @test all(isapprox.(up, us))
             @test all(isapprox.(vp, vs))
             @test all(isapprox.(ηp, ηs))
+        end
+    end
+end
+
+# # A rank boundary meeting an open side
+#
+# Oblique radiation steps the open-side velocities into the halo along the side; the split-explicit correction of
+# those boundary columns must cover the same range, or the next step reads uncorrected halo copies where a rank
+# boundary meets the open side. An unbalanced eddy sits on the south side across the middle rank boundary.
+
+function build_oblique_open(grid; timestepper)
+    radiation() = ObliqueRadiation(inflow_timescale = 1.0, outflow_timescale = 100.0)
+
+    u_bcs = FieldBoundaryConditions(south = ValueBoundaryCondition(0; scheme = radiation()),
+                                    north = ValueBoundaryCondition(0; scheme = radiation()))
+
+    v_bcs = FieldBoundaryConditions(south = NormalFlowBoundaryCondition(0; scheme = radiation()),
+                                    north = NormalFlowBoundaryCondition(0; scheme = radiation()))
+
+    V_bcs = FieldBoundaryConditions(grid, (Center(), Face(), nothing);
+                                    south = GravityWaveRadiationBoundaryCondition((0.0, 0.0)),
+                                    north = GravityWaveRadiationBoundaryCondition((0.0, 0.0)))
+
+    free_surface = SplitExplicitFreeSurface(grid; substeps=10)
+
+    model = HydrostaticFreeSurfaceModel(grid; free_surface, timestepper,
+                                        vertical_coordinate = ZStarCoordinate(),
+                                        coriolis = FPlane(f = 10),
+                                        boundary_conditions = (u = u_bcs, v = v_bcs, V = V_bcs),
+                                        momentum_advection = WENO(),
+                                        buoyancy = nothing,
+                                        tracers = ())
+
+    ψ(x, y) = 0.01 * exp(-((x - 0.5)^2 + (y - 0.15)^2) / 0.01)
+    set!(model, u = (x, y, z) ->  2 * (y - 0.15) / 0.01 * ψ(x, y),
+                v = (x, y, z) -> -2 * (x - 0.5)  / 0.01 * ψ(x, y))
+
+    for _ in 1:10
+        time_step!(model, 5e-3)
+    end
+
+    return model
+end
+
+@testset "Distributed oblique radiation where a rank boundary meets an open side" begin
+    open_archs = (Distributed(child_arch; synchronized_communication=false, partition=Partition(4)),
+                  Distributed(child_arch; synchronized_communication=false, partition=Partition(2, 2)))
+
+    for arch in open_archs, timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+        cpu_arch = cpu_architecture(arch)
+
+        grid = RectilinearGrid(arch, size=(40, 20, 2), x=(0, 1), y=(0, 1),
+                               z=MutableVerticalDiscretization(range(-1, 0, length=3)),
+                               halo=(7, 7, 7), topology=(Bounded, Open, Bounded))
+        global_grid = reconstruct_global_grid(grid)
+
+        mp = build_oblique_open(grid; timestepper)
+        ms = build_oblique_open(global_grid; timestepper)
+
+        up = interior(on_architecture(cpu_arch, mp.velocities.u))
+        vp = interior(on_architecture(cpu_arch, mp.velocities.v))
+        ηp = interior(on_architecture(cpu_arch, mp.free_surface.displacement))
+
+        vs_global = interior(on_architecture(CPU(), ms.velocities.v))
+        us = partition(interior(on_architecture(CPU(), ms.velocities.u)), cpu_arch, size(up))
+        vs = partition(vs_global, cpu_arch, size(vp))
+        ηs = partition(interior(on_architecture(CPU(), ms.free_surface.displacement)), cpu_arch, size(ηp))
+
+        @testset "oblique radiation at a rank boundary [$timestepper, $(typeof(arch.partition))]" begin
+            @test all(isapprox.(up, us))
+            @test all(isapprox.(vp, vs))
+            @test all(isapprox.(ηp, ηs))
+
+            @test maximum(abs, vs_global[:, 1, :]) > 0
         end
     end
 end
