@@ -124,7 +124,7 @@ function tidal_atlas_constants end
 """
 $(TYPEDSIGNATURES)
 
-The tide of `harmonics` along one boundary, at the boundary points `first(along):last(along)`. `constants`
+The tide of `harmonics` along one boundary, at the boundary points `boundary_indices`. `constants`
 holds the complex harmonic constants, one row per point and one column per constituent of `harmonics`, so
 that `getbc` at point `s` and time `t` returns
 
@@ -132,7 +132,7 @@ that `getbc` at point `s` and time `t` returns
 \\tanh(t / T) \\, \\mathrm{Re} \\sum_n f_n C_{s n} e^{i (ω_n t + V_n + u_n)} ,
 ```
 
-for the ramp time ``T`` of `harmonics`, or without the ramp when ``T = 0``. Points beyond `along` take the
+for the ramp time ``T`` of `harmonics`, or without the ramp when ``T = 0``. Points beyond `boundary_indices` take the
 value of the nearest end. A `TidalBoundaryValue` is a boundary condition value, such as the transport or the
 elevation of a [`GravityWaveRadiationBoundaryCondition`](@ref), and adds to other values through
 [`BoundaryValueSum`](@ref).
@@ -159,18 +159,18 @@ getbc(tide, 2, 1, grid, Clock(time = 0))
 struct TidalBoundaryValue{H, C}
     harmonics :: H
     constants :: C
-    along :: NTuple{2, Int}
+    boundary_indices :: UnitRange{Int}
 end
 
-TidalBoundaryValue(harmonics, constants) = TidalBoundaryValue(harmonics, constants, (1, size(constants, 1)))
+TidalBoundaryValue(harmonics, constants) = TidalBoundaryValue(harmonics, constants, 1:size(constants, 1))
 
 Adapt.adapt_structure(to, b::TidalBoundaryValue) =
-    TidalBoundaryValue(adapt(to, b.harmonics), adapt(to, b.constants), b.along)
+    TidalBoundaryValue(adapt(to, b.harmonics), adapt(to, b.constants), b.boundary_indices)
 
 Architectures.on_architecture(to, b::TidalBoundaryValue) =
-    TidalBoundaryValue(b.harmonics, on_architecture(to, b.constants), b.along)
+    TidalBoundaryValue(b.harmonics, on_architecture(to, b.constants), b.boundary_indices)
 
-Base.summary(b::TidalBoundaryValue) = string("TidalBoundaryValue at ", b.along[2] - b.along[1] + 1, " points of ", summary(b.harmonics))
+Base.summary(b::TidalBoundaryValue) = string("TidalBoundaryValue at ", length(b.boundary_indices), " points of ", summary(b.harmonics))
 Base.show(io::IO, b::TidalBoundaryValue) = print(io, summary(b))
 
 @inline tidal_time(clock) = clock.time
@@ -179,7 +179,8 @@ Base.show(io::IO, b::TidalBoundaryValue) = print(io, summary(b))
 # Greenwich phase lags enter as complex constants, so a constituent contributes real(f A e^{-iG} e^{i(ωt + V + u)}).
 @inline function getbc(b::TidalBoundaryValue, s::Integer, k::Integer, grid::AbstractGrid, clock=nothing, args...)
     t = tidal_time(clock)
-    n = clamp(s, b.along...) - first(b.along) + 1
+    i₁, i₂ = first(b.boundary_indices), last(b.boundary_indices)
+    n = clamp(s, i₁, i₂) - i₁ + 1
     harmonics = b.harmonics
     value = zero(grid)
 
