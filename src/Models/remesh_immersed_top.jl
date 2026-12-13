@@ -11,7 +11,7 @@ using Oceananigans.Operators: Δrᵃᵃᶜ
 using Oceananigans.TimeSteppers: QuasiAdamsBashforth2TimeStepper, update_state!
 using Oceananigans.Utils: launch!
 
-using .HydrostaticFreeSurfaceModels: ZStarCoordinate, reconcile_vertical_coordinate!, match_free_surface_grid!
+using .HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModel, ZStarCoordinate, reconcile_vertical_coordinate!, match_free_surface_grid!
 
 """
 $(SIGNATURES)
@@ -33,7 +33,8 @@ is then allowed, in units of the reference cell at the top. A top cell thinner t
 of its reference cell moves to the face beneath it if thinner than half that fraction, and is thickened to
 that fraction otherwise. A physical top requires `PartialCellVerticalBoundaries`.
 
-`model` must have a buoyancy, a `top_pressure` and a `ZStarCoordinate` on a grid with an immersed top.
+`model` must be a `HydrostaticFreeSurfaceModel` with a buoyancy, a `top_pressure` and a `ZStarCoordinate` on a grid
+with an immersed top.
 A remesh discards the tendencies of the previous time step, so a `QuasiAdamsBashforth2` model takes an Euler step next.
 
 Example
@@ -64,7 +65,7 @@ julia> interior(model.free_surface.displacement)[:, 1, 1]
  0.19999999999999996
 ```
 """
-function remesh_immersed_top!(model; threshold=1, physical_top=false, minimum_top_fraction=1/2)
+function remesh_immersed_top!(model::HydrostaticFreeSurfaceModel; threshold=1, physical_top=false, minimum_top_fraction=1/2)
     grid = model.grid
     top_pressure = model.pressure.top_pressure
     validate_remeshing(model.vertical_coordinate, grid)
@@ -111,6 +112,8 @@ function remesh_immersed_top!(model; threshold=1, physical_top=false, minimum_to
 
     return true
 end
+
+remesh_immersed_top!(model; kw...) = throw(ArgumentError("Remeshing requires a HydrostaticFreeSurfaceModel."))
 
 validate_remeshing(::ZStarCoordinate, grid::ImmersedTopIBG) = nothing
 validate_remeshing(vertical_coordinate, grid) = throw(ArgumentError("Remeshing requires a ZStarCoordinate and an immersed top."))

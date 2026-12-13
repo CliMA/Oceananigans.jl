@@ -314,6 +314,10 @@ function test_remesh_immersed_top_validation(FT, arch, Boundary)
     @test_throws ArgumentError remesh_immersed_top!(remeshing_model(FT, arch, Boundary; vertical_coordinate=ZCoordinate()))
     @test_throws ArgumentError remesh_immersed_top!(remeshing_model(FT, arch, Boundary; top_pressure=nothing, vertical_coordinate=ZStarCoordinate()))
     @test_throws ArgumentError remesh_immersed_top!(remeshing_model(FT, arch, Boundary; buoyancy=nothing, vertical_coordinate=ZStarCoordinate()))
+
+    underlying_grid = RectilinearGrid(arch, FT; size=(2, 2, 2), extent=(1, 1, 1))
+    grid = ImmersedBoundaryGrid(underlying_grid, Boundary(; bottom_height=-1, top_height=-1/2))
+    @test_throws ArgumentError remesh_immersed_top!(NonhydrostaticModel(grid; buoyancy=BuoyancyTracer(), tracers=:b))
     return nothing
 end
 
