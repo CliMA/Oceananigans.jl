@@ -105,7 +105,7 @@ end
 
 update_bounds_preserving_limiter!(scheme, grid, c) = nothing
 
-update_bounds_preserving_limiter!(scheme::FluxFormAdvection, grid, c) = update_bounds_preserving_limiter!(scheme.z, grid, c)
+update_bounds_preserving_limiter!(scheme::FluxFormAdvection, grid, c) = foreach(s -> update_bounds_preserving_limiter!(s, grid, c), (scheme.x, scheme.y, scheme.z))
 
 """
 $(TYPEDSIGNATURES)
@@ -130,89 +130,52 @@ end
 end
 
 #####
-##### Flux divergence
+##### Face fluxes
 #####
 
-@inline div_Uc(i, j, k, grid, advection::BoundsPreservingWENO, U, ::ZeroField) = zero(grid)
-@inline div_Uc(i, j, k, grid, advection::BoundsPreservingWENO, ::ZeroU, c) = zero(grid)
-@inline div_Uc(i, j, k, grid, advection::BoundsPreservingWENO, ::ZeroU, ::ZeroField) = zero(grid)
+@inline function advective_tracer_flux_x(i, j, k, grid, scheme::BoundsPreservingWENO, ::ETD, U, c)
+    θ = scheme.bounds.limiter
 
-# Is this immersed-boundary safe without having to extend it in ImmersedBoundaries.jl? I think so... (velocity on immmersed boundaries is masked to 0)
-# For bounds preserving advection, we need fluxes at both cell-faces to compute the flux on one face.
-# So we extend div_Uc in order to compute the fluxes at i and i+1 in one go and avoid recomputation.
-@inline function div_Uc(i, j, k, grid, advection::BoundsPreservingWENO, U, c)
-    div_x = bounded_tracer_flux_divergence_x(i, j, k, grid, advection, 1, U.u, c)
-    div_y = bounded_tracer_flux_divergence_y(i, j, k, grid, advection, 1, U.v, c)
-    div_z = bounded_tracer_flux_divergence_z(i, j, k, grid, advection, 1, U.w, c)
+    cᴸ = biased_interpolate_xᶠᶜᶜ(i, j, k, grid, scheme, LeftBias,  c)
+    cᴿ = biased_interpolate_xᶠᶜᶜ(i, j, k, grid, scheme, RightBias, c)
 
-    return V⁻¹ᶜᶜᶜ(i, j, k, grid) * (div_x + div_y + div_z)
+    cᴸ = rescaled_reconstruction(cᴸ, i-1, j, k, grid, θ, c)
+    cᴿ = rescaled_reconstruction(cᴿ, i,   j, k, grid, θ, c)
+
+    ũ = @inbounds U[i, j, k]
+
+    return Axᶠᶜᶜ(i, j, k, grid) * upwind_biased_product(ũ, cᴸ, cᴿ)
+end
+
+@inline function advective_tracer_flux_y(i, j, k, grid, scheme::BoundsPreservingWENO, ::ETD, V, c)
+    θ = scheme.bounds.limiter
+
+    cᴸ = biased_interpolate_yᶜᶠᶜ(i, j, k, grid, scheme, LeftBias,  c)
+    cᴿ = biased_interpolate_yᶜᶠᶜ(i, j, k, grid, scheme, RightBias, c)
+
+    cᴸ = rescaled_reconstruction(cᴸ, i, j-1, k, grid, θ, c)
+    cᴿ = rescaled_reconstruction(cᴿ, i, j,   k, grid, θ, c)
+
+    ṽ = @inbounds V[i, j, k]
+
+    return Ayᶜᶠᶜ(i, j, k, grid) * upwind_biased_product(ṽ, cᴸ, cᴿ)
+end
+
+@inline function advective_tracer_flux_z(i, j, k, grid, scheme::BoundsPreservingWENO, ::ETD, W, c)
+    θ = scheme.bounds.limiter
+
+    cᴸ = biased_interpolate_zᶜᶜᶠ(i, j, k, grid, scheme, LeftBias,  c)
+    cᴿ = biased_interpolate_zᶜᶜᶠ(i, j, k, grid, scheme, RightBias, c)
+
+    cᴸ = rescaled_reconstruction(cᴸ, i, j, k-1, grid, θ, c)
+    cᴿ = rescaled_reconstruction(cᴿ, i, j, k,   grid, θ, c)
+
+    w̃ = @inbounds W[i, j, k]
+
+    return Azᶜᶜᶠ(i, j, k, grid) * upwind_biased_product(w̃, cᴸ, cᴿ)
 end
 
 # Support for Flat directions
-@inline bounded_tracer_flux_divergence_x(i, j, k, ::AbstractGrid{FT, Flat, TY, TZ}, advection::BoundsPreservingWENO, args...) where {FT, TY, TZ} = zero(FT)
-@inline bounded_tracer_flux_divergence_y(i, j, k, ::AbstractGrid{FT, TX, Flat, TZ}, advection::BoundsPreservingWENO, args...) where {FT, TX, TZ} = zero(FT)
-@inline bounded_tracer_flux_divergence_z(i, j, k, ::AbstractGrid{FT, TX, TY, Flat}, advection::BoundsPreservingWENO, args...) where {FT, TX, TY} = zero(FT)
-
-@inline function bounded_tracer_flux_divergence_x(i, j, k, grid, advection::BoundsPreservingWENO, ρ, u, c)
-    θ = advection.bounds.limiter
-
-    c₊ᴸ = biased_interpolate_xᶠᶜᶜ(i+1, j, k, grid, advection, LeftBias,  c)
-    c₊ᴿ = biased_interpolate_xᶠᶜᶜ(i+1, j, k, grid, advection, RightBias, c)
-    c₋ᴸ = biased_interpolate_xᶠᶜᶜ(i,   j, k, grid, advection, LeftBias,  c)
-    c₋ᴿ = biased_interpolate_xᶠᶜᶜ(i,   j, k, grid, advection, RightBias, c)
-
-    c₊ᴸ = rescaled_reconstruction(c₊ᴸ, i,   j, k, grid, θ, c)
-    c₊ᴿ = rescaled_reconstruction(c₊ᴿ, i+1, j, k, grid, θ, c)
-    c₋ᴸ = rescaled_reconstruction(c₋ᴸ, i-1, j, k, grid, θ, c)
-    c₋ᴿ = rescaled_reconstruction(c₋ᴿ, i,   j, k, grid, θ, c)
-
-    u⁺ = @inbounds u[i+1, j, k]
-    u⁻ = @inbounds u[i,   j, k]
-    Ax_ρuc⁺ = ℑxᶠᵃᵃ(i+1, j, k, grid, ρ) * Axᶠᶜᶜ(i+1, j, k, grid) * upwind_biased_product(u⁺, c₊ᴸ, c₊ᴿ)
-    Ax_ρuc⁻ = ℑxᶠᵃᵃ(i,   j, k, grid, ρ) * Axᶠᶜᶜ(i,   j, k, grid) * upwind_biased_product(u⁻, c₋ᴸ, c₋ᴿ)
-
-    return Ax_ρuc⁺ - Ax_ρuc⁻
-end
-
-@inline function bounded_tracer_flux_divergence_y(i, j, k, grid, advection::BoundsPreservingWENO, ρ, v, c)
-    θ = advection.bounds.limiter
-
-    c₊ᴸ = biased_interpolate_yᶜᶠᶜ(i, j+1, k, grid, advection, LeftBias,  c)
-    c₊ᴿ = biased_interpolate_yᶜᶠᶜ(i, j+1, k, grid, advection, RightBias, c)
-    c₋ᴸ = biased_interpolate_yᶜᶠᶜ(i, j,   k, grid, advection, LeftBias,  c)
-    c₋ᴿ = biased_interpolate_yᶜᶠᶜ(i, j,   k, grid, advection, RightBias, c)
-
-    c₊ᴸ = rescaled_reconstruction(c₊ᴸ, i, j,   k, grid, θ, c)
-    c₊ᴿ = rescaled_reconstruction(c₊ᴿ, i, j+1, k, grid, θ, c)
-    c₋ᴸ = rescaled_reconstruction(c₋ᴸ, i, j-1, k, grid, θ, c)
-    c₋ᴿ = rescaled_reconstruction(c₋ᴿ, i, j,   k, grid, θ, c)
-
-    v⁺ = @inbounds v[i, j+1, k]
-    v⁻ = @inbounds v[i, j,   k]
-    Ay_ρvc⁺ = ℑyᵃᶠᵃ(i, j+1, k, grid, ρ) * Ayᶜᶠᶜ(i, j+1, k, grid) * upwind_biased_product(v⁺, c₊ᴸ, c₊ᴿ)
-    Ay_ρvc⁻ = ℑyᵃᶠᵃ(i, j,   k, grid, ρ) * Ayᶜᶠᶜ(i, j,   k, grid) * upwind_biased_product(v⁻, c₋ᴸ, c₋ᴿ)
-
-    return Ay_ρvc⁺ - Ay_ρvc⁻
-end
-
-@inline function bounded_tracer_flux_divergence_z(i, j, k, grid, advection::BoundsPreservingWENO, ρ, w, c)
-    θ = advection.bounds.limiter
-
-    c₊ᴸ = biased_interpolate_zᶜᶜᶠ(i, j, k+1, grid, advection, LeftBias,  c)
-    c₊ᴿ = biased_interpolate_zᶜᶜᶠ(i, j, k+1, grid, advection, RightBias, c)
-    c₋ᴸ = biased_interpolate_zᶜᶜᶠ(i, j, k,   grid, advection, LeftBias,  c)
-    c₋ᴿ = biased_interpolate_zᶜᶜᶠ(i, j, k,   grid, advection, RightBias, c)
-
-    c₊ᴸ = rescaled_reconstruction(c₊ᴸ, i, j, k,   grid, θ, c)
-    c₊ᴿ = rescaled_reconstruction(c₊ᴿ, i, j, k+1, grid, θ, c)
-    c₋ᴸ = rescaled_reconstruction(c₋ᴸ, i, j, k-1, grid, θ, c)
-    c₋ᴿ = rescaled_reconstruction(c₋ᴿ, i, j, k,   grid, θ, c)
-
-    td = advection.time_discretization
-    w⁺ = @inbounds explicit_velocity_scaleᶜᶜᶠ(i, j, k+1, grid, advection, td, w) * w[i, j, k+1]
-    w⁻ = @inbounds explicit_velocity_scaleᶜᶜᶠ(i, j, k,   grid, advection, td, w) * w[i, j, k]
-    Az_ρwc⁺ = ℑzᵃᵃᶠ(i, j, k+1, grid, ρ) * Azᶜᶜᶠ(i, j, k+1, grid) * upwind_biased_product(w⁺, c₊ᴸ, c₊ᴿ)
-    Az_ρwc⁻ = ℑzᵃᵃᶠ(i, j, k,   grid, ρ) * Azᶜᶜᶠ(i, j, k,   grid) * upwind_biased_product(w⁻, c₋ᴸ, c₋ᴿ)
-
-    return Az_ρwc⁺ - Az_ρwc⁻
-end
+@inline advective_tracer_flux_x(i, j, k, grid::XFG, ::BoundsPreservingWENO, ::ETD, U, c) = zero(grid)
+@inline advective_tracer_flux_y(i, j, k, grid::YFG, ::BoundsPreservingWENO, ::ETD, V, c) = zero(grid)
+@inline advective_tracer_flux_z(i, j, k, grid::ZFG, ::BoundsPreservingWENO, ::ETD, W, c) = zero(grid)
