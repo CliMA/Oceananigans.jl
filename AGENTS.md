@@ -15,17 +15,8 @@ on RectilinearGrid, LatitudeLongitudeGrid, ConformalCubedSphereGrid, TripolarGri
 
 ## Reactant compilation
 
-- Launch Reactant workflows with `julia -O0 --project=...`, including precompilation,
-  native reference runs, gradient tests, and resume jobs. Set the flag explicitly in launchers.
-- Record `Base.JLOptions().opt_level`, Julia/package versions, and the launch command in run logs.
-  Julia's host optimization level is separate from Reactant's MLIR/XLA backend settings.
-- `-O0` avoids expensive Julia LLVM optimization of large model structs and generated wrappers.
-  See [Reactant #3939](https://github.com/EnzymeAD/Reactant.jl/issues/3939#issuecomment-7658226987).
-  Julia-executed code can run slower; measure package loading, construction, primal/reverse compilation,
-  first execution, and GPU-synchronized warm runtime separately before claiming an overall speedup.
-- When changing flags, use compatible package caches and record the level per process. Preserve running
-  work; update future launches at a safe boundary. Slurm copies batch scripts at submission, so edits
-  to a launcher do not update already-queued jobs.
+Use `julia -O0 --project=...` for Reactant workflows, including precompilation,
+native reference runs, gradient tests, and resume jobs.
 
 ## Critical Rules
 
