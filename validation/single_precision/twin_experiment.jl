@@ -1,8 +1,8 @@
 # Float32 / Float64 twin experiment: baroclinic adjustment of a thermohaline front in a reentrant
 # β-plane channel (adapted from examples/baroclinic_adjustment.jl), with z-star coordinates,
 # TEOS-10, a split-explicit free surface and vertically implicit diffusion. One Float32 run,
-# one Float64 control and a Float64 ensemble whose initial temperature and salinity are
-# perturbed at the size of Float32 rounding.
+# one Float64 control and a Float64 ensemble whose initial temperature is perturbed with
+# independent noise of the same size as the control's seed noise.
 #
 # Every member runs in its own process so that wall time and peak memory are per member:
 #
@@ -64,13 +64,11 @@ function initial_tracers(grid; ensemble_member)
     z = Float64.(znodes(grid, Center()))
     T = [initial_temperature(y[j], z[k]) for i in 1:Nx, j in 1:Ny, k in 1:Nz]
     S = [initial_salinity(y[j], z[k]) for i in 1:Nx, j in 1:Ny, k in 1:Nz]
-    T .+= noise_amplitude .* randn(Xoshiro(8675309), Nx, Ny, Nz) .* reshape(surface_profile.(z), 1, 1, Nz)
+    noise_profile = reshape(surface_profile.(z), 1, 1, Nz)
+    T .+= noise_amplitude .* randn(Xoshiro(8675309), Nx, Ny, Nz) .* noise_profile
 
     if ensemble_member > 0
-        rng = Xoshiro(ensemble_member)
-        ε = eps(Float32) / 2
-        T .*= 1 .+ ε .* (2 .* rand(rng, Nx, Ny, Nz) .- 1)
-        S .*= 1 .+ ε .* (2 .* rand(rng, Nx, Ny, Nz) .- 1)
+        T .+= noise_amplitude .* randn(Xoshiro(ensemble_member), Nx, Ny, Nz) .* noise_profile
     end
 
     return T, S
@@ -243,7 +241,7 @@ function compare_twins(; test = "float32", control = "float64",
 
     configuration = Dict("size" => [Nx, Ny, Nz], "extent" => [Lx, Ly, Lz], "time_step" => Δt,
                          "stop_time" => stop_time, "output_interval" => output_interval,
-                         "ensemble_size" => ensemble_size, "perturbation" => "relative eps(Float32)/2 uniform on T and S",
+                         "ensemble_size" => ensemble_size, "perturbation" => "T += 0.04 K randn × exp(z / 1000 m), seed = member index",
                          "times" => control_run["times"])
 
     return Dict("test" => test, "control" => control, "ensemble" => ensemble,
