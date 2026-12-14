@@ -71,6 +71,9 @@ const NCCLDistributedArchitecture = Distributed{<:GPU, <:Any, <:Any, <:Any, <:An
 const NCCLDistributedGrid{FT, TX, TY, TZ}  = Oceananigans.Grids.AbstractGrid{FT, TX, TY, TZ, <:NCCLDistributedArchitecture}
 const NCCLDistributedField = Oceananigans.Fields.Field{<:Any, <:Any, <:Any, <:Any, <:NCCLDistributedGrid}
 
+# NCCL reductions are ordered on the device stream, and the host-staged ones copy through it.
+DC.synchronize_before_reduction!(::NCCLDistributedArchitecture) = nothing
+
 #####
 ##### NCCLDistributed constructor
 #####

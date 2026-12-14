@@ -27,6 +27,7 @@ using Oceananigans.BoundaryConditions: regularize_field_boundary_conditions
 using Oceananigans.Models.NonhydrostaticModels: solve_for_pressure!
 
 using Oceananigans.DistributedComputations: NCCLDistributed
+using Oceananigans.Solvers: ConjugateGradientPoissonSolver, DiagonallyDominantPreconditioner, fft_poisson_solver
 
 function random_divergent_source_term(grid::DistributedGrid)
     arch = architecture(grid)
@@ -253,6 +254,35 @@ end
     set!(c, rank + 1)
     @test sum(c) == 4 * 4 * 2 * sum(1:Nranks)
     @test maximum(c) == Nranks
+
+    d = CenterField(grid)
+    set!(d, 2)
+    r = Oceananigans.Fields.dot!(on_architecture(GPU(), zeros(1)), c, d)
+    @test r isa CuArray
+    @test Array(r) == [2 * 4 * 4 * 2 * sum(1:Nranks)]
+end
+
+function nccl_conjugate_gradient_poisson_solution(grid_points, ranks, topo, preconditioner_type)
+    arch = NCCLDistributed(GPU(); partition=Partition(ranks...))
+    grid = RectilinearGrid(arch; topology=topo, size=grid_points, x=(0, 2π), y=(0, 2π), z=(0, 2π))
+
+    preconditioner = preconditioner_type == :fft ? fft_poisson_solver(grid) : DiagonallyDominantPreconditioner()
+    solver = ConjugateGradientPoissonSolver(grid; preconditioner, reltol=eps(eltype(grid)), abstol=eps(eltype(grid)), maxiter=10_000)
+
+    ϕ   = CenterField(grid)
+    ∇²ϕ = CenterField(grid)
+    R, U = random_divergent_source_term(grid)
+    solve_for_pressure!(ϕ, solver, nothing, U, 1)
+    compute_∇²!(∇²ϕ, ϕ, arch, grid)
+
+    return Array(interior(∇²ϕ)) ≈ Array(R)
+end
+
+@testset "NCCL distributed conjugate gradient Poisson solver" begin
+    for preconditioner_type in (:diagonally_dominant, :fft), ranks in ((4, 1, 1), (2, 2, 1))
+        @info "  Testing NCCL CG Poisson solver [$preconditioner_type] with $ranks ranks..."
+        @test nccl_conjugate_gradient_poisson_solution((16, 16, 8), ranks, (Bounded, Bounded, Bounded), preconditioner_type)
+    end
 end
 
 #####
