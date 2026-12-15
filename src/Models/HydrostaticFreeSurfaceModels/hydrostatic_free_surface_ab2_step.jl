@@ -1,4 +1,5 @@
 using Oceananigans.Operators: ε⁰, ε⁻, εⁿ, σ⁻¹ⁿ, σⁿ, ∂t_σ
+using Oceananigans.RoundingTreatments: Compensated, RoundToNearest, rounded_add!, rounding_key
 using Oceananigans.TimeSteppers: _ab2_step_field!, implicit_step!
 
 #####
@@ -229,6 +230,9 @@ the grid stretching factor. The update accounts for the change in `ε` between t
 
 If CATKE or TD closures are active, their prognostic tracers (`e`, `ϵ`) are skipped
 as they are handled separately. Implicit vertical diffusion is applied if configured.
+
+With a `rounding` treatment in the time stepper, the explicit increment
+is added to the tracer with `rounded_add!`.
 """
 function ab2_step_tracers!(tracers, model, Δt, χ)
     foreach_name(tracers) do val_tracer_index, val_tracer_name
@@ -249,7 +253,12 @@ end
     tracer_field = model.tracers[tracer_name]
     grid = model.grid
 
-    launch!(architecture(grid), grid, :xyz, _ab2_step_tracer_field!, tracer_field, grid, Δt, χ, Gⁿ, G⁻)
+    rounding  = model.timestepper.rounding
+    residual  = tracer_residual(model.timestepper.residuals, tracer_name)
+    iteration = model.clock.iteration
+    key       = rounding_key(rounding, iteration, 1, tracer_index)
+
+    launch!(architecture(grid), grid, :xyz, _ab2_step_tracer_field!, tracer_field, grid, Δt, χ, Gⁿ, G⁻, rounding, key, residual)
 
     # The adaptive implicit advection must see the same total velocity as the explicit flux, drift included
     @inbounds c_advection = model.advection[tracer_name]
@@ -271,12 +280,15 @@ end
     return nothing
 end
 
+@inline tracer_residual(::Nothing, tracer_name) = nothing
+@inline tracer_residual(residuals, tracer_name) = residuals[tracer_name]
+
 #####
 ##### Tracer update in mutable vertical coordinates
 #####
 
 # σθ is the evolved quantity, with σ = 1 + ε: θⁿ⁺¹ = θⁿ + (Δt ∂t(σθ) - (εⁿ⁺¹ - εⁿ) θⁿ) / σⁿ⁺¹
-@kernel function _ab2_step_tracer_field!(θ, grid, Δt, χ, Gⁿ, G⁻)
+@kernel function _ab2_step_tracer_field!(θ, grid, Δt, χ, Gⁿ, G⁻, rounding, key, residual)
     i, j, k = @index(Global, NTuple)
 
     FT = eltype(χ)
@@ -288,6 +300,7 @@ end
 
     @inbounds begin
         ∂t_σθ = α * Gⁿ[i, j, k] - β * G⁻[i, j, k]
-        θ[i, j, k] += (Δt * ∂t_σθ - δε * θ[i, j, k]) * σ⁻¹ᶜᶜⁿ
+        Δθ = (Δt * ∂t_σθ - δε * θ[i, j, k]) * σ⁻¹ᶜᶜⁿ
+        θ[i, j, k] = rounded_add!(residual, rounding, θ[i, j, k], Δθ, i, j, k, key)
     end
 end

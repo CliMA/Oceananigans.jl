@@ -217,6 +217,9 @@ grid stretching factor `σ = 1 + ε`: the cached quantity is `c⁰` and the upda
 
 If CATKE closure is active, the TKE tracer `e` is skipped (handled separately).
 Implicit vertical diffusion is applied after the explicit step if configured.
+
+With a `rounding` treatment in the time stepper, the explicit increment
+is added to the tracer with `rounded_add!`.
 """
 function rk_substep_tracers!(tracers, model, Δt)
     foreach_name(tracers) do val_tracer_index, val_tracer_name
@@ -236,8 +239,14 @@ end
     Ψ⁻ = model.timestepper.Ψ⁻[tracer_name]
     c  = model.tracers[tracer_name]
 
+    stage     = model.clock.stage
+    rounding  = stage_rounding(model.timestepper.rounding, stage, model.timestepper.Nstages)
+    residual  = tracer_residual(model.timestepper.residuals, tracer_name)
+    iteration = model.clock.iteration
+    key       = rounding_key(rounding, iteration, 2stage - 1, tracer_index)
+
     launch!(architecture(grid), grid, :xyz,
-            _rk_substep_tracer_field!, c, grid, Δt, Gⁿ, Ψ⁻)
+            _rk_substep_tracer_field!, c, grid, Δt, Gⁿ, Ψ⁻, rounding, key, residual)
 
     # The adaptive implicit advection must see the same total velocity as the explicit flux, drift included
     @inbounds c_advection = model.advection[tracer_name]
@@ -259,6 +268,11 @@ end
     return nothing
 end
 
+# Every stage restarts from the state at tⁿ, so only the last stage accumulates: the residual
+# belongs to that state, and the earlier stages round their predictions to nearest.
+@inline stage_rounding(rounding, stage, Nstages) = rounding
+@inline stage_rounding(::Compensated, stage, Nstages) = stage == Nstages ? Compensated() : RoundToNearest()
+
 #####
 ##### Tracer update in mutable vertical coordinates
 #####
@@ -271,9 +285,12 @@ end
 
 # σc is the evolved quantity, with σ = 1 + ε, so tracer fields need to be evolved
 # accounting for the stretching perturbations of the new stage and of the beginning of the step.
-@kernel function _rk_substep_tracer_field!(c, grid, Δt, Gⁿ, c⁻)
+@kernel function _rk_substep_tracer_field!(c, grid, Δt, Gⁿ, c⁻, rounding, key, residual)
     i, j, k = @index(Global, NTuple)
     σ⁻¹ᶜᶜⁿ = σ⁻¹ⁿ(i, j, k, grid, Center(), Center(), Center())
     δε = εⁿ(i, j, k, grid, Center(), Center(), Center()) - ε⁰(i, j, k, grid, Center(), Center(), Center())
-    @inbounds c[i, j, k] = c⁻[i, j, k] + (Δt * Gⁿ[i, j, k] - δε * c⁻[i, j, k]) * σ⁻¹ᶜᶜⁿ
+    @inbounds begin
+        Δc = (Δt * Gⁿ[i, j, k] - δε * c⁻[i, j, k]) * σ⁻¹ᶜᶜⁿ
+        c[i, j, k] = rounded_add!(residual, rounding, c⁻[i, j, k], Δc, i, j, k, key)
+    end
 end

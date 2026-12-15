@@ -1,10 +1,13 @@
 using Oceananigans.Fields: FunctionField
 
-mutable struct QuasiAdamsBashforth2TimeStepper{FT, GT, IT} <: AbstractTimeStepper
-                  χ :: FT
-                 Gⁿ :: GT
-                 G⁻ :: GT
-    implicit_solver :: IT
+mutable struct QuasiAdamsBashforth2TimeStepper{FT, GT, IT, R, E, D} <: AbstractTimeStepper
+                     χ :: FT
+                    Gⁿ :: GT
+                    G⁻ :: GT
+       implicit_solver :: IT
+              rounding :: R
+             residuals :: E
+    implicit_increment :: D
 end
 
 """
@@ -31,18 +34,27 @@ timestep (`G⁻`).
     ```julia
     Uⁿ⁺¹ = Uⁿ + Δt * Gⁿ
     ```
+
+`rounding` is the round-off treatment of the tracer updates of `HydrostaticFreeSurfaceModel` (see
+`Oceananigans.RoundingTreatments`), or `nothing`. `residuals` holds the residual fields of `Compensated`
+rounding, and `implicit_increment` the increment of the vertically implicit solve.
 """
 function QuasiAdamsBashforth2TimeStepper(grid, prognostic_fields;
                                          χ = 0.1,
                                          implicit_solver::IT = nothing,
                                          Gⁿ = map(similar, prognostic_fields),
-                                         G⁻ = map(similar, prognostic_fields)) where IT
+                                         G⁻ = map(similar, prognostic_fields),
+                                         rounding = nothing,
+                                         residuals::E = nothing,
+                                         implicit_increment::D = nothing) where {IT, E, D}
 
     FT = eltype(grid)
     GT = typeof(Gⁿ)
     χ  = convert(FT, χ)
+    rounding = materialize_rounding(rounding, architecture(grid))
+    R  = typeof(rounding)
 
-    return QuasiAdamsBashforth2TimeStepper{FT, GT, IT}(χ, Gⁿ, G⁻, implicit_solver)
+    return QuasiAdamsBashforth2TimeStepper{FT, GT, IT, R, E, D}(χ, Gⁿ, G⁻, implicit_solver, rounding, residuals, implicit_increment)
 end
 
 reset!(timestepper::QuasiAdamsBashforth2TimeStepper) = nothing
@@ -55,9 +67,9 @@ end
 """
 $(SIGNATURES)
 
-Construct a `QuasiAdamsBashforth2TimeStepper` by specifying the `χ` parameter.
+Construct a `QuasiAdamsBashforth2TimeStepper` by specifying the `χ` parameter and the `rounding` treatment.
 """
-QuasiAdamsBashforth2TimeStepper(; χ = 0.1) = QuasiAdamsBashforth2TimeStepper{typeof(χ), Nothing, Nothing}(χ, nothing, nothing, nothing)
+QuasiAdamsBashforth2TimeStepper(; χ = 0.1, rounding = nothing) = QuasiAdamsBashforth2TimeStepper(χ, nothing, nothing, nothing, rounding, nothing, nothing)
 
 #####
 ##### Time steppping
