@@ -434,8 +434,8 @@ function ssp_substep!(model::DecayModel, Δt, a, b, callbacks)
     return nothing
 end
 
-function update_stage_state!(model::DecayModel, stage, callbacks)
-    push!(model.stages, stage)
+function update_stage_state!(model::DecayModel, callbacks)
+    push!(model.stages, model.clock.stage)
     return nothing
 end
 
