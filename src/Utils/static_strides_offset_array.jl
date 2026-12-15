@@ -40,7 +40,16 @@ Base.map(::Type{T}, a::SSOA) where T = rewrap(a, map(T, parent(a)))
 Adapt.adapt_structure(to, a::SSOA) = rewrap(a, Adapt.adapt(to, parent(a)))
 Architectures.on_architecture(arch::AbstractSerialArchitecture, a::SSOA) = rewrap(a, on_architecture(arch, parent(a)))
 
-@inline linear_index(::SSOA{T, N, S, O}, I) where {T, N, S, O} = @inbounds LinearIndices(S)[(I .- O)...]
+# Column-major position of the (already bounds-checked) indices `I` in the parent
+@inline function linear_index(::SSOA{T, N, S, O}, I) where {T, N, S, O}
+    strides = Base.front(cumprod((1, S...)))
+    return 1 + sum((I .- O .- 1) .* strides)
+end
+
+# Throw with the tuple of indices rather than with the indices as separate arguments, so that the indices
+# are not used in every error branch, which is expensive to compile with forced bounds checks.
+@noinline throw_ssoa_boundserror(a, I) = throw(BoundsError(a, I))
+@inline Base.checkbounds(a::SSOA, I...) = (checkbounds(Bool, a, I...) || throw_ssoa_boundserror(a, I); nothing)
 Base.dropdims(a::SSOA; dims) = StaticStridesOffsetArray(dropdims(parent(a); dims), OffsetArrays.offsets(a)[setdiff(1:ndims(a), dims)]...)
 
 @inline function Base.getindex(a::SSOA{T, N, S, O, <:DenseArray}, I::Vararg{Int, N}) where {T, N, S, O}
