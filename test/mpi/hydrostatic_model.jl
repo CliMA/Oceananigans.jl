@@ -70,7 +70,7 @@ function rotation_with_shear_test(grid, closure=nothing; timestepper=:QuasiAdams
                                         tracer_advection = WENO(order=3),
                                         buoyancy = BuoyancyTracer())
 
-    set!(model, u=uᵢ, c=cᵢ, η=ηᵢ)
+    set!(model, u=uᵢ, v=vᵢ, c=cᵢ, η=ηᵢ)
 
     Δt_local = 0.1 * Δ_min(grid) / sqrt(g * grid.Lz)
     Δt = all_reduce(min, Δt_local, architecture(grid))

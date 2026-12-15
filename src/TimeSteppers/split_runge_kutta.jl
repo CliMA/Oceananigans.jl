@@ -279,6 +279,8 @@ Oceananigans.restore_prognostic_state!(restored::SplitRungeKuttaTimeStepper, ::N
 ##### Show methods
 #####
 
+@inline number_of_stages(ts::SplitRungeKuttaTimeStepper) = ts.Nstages
+
 Base.summary(ts::SplitRungeKuttaTimeStepper) = string("SplitRungeKuttaTimeStepper(", ts.Nstages, ")")
 
 function Base.show(io::IO, ts::SplitRungeKuttaTimeStepper)
