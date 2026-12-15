@@ -452,7 +452,7 @@ function iterate_split_explicit!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, Δt,
         for substep in 1:Nsubsteps
             @inbounds averaging_weight = weights[substep]
             @inbounds transport_weight = transport_weights[substep]
-            sᵐ = (substep - oneunit(substep) / 2) * Δτᴮ   # MIDPOINT of the substep, measured from tⁿ
+            sᵐ = (2substep - 1) * Δτᴮ / 2   # MIDPOINT of the substep, measured from tⁿ
             substep_clock = barotropic_substep_clock(clock, start_time, substep, Δτᴮ)
             halo_exchange = exchange_halos(free_surface, substep, exchange_interval)
 

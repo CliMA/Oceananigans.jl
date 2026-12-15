@@ -62,7 +62,14 @@ function materialize_slow_forcing(sf::ProgressiveSlowForcing, grid, u_bcs, v_bcs
     M  = length(sf.Gᵁ)
     Gᵁ = ntuple(m -> Field{Face, Center, Nothing}(grid, boundary_conditions = u_bcs), M)
     Gⱽ = ntuple(m -> Field{Center, Face, Nothing}(grid, boundary_conditions = v_bcs), M)
-    return ProgressiveSlowForcing(Gᵁ, Gⱽ, sf.pressure_gradient, sf.weights, sf.nodes)
+
+    FT = eltype(grid)
+    
+    weights = map(sf.weights) do (w₀, w₁, w₂)
+        return (convert.(FT, w₀), convert.(FT, w₁), convert.(FT, w₂))
+    end
+
+    return ProgressiveSlowForcing(Gᵁ, Gⱽ, sf.pressure_gradient, weights, sf.nodes)
 end
 
 Adapt.adapt_structure(to, sf::ProgressiveSlowForcing) =
@@ -109,7 +116,7 @@ stage_reconstruction(slow_forcing, timestepper, stage, Δτ) = (nothing, nothing
 
 function stage_reconstruction(sf::ProgressiveSlowForcing, timestepper::MultiStageTimeStepper, stage, Δτ)
     w₀, w₁, w₂ = sf.weights[stage]
-    Δt = reconstruction_timestep(timestepper, stage, Δτ)
+    Δt = convert(eltype(w₀), reconstruction_timestep(timestepper, stage, Δτ))
     w = (w₀, w₁ ./ Δt, w₂ ./ Δt^2)
 
     if isnothing(sf.pressure_gradient)

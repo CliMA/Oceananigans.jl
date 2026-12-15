@@ -117,7 +117,7 @@ function SplitRungeKuttaTimeStepper(; coefficients = nothing, stages = 3)
 end
 
 """
-    ModifiedRungeKutta4TimeStepper(; a = 0.23)
+    ModifiedRungeKutta4TimeStepper(args...; a = 0.23, kwargs...)
 
 Return the modified four-stage Runge-Kutta scheme of [Silvestri et al. (2026)](@cite Silvestri2026RK3): the
 `:SplitRungeKutta4` scheme, `β = (4, 3, 2, 1)`, with two modifications.
@@ -127,6 +127,8 @@ Return the modified four-stage Runge-Kutta scheme of [Silvestri et al. (2026)](@
   and `a < 1/4` damps the perturbation that the barotropic sub-cycle injects into the first baroclinic mode.
 - The split-explicit free surface reconstructs the depth-integrated pressure gradient progressively across the stages,
   with `slow_forcing = ProgressiveSlowForcing(ModifiedRungeKutta4TimeStepper())`.
+
+`args` and `kwargs` are passed to `SplitRungeKuttaTimeStepper`.
 
 Examples
 ========
@@ -141,7 +143,7 @@ SplitRungeKuttaTimeStepper
 └── implicit_solver: nothing
 ```
 """
-ModifiedRungeKutta4TimeStepper(; a = 0.23) = SplitRungeKuttaTimeStepper(coefficients = (1/a, 3, 2, 1))
+ModifiedRungeKutta4TimeStepper(args...; a = 0.23, kwargs...) = SplitRungeKuttaTimeStepper(args...; coefficients = (1/a, 3, 2, 1), kwargs...)
 
 """
 $(TYPEDSIGNATURES)
@@ -220,7 +222,7 @@ function time_step!(model::AbstractModel{<:SplitRungeKuttaTimeStepper}, Δt; cal
 
         # Update the clock stage
         Δτ = Δt / β
-        kernel_Δτ = kernel_Δt / β
+        kernel_Δτ = kernel_Δt / convert(eltype(grid), β)
         model.clock.stage = stage
         model.clock.last_stage_Δt = Δτ
 

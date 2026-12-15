@@ -403,11 +403,13 @@ end
     using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces:
         stage_reconstruction, runge_kutta_nodes, FrozenSlowForcing, ProgressiveSlowForcing, RungeKutta3Scheme
     using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper, ModifiedRungeKutta4TimeStepper,
-                                     number_of_stages
+                                     TimeStepper, number_of_stages
 
     ssp_grid = RectilinearGrid(size=(1, 1, 1), extent=(1, 1, 1))
     ssp_timestepper = SSPRungeKutta3TimeStepper(ssp_grid, (; c = CenterField(ssp_grid)))
     timesteppers = (RK3 = SplitRungeKuttaTimeStepper(stages=3), SSPRK3 = ssp_timestepper, MRK4 = ModifiedRungeKutta4TimeStepper())
+
+    @test TimeStepper(:ModifiedRungeKutta4, ssp_grid, (; c = CenterField(ssp_grid)); a = 0.2).β == (5.0, 3, 2, 1)
 
     @testset "Stage polynomials reproduce polynomial forcings [$name]" for (name, timestepper) in pairs(timesteppers)
         slow_forcing = ProgressiveSlowForcing(timestepper)
