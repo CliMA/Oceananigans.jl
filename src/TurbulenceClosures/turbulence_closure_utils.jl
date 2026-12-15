@@ -21,6 +21,13 @@ end
 
 @inline function convert_diffusivity(FT, κ; discrete_form=false, loc=(nothing, nothing, nothing), parameters=nothing)
     discrete_form && return DiscreteDiffusionFunction(κ; loc, parameters)
+
+    isnothing(parameters) ||
+        throw(ArgumentError("`parameters` are only used with `discrete_form = true`, " *
+                            "but `discrete_form = false` and `parameters = $parameters`. Either set " *
+                            "`discrete_form = true` and use a function of `(i, j, k, grid, ℓx, ℓy, ℓz, clock, fields, parameters)`, " *
+                            "or drop `parameters`."))
+
     return κ
 end
 
