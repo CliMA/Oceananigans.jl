@@ -1,5 +1,6 @@
 # A uniform tracer under a constant forcing equivalent to 0.04 K/century (and 0.1 K/century),
-# stepped with Δt = 1 hour for one century, in Float32 and Float64.
+# stepped with Δt = 1 hour for one century, in Float32 and Float64, for each round-off treatment
+# of the tracer updates. The Float64 reference always uses `rounding = nothing`.
 #
 # Run with
 #
@@ -16,7 +17,8 @@ const century = 100 * 365.25days
 const Δt = 1hour
 const total_steps = round(Int, century / Δt)
 
-function slow_trend_model(FT; initial_temperature, trend, timestepper, implicit_diffusion)
+function slow_trend_model(FT; initial_temperature, trend, timestepper, implicit_diffusion, rounding=nothing)
+    timestepper = rounded_timestepper(timestepper, rounding)
     grid = RectilinearGrid(CPU(), FT; size=4, z=(-4000, 0), topology=(Flat, Flat, Bounded))
     rate = convert(FT, trend / century)
     temperature_forcing = Forcing((i, j, k, grid, clock, fields, rate) -> rate, discrete_form=true, parameters=rate)
@@ -46,6 +48,7 @@ cases = [(trend = 0.04, initial_temperature = 1.5, timestepper = :QuasiAdamsBash
          (trend = 0.1,  initial_temperature = 1.5, timestepper = :SplitRungeKutta3,     implicit_diffusion = false),
          (trend = 0.04, initial_temperature = 1.5, timestepper = :QuasiAdamsBashforth2, implicit_diffusion = true),
          (trend = 0.1,  initial_temperature = 1.5, timestepper = :QuasiAdamsBashforth2, implicit_diffusion = true),
+         (trend = 0.04, initial_temperature = 1.5, timestepper = :SplitRungeKutta3,     implicit_diffusion = true),
          (trend = 0.04, initial_temperature = 3.5, timestepper = :QuasiAdamsBashforth2, implicit_diffusion = false),
          (trend = 0.1,  initial_temperature = 3.5, timestepper = :QuasiAdamsBashforth2, implicit_diffusion = false)]
 
@@ -54,17 +57,20 @@ results = Dict{String, Any}("time_step" => Δt, "total_steps" => total_steps)
 for case in cases
     name = @sprintf("trend_%.2f_T%.1f_%s%s", case.trend, case.initial_temperature, case.timestepper,
                     case.implicit_diffusion ? "_implicit_diffusion" : "")
-    float32 = run_slow_trend(Float32; case...)
     float64 = run_slow_trend(Float64; case...)
-    results[name] = Dict("trend_per_century" => case.trend,
-                         "initial_temperature" => case.initial_temperature,
-                         "timestepper" => string(case.timestepper),
-                         "implicit_diffusion" => case.implicit_diffusion,
-                         "Float32" => float32,
-                         "Float64" => float64)
+    results[name] = Dict{String, Any}("trend_per_century" => case.trend,
+                                      "initial_temperature" => case.initial_temperature,
+                                      "timestepper" => string(case.timestepper),
+                                      "implicit_diffusion" => case.implicit_diffusion,
+                                      "Float64" => float64)
 
-    @printf("%s: Float32 %.4f K/century, Float64 %.6f K/century\n", name,
-            float32["mean_change_per_century"], float64["mean_change_per_century"])
+    for (treatment, rounding) in pairs(rounding_treatments)
+        float32 = run_slow_trend(Float32; case..., rounding)
+        results[name]["Float32_" * string(treatment)] = float32
+
+        @printf("%s, %s: Float32 %.5f K/century, Float64 %.6f K/century\n", name, treatment,
+                float32["mean_change_per_century"], float64["mean_change_per_century"])
+    end
 end
 
 write_baseline("slow_trend", results)

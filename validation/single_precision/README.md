@@ -56,6 +56,8 @@ The rms true change (Float64) is 4.9e-3 K; Float64 matches the discrete exact so
 | Float64 (default when only the grid is Float32) | 1.30 | -2.07e-3 K |
 
 `QuasiAdamsBashforth2` and `SplitRungeKutta3` give bit-identical results (no explicit tendency).
+These are the values without a round-off treatment, kept in `baselines/before_stage_3/`.
+See [Round-off treatments](#round-off-treatments) for the values with one.
 
 ## Slow trend (`slow_trend.jl`)
 
@@ -70,6 +72,7 @@ trend to 1e-6.
 | 0.1 K/century | 3.5 °C | 0 |
 
 Identical for `QuasiAdamsBashforth2`, `SplitRungeKutta3`, and with Float32 vertically implicit diffusion.
+These are the values without a round-off treatment, kept in `baselines/before_stage_3/`.
 
 ## Twin experiment (`twin_experiment.jl`)
 
@@ -167,3 +170,64 @@ on the flat, grid-fitted and partial-cell grids:
 because its free surface and tracer steps are not consistent; this is unrelated to round-off. The
 `SSPRungeKutta3` stage blend `a cⁿ + b ĉ` is rounded to nearest at every stage and is not an increment
 of the tracer, so a uniform tracer still random-walks in both precisions.
+
+## Round-off treatments
+
+The time steppers `QuasiAdamsBashforth2TimeStepper` and `SplitRungeKuttaTimeStepper` take a `rounding`
+treatment from `Oceananigans.RoundingTreatments` for the tracer updates of `HydrostaticFreeSurfaceModel`:
+
+```julia
+using Oceananigans.RoundingTreatments
+using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper
+
+timestepper = SplitRungeKuttaTimeStepper(rounding = Compensated())   # or StochasticRounding(seed = 0)
+model = HydrostaticFreeSurfaceModel(grid; timestepper, ...)
+```
+
+With a treatment, the explicit increment `Δ` and the increment `δ` of the vertically implicit solve,
+`A δ = (I - A) c★`, are added to the tracer as `c ⊕ Δ` and `c★ ⊕ δ`. `Compensated()` carries the rounding
+error of each sum in one residual field per tracer; `StochasticRounding()` rounds each sum up or down so
+that it is exact in expectation. `RoundToNearest()` adds the same increments with plain sums. The default,
+`rounding = nothing`, is bit-identical to the time steppers before this change. The free surface and the
+velocities are not treated.
+
+```
+julia --project=validation/single_precision validation/single_precision/column_diffusion.jl
+julia --project=validation/single_precision validation/single_precision/slow_trend.jl
+```
+
+Both scripts run every treatment in Float32 against a Float64 reference with `rounding = nothing`.
+Stochastic rounding is run with both of its summations: `TwoSum`, which computes in Float32 only (the
+default on GPUs), and `WidenedSum`, which computes the sum in Float64 (the default on CPUs).
+
+Column diffusion, with Float32 closure parameters (rms true change 4.9e-3 K):
+
+| `rounding` | Float32 rms error / true change | Float32 column-mean drift |
+|---|---|---|
+| `nothing` | 6.19 | -2.97e-2 K |
+| `RoundToNearest()` | 1.00 | 0 |
+| `Compensated()` | 1.3e-5 | 0 |
+| `StochasticRounding`, `TwoSum` | 2.1e-3 (`QuasiAdamsBashforth2`), 2.9e-3 (`SplitRungeKutta3`) | -1.8e-6 K, +3.0e-6 K |
+| `StochasticRounding`, `WidenedSum` | 3.2e-3, 3.3e-3 | +5.3e-6 K, -6.2e-7 K |
+
+`nothing`, `RoundToNearest()` and `Compensated()` give the same values with both time steppers. With
+`RoundToNearest()` the solve no longer drifts but every increment is below half a unit in the last place
+of the temperature, so the column does not change at all. Stochastic rounding leaves a random walk of
+about one unit in the last place per √step in each cell (1.2e-7 K × √(0.2 × 200 000) ≈ 2e-5 K here), which
+is unbiased and averages down over cells.
+
+Slow trend, Float32 result in K/century (Float64 recovers every trend to 1e-6):
+
+| Trend | T₀ | Time stepper | `nothing` | `RoundToNearest()` | `Compensated()` | Stochastic, `TwoSum` | Stochastic, `WidenedSum` |
+|---|---|---|---|---|---|---|---|
+| 0.04 | 1.5 °C | `QuasiAdamsBashforth2` | 0 | 0 | 0.04000 | 0.04004 | 0.04000 |
+| 0.1 | 1.5 °C | `QuasiAdamsBashforth2` | 0.1045 | 0.1045 | 0.10000 | 0.10000 | 0.10000 |
+| 0.04 | 1.5 °C | `SplitRungeKutta3` | 0 | 0 | 0.04000 | 0.04000 | 0.03998 |
+| 0.1 | 1.5 °C | `SplitRungeKutta3` | 0.1045 | 0.1045 | 0.10000 | 0.10002 | 0.10002 |
+| 0.04 | 1.5 °C | `QuasiAdamsBashforth2`, implicit diffusion | 0 | 0 | 0.04000 | 0.04004 | 0.04000 |
+| 0.1 | 1.5 °C | `QuasiAdamsBashforth2`, implicit diffusion | 0.1045 | 0.1045 | 0.10000 | 0.10000 | 0.10000 |
+| 0.04 | 1.5 °C | `SplitRungeKutta3`, implicit diffusion | 0 | 0 | 0.04000 | 0.04000 | 0.03998 |
+| 0.04 | 3.5 °C | `QuasiAdamsBashforth2` | 0 | 0 | 0.04000 | 0.04001 | 0.04001 |
+| 0.1 | 3.5 °C | `QuasiAdamsBashforth2` | 0 | 0 | 0.10000 | 0.10010 | 0.09991 |
+
+The stochastic values are means over the four cells of the column, for one seed.
