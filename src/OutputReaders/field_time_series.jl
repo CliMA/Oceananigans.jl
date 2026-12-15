@@ -367,7 +367,7 @@ end
 
 Adapt.parent_type(::Type{<:FieldTimeSeries{LX, LY, LZ, TI, K, I, D}}) where {LX, LY, LZ, TI, K, I, D} = D
 
-function Adapt.adapt_structure(to, fts::FieldTimeSeries)
+function Adapt.adapt_structure(to, fts::Union{FieldTimeSeries, GPUAdaptedFieldTimeSeries})
     LX, LY, LZ = location(fts)
     return GPUAdaptedFieldTimeSeries{LX, LY, LZ}(adapt(to, fts.data),
                                                  adapt(to, fts.times),
@@ -937,14 +937,15 @@ end
 ext(path) = splitext(path) |> last
 
 function FieldTimeSeries(path::String, args...; reader_kw = NamedTuple(), kwargs...)
-    # JLD2 is the default; don't append .jld2 to paths that already carry a recognized extension
-    path = (endswith(path, ".nc") || endswith(path, ".zarr") || endswith(path, ".zip")) ?
+    # JLD2 is the default; don't append .jld2 to paths that already carry a recognized extension.
+    # A directory is a Zarr store whatever its name, such as a group inside a store.
+    path = (endswith(path, ".nc") || endswith(path, ".zarr") || endswith(path, ".zip") || isdir(path)) ?
            path : auto_extension(path, ".jld2")
     typed_path = if ext(path) == ".jld2"
                      JLD2Path(path)
                  elseif ext(path) == ".nc"
                      NetCDFPath(path)
-                 elseif ext(path) == ".zarr" || ext(path) == ".zip"
+                 elseif ext(path) == ".zarr" || ext(path) == ".zip" || isdir(path)
                      ZarrPath(path)
                  else
                      error("Unsupported file extension: $(path)")
