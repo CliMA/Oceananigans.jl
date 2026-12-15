@@ -42,6 +42,9 @@ Float32 and Float64 receive identical Float32-representable inputs.
 | `σ - 1` | h = 4000 m, η uniform in [-0.1, 0.1] m | 2.2e-3 rms relative |
 | `∂x_z…`, `∂y_z…` (14 functions) | Δx = 10 km, h = 4000 m, η slope 1e-6, r = -3000 m (faces) or -3100 m (centers) | 4.3% to 5.3% rms relative |
 
+The `σ` and slope rows are the values before the z-star metrics were reformulated, kept in
+`baselines/before_stage_2/`. See [Z-star metrics](#z-star-metrics) for the current values.
+
 ## Column diffusion (`column_diffusion.jl`)
 
 20 levels of 200 m, κ = 1e-5 m²/s, Δt = 3600 s, 200 000 steps, T = 1.5 + 0.05 cos(6π(k - ½)/20).
@@ -108,3 +111,59 @@ closure given Float64 parameters.
 Member 2 ran while the machine was loaded by other work; its wall time is not representative.
 Peak RSS is dominated by the Julia runtime and compilation. Timings are single-threaded on an
 Apple-silicon CPU.
+
+## Z-star metrics
+
+The grid stores the stretching perturbation `ε = η / h` at the four horizontal staggerings, with `σ = 1 + ε`.
+The grid slopes are `δz|ᵣ = r δε + δη`, and tracers are stepped as
+`cⁿ⁺¹ = cⁿ + (Δt G - (εⁿ⁺¹ - εⁿ) cⁿ) / σⁿ⁺¹`. Baselines from before this change are in
+`baselines/before_stage_2/`.
+
+```
+julia --project=validation/single_precision validation/single_precision/cancellation_errors.jl
+julia --project=validation/single_precision validation/single_precision/reference_pressure_gradient.jl
+julia --project=validation/single_precision validation/single_precision/uniform_tracer.jl
+```
+
+Float32 errors, with the setups of the cancellation table above:
+
+| Quantity | Before | After |
+|---|---|---|
+| Stretching perturbation, η in [-1, 1] m | 2.3e-4 (`σ - 1`) | 2.3e-8 (`εᶜᶜ`) to 4.7e-8 (`εᶠᶠ`) |
+| Stretching perturbation, η in [-0.1, 0.1] m | 2.2e-3 (`σ - 1`) | 2.5e-8 (`εᶜᶜ`) to 4.6e-8 (`εᶠᶠ`) |
+| `∂x_z…`, `∂y_z…` (14 functions) at r = -3000 m or -3100 m | 4.3% to 5.3% | 9.3e-7 to 1.9e-6 |
+
+`σ - 1` recovered from the stored Float32 `σ` is still wrong by 1.9e-4, because `σ` is rounded to
+eps(1) / 2; nothing in the code computes it. The slope error is the rounding of `ε` (one part in 2²⁴ of
+`ε`) relative to the difference `δε`, here 6e-8 × η / δη with η / δη up to 32.
+
+Horizontal pressure gradient with the re-centered TEOS-10 equation of state
+(`reference_pressure_gradient.jl`, Float32 rms error relative to the rms Float64 gradient, x-direction;
+y is alike):
+
+| Sample | Before | After | Grid slope alone, before | after |
+|---|---|---|---|---|
+| Eddying (4000 m, 2 K, η 0.5 m) | 2.0e-5 | 5.5e-7 | 4.2e-3 | 2.2e-7 |
+| Quiescent (4000 m, 0.02 K, η 0.05 m) | 2.1e-3 | 5.8e-7 | 4.2e-2 | 2.2e-7 |
+| Quiescent deep (5500 m, 0.02 K, η 0.5 m) | 5.2e-3 | 9.6e-7 | 7.0e-3 | 2.2e-7 |
+
+The reference pressure term alone went from 2.6e-3, 2.6e-2 and 4.3e-3 to 7e-8.
+
+### Uniform tracers (`uniform_tracer.jl`)
+
+32 × 32 × 10, 640 km × 640 km × 4000 m, Periodic × Bounded, split-explicit free surface with 30 substeps,
+WENO tracer advection, Δt = 2 min, 2000 steps. A 1 m Gaussian bump of the free surface sloshes over a
+3000 m ridge; the stretching perturbation at the bump ranges from -8e-5 to 2.2e-4. Largest departure of uniform
+tracers T = 1.5 and S = 35 from uniform over the run, in units in the last place of each float type,
+on the flat, grid-fitted and partial-cell grids:
+
+| Time stepper | Float32 before (T; S) | Float32 after (T; S) | Float64 before (T; S) | Float64 after (T; S) |
+|---|---|---|---|---|
+| `SplitRungeKutta3` | 345 to 706; 85 to 111 | 0; 0 | 524 to 542; 91 to 96 | 0; 0 |
+| `SSPRungeKutta3` | 1420 to 1460; 567 to 607 | 917 to 932; 322 to 338 | 1730 to 1750; 600 to 610 | 657 to 669; 302 to 310 |
+| `QuasiAdamsBashforth2` | 464 to 1290; 352 to 939 | 456 to 1290; 336 to 940 | 2.5e11 to 6.9e11; 1.8e11 to 5.1e11 | unchanged |
+
+`QuasiAdamsBashforth2` does not keep a uniform tracer uniform in either precision (5e-5 relative here),
+because its free surface and tracer steps are not consistent; this is unrelated to round-off. The
+`SSPRungeKutta3` stage blend `a cⁿ + b ĉ` is rounded to nearest at every stage and is not an increment
+of the tracer, so a uniform tracer still random-walks in both precisions.

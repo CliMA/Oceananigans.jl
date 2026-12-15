@@ -1,0 +1,132 @@
+time_step = 120.0
+total_steps = 2000
+
+[flat_QuasiAdamsBashforth2.Float32]
+final_departure_of_S_in_ulp = 233.0
+final_departure_of_T_in_ulp = 336.0
+largest_departure_of_S_in_ulp = 352.0
+largest_departure_of_T_in_ulp = 464.0
+stretching_perturbation_range_at_the_bump = [-8.428600430488586e-5, 0.0002167191207408905]
+
+[flat_QuasiAdamsBashforth2.Float64]
+final_departure_of_S_in_ulp = 8.1865425542e10
+final_departure_of_T_in_ulp = 1.12272587641e11
+largest_departure_of_S_in_ulp = 1.78389097151e11
+largest_departure_of_T_in_ulp = 2.44647907193e11
+stretching_perturbation_range_at_the_bump = [-8.428603352451064e-5, 0.00021671911005112512]
+
+[flat_SSPRungeKutta3.Float32]
+final_departure_of_S_in_ulp = 569.0
+final_departure_of_T_in_ulp = 1422.0
+largest_departure_of_S_in_ulp = 569.0
+largest_departure_of_T_in_ulp = 1422.0
+stretching_perturbation_range_at_the_bump = [-8.428799360990524e-5, 0.00021671929955482483]
+
+[flat_SSPRungeKutta3.Float64]
+final_departure_of_S_in_ulp = 600.0
+final_departure_of_T_in_ulp = 1734.0
+largest_departure_of_S_in_ulp = 600.0
+largest_departure_of_T_in_ulp = 1734.0
+stretching_perturbation_range_at_the_bump = [-8.428779259098441e-5, 0.00021671925388091202]
+
+[flat_SplitRungeKutta3.Float32]
+final_departure_of_S_in_ulp = 85.0
+final_departure_of_T_in_ulp = 343.0
+largest_departure_of_S_in_ulp = 85.0
+largest_departure_of_T_in_ulp = 345.0
+stretching_perturbation_range_at_the_bump = [-8.428776264190674e-5, 0.00021671925485134124]
+
+[flat_SplitRungeKutta3.Float64]
+final_departure_of_S_in_ulp = 94.0
+final_departure_of_T_in_ulp = 523.0
+largest_departure_of_S_in_ulp = 96.0
+largest_departure_of_T_in_ulp = 524.0
+stretching_perturbation_range_at_the_bump = [-8.428774265120464e-5, 0.00021671923019306945]
+
+[grid_fitted_QuasiAdamsBashforth2.Float32]
+final_departure_of_S_in_ulp = 219.0
+final_departure_of_T_in_ulp = 652.0
+largest_departure_of_S_in_ulp = 900.0
+largest_departure_of_T_in_ulp = 1234.0
+stretching_perturbation_range_at_the_bump = [-7.671123743057251e-5, 0.00022344526648521423]
+
+[grid_fitted_QuasiAdamsBashforth2.Float64]
+final_departure_of_S_in_ulp = 8.42187353e10
+final_departure_of_T_in_ulp = 1.15499136242e11
+largest_departure_of_S_in_ulp = 4.82063840496e11
+largest_departure_of_T_in_ulp = 6.61107374801e11
+stretching_perturbation_range_at_the_bump = [-7.671121992297351e-5, 0.00022344525936737487]
+
+[grid_fitted_SSPRungeKutta3.Float32]
+final_departure_of_S_in_ulp = 606.0
+final_departure_of_T_in_ulp = 1460.0
+largest_departure_of_S_in_ulp = 607.0
+largest_departure_of_T_in_ulp = 1460.0
+stretching_perturbation_range_at_the_bump = [-7.671090960502624e-5, 0.00022344538569450377]
+
+[grid_fitted_SSPRungeKutta3.Float64]
+final_departure_of_S_in_ulp = 610.0
+final_departure_of_T_in_ulp = 1742.0
+largest_departure_of_S_in_ulp = 610.0
+largest_departure_of_T_in_ulp = 1742.0
+stretching_perturbation_range_at_the_bump = [-7.671075163457525e-5, 0.00022344537576027095]
+
+[grid_fitted_SplitRungeKutta3.Float32]
+final_departure_of_S_in_ulp = 109.0
+final_departure_of_T_in_ulp = 706.0
+largest_departure_of_S_in_ulp = 110.0
+largest_departure_of_T_in_ulp = 706.0
+stretching_perturbation_range_at_the_bump = [-7.671090960502624e-5, 0.0002234453707933426]
+
+[grid_fitted_SplitRungeKutta3.Float64]
+final_departure_of_S_in_ulp = 92.0
+final_departure_of_T_in_ulp = 539.0
+largest_departure_of_S_in_ulp = 96.0
+largest_departure_of_T_in_ulp = 539.0
+stretching_perturbation_range_at_the_bump = [-7.671090397994881e-5, 0.00022344535229297603]
+
+[partial_cell_QuasiAdamsBashforth2.Float32]
+final_departure_of_S_in_ulp = 193.0
+final_departure_of_T_in_ulp = 586.0
+largest_departure_of_S_in_ulp = 939.0
+largest_departure_of_T_in_ulp = 1293.0
+stretching_perturbation_range_at_the_bump = [-7.685599476099014e-5, 0.00022288364171981813]
+
+[partial_cell_QuasiAdamsBashforth2.Float64]
+final_departure_of_S_in_ulp = 8.4547878113e10
+final_departure_of_T_in_ulp = 1.15953143856e11
+largest_departure_of_S_in_ulp = 5.04574971096e11
+largest_departure_of_T_in_ulp = 6.919908241e11
+stretching_perturbation_range_at_the_bump = [-7.685598621076176e-5, 0.00022288361965091915]
+
+[partial_cell_SSPRungeKutta3.Float32]
+final_departure_of_S_in_ulp = 566.0
+final_departure_of_T_in_ulp = 1465.0
+largest_departure_of_S_in_ulp = 567.0
+largest_departure_of_T_in_ulp = 1465.0
+stretching_perturbation_range_at_the_bump = [-7.685559242963791e-5, 0.00022288376092910767]
+
+[partial_cell_SSPRungeKutta3.Float64]
+final_departure_of_S_in_ulp = 610.0
+final_departure_of_T_in_ulp = 1749.0
+largest_departure_of_S_in_ulp = 610.0
+largest_departure_of_T_in_ulp = 1749.0
+stretching_perturbation_range_at_the_bump = [-7.68554356100607e-5, 0.00022288373683452533]
+
+[partial_cell_SplitRungeKutta3.Float32]
+final_departure_of_S_in_ulp = 111.0
+final_departure_of_T_in_ulp = 681.0
+largest_departure_of_S_in_ulp = 111.0
+largest_departure_of_T_in_ulp = 682.0
+stretching_perturbation_range_at_the_bump = [-7.68556147813797e-5, 0.00022288371622562408]
+
+[partial_cell_SplitRungeKutta3.Float64]
+final_departure_of_S_in_ulp = 89.0
+final_departure_of_T_in_ulp = 541.0
+largest_departure_of_S_in_ulp = 91.0
+largest_departure_of_T_in_ulp = 542.0
+stretching_perturbation_range_at_the_bump = [-7.685559699270097e-5, 0.0002228837129806917]
+
+[uniform_values]
+S = 35
+T = 1.5
