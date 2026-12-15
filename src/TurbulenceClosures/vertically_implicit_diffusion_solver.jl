@@ -8,6 +8,7 @@ using Oceananigans.Grids: Periodic, ZDirection, topology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryCondition, ImmersedBoundaryGrid, immersed_inactive_node,
                                        immersed_peripheral_node
 using Oceananigans.Operators: Δz⁻¹
+using Oceananigans.RoundingTreatments: rounded_add!
 using Oceananigans.Solvers: BatchedTridiagonalSolver, solve!, masked_multiply
 
 const IBG = ImmersedBoundaryGrid
@@ -300,12 +301,16 @@ resulting tridiagonal system.
 scheme; `density` selects density-weighted coefficients for mass-flux (anelastic / compressible)
 models, while `nothing` keeps the volume-conserving Boussinesq behavior. `forcing` adds the
 linear coefficient of an implicit `Relaxation` to the diagonal.
+
+With a `rounding` treatment, the system is solved for the increment `δ` of `field` in `increment`,
+`A δ = (I - A) field`, and `δ` is added to `field` with `rounded_add!(residual, rounding, ..., key)`.
 """
 function TimeSteppers.implicit_step!(field::Field,
                                      implicit_solver::BatchedTridiagonalSolver,
                                      closure, closure_fields, tracer_index,
                                      clock, fields, Δt,
-                                     advection=nothing, velocities=nothing, density=nothing, forcing=nothing)
+                                     advection=nothing, velocities=nothing, density=nothing, forcing=nothing;
+                                     rounding=nothing, key=nothing, residual=nothing, increment=nothing)
 
     vi_closure, vi_closure_fields = vertically_implicit_closures(closure, closure_fields)
 
@@ -320,8 +325,49 @@ function TimeSteppers.implicit_step!(field::Field,
     LX, LY, LZ = location(field)
     w = isnothing(velocities) ? nothing : velocities.w
 
-    return solve!(field, implicit_solver, field,
-                  vi_closure, vi_closure_fields, tracer_index,
-                  LX(), LY(), LZ(), Δt, clock, fields,
-                  advection, w, density, bcs.top, bcs.bottom, bcs.immersed, field, forcing)
+    args = (vi_closure, vi_closure_fields, tracer_index,
+            LX(), LY(), LZ(), Δt, clock, fields,
+            advection, w, density, bcs.top, bcs.bottom, bcs.immersed, field, forcing)
+
+    return solve_implicit_step!(rounding, field, implicit_solver, args, key, residual, increment)
+end
+
+solve_implicit_step!(::Nothing, field, implicit_solver, args, key, residual, increment) = solve!(field, implicit_solver, field, args...)
+
+function solve_implicit_step!(rounding, field, implicit_solver, args, key, residual, increment)
+    grid = implicit_solver.grid
+    arch = Architectures.architecture(grid)
+
+    launch!(arch, grid, :xyz, _compute_implicit_increment_source!, increment, grid, args)
+    solve!(increment, implicit_solver, increment, args...)
+    launch!(arch, grid, :xyz, _add_implicit_increment!, field, increment, rounding, key, residual)
+
+    return nothing
+end
+
+# Row k of b = (I - A) ϕ, with the diffusive fluxes written with differences of ϕ
+@kernel function _compute_implicit_increment_source!(b, grid, args)
+    i, j, k = @index(Global, NTuple)
+    clo, K, id, ℓx, ℓy, ℓz, Δt, clk, fields, advection, w, density, top_bc, bottom_bc, immersed_bc, ϕ, forcing = args
+
+    duκ = _ivd_upper_diagonal(i, j, k,   grid, clo, K, id, ℓx, ℓy, ℓz, Δt, clk, fields)
+    dlκ = _ivd_lower_diagonal(i, j, k-1, grid, clo, K, id, ℓx, ℓy, ℓz, Δt, clk, fields)
+    duw = implicit_advection_upper_diagonal(i, j, k,   grid, advection, w, Δt, ℓx, ℓy, ℓz, density)
+    dlw = implicit_advection_lower_diagonal(i, j, k-1, grid, advection, w, Δt, ℓx, ℓy, ℓz, density)
+
+    dL  = - Δt * _implicit_linear_coefficient(i, j, k, grid, clo, K, id, ℓx, ℓy, ℓz, Δt, clk, fields)
+    dw  = implicit_advection_diagonal(i, j, k, grid, advection, w, Δt, ℓx, ℓy, ℓz, density)
+    dbc = boundary_flux_diagonal(i, j, k, grid, ℓx, ℓy, ℓz, Δt, clk, fields, top_bc, bottom_bc, immersed_bc, ϕ)
+    dF  = forcing_diagonal(i, j, k, grid, ℓx, ℓy, ℓz, Δt, clk, fields, forcing)
+
+    @inbounds begin
+        ϕ⁻, ϕᵏ, ϕ⁺ = ϕ[i, j, k-1], ϕ[i, j, k], ϕ[i, j, k+1]
+        b[i, j, k] = - masked_multiply(duκ, ϕ⁺ - ϕᵏ) - masked_multiply(dlκ, ϕ⁻ - ϕᵏ) -
+                       masked_multiply(duw, ϕ⁺) - masked_multiply(dlw, ϕ⁻) - masked_multiply(dL + dw + dbc + dF, ϕᵏ)
+    end
+end
+
+@kernel function _add_implicit_increment!(c, δ, rounding, key, residual)
+    i, j, k = @index(Global, NTuple)
+    @inbounds c[i, j, k] = rounded_add!(residual, rounding, c[i, j, k], δ[i, j, k], i, j, k, key)
 end

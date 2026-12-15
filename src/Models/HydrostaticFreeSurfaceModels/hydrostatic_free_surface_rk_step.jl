@@ -218,8 +218,8 @@ grid stretching factor `σ = 1 + ε`: the cached quantity is `c⁰` and the upda
 If CATKE closure is active, the TKE tracer `e` is skipped (handled separately).
 Implicit vertical diffusion is applied after the explicit step if configured.
 
-With a `rounding` treatment in the time stepper, the explicit increment
-is added to the tracer with `rounded_add!`.
+With a `rounding` treatment in the time stepper, the explicit and the implicit increments
+are added to the tracer with `rounded_add!`.
 """
 function rk_substep_tracers!(tracers, model, Δt)
     foreach_name(tracers) do val_tracer_index, val_tracer_name
@@ -264,7 +264,10 @@ end
                    c_advection,
                    c_velocities,
                    nothing,
-                   model.forcing[tracer_name])
+                   model.forcing[tracer_name];
+                   rounding, residual,
+                   key = rounding_key(rounding, iteration, 2stage, tracer_index),
+                   increment = model.timestepper.implicit_increment)
     return nothing
 end
 
