@@ -449,6 +449,10 @@ coordinate_summary(topo, Δ::Union{AbstractVector, AbstractMatrix}, name) =
 @inline column_depthᶜᶠᵃ(i, j, k, grid, η) = static_column_depthᶜᶠᵃ(i, j, grid)
 @inline column_depthᶠᶠᵃ(i, j, k, grid, η) = static_column_depthᶠᶠᵃ(i, j, grid)
 
+# The height `z - r` of the surface of constant reference coordinate `r` above its reference position
+# in column `(i, j)`. Zero on a static grid; extended in the `ImmersedBoundaries` module for a ``mutable'' grid type
+@inline level_displacementᶜᶜᵃ(i, j, r, grid) = zero(grid)
+
 """
 $(SIGNATURES)
 

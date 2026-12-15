@@ -1,0 +1,63 @@
+[deep]
+depth_range = [-5000, -1000]
+maximum_displacement = 0
+new_median_relative_contrast_error = 4.827692317304462e-6
+new_relative_rms_contrast_error = 9.904367955942822e-6
+new_rms_buoyancy_error = 1.2508077856102164e-9
+old_median_relative_contrast_error = 0.03164668890009373
+old_relative_rms_contrast_error = 0.04386618440520657
+old_rms_buoyancy_error = 1.9021149619380497e-6
+pairs = 50000
+rms_contrast = 1.5706722908890845e-5
+salinity_range = [34.6, 35]
+temperature_contrast = 0.01
+temperature_range = [0, 4]
+vertical_coordinate = "static"
+
+[deep_zstar]
+depth_range = [-5000, -1000]
+maximum_displacement = 1
+new_median_relative_contrast_error = 5.19788772731173e-6
+new_relative_rms_contrast_error = 1.0842170567766607e-5
+new_rms_buoyancy_error = 1.2520187363196753e-9
+old_median_relative_contrast_error = 0.031529423764095885
+old_relative_rms_contrast_error = 0.0438202906949955
+old_rms_buoyancy_error = 1.8994353254226937e-6
+pairs = 50000
+rms_contrast = 1.570671965520935e-5
+salinity_range = [34.6, 35]
+temperature_contrast = 0.01
+temperature_range = [0, 4]
+vertical_coordinate = "zstar"
+
+[global]
+depth_range = [-5500, 0]
+maximum_displacement = 0
+new_median_relative_contrast_error = 4.462297889267794e-5
+new_relative_rms_contrast_error = 8.438250776588655e-5
+new_rms_buoyancy_error = 2.221059907186435e-9
+old_median_relative_contrast_error = 0.014889823550972334
+old_relative_rms_contrast_error = 0.022680096338370325
+old_rms_buoyancy_error = 1.8863328651350358e-6
+pairs = 50000
+rms_contrast = 2.5395354897174335e-5
+salinity_range = [30, 38]
+temperature_contrast = 0.01
+temperature_range = [-2, 30]
+vertical_coordinate = "static"
+
+[global_zstar]
+depth_range = [-5500, 0]
+maximum_displacement = 1
+new_median_relative_contrast_error = 4.677034243659366e-5
+new_relative_rms_contrast_error = 8.842678272138715e-5
+new_rms_buoyancy_error = 2.329046474818462e-9
+old_median_relative_contrast_error = 0.014813276190208575
+old_relative_rms_contrast_error = 0.022619520852613588
+old_rms_buoyancy_error = 1.8860690083469981e-6
+pairs = 50000
+rms_contrast = 2.5395349983908797e-5
+salinity_range = [30, 38]
+temperature_contrast = 0.01
+temperature_range = [-2, 30]
+vertical_coordinate = "zstar"
