@@ -1,7 +1,10 @@
 #####
 ##### MPI worker script — exercised by `test/distributed/zarr_writer.jl` via mpiexec.
 #####
-##### Args: --partition x|y|xy|ybounded  --output <path.zarr>
+##### Args: --partition x|y|xy|ybounded  --output <path.zarr>  [--split]
+#####
+##### With --split the output is split into a new file at t = 2 (TimeInterval(2) file splitting),
+##### so the run writes <name>_part1.zarr (t = 0, 1) and <name>_part2.zarr (t = 2, 3).
 #####
 
 using MPI
@@ -13,12 +16,15 @@ using Oceananigans.DistributedComputations: Distributed, Partition
 
 partition = "x"
 out_path  = "dist_zarr_out.zarr"
+split     = false
 let args = ARGS
     for (i, a) in enumerate(args)
         if a == "--partition" && i < length(args)
             global partition = args[i+1]
         elseif a == "--output" && i < length(args)
             global out_path = args[i+1]
+        elseif a == "--split"
+            global split = true
         end
     end
 end
@@ -62,11 +68,13 @@ writer = ZarrWriter(model, (u=model.velocities.u, v=model.velocities.v, c=model.
                     dir = ".",
                     schedule = IterationInterval(1),
                     overwrite_files = true,
-                    with_halos = false)
+                    with_halos = false,
+                    file_splitting = split ? TimeInterval(2) : Oceananigans.OutputWriters.NoFileSplitting())
 
 Oceananigans.initialize!(writer, model)
-# Mimic 3 write steps with incrementing model time.
-for n in 0:2
+# Mimic 3 write steps with incrementing model time (4 steps when splitting, so each part gets two).
+Nwrites = split ? 4 : 3
+for n in 0:Nwrites-1
     model.clock.iteration = n
     model.clock.time = Float64(n)
     Oceananigans.write_output!(writer, model)
@@ -75,7 +83,16 @@ end
 MPI.Barrier(comm)
 
 # Root rank verifies global content using the serial reader.
-if rank == 0
+if rank == 0 && split
+    for (part, expected_times) in ((1, [0.0, 1.0]), (2, [2.0, 3.0]))
+        part_path = replace(out_path, r".zarr$" => "_part$(part).zarr")
+        g = Zarr.zopen(part_path)
+        @assert g["time"][:] == expected_times "part $part times: $(g["time"][:])"
+        @assert size(g["u"]) == (8, 8, 4, 2) "part $part u global shape wrong: $(size(g["u"]))"
+        @assert any(g["u"][:, :, :, 2] .> 0) "part $part u all zero"
+    end
+    println("DISTRIBUTED_ZARR_OK split partition=$partition nranks=$nranks")
+elseif rank == 0
     g = Zarr.zopen(out_path)
     times = g["time"][:]
     @assert length(times) == 3 "expected 3 timesteps, got $(length(times))"
