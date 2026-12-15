@@ -1,6 +1,6 @@
 using Oceananigans: fields
 using Oceananigans.Grids: bottommost_active_node
-using Oceananigans.Operators: σ⁻, σ⁻¹ⁿ, σⁿ
+using Oceananigans.Operators: ε⁰, εⁿ, σ⁻, σ⁻¹ⁿ, σⁿ
 using Oceananigans.TimeSteppers: QuasiAdamsBashforth2TimeStepper, MultiStageTimeStepper, SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper,
                                  _ssp_blend_tracer_field!, implicit_step!
 
@@ -90,7 +90,7 @@ function time_step_catke_equation!(model, timestepper::MultiStageTimeStepper, Δ
     arch = model.architecture
     grid = model.grid
     Gⁿ  = model.timestepper.Gⁿ.e
-    σe⁻ = model.timestepper.Ψ⁻.e
+    e⁻  = model.timestepper.Ψ⁻.e
 
     κe = closure_fields.κe
     Le = closure_fields.Le
@@ -119,7 +119,7 @@ function time_step_catke_equation!(model, timestepper::MultiStageTimeStepper, Δ
                 model.velocities, tracers, buoyancy, closure_fields)
 
         if m == 1
-            first_tke_substep!(timestepper, arch, grid, Le, σe⁻, closure,
+            first_tke_substep!(timestepper, arch, grid, Le, e⁻, closure,
                                model.velocities, previous_velocities,
                                tracers, buoyancy, closure_fields,
                                Δτ, Gⁿ)
@@ -140,20 +140,20 @@ function time_step_catke_equation!(model, timestepper::MultiStageTimeStepper, Δ
                        Δτ, model.advection.e, tracer_advecting_velocities(model, Val(:e)), nothing, model.forcing.e)
     end
 
-    blend_tke_stage!(timestepper, arch, e, σe⁻, model.clock)
+    blend_tke_stage!(timestepper, arch, e, e⁻, model.clock)
 
     return nothing
 end
 
-first_tke_substep!(::SplitRungeKuttaTimeStepper, arch, grid, Le, σe⁻, args...) = launch!(arch, grid, :xyz, _rk_substep_turbulent_kinetic_energy!,  Le, σe⁻, grid, args...)
-first_tke_substep!(::SSPRungeKutta3TimeStepper,  arch, grid, Le, σe⁻, args...) = launch!(arch, grid, :xyz, _ssp_substep_turbulent_kinetic_energy!, Le, grid, args...)
+first_tke_substep!(::SplitRungeKuttaTimeStepper, arch, grid, Le, e⁻, args...) = launch!(arch, grid, :xyz, _rk_substep_turbulent_kinetic_energy!,  Le, e⁻, grid, args...)
+first_tke_substep!(::SSPRungeKutta3TimeStepper,  arch, grid, Le, e⁻, args...) = launch!(arch, grid, :xyz, _ssp_substep_turbulent_kinetic_energy!, Le, grid, args...)
 
-blend_tke_stage!(timestepper, arch, e, σe⁻, clock) = nothing
+blend_tke_stage!(timestepper, arch, e, e⁻, clock) = nothing
 
-function blend_tke_stage!(ts::SSPRungeKutta3TimeStepper, arch, e, σe⁻, clock)
+function blend_tke_stage!(ts::SSPRungeKutta3TimeStepper, arch, e, e⁻, clock)
     grid = e.grid
     a, b = convert.(eltype(grid), ts.coefficients[clock.stage])
-    launch!(arch, grid, :xyz, _ssp_blend_tracer_field!, e, grid, σe⁻, a, b)
+    launch!(arch, grid, :xyz, _ssp_blend_tracer_field!, e, grid, e⁻, a, b)
     return nothing
 end
 
@@ -274,7 +274,7 @@ end
     end
 end
 
-@kernel function _rk_substep_turbulent_kinetic_energy!(Le, σe⁻, grid, closure,
+@kernel function _rk_substep_turbulent_kinetic_energy!(Le, e⁻, grid, closure,
                                                        next_velocities, previous_velocities,
                                                        tracers, buoyancy, closure_fields,
                                                        Δt, slow_Gⁿe)
@@ -289,11 +289,12 @@ end
 
     σᶜᶜⁿ = σⁿ(i, j, k, grid, Center(), Center(), Center())
     σ⁻¹ᶜᶜⁿ = σ⁻¹ⁿ(i, j, k, grid, Center(), Center(), Center())
+    δε = εⁿ(i, j, k, grid, Center(), Center(), Center()) - ε⁰(i, j, k, grid, Center(), Center(), Center())
     active = !inactive_cell(i, j, k, grid)
 
     @inbounds begin
         total_Gⁿ = slow_Gⁿe[i, j, k] + fast_Gⁿe * σᶜᶜⁿ
-        e[i, j, k] = (σe⁻[i, j, k] + Δt * total_Gⁿ * active) * σ⁻¹ᶜᶜⁿ
+        e[i, j, k] = e⁻[i, j, k] + (Δt * total_Gⁿ * active - δε * e⁻[i, j, k]) * σ⁻¹ᶜᶜⁿ
     end
 end
 

@@ -5,8 +5,8 @@ using Oceananigans.Operators
 using Oceananigans.Operators: MLLG, MOSG, MRG, north_fold_index, superscript_location, Δx⁻¹ᶜᶜᶜ, Δx⁻¹ᶜᶜᶠ, Δx⁻¹ᶜᶠᶜ,
                               Δx⁻¹ᶜᶠᶠ, Δx⁻¹ᶠᶜᶜ, Δx⁻¹ᶠᶜᶠ, Δx⁻¹ᶠᶠᶜ, Δy⁻¹ᶜᶜᶜ, Δy⁻¹ᶜᶜᶠ, Δy⁻¹ᶜᶠᶜ, Δy⁻¹ᶜᶠᶠ, Δy⁻¹ᶠᶜᶜ, Δy⁻¹ᶠᶜᶠ,
                               Δy⁻¹ᶠᶠᶜ, δxᶜᶜᶜ, δxᶜᶜᶠ, δxᶜᶠᶜ, δxᶜᶠᶠ, δxᶠᶜᶜ, δxᶠᶜᶠ, δxᶠᶠᶜ, δyᶜᶜᶜ, δyᶜᶜᶠ, δyᶜᶠᶜ, δyᶜᶠᶠ,
-                              δyᶠᶜᶜ, δyᶠᶜᶠ, δyᶠᶠᶜ, σ⁻, σ⁻¹ⁿ, σⁿ, ℑxzᶜᵃᶜ, ℑxzᶠᵃᶜ, ℑxzᶠᵃᶠ, ℑyzᵃᶜᶜ, ℑyzᵃᶠᶜ, ℑyzᵃᶠᶠ,
-                              not_peripheral_node, ∂t_σ,
+                              δyᶠᶜᶜ, δyᶠᶜᶠ, δyᶠᶠᶜ, ε⁰, ε⁻, εⁿ, σ⁻, σ⁻¹ⁿ, σⁿ, ℑxzᶜᵃᶜ, ℑxzᶠᵃᶜ, ℑxzᶠᵃᶠ, ℑyzᵃᶜᶜ, ℑyzᵃᶠᶜ,
+                              ℑyzᵃᶠᶠ, not_peripheral_node, ∂t_σ,
                               ∂x_zᶜᶜᶜ, ∂x_zᶜᶠᶜ, ∂x_zᶠᶜᶜ, ∂x_zᶠᶜᶠ, ∂x_zᶠᶠᶜ, ∂y_zᶜᶜᶜ, ∂y_zᶜᶠᶜ, ∂y_zᶜᶠᶠ, ∂y_zᶠᶜᶜ, ∂y_zᶠᶠᶜ,
                               ∂zᶜᶜᶜ, ∂zᶜᶜᶠ, ∂zᶜᶠᶠ, ∂zᶠᶜᶠ, ∂zᶠᶠᶠ
 
@@ -24,13 +24,15 @@ const LaterallyVaryingΔzGrid = Union{PCBIBG, MutableGridOfSomeKind}
 @inline Grids.column_depthᶜᶠᵃ(i, j, k, grid::MutableGridOfSomeKind, η) = mutable_column_depth(static_column_depthᶜᶠᵃ(i, j, grid),  ℑyᵃᶠᵃ(i, j, k, grid, η))
 @inline Grids.column_depthᶠᶠᵃ(i, j, k, grid::MutableGridOfSomeKind, η) = mutable_column_depth(static_column_depthᶠᶠᵃ(i, j, grid), ℑxyᶠᶠᵃ(i, j, k, grid, η))
 
-# The stretching perturbation ε = η / h = σ - 1 of column (i, j), computed from `η` and `h` directly and
-# never as `σ - 1`, which cancels in single precision. Dry columns (h = 0) have σ = 1, so that ε = 0.
-@inline function stretching_perturbationᶜᶜᵃ(i, j, k, grid::MutableGridOfSomeKind)
-    h = static_column_depthᶜᶜᵃ(i, j, grid)
-    η = @inbounds grid.z.ηⁿ[i, j, 1]
-    return ifelse(h == 0, zero(grid), η / h)
-end
+# The stretching perturbation ε = η / h = σ - 1. Dry columns (h = 0) have σ = 1, so that ε = 0.
+@inline stretching_perturbation(h, η) = ifelse(h == 0, zero(h), η / h)
+
+@inline stretching_perturbationᶜᶜᵃ(i, j, k, grid, η) = stretching_perturbation(static_column_depthᶜᶜᵃ(i, j, grid), @inbounds η[i, j, k])
+@inline stretching_perturbationᶠᶜᵃ(i, j, k, grid, η) = stretching_perturbation(static_column_depthᶠᶜᵃ(i, j, grid),  ℑxᶠᵃᵃ(i, j, k, grid, η))
+@inline stretching_perturbationᶜᶠᵃ(i, j, k, grid, η) = stretching_perturbation(static_column_depthᶜᶠᵃ(i, j, grid),  ℑyᵃᶠᵃ(i, j, k, grid, η))
+@inline stretching_perturbationᶠᶠᵃ(i, j, k, grid, η) = stretching_perturbation(static_column_depthᶠᶠᵃ(i, j, grid), ℑxyᶠᶠᵃ(i, j, k, grid, η))
+
+@inline stretching_perturbationᶜᶜᵃ(i, j, k, grid::MutableGridOfSomeKind) = εⁿ(i, j, k, grid, c, c, c)
 
 const MutableImmersedTopGrid = ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Bounded, <:UnderlyingMutableGrid,
                                                     <:Union{GridFittedWithTop, PartialCellWithTop}}
@@ -52,14 +54,13 @@ end
 @inline Grids.column_depthᶜᶠᵃ(i, j, k, grid::MutableImmersedTopGrid, η) = static_column_depthᶜᶠᵃ(i, j, grid) * ℑyᵃᶠᵃ(i, j, k, grid, σⁿ, η)
 @inline Grids.column_depthᶠᶠᵃ(i, j, k, grid::MutableImmersedTopGrid, η) = static_column_depthᶠᶠᵃ(i, j, grid) * ℑxyᶠᶠᵃ(i, j, k, grid, σⁿ, η)
 
-# With z = r σ + η and σ = 1 + η / h, a surface of constant `r` is displaced by z - r = η (h + r) / h.
-# This is computed from `η` and `h` directly, never as `z - r` or from `σ - 1`, which cancel in single precision.
-# Dry columns (h = 0) have σ = 1, so that z - r = η.
-@inline function Grids.level_displacementᶜᶜᵃ(i, j, r, grid::MutableGridOfSomeKind)
-    h = static_column_depthᶜᶜᵃ(i, j, grid)
-    η = @inbounds grid.z.ηⁿ[i, j, 1]
-    return ifelse(h == 0, η, η * (h + r) / h)
-end
+# The same rule for the stretching perturbation: a wet face takes the mean of its columns
+@inline stretching_perturbationᶠᶜᵃ(i, j, k, grid::MutableImmersedTopGrid, η) = ifelse(static_column_depthᶠᶜᵃ(i, j, grid) == 0, zero(grid),  ℑxᶠᵃᵃ(i, j, k, grid, stretching_perturbationᶜᶜᵃ, η))
+@inline stretching_perturbationᶜᶠᵃ(i, j, k, grid::MutableImmersedTopGrid, η) = ifelse(static_column_depthᶜᶠᵃ(i, j, grid) == 0, zero(grid),  ℑyᵃᶠᵃ(i, j, k, grid, stretching_perturbationᶜᶜᵃ, η))
+@inline stretching_perturbationᶠᶠᵃ(i, j, k, grid::MutableImmersedTopGrid, η) = ifelse(static_column_depthᶠᶠᵃ(i, j, grid) == 0, zero(grid), ℑxyᶠᶠᵃ(i, j, k, grid, stretching_perturbationᶜᶜᵃ, η))
+
+# With z = r σ + η and σ = 1 + ε, a surface of constant `r` is displaced by z - r = ε r + η
+@inline Grids.level_displacementᶜᶜᵃ(i, j, r, grid::MutableGridOfSomeKind) = @inbounds grid.z.εᶜᶜⁿ[i, j, 1] * r + grid.z.ηⁿ[i, j, 1]
 
 # Convenience methods
 @inline Grids.column_depthᶜᶜᵃ(i, j, grid) = static_column_depthᶜᶜᵃ(i, j, grid)
@@ -114,6 +115,10 @@ end
 @inline Operators.σⁿ(i, j, k, ibg::IBG, ℓx, ℓy, ℓz) = σⁿ(i, j, k, ibg.underlying_grid, ℓx, ℓy, ℓz)
 @inline Operators.σ⁻(i, j, k, ibg::IBG, ℓx, ℓy, ℓz) = σ⁻(i, j, k, ibg.underlying_grid, ℓx, ℓy, ℓz)
 @inline Operators.σ⁻¹ⁿ(i, j, k, ibg::IBG, ℓx, ℓy, ℓz) = σ⁻¹ⁿ(i, j, k, ibg.underlying_grid, ℓx, ℓy, ℓz)
+
+@inline Operators.εⁿ(i, j, k, ibg::IBG, ℓx, ℓy, ℓz) = εⁿ(i, j, k, ibg.underlying_grid, ℓx, ℓy, ℓz)
+@inline Operators.ε⁻(i, j, k, ibg::IBG, ℓx, ℓy, ℓz) = ε⁻(i, j, k, ibg.underlying_grid, ℓx, ℓy, ℓz)
+@inline Operators.ε⁰(i, j, k, ibg::IBG, ℓx, ℓy, ℓz) = ε⁰(i, j, k, ibg.underlying_grid, ℓx, ℓy, ℓz)
 
 @inline Operators.∂t_σ(i, j, k, ibg::IBG) = ∂t_σ(i, j, k, ibg.underlying_grid)
 
@@ -213,27 +218,41 @@ end
 #####
 ##### Grid slope functions: ∂z/∂x|_r and ∂z/∂y|_r at various staggerings
 #####
-##### We use difference operators (δx, δy) instead of derivative operators (∂x, ∂y)
-##### to avoid infinite recursion, since we're overriding ∂x/∂y.
+##### A surface of constant `r` lies at z = r + ε r + s, where s = z(r = 0) is the displacement of the
+##### surface r = 0, so that its height changes by δz|_r = r δε + δs between two columns.
 #####
 
+@inline surface_displacement(i, j, k, grid, ::C, ::C) = @inbounds grid.z.ηⁿ[i, j, 1]
+@inline surface_displacement(i, j, k, grid, ::F, ::C) = ℑxᶠᵃᵃ(i, j, 1, grid, grid.z.ηⁿ)
+@inline surface_displacement(i, j, k, grid, ::C, ::F) = ℑyᵃᶠᵃ(i, j, 1, grid, grid.z.ηⁿ)
+@inline surface_displacement(i, j, k, grid, ::F, ::F) = ℑxyᶠᶠᵃ(i, j, 1, grid, grid.z.ηⁿ)
+
+# z★ stretches about the top height zᵗ, so that s = η - ε zᵗ
+@inline surface_displacement(i, j, k, grid::MutableImmersedTopGrid, ::C, ::C) = @inbounds grid.z.ηⁿ[i, j, 1] - εⁿ(i, j, k, grid, C(), C(), C()) * top_height(i, j, grid)
+@inline surface_displacement(i, j, k, grid::MutableImmersedTopGrid, ::F, ::C) = ℑxᶠᵃᵃ(i, j, 1, grid, grid.z.ηⁿ) - εⁿ(i, j, k, grid, F(), C(), C()) * ℑxᶠᵃᵃ(i, j, 1, grid, top_height)
+@inline surface_displacement(i, j, k, grid::MutableImmersedTopGrid, ::C, ::F) = ℑyᵃᶠᵃ(i, j, 1, grid, grid.z.ηⁿ) - εⁿ(i, j, k, grid, C(), F(), C()) * ℑyᵃᶠᵃ(i, j, 1, grid, top_height)
+@inline surface_displacement(i, j, k, grid::MutableImmersedTopGrid, ::F, ::F) = ℑxyᶠᶠᵃ(i, j, 1, grid, grid.z.ηⁿ) - εⁿ(i, j, k, grid, F(), F(), C()) * ℑxyᶠᶠᵃ(i, j, 1, grid, top_height)
+
+# δz|_r between the nodes at (ℓx, ℓy, ℓz) that the difference operator `δ` takes
+@inline level_height_difference(δ, i, j, k, grid, ℓx, ℓy, ℓz) = rnode(i, j, k, grid, ℓx, ℓy, ℓz) * δ(i, j, k, grid, εⁿ, ℓx, ℓy, ℓz) + δ(i, j, k, grid, surface_displacement, ℓx, ℓy)
+
 # x-direction slopes at different staggerings
-@inline Operators.∂x_zᶠᶜᶜ(i, j, k, grid::AMG) = δxᶠᶜᶜ(i, j, k, grid, znode, C(), C(), C()) * Δx⁻¹ᶠᶜᶜ(i, j, k, grid)
-@inline Operators.∂x_zᶜᶜᶜ(i, j, k, grid::AMG) = δxᶜᶜᶜ(i, j, k, grid, znode, F(), C(), C()) * Δx⁻¹ᶜᶜᶜ(i, j, k, grid)
-@inline Operators.∂x_zᶠᶜᶠ(i, j, k, grid::AMG) = δxᶠᶜᶠ(i, j, k, grid, znode, C(), C(), F()) * Δx⁻¹ᶠᶜᶠ(i, j, k, grid)
-@inline Operators.∂x_zᶜᶠᶜ(i, j, k, grid::AMG) = δxᶜᶠᶜ(i, j, k, grid, znode, F(), F(), C()) * Δx⁻¹ᶜᶠᶜ(i, j, k, grid)
-@inline Operators.∂x_zᶠᶠᶜ(i, j, k, grid::AMG) = δxᶠᶠᶜ(i, j, k, grid, znode, C(), F(), C()) * Δx⁻¹ᶠᶠᶜ(i, j, k, grid)
-@inline Operators.∂x_zᶜᶜᶠ(i, j, k, grid::AMG) = δxᶜᶜᶠ(i, j, k, grid, znode, F(), C(), F()) * Δx⁻¹ᶜᶜᶠ(i, j, k, grid)
-@inline Operators.∂x_zᶜᶠᶠ(i, j, k, grid::AMG) = δxᶜᶠᶠ(i, j, k, grid, znode, F(), F(), F()) * Δx⁻¹ᶜᶠᶠ(i, j, k, grid)
+@inline Operators.∂x_zᶠᶜᶜ(i, j, k, grid::AMG) = level_height_difference(δxᶠᶜᶜ, i, j, k, grid, C(), C(), C()) * Δx⁻¹ᶠᶜᶜ(i, j, k, grid)
+@inline Operators.∂x_zᶜᶜᶜ(i, j, k, grid::AMG) = level_height_difference(δxᶜᶜᶜ, i, j, k, grid, F(), C(), C()) * Δx⁻¹ᶜᶜᶜ(i, j, k, grid)
+@inline Operators.∂x_zᶠᶜᶠ(i, j, k, grid::AMG) = level_height_difference(δxᶠᶜᶠ, i, j, k, grid, C(), C(), F()) * Δx⁻¹ᶠᶜᶠ(i, j, k, grid)
+@inline Operators.∂x_zᶜᶠᶜ(i, j, k, grid::AMG) = level_height_difference(δxᶜᶠᶜ, i, j, k, grid, F(), F(), C()) * Δx⁻¹ᶜᶠᶜ(i, j, k, grid)
+@inline Operators.∂x_zᶠᶠᶜ(i, j, k, grid::AMG) = level_height_difference(δxᶠᶠᶜ, i, j, k, grid, C(), F(), C()) * Δx⁻¹ᶠᶠᶜ(i, j, k, grid)
+@inline Operators.∂x_zᶜᶜᶠ(i, j, k, grid::AMG) = level_height_difference(δxᶜᶜᶠ, i, j, k, grid, F(), C(), F()) * Δx⁻¹ᶜᶜᶠ(i, j, k, grid)
+@inline Operators.∂x_zᶜᶠᶠ(i, j, k, grid::AMG) = level_height_difference(δxᶜᶠᶠ, i, j, k, grid, F(), F(), F()) * Δx⁻¹ᶜᶠᶠ(i, j, k, grid)
 
 # y-direction slopes at different staggerings
-@inline Operators.∂y_zᶜᶠᶜ(i, j, k, grid::AMG) = δyᶜᶠᶜ(i, j, k, grid, znode, C(), C(), C()) * Δy⁻¹ᶜᶠᶜ(i, j, k, grid)
-@inline Operators.∂y_zᶜᶜᶜ(i, j, k, grid::AMG) = δyᶜᶜᶜ(i, j, k, grid, znode, C(), F(), C()) * Δy⁻¹ᶜᶜᶜ(i, j, k, grid)
-@inline Operators.∂y_zᶜᶠᶠ(i, j, k, grid::AMG) = δyᶜᶠᶠ(i, j, k, grid, znode, C(), C(), F()) * Δy⁻¹ᶜᶠᶠ(i, j, k, grid)
-@inline Operators.∂y_zᶠᶜᶜ(i, j, k, grid::AMG) = δyᶠᶜᶜ(i, j, k, grid, znode, F(), F(), C()) * Δy⁻¹ᶠᶜᶜ(i, j, k, grid)
-@inline Operators.∂y_zᶠᶠᶜ(i, j, k, grid::AMG) = δyᶠᶠᶜ(i, j, k, grid, znode, F(), C(), C()) * Δy⁻¹ᶠᶠᶜ(i, j, k, grid)
-@inline Operators.∂y_zᶜᶜᶠ(i, j, k, grid::AMG) = δyᶜᶜᶠ(i, j, k, grid, znode, C(), F(), F()) * Δy⁻¹ᶜᶜᶠ(i, j, k, grid)
-@inline Operators.∂y_zᶠᶜᶠ(i, j, k, grid::AMG) = δyᶠᶜᶠ(i, j, k, grid, znode, F(), F(), F()) * Δy⁻¹ᶠᶜᶠ(i, j, k, grid)
+@inline Operators.∂y_zᶜᶠᶜ(i, j, k, grid::AMG) = level_height_difference(δyᶜᶠᶜ, i, j, k, grid, C(), C(), C()) * Δy⁻¹ᶜᶠᶜ(i, j, k, grid)
+@inline Operators.∂y_zᶜᶜᶜ(i, j, k, grid::AMG) = level_height_difference(δyᶜᶜᶜ, i, j, k, grid, C(), F(), C()) * Δy⁻¹ᶜᶜᶜ(i, j, k, grid)
+@inline Operators.∂y_zᶜᶠᶠ(i, j, k, grid::AMG) = level_height_difference(δyᶜᶠᶠ, i, j, k, grid, C(), C(), F()) * Δy⁻¹ᶜᶠᶠ(i, j, k, grid)
+@inline Operators.∂y_zᶠᶜᶜ(i, j, k, grid::AMG) = level_height_difference(δyᶠᶜᶜ, i, j, k, grid, F(), F(), C()) * Δy⁻¹ᶠᶜᶜ(i, j, k, grid)
+@inline Operators.∂y_zᶠᶠᶜ(i, j, k, grid::AMG) = level_height_difference(δyᶠᶠᶜ, i, j, k, grid, F(), C(), C()) * Δy⁻¹ᶠᶠᶜ(i, j, k, grid)
+@inline Operators.∂y_zᶜᶜᶠ(i, j, k, grid::AMG) = level_height_difference(δyᶜᶜᶠ, i, j, k, grid, C(), F(), F()) * Δy⁻¹ᶜᶜᶠ(i, j, k, grid)
+@inline Operators.∂y_zᶠᶜᶠ(i, j, k, grid::AMG) = level_height_difference(δyᶠᶜᶠ, i, j, k, grid, F(), F(), F()) * Δy⁻¹ᶠᶜᶠ(i, j, k, grid)
 
 #####
 ##### Disambiguation for Number arguments (derivative of a constant is zero)

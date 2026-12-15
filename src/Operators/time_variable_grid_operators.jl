@@ -23,8 +23,20 @@ const AMG = AbstractMutableGrid
 @inline σ⁻¹ⁿ(i, j, k, grid::AMG, ::C, ::F, ℓz) = @inbounds grid.z.σ⁻¹ᶜᶠⁿ[i, j, 1]
 @inline σ⁻¹ⁿ(i, j, k, grid::AMG, ::F, ::F, ℓz) = @inbounds grid.z.σ⁻¹ᶠᶠⁿ[i, j, 1]
 
-# σ⁻ is needed only at centers
-@inline σ⁻(i, j, k, grid::AMG, ::C, ::C, ℓz) = @inbounds grid.z.σᶜᶜ⁻[i, j, 1]
+# The stretching perturbation ε = η / h = σ - 1, stored so that it is never recovered from σ
+@inline εⁿ(i, j, k, grid, ℓx, ℓy, ℓz) = zero(grid)
+@inline ε⁻(i, j, k, grid, ℓx, ℓy, ℓz) = zero(grid)
+@inline ε⁰(i, j, k, grid, ℓx, ℓy, ℓz) = zero(grid)
+
+@inline εⁿ(i, j, k, grid::AMG, ::C, ::C, ℓz) = @inbounds grid.z.εᶜᶜⁿ[i, j, 1]
+@inline εⁿ(i, j, k, grid::AMG, ::F, ::C, ℓz) = @inbounds grid.z.εᶠᶜⁿ[i, j, 1]
+@inline εⁿ(i, j, k, grid::AMG, ::C, ::F, ℓz) = @inbounds grid.z.εᶜᶠⁿ[i, j, 1]
+@inline εⁿ(i, j, k, grid::AMG, ::F, ::F, ℓz) = @inbounds grid.z.εᶠᶠⁿ[i, j, 1]
+
+# The previous and the step-start values are needed only at centers
+@inline ε⁻(i, j, k, grid::AMG, ::C, ::C, ℓz) = @inbounds grid.z.εᶜᶜ⁻[i, j, 1]
+@inline ε⁰(i, j, k, grid::AMG, ::C, ::C, ℓz) = @inbounds grid.z.εᶜᶜ⁰[i, j, 1]
+@inline σ⁻(i, j, k, grid::AMG, ::C, ::C, ℓz) = @inbounds 1 + grid.z.εᶜᶜ⁻[i, j, 1]
 
 @inline ∂t_σ(i, j, k, grid)      = zero(grid)
 @inline ∂t_σ(i, j, k, grid::AMG) = @inbounds grid.z.∂t_σ[i, j, 1]

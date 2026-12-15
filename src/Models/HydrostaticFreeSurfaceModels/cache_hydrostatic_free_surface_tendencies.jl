@@ -78,12 +78,6 @@ end
 ##### Storing previous fields for the RK3 update
 #####
 
-# Tracers are multiplied by the vertical coordinate scaling factor
-@kernel function _cache_tracer_fields!(Ψ⁻, grid, Ψⁿ)
-    i, j, k = @index(Global, NTuple)
-    @inbounds Ψ⁻[i, j, k] = Ψⁿ[i, j, k] * σⁿ(i, j, k, grid, Center(), Center(), Center())
-end
-
 """
 $(TYPEDSIGNATURES)
 
@@ -92,14 +86,17 @@ Cache the current prognostic fields at the beginning of a split Runge-Kutta time
 The cached fields are stored in `model.timestepper.Ψ⁻` and serve as the base state `U⁰`
 for all substeps within a single time step. Each substep computes `U = U⁰ + Δτ * G`.
 
-For tracers, the cached quantity is `σ * c` (tracer times grid stretching factor) to
-properly handle mutable vertical coordinates (z-star). Velocities and free surface
-are cached directly without modification.
+On a mutable vertical coordinate (z-star), the stretching perturbation `ε` of the grid
+is cached along with them.
 """
 function TimeSteppers.cache_current_fields!(model::HydrostaticFreeSurfaceModel)
     cache_current_fields!(model, Val(keys(prognostic_fields(model))))
+    cache_stretching_perturbation!(model.grid)
     return nothing
 end
+
+cache_stretching_perturbation!(grid) = nothing
+cache_stretching_perturbation!(grid::MutableGridOfSomeKind) = parent(grid.z.εᶜᶜ⁰) .= parent(grid.z.εᶜᶜⁿ)
 
 @inline TimeSteppers.cache_current_fields!(model, ::Val{()}) = nothing
 
@@ -110,13 +107,8 @@ end
 end
 
 @inline function cache_current_field!(model, ::Val{name}) where name
-    grid = model.grid
     Ψ⁻ = model.timestepper.Ψ⁻[name]
     Ψⁿ = prognostic_fields(model)[name]
-    if name ∈ keys(model.tracers) # Tracers are stored with the grid scaling
-        launch!(architecture(grid), grid, :xyz, _cache_tracer_fields!, Ψ⁻, grid, Ψⁿ)
-    else # Velocities and free surface are stored without the grid scaling
-        parent(Ψ⁻) .= parent(Ψⁿ)
-    end
+    parent(Ψ⁻) .= parent(Ψⁿ)
     return nothing
 end

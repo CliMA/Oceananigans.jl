@@ -1,4 +1,4 @@
-using Oceananigans.Operators: σ⁻, σ⁻¹ⁿ, σⁿ, ∂t_σ
+using Oceananigans.Operators: ε⁰, ε⁻, εⁿ, σ⁻¹ⁿ, σⁿ, ∂t_σ
 using Oceananigans.TimeSteppers: _ab2_step_field!, implicit_step!
 
 #####
@@ -224,8 +224,8 @@ $(TYPEDSIGNATURES)
 
 Advance tracer fields using the AB2 scheme.
 
-For mutable vertical coordinates (z-star), the evolved quantity is `σ * c` where `σ` is
-the grid stretching factor. The update accounts for the change in `σ` between time steps.
+For mutable vertical coordinates (z-star), the evolved quantity is `σ * c` where `σ = 1 + ε` is
+the grid stretching factor. The update accounts for the change in `ε` between time steps.
 
 If CATKE or TD closures are active, their prognostic tracers (`e`, `ϵ`) are skipped
 as they are handled separately. Implicit vertical diffusion is applied if configured.
@@ -275,7 +275,7 @@ end
 ##### Tracer update in mutable vertical coordinates
 #####
 
-# σθ is the evolved quantity. Once σⁿ⁺¹ is known we can retrieve θⁿ⁺¹
+# σθ is the evolved quantity, with σ = 1 + ε: θⁿ⁺¹ = θⁿ + (Δt ∂t(σθ) - (εⁿ⁺¹ - εⁿ) θⁿ) / σⁿ⁺¹
 @kernel function _ab2_step_tracer_field!(θ, grid, Δt, χ, Gⁿ, G⁻)
     i, j, k = @index(Global, NTuple)
 
@@ -284,10 +284,10 @@ end
     β = 1*one(FT)/2 + χ
 
     σ⁻¹ᶜᶜⁿ = σ⁻¹ⁿ(i, j, k, grid, Center(), Center(), Center())
-    σᶜᶜ⁻   =   σ⁻(i, j, k, grid, Center(), Center(), Center())
+    δε = εⁿ(i, j, k, grid, Center(), Center(), Center()) - ε⁻(i, j, k, grid, Center(), Center(), Center())
 
     @inbounds begin
         ∂t_σθ = α * Gⁿ[i, j, k] - β * G⁻[i, j, k]
-        θ[i, j, k] = (σᶜᶜ⁻ * θ[i, j, k] + Δt * ∂t_σθ) * σ⁻¹ᶜᶜⁿ
+        θ[i, j, k] += (Δt * ∂t_σθ - δε * θ[i, j, k]) * σ⁻¹ᶜᶜⁿ
     end
 end

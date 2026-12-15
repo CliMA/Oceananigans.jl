@@ -522,7 +522,8 @@ function test_checkpointing_zstar_coordinate(arch, timestepper)
     new_z = new_model.grid.z
     @test all(parent(ref_z.ηⁿ) .≈ parent(new_z.ηⁿ))
     @test all(parent(ref_z.σᶜᶜⁿ) .≈ parent(new_z.σᶜᶜⁿ))
-    @test all(parent(ref_z.σᶜᶜ⁻) .≈ parent(new_z.σᶜᶜ⁻))
+    @test all(parent(ref_z.εᶜᶜⁿ) .≈ parent(new_z.εᶜᶜⁿ))
+    @test all(parent(ref_z.εᶜᶜ⁻) .≈ parent(new_z.εᶜᶜ⁻))
 
     rm.(glob("$(prefix)_iteration*.jld2"), force=true)
 

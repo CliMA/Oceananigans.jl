@@ -54,7 +54,7 @@ export ∂xᵣTᶠᶜᶠ, ∂yᵣTᶜᶠᶠ
 export intrinsic_vector, extrinsic_vector
 
 # Variable grid operators
-export σⁿ, σ⁻, σ⁻¹ⁿ, ∂t_σ
+export σⁿ, σ⁻, σ⁻¹ⁿ, ∂t_σ, εⁿ, ε⁻, ε⁰
 
 # Energy-conserving vorticity flux
 export vorticity_flux_xᶠᶜᶜ, vorticity_flux_yᶜᶠᶜ

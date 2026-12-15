@@ -212,8 +212,8 @@ $(TYPEDSIGNATURES)
 Advance tracer fields during a split Runge-Kutta substep.
 
 For mutable vertical coordinates (z-star), tracers are evolved accounting for the
-grid stretching factor `σ`: the cached quantity is `σ⁰ * c⁰` and the update is
-`c = (σ⁰ * c⁰ + Δτ * Gᶜ) / σⁿ` where `σⁿ` is the current stretching factor.
+grid stretching factor `σ = 1 + ε`: the cached quantity is `c⁰` and the update is
+`c = c⁰ + (Δτ * Gᶜ - (εⁿ - ε⁰) * c⁰) / σⁿ` where `ε⁰` is the stretching perturbation at the beginning of the step.
 
 If CATKE closure is active, the TKE tracer `e` is skipped (handled separately).
 Implicit vertical diffusion is applied after the explicit step if configured.
@@ -269,10 +269,11 @@ end
     @inbounds field[i, j, k] = Ψ⁻[i, j, k] + Δt * Gⁿ[i, j, k]
 end
 
-# σc is the evolved quantity, so tracer fields need to be evolved
-# accounting for the stretching factors from the new and the previous time step.
-@kernel function _rk_substep_tracer_field!(c, grid, Δt, Gⁿ, σc⁻)
+# σc is the evolved quantity, with σ = 1 + ε, so tracer fields need to be evolved
+# accounting for the stretching perturbations of the new stage and of the beginning of the step.
+@kernel function _rk_substep_tracer_field!(c, grid, Δt, Gⁿ, c⁻)
     i, j, k = @index(Global, NTuple)
     σ⁻¹ᶜᶜⁿ = σ⁻¹ⁿ(i, j, k, grid, Center(), Center(), Center())
-    @inbounds c[i, j, k] = (σc⁻[i, j, k] + Δt * Gⁿ[i, j, k]) * σ⁻¹ᶜᶜⁿ
+    δε = εⁿ(i, j, k, grid, Center(), Center(), Center()) - ε⁰(i, j, k, grid, Center(), Center(), Center())
+    @inbounds c[i, j, k] = c⁻[i, j, k] + (Δt * Gⁿ[i, j, k] - δε * c⁻[i, j, k]) * σ⁻¹ᶜᶜⁿ
 end

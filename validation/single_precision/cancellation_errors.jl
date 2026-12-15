@@ -1,8 +1,8 @@
 # Float32 versus Float64 errors from cancellation in three places in the code:
 #
 #   1. TEOS-10 density anomaly `ρ′ = r′(τ, s, ζ) - reference_density` (SeawaterPolynomials),
-#   2. the z-star stretching factor `σ = (h + η) / h` (`update_grid_scaling!`),
-#   3. the z-star grid slopes `∂x_z…` / `∂y_z…` computed from `δx(znode)` on mutable grids.
+#   2. the z-star stretching perturbation `ε = η / h` and factor `σ = 1 + ε` (`update_grid_scaling!`),
+#   3. the z-star grid slopes `∂x_z…` / `∂y_z…` on mutable grids.
 #
 # Float32 and Float64 are given identical (Float32-representable) inputs, so every
 # difference below comes from arithmetic, not from rounding the inputs.
@@ -68,7 +68,7 @@ function density_anomaly_errors(; temperature_range, salinity_range, depth_range
 end
 
 #####
-##### 2. σ = (h + η) / h and 3. grid slopes
+##### 2. ε = η / h, σ = 1 + ε and 3. grid slopes
 #####
 
 const column_depth = 4000
@@ -98,7 +98,10 @@ function scaled_grid(FT, η₃₂)
     return grid
 end
 
-stretching_factor(grid, name) = Float64.(getproperty(grid.z, name)[1:horizontal_size, 1:horizontal_size, 1])
+stretching(grid, name) = Float64.(getproperty(grid.z, name)[1:horizontal_size, 1:horizontal_size, 1])
+
+# `ε` is stored. `σ - 1` recovered from the stored `σ` is limited by the rounding of `σ` to eps(1) / 2.
+stretching_perturbation(grid, name) = first(string(name)) == 'ε' ? stretching(grid, name) : stretching(grid, name) .- 1
 
 function stretching_factor_errors(; maximum_displacement = 1, seed = 42)
     rng = Xoshiro(seed)
@@ -112,9 +115,9 @@ function stretching_factor_errors(; maximum_displacement = 1, seed = 42)
 
     # Interior columns only: face values on Bounded edges use halo-extrapolated η
     inner = 2:horizontal_size-1
-    for name in (:σᶜᶜⁿ, :σᶠᶜⁿ, :σᶜᶠⁿ, :σᶠᶠⁿ)
-        ε₃₂ = stretching_factor(float32_grid, name)[inner, inner] .- 1
-        ε₆₄ = stretching_factor(float64_grid, name)[inner, inner] .- 1
+    for name in (:εᶜᶜⁿ, :εᶠᶜⁿ, :εᶜᶠⁿ, :εᶠᶠⁿ, :σᶜᶜⁿ, :σᶠᶜⁿ, :σᶜᶠⁿ, :σᶠᶠⁿ)
+        ε₃₂ = stretching_perturbation(float32_grid, name)[inner, inner]
+        ε₆₄ = stretching_perturbation(float64_grid, name)[inner, inner]
         error = ε₃₂ .- ε₆₄
         results[string(name)] = Dict("relative_rms_error" => rms(error) / rms(ε₆₄),
                                      "median_relative_error" => median(abs.(error) ./ abs.(ε₆₄)),
@@ -224,8 +227,9 @@ for (name, sample) in results["density_anomaly"]
 end
 
 for (name, sample) in results["stretching_factor"]
-    @printf("σ - 1 [%s]: relative rms error %.2e (σᶜᶜ), median relative error %.2e\n",
-            name, sample["σᶜᶜⁿ"]["relative_rms_error"], sample["σᶜᶜⁿ"]["median_relative_error"])
+    @printf("ε [%s]: relative rms error %.2e (εᶜᶜ), %.2e (εᶠᶠ); σ - 1 from the stored σ: %.2e (σᶜᶜ)\n",
+            name, sample["εᶜᶜⁿ"]["relative_rms_error"], sample["εᶠᶠⁿ"]["relative_rms_error"],
+            sample["σᶜᶜⁿ"]["relative_rms_error"])
 end
 
 for name in sort(filter(name -> results["grid_slope"][name] isa Dict, collect(keys(results["grid_slope"]))))

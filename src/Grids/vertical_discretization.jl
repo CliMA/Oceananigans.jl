@@ -70,6 +70,14 @@ struct MutableVerticalDiscretization{C, D, E, F, H, CC, FC, CF, FF} <: AbstractV
     Δ⁻¹ᵃᵃᶜ :: F
     "Surface elevation at the current time step"
     ηⁿ :: H
+    "(Center, Center) stretching perturbation ε = η / h = σ - 1 at the current time step"
+    εᶜᶜⁿ :: CC
+    "(Face, Center) stretching perturbation at the current time step"
+    εᶠᶜⁿ :: FC
+    "(Center, Face) stretching perturbation at the current time step"
+    εᶜᶠⁿ :: CF
+    "(Face, Face) stretching perturbation at the current time step"
+    εᶠᶠⁿ :: FF
     "(Center, Center) scaling factor at the current time step"
     σᶜᶜⁿ :: CC
     "(Face, Center) scaling at the current time step"
@@ -86,8 +94,10 @@ struct MutableVerticalDiscretization{C, D, E, F, H, CC, FC, CF, FF} <: AbstractV
     σ⁻¹ᶜᶠⁿ :: CF
     "Reciprocal of the (Face, Face) scaling factor at the current time step"
     σ⁻¹ᶠᶠⁿ :: FF
-    "(Center, Center) scaling factor at the previous time step"
-    σᶜᶜ⁻ :: CC
+    "(Center, Center) stretching perturbation at the previous time step or stage"
+    εᶜᶜ⁻ :: CC
+    "(Center, Center) stretching perturbation at the beginning of a multi-stage time step"
+    εᶜᶜ⁰ :: CC
     "Time derivative of the cell-centered scaling factor"
     ∂t_σ :: CC
 end
@@ -116,7 +126,7 @@ Examples of `MutableVerticalDiscretization`s are the free-surface following coor
 coordinates).
 """
 MutableVerticalDiscretization(r_faces) =
-    MutableVerticalDiscretization(r_faces, r_faces, (nothing for i in 1:15)...)
+    MutableVerticalDiscretization(r_faces, r_faces, (nothing for i in 1:20)...)
 
 coordinate_summary(::Bounded, z::RegularMutableVerticalDiscretization, name) =
     @sprintf("regularly spaced with mutable Δr=%s", prettysummary(z.Δᵃᵃᶜ))
@@ -163,7 +173,6 @@ function generate_coordinate(FT, topo, size, halo, coordinate::MutableVerticalDi
 
     args = (topo, (Nx, Ny, Nz), (Hx, Hy, Hz))
 
-    σᶜᶜ⁻ = new_data(FT, arch, (Center, Center, Nothing), args...)
     σᶜᶜⁿ = new_data(FT, arch, (Center, Center, Nothing), args...)
     σᶠᶜⁿ = new_data(FT, arch, (Face,   Center, Nothing), args...)
     σᶜᶠⁿ = new_data(FT, arch, (Center, Face,   Nothing), args...)
@@ -176,13 +185,21 @@ function generate_coordinate(FT, topo, size, halo, coordinate::MutableVerticalDi
     σ⁻¹ᶜᶠⁿ = new_data(FT, arch, (Center, Face,   Nothing), args...)
     σ⁻¹ᶠᶠⁿ = new_data(FT, arch, (Face,   Face,   Nothing), args...)
 
+    εᶜᶜⁿ = new_data(FT, arch, (Center, Center, Nothing), args...)
+    εᶠᶜⁿ = new_data(FT, arch, (Face,   Center, Nothing), args...)
+    εᶜᶠⁿ = new_data(FT, arch, (Center, Face,   Nothing), args...)
+    εᶠᶠⁿ = new_data(FT, arch, (Face,   Face,   Nothing), args...)
+    εᶜᶜ⁻ = new_data(FT, arch, (Center, Center, Nothing), args...)
+    εᶜᶜ⁰ = new_data(FT, arch, (Center, Center, Nothing), args...)
+
     # Fill all the scalings with one for now (i.e. z == r)
-    for σ in (σᶜᶜ⁻, σᶜᶜⁿ, σᶠᶜⁿ, σᶜᶠⁿ, σᶠᶠⁿ, σ⁻¹ᶜᶜⁿ, σ⁻¹ᶠᶜⁿ, σ⁻¹ᶜᶠⁿ, σ⁻¹ᶠᶠⁿ)
+    for σ in (σᶜᶜⁿ, σᶠᶜⁿ, σᶜᶠⁿ, σᶠᶠⁿ, σ⁻¹ᶜᶜⁿ, σ⁻¹ᶠᶜⁿ, σ⁻¹ᶜᶠⁿ, σ⁻¹ᶠᶠⁿ)
         fill!(σ, 1)
     end
 
     return LR, MutableVerticalDiscretization(rᵃᵃᶠ, rᵃᵃᶜ, Δrᵃᵃᶠ, Δrᵃᵃᶜ, Δr⁻¹ᵃᵃᶠ, Δr⁻¹ᵃᵃᶜ,
-                                             ηⁿ, σᶜᶜⁿ, σᶠᶜⁿ, σᶜᶠⁿ, σᶠᶠⁿ, σ⁻¹ᶜᶜⁿ, σ⁻¹ᶠᶜⁿ, σ⁻¹ᶜᶠⁿ, σ⁻¹ᶠᶠⁿ, σᶜᶜ⁻, ∂t_σ)
+                                             ηⁿ, εᶜᶜⁿ, εᶠᶜⁿ, εᶜᶠⁿ, εᶠᶠⁿ, σᶜᶜⁿ, σᶠᶜⁿ, σᶜᶠⁿ, σᶠᶠⁿ,
+                                             σ⁻¹ᶜᶜⁿ, σ⁻¹ᶠᶜⁿ, σ⁻¹ᶜᶠⁿ, σ⁻¹ᶠᶠⁿ, εᶜᶜ⁻, εᶜᶜ⁰, ∂t_σ)
 end
 
 
@@ -214,6 +231,10 @@ Adapt.adapt_structure(to, coord::MutableVerticalDiscretization) =
                                   Adapt.adapt(to, coord.Δ⁻¹ᵃᵃᶠ),
                                   Adapt.adapt(to, coord.Δ⁻¹ᵃᵃᶜ),
                                   Adapt.adapt(to, coord.ηⁿ),
+                                  Adapt.adapt(to, coord.εᶜᶜⁿ),
+                                  Adapt.adapt(to, coord.εᶠᶜⁿ),
+                                  Adapt.adapt(to, coord.εᶜᶠⁿ),
+                                  Adapt.adapt(to, coord.εᶠᶠⁿ),
                                   Adapt.adapt(to, coord.σᶜᶜⁿ),
                                   Adapt.adapt(to, coord.σᶠᶜⁿ),
                                   Adapt.adapt(to, coord.σᶜᶠⁿ),
@@ -222,7 +243,8 @@ Adapt.adapt_structure(to, coord::MutableVerticalDiscretization) =
                                   Adapt.adapt(to, coord.σ⁻¹ᶠᶜⁿ),
                                   Adapt.adapt(to, coord.σ⁻¹ᶜᶠⁿ),
                                   Adapt.adapt(to, coord.σ⁻¹ᶠᶠⁿ),
-                                  Adapt.adapt(to, coord.σᶜᶜ⁻),
+                                  Adapt.adapt(to, coord.εᶜᶜ⁻),
+                                  Adapt.adapt(to, coord.εᶜᶜ⁰),
                                   Adapt.adapt(to, coord.∂t_σ))
 
 Architectures.on_architecture(arch, coord::MutableVerticalDiscretization) =
@@ -233,6 +255,10 @@ Architectures.on_architecture(arch, coord::MutableVerticalDiscretization) =
                                   on_architecture(arch, coord.Δ⁻¹ᵃᵃᶠ),
                                   on_architecture(arch, coord.Δ⁻¹ᵃᵃᶜ),
                                   on_architecture(arch, coord.ηⁿ),
+                                  on_architecture(arch, coord.εᶜᶜⁿ),
+                                  on_architecture(arch, coord.εᶠᶜⁿ),
+                                  on_architecture(arch, coord.εᶜᶠⁿ),
+                                  on_architecture(arch, coord.εᶠᶠⁿ),
                                   on_architecture(arch, coord.σᶜᶜⁿ),
                                   on_architecture(arch, coord.σᶠᶜⁿ),
                                   on_architecture(arch, coord.σᶜᶠⁿ),
@@ -241,7 +267,8 @@ Architectures.on_architecture(arch, coord::MutableVerticalDiscretization) =
                                   on_architecture(arch, coord.σ⁻¹ᶠᶜⁿ),
                                   on_architecture(arch, coord.σ⁻¹ᶜᶠⁿ),
                                   on_architecture(arch, coord.σ⁻¹ᶠᶠⁿ),
-                                  on_architecture(arch, coord.σᶜᶜ⁻),
+                                  on_architecture(arch, coord.εᶜᶜ⁻),
+                                  on_architecture(arch, coord.εᶜᶜ⁰),
                                   on_architecture(arch, coord.∂t_σ))
 
 #####

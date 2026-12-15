@@ -1,8 +1,7 @@
 using Oceananigans: prognostic_state, restore_prognostic_state!
-using Oceananigans.Grids: AbstractGrid, Flat, column_depthᶜᶜᵃ, column_depthᶜᶠᵃ, column_depthᶠᶜᵃ, column_depthᶠᶠᵃ,
-                          halo_size, static_column_depthᶜᶜᵃ, static_column_depthᶜᶠᵃ, static_column_depthᶠᶜᵃ,
-                          static_column_depthᶠᶠᵃ, topology
-using Oceananigans.ImmersedBoundaries: MutableGridOfSomeKind
+using Oceananigans.Grids: AbstractGrid, Flat, column_depthᶜᶠᵃ, column_depthᶠᶜᵃ, halo_size, static_column_depthᶜᶜᵃ, topology
+using Oceananigans.ImmersedBoundaries: MutableGridOfSomeKind, stretching_perturbationᶜᶜᵃ, stretching_perturbationᶜᶠᵃ,
+                                       stretching_perturbationᶠᶜᵃ, stretching_perturbationᶠᶠᵃ
 
 #####
 ##### Mutable-specific vertical spacings update
@@ -27,11 +26,11 @@ $(TYPEDSIGNATURES)
 Update z-star grid scaling factors during an AB2 time step.
 
 Copies the free surface height `η` from the model to the grid's internal storage,
-then recomputes the grid stretching factors `σ` at all staggered locations.
-The previous scaling `σᶜᶜ⁻` is also updated for use in tracer evolution.
+then recomputes the stretching perturbations `ε` and factors `σ = 1 + ε` at all staggered locations.
+The previous perturbation `εᶜᶜ⁻` is also updated for use in tracer evolution.
 """
 function ab2_step_grid!(grid::MutableGridOfSomeKind, model, ztype::ZStarCoordinate, Δt, χ)
-    parent(grid.z.σᶜᶜ⁻) .= parent(grid.z.σᶜᶜⁿ)
+    parent(grid.z.εᶜᶜ⁻) .= parent(grid.z.εᶜᶜⁿ)
     update_zstar_scaling!(grid, model.free_surface.displacement)
     return nothing
 end
@@ -41,11 +40,10 @@ $(TYPEDSIGNATURES)
 
 Update z-star grid scaling factors during a split Runge-Kutta substep.
 
-Similar to `ab2_step_grid!`, but only updates `σᶜᶜ⁻` on the final substep
-(when `model.clock.stage == number_of_stages(model.timestepper)`).
+As `ab2_step_grid!`, so that `εᶜᶜ⁻` holds the stretching perturbation of the previous stage.
 """
 function rk_substep_grid!(grid::MutableGridOfSomeKind, model, ztype::ZStarCoordinate, Δt)
-    parent(grid.z.σᶜᶜ⁻) .= parent(grid.z.σᶜᶜⁿ)
+    parent(grid.z.εᶜᶜ⁻) .= parent(grid.z.εᶜᶜⁿ)
     update_zstar_scaling!(grid, model.free_surface.displacement)
     return nothing
 end
@@ -53,8 +51,8 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Store the free surface displacement `η` in `grid.z.ηⁿ` and recompute the grid
-stretching factors `σ` at all staggered locations from it.
+Store the free surface displacement `η` in `grid.z.ηⁿ` and recompute the stretching
+perturbations `ε = η / h` and factors `σ = 1 + ε` at all staggered locations from it.
 """
 function update_zstar_scaling!(grid, η)
     arch = architecture(grid)
@@ -76,32 +74,26 @@ end
 end
 
 @inline function update_grid_scaling!(z_coordinate, i, j, grid)
-    hᶜᶜ = static_column_depthᶜᶜᵃ(i, j, grid)
-    hᶠᶜ = static_column_depthᶠᶜᵃ(i, j, grid)
-    hᶜᶠ = static_column_depthᶜᶠᵃ(i, j, grid)
-    hᶠᶠ = static_column_depthᶠᶠᵃ(i, j, grid)
-
-    Hᶜᶜ = column_depthᶜᶜᵃ(i, j, 1, grid, z_coordinate.ηⁿ)
-    Hᶠᶜ = column_depthᶠᶜᵃ(i, j, 1, grid, z_coordinate.ηⁿ)
-    Hᶜᶠ = column_depthᶜᶠᵃ(i, j, 1, grid, z_coordinate.ηⁿ)
-    Hᶠᶠ = column_depthᶠᶠᵃ(i, j, 1, grid, z_coordinate.ηⁿ)
-
-    σᶜᶜ = ifelse(hᶜᶜ == 0, one(grid), Hᶜᶜ / hᶜᶜ)
-    σᶠᶜ = ifelse(hᶠᶜ == 0, one(grid), Hᶠᶜ / hᶠᶜ)
-    σᶜᶠ = ifelse(hᶜᶠ == 0, one(grid), Hᶜᶠ / hᶜᶠ)
-    σᶠᶠ = ifelse(hᶠᶠ == 0, one(grid), Hᶠᶠ / hᶠᶠ)
+    εᶜᶜ = stretching_perturbationᶜᶜᵃ(i, j, 1, grid, z_coordinate.ηⁿ)
+    εᶠᶜ = stretching_perturbationᶠᶜᵃ(i, j, 1, grid, z_coordinate.ηⁿ)
+    εᶜᶠ = stretching_perturbationᶜᶠᵃ(i, j, 1, grid, z_coordinate.ηⁿ)
+    εᶠᶠ = stretching_perturbationᶠᶠᵃ(i, j, 1, grid, z_coordinate.ηⁿ)
 
     @inbounds begin
-        # update current scaling
-        z_coordinate.σᶜᶜⁿ[i, j, 1] = σᶜᶜ
-        z_coordinate.σᶠᶜⁿ[i, j, 1] = σᶠᶜ
-        z_coordinate.σᶜᶠⁿ[i, j, 1] = σᶜᶠ
-        z_coordinate.σᶠᶠⁿ[i, j, 1] = σᶠᶠ
+        z_coordinate.εᶜᶜⁿ[i, j, 1] = εᶜᶜ
+        z_coordinate.εᶠᶜⁿ[i, j, 1] = εᶠᶜ
+        z_coordinate.εᶜᶠⁿ[i, j, 1] = εᶜᶠ
+        z_coordinate.εᶠᶠⁿ[i, j, 1] = εᶠᶠ
 
-        z_coordinate.σ⁻¹ᶜᶜⁿ[i, j, 1] = 1 / σᶜᶜ
-        z_coordinate.σ⁻¹ᶠᶜⁿ[i, j, 1] = 1 / σᶠᶜ
-        z_coordinate.σ⁻¹ᶜᶠⁿ[i, j, 1] = 1 / σᶜᶠ
-        z_coordinate.σ⁻¹ᶠᶠⁿ[i, j, 1] = 1 / σᶠᶠ
+        z_coordinate.σᶜᶜⁿ[i, j, 1] = 1 + εᶜᶜ
+        z_coordinate.σᶠᶜⁿ[i, j, 1] = 1 + εᶠᶜ
+        z_coordinate.σᶜᶠⁿ[i, j, 1] = 1 + εᶜᶠ
+        z_coordinate.σᶠᶠⁿ[i, j, 1] = 1 + εᶠᶠ
+
+        z_coordinate.σ⁻¹ᶜᶜⁿ[i, j, 1] = 1 / (1 + εᶜᶜ)
+        z_coordinate.σ⁻¹ᶠᶜⁿ[i, j, 1] = 1 / (1 + εᶠᶜ)
+        z_coordinate.σ⁻¹ᶜᶠⁿ[i, j, 1] = 1 / (1 + εᶜᶠ)
+        z_coordinate.σ⁻¹ᶠᶠⁿ[i, j, 1] = 1 / (1 + εᶠᶠ)
     end
 end
 
@@ -210,7 +202,7 @@ reconcile_vertical_coordinate!(::ZCoordinate, model, grid) = nothing
 
 function reconcile_vertical_coordinate!(::ZStarCoordinate, model, grid::MutableGridOfSomeKind)
     update_zstar_scaling!(grid, model.free_surface.displacement)
-    parent(grid.z.σᶜᶜ⁻) .= parent(grid.z.σᶜᶜⁿ)
+    parent(grid.z.εᶜᶜ⁻) .= parent(grid.z.εᶜᶜⁿ)
     return nothing
 end
 
@@ -224,21 +216,25 @@ Oceananigans.restore_prognostic_state!(::ZCoordinate, grid, ::Nothing) = ZCoordi
 function Oceananigans.prognostic_state(::ZStarCoordinate, grid)
     z = grid.z
     return (ηⁿ   = prognostic_state(z.ηⁿ),
-            σᶜᶜⁿ = prognostic_state(z.σᶜᶜⁿ),
-            σᶠᶜⁿ = prognostic_state(z.σᶠᶜⁿ),
-            σᶜᶠⁿ = prognostic_state(z.σᶜᶠⁿ),
-            σᶠᶠⁿ = prognostic_state(z.σᶠᶠⁿ),
-            σᶜᶜ⁻ = prognostic_state(z.σᶜᶜ⁻))
+            εᶜᶜⁿ = prognostic_state(z.εᶜᶜⁿ),
+            εᶠᶜⁿ = prognostic_state(z.εᶠᶜⁿ),
+            εᶜᶠⁿ = prognostic_state(z.εᶜᶠⁿ),
+            εᶠᶠⁿ = prognostic_state(z.εᶠᶠⁿ),
+            εᶜᶜ⁻ = prognostic_state(z.εᶜᶜ⁻))
 end
 
 function Oceananigans.restore_prognostic_state!(::ZStarCoordinate, grid, from)
     z = grid.z
     restore_prognostic_state!(z.ηⁿ,   from.ηⁿ)
-    restore_prognostic_state!(z.σᶜᶜⁿ, from.σᶜᶜⁿ)
-    restore_prognostic_state!(z.σᶠᶜⁿ, from.σᶠᶜⁿ)
-    restore_prognostic_state!(z.σᶜᶠⁿ, from.σᶜᶠⁿ)
-    restore_prognostic_state!(z.σᶠᶠⁿ, from.σᶠᶠⁿ)
-    restore_prognostic_state!(z.σᶜᶜ⁻, from.σᶜᶜ⁻)
+    restore_prognostic_state!(z.εᶜᶜⁿ, from.εᶜᶜⁿ)
+    restore_prognostic_state!(z.εᶠᶜⁿ, from.εᶠᶜⁿ)
+    restore_prognostic_state!(z.εᶜᶠⁿ, from.εᶜᶠⁿ)
+    restore_prognostic_state!(z.εᶠᶠⁿ, from.εᶠᶠⁿ)
+    restore_prognostic_state!(z.εᶜᶜ⁻, from.εᶜᶜ⁻)
+    parent(z.σᶜᶜⁿ) .= 1 .+ parent(z.εᶜᶜⁿ)
+    parent(z.σᶠᶜⁿ) .= 1 .+ parent(z.εᶠᶜⁿ)
+    parent(z.σᶜᶠⁿ) .= 1 .+ parent(z.εᶜᶠⁿ)
+    parent(z.σᶠᶠⁿ) .= 1 .+ parent(z.εᶠᶠⁿ)
     parent(z.σ⁻¹ᶜᶜⁿ) .= 1 ./ parent(z.σᶜᶜⁿ)
     parent(z.σ⁻¹ᶠᶜⁿ) .= 1 ./ parent(z.σᶠᶜⁿ)
     parent(z.σ⁻¹ᶜᶠⁿ) .= 1 ./ parent(z.σᶜᶠⁿ)

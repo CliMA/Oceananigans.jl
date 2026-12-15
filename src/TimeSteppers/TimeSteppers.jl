@@ -23,7 +23,7 @@ using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: BoundaryConditions, cache_boundary_conditions!, initialize_boundary_conditions!
 using Oceananigans.Fields: Fields
 using Oceananigans.Grids: Center
-using Oceananigans.Operators: σ⁻¹ⁿ
+using Oceananigans.Operators: ε⁰, εⁿ, σ⁻¹ⁿ
 using Oceananigans.Units: Units
 using Oceananigans.Utils: @apply_regionally,
                           AbstractTimeDiscretization,
