@@ -13,7 +13,9 @@ using Oceananigans.TimeSteppers: MultiStageTimeStepper, QuasiAdamsBashforth2Time
 #####   2. At every stage, the particle velocity is evaluated at the current particle position with
 #####      the fields at the beginning of the stage, the position is advanced by
 #####      `advance_particle_position`, and boundary conditions are applied.
-#####   3. At the end of the last stage, absorbed particles are removed.
+#####   3. On distributed grids, particles that left the subdomain of their rank migrate to the
+#####      neighboring rank at the end of every stage; see `migrate_lagrangian_particles!`.
+#####   4. At the end of the last stage, absorbed particles are removed.
 #####
 ##### Per-particle tendencies from previous stages (`particles.tendencies`) are permuted when particles
 ##### are sorted and compacted when absorbed particles are removed, so they stay aligned with the particles.
@@ -93,21 +95,37 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Return `particles` with per-particle storage for advancing them with `timestepper`;
-see `particle_time_stepper_state`. Called by model constructors.
+Return `particles` with per-particle storage for advancing them with `timestepper`
+(see `particle_time_stepper_state`), and with a workspace for migrating them between the ranks
+of `grid` if it is distributed (see `migrate_lagrangian_particles!`). Called by model constructors.
+"""
+function TimeSteppers.materialize_lagrangian_particles(particles::LagrangianParticles, timestepper, grid)
+    state = particle_time_stepper_state(timestepper, particles.properties.x)
+    migration = particle_migration(architecture(grid), grid, particles, state)
+    return with_storage(particles, state, migration)
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Return `particles` with per-particle storage for advancing them with `timestepper` on a grid
+that is not distributed.
 """
 function TimeSteppers.materialize_lagrangian_particles(particles::LagrangianParticles, timestepper)
     state = particle_time_stepper_state(timestepper, particles.properties.x)
-
-    return LagrangianParticles(particles.properties,
-                               particles.boundary_conditions,
-                               particles.tracked_fields,
-                               particles.dynamics,
-                               particles.parameters,
-                               particles.sorting,
-                               particles.removal,
-                               particle_tendencies(state))
+    return with_storage(particles, state, nothing)
 end
+
+with_storage(particles::LagrangianParticles, state, migration) =
+    LagrangianParticles(particles.properties,
+                        particles.boundary_conditions,
+                        particles.tracked_fields,
+                        particles.dynamics,
+                        particles.parameters,
+                        particles.sorting,
+                        particles.removal,
+                        particle_tendencies(state),
+                        migration)
 
 # Returns `true` if the storage was resized, so that it holds no history from the previous time step.
 resize_particle_tendencies!(::Nothing, Np) = false
@@ -391,9 +409,11 @@ function advance_lagrangian_particles!(particles::LagrangianParticles, model, Δ
     end
 
     advect_lagrangian_particles!(particles, model, Δt, particle_stage(timestepper, stage, restart))
+    migrate_lagrangian_particles!(particles, model.grid)
 
     if stage == particle_stages(timestepper)
         remove_absorbed_particles!(particles, model.grid)
+        sort_migrated_particles!(particles, model.grid)
     end
 
     return nothing

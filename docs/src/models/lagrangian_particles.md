@@ -169,6 +169,24 @@ After sorting, the particles in cell `(i, j, k)` are indexed by
     Sorting reorders particle properties, so a particle's index may change from one time step
     to the next. To follow individual particles, add an identifying property to a custom particle type.
 
+## Particles on distributed grids
+
+On a grid with a `Distributed` architecture, each rank owns the particles inside its subdomain, so
+each rank constructs `LagrangianParticles` with the particles that start there. After every stage of
+the time-stepping scheme, particles that crossed into the subdomain of a neighboring rank migrate
+to that rank, including across corners and across the periodic boundaries of the global domain.
+All properties of a particle migrate with it, and the total number of particles does not change.
+Boundary conditions apply only on the boundaries of the global domain.
+
+Migration changes the number and the order of the particles on each rank, so particles should be
+identified by a custom property rather than by their index. Sorted particles are sorted again at the
+end of a time step during which particles migrated to or from the rank.
+
+!!! note "Limitations on distributed grids"
+    Particles migrate to adjacent ranks only, so a particle must not travel farther than a subdomain
+    in one stage of a time step. Grids partitioned in ``z`` and `DroguedParticleDynamics` are not supported.
+    Output writers and checkpointers act on the particles of each rank separately.
+
 ## Writing particle properties to disk
 
 Particle properties can be written to disk using JLD2 or NetCDF.

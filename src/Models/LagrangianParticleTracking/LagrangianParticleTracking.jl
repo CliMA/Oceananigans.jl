@@ -32,7 +32,7 @@ Base.show(io::IO, p::Particle) = print(io, "Particle at (",
                                        @sprintf("%-8s", prettysummary(p.y, true) * ", "),
                                        @sprintf("%-8s", prettysummary(p.z, true) * ")"))
 
-struct LagrangianParticles{P, B, T, D, Π, S, R, M} <: AbstractLagrangianParticles
+struct LagrangianParticles{P, B, T, D, Π, S, R, M, G} <: AbstractLagrangianParticles
              properties :: P
     boundary_conditions :: B
          tracked_fields :: T
@@ -40,7 +40,8 @@ struct LagrangianParticles{P, B, T, D, Π, S, R, M} <: AbstractLagrangianParticl
              parameters :: Π
                 sorting :: S
                 removal :: R
-          tendencies :: M
+             tendencies :: M
+              migration :: G
 end
 
 @inline no_dynamics(args...) = nothing
@@ -103,6 +104,10 @@ Particle positions are advanced with the time-stepping scheme of the model; see 
 Sorted particles are reordered at the beginning of every time step,
 so that `dynamics` sees particles stored in order of increasing cell index.
 See [`sort_lagrangian_particles!`](@ref).
+
+On a distributed grid, each rank owns the particles inside its subdomain, so `particles` should hold
+the particles that start there. Particles that cross into the subdomain of a neighboring rank migrate
+to that rank at the end of every stage, with all of their properties; see `migrate_lagrangian_particles!`.
 """
 function LagrangianParticles(particles::StructArray;
                              boundary_conditions = ParticleBoundaryConditions(),
@@ -121,10 +126,12 @@ function LagrangianParticles(particles::StructArray;
     removal = materialize_removal(boundary_conditions, particles)
     validate_reordering(dynamics, sorting, removal)
 
-    tendencies = nothing # materialized by the model constructor; see `materialize_lagrangian_particles`
+    # Materialized by the model constructor; see `materialize_lagrangian_particles`
+    tendencies = nothing
+    migration = nothing
 
     return LagrangianParticles(particles, boundary_conditions, tracked_fields, dynamics, parameters,
-                               sorting, removal, tendencies)
+                               sorting, removal, tendencies, migration)
 end
 
 Base.size(lagrangian_particles::LagrangianParticles) = size(lagrangian_particles.properties)
@@ -165,6 +172,7 @@ include("lagrangian_particle_advection.jl")
 include("drogued_dynamics.jl")
 include("lagrangian_particle_sorting.jl")
 include("lagrangian_particle_time_stepping.jl")
+include("distributed_lagrangian_particles.jl")
 
 ####
 #### Extend output writers to support LagrangianParticles
