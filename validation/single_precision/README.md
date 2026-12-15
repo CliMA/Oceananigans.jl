@@ -198,7 +198,7 @@ julia --project=validation/single_precision validation/single_precision/slow_tre
 
 Both scripts run every treatment in Float32 against a Float64 reference with `rounding = nothing`.
 Stochastic rounding is run with both of its summations: `TwoSum`, which computes in Float32 only (the
-default on GPUs), and `WidenedSum`, which computes the sum in Float64 (the default on CPUs).
+default), and `WidenedSum`, which computes the sum in Float64 (only when asked for).
 
 Column diffusion, with Float32 closure parameters (rms true change 4.9e-3 K):
 

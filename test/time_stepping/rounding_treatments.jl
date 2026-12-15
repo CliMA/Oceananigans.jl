@@ -48,9 +48,9 @@ end
     @test rounding_key(Compensated(), 5, 2, 1) === UInt32(0)
 
     @test StochasticRounding(seed = -1).seed === typemax(UInt32)
-    @test materialize_rounding(StochasticRounding(seed = 3), CPU()) === StochasticRounding(UInt32(3), WidenedSum())
+    @test materialize_rounding(StochasticRounding(seed = 3), CPU()) === StochasticRounding(UInt32(3), TwoSum())
     @test materialize_rounding(StochasticRounding(seed = 3), GPU(nothing)) === StochasticRounding(UInt32(3), TwoSum())
-    @test materialize_rounding(StochasticRounding(UInt32(3), TwoSum()), CPU()) === StochasticRounding(UInt32(3), TwoSum())
+    @test materialize_rounding(StochasticRounding(UInt32(3), WidenedSum()), CPU()) === StochasticRounding(UInt32(3), WidenedSum())
     @test materialize_rounding(Compensated(), CPU()) === Compensated()
     @test sprint(show, StochasticRounding(UInt32(3), TwoSum())) == "StochasticRounding(seed=3, summation=TwoSum())"
 end
@@ -160,7 +160,7 @@ largest_difference(a, b) = maximum(map((x, y) -> maximum(abs, x .- y) / maximum(
     @test isnothing(model.timestepper.residuals)
     @test isnothing(model.timestepper.implicit_increment)
 
-    for rounding in (RoundToNearest(), Compensated(), StochasticRounding(seed = 1), StochasticRounding(UInt32(1), TwoSum()))
+    for rounding in (RoundToNearest(), Compensated(), StochasticRounding(seed = 1), StochasticRounding(UInt32(1), WidenedSum()))
         rounded, model = time_step_and_snapshot(arch, Float64, template(Val(name), rounding); mutable_grid)
         @test model.timestepper.rounding === materialize_rounding(rounding, arch)
         @test !bitwise_equal(rounded, reference)

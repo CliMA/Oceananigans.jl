@@ -14,7 +14,6 @@ module RoundingTreatments
 
 export RoundToNearest, Compensated, StochasticRounding
 
-using Oceananigans.Architectures: CPU, child_architecture
 using Oceananigans.Utils: SIGNATURES
 
 using Random123: philox
@@ -56,7 +55,7 @@ end
 
 Stochastic rounding of a `Float32` sum computed in `Float64`: random bits are added below the 24 bits of the
 `Float32` significand and the sum is truncated toward zero. Other precisions fall back to [`TwoSum`](@ref).
-The default on CPUs.
+Never the default: it needs `Float64` arithmetic.
 """
 struct WidenedSum end
 
@@ -64,7 +63,7 @@ struct WidenedSum end
     TwoSum()
 
 Stochastic rounding of a sum in its own precision: the sum moves to the neighboring float in the direction of
-its rounding error `e` with probability `|e| / gap`. The default on GPUs.
+its rounding error `e` with probability `|e| / gap`. The default on every architecture.
 """
 struct TwoSum end
 
@@ -93,14 +92,11 @@ StochasticRounding(; seed = 0) = StochasticRounding(seed % UInt32, nothing)
 """
 $(SIGNATURES)
 
-Return `rounding` with the summation it uses on `arch`: [`WidenedSum`](@ref) on CPUs and [`TwoSum`](@ref)
-elsewhere. Other treatments are returned unchanged.
+Return `rounding` with the summation it uses on `arch`: [`TwoSum`](@ref) on every architecture, unless
+`rounding` already has one. Other treatments are returned unchanged.
 """
 materialize_rounding(rounding, arch) = rounding
-materialize_rounding(r::StochasticRounding{Nothing}, arch) = StochasticRounding(r.seed, default_summation(child_architecture(arch)))
-
-default_summation(::CPU) = WidenedSum()
-default_summation(arch) = TwoSum()
+materialize_rounding(r::StochasticRounding{Nothing}, arch) = StochasticRounding(r.seed, TwoSum())
 
 Base.show(io::IO, ::RoundToNearest) = print(io, "RoundToNearest()")
 Base.show(io::IO, ::Compensated) = print(io, "Compensated()")
