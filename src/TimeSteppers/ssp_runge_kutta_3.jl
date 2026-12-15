@@ -154,11 +154,12 @@ function maybe_prepare_first_time_step!(model::AbstractModel{<:SSPRungeKutta3Tim
     return nothing
 end
 
-# (σc)ᵐ = a (σc)ⁿ + b (σĉ), with (σc)ⁿ cached in σc⁻
-@kernel function _ssp_blend_tracer_field!(c, grid, σc⁻, a, b)
+# (σc)ᵐ = a (σc)ⁿ + b (σĉ) with σ = 1 + ε, cⁿ cached in c⁻ and εⁿ in ε⁰
+@kernel function _ssp_blend_tracer_field!(c, grid, c⁻, a, b)
     i, j, k = @index(Global, NTuple)
     σ⁻¹ᶜᶜⁿ = σ⁻¹ⁿ(i, j, k, grid, Center(), Center(), Center())
-    @inbounds c[i, j, k] = a * σc⁻[i, j, k] * σ⁻¹ᶜᶜⁿ + b * c[i, j, k]
+    δε = εⁿ(i, j, k, grid, Center(), Center(), Center()) - ε⁰(i, j, k, grid, Center(), Center(), Center())
+    @inbounds c[i, j, k] = a * (c⁻[i, j, k] - δε * c⁻[i, j, k] * σ⁻¹ᶜᶜⁿ) + b * c[i, j, k]
 end
 
 const MultiStageTimeStepper = Union{SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper}

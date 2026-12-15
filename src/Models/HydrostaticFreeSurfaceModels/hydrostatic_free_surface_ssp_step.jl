@@ -120,7 +120,7 @@ end
 
     grid = model.grid
     Gⁿ   = model.timestepper.Gⁿ[tracer_name]
-    σc⁻  = model.timestepper.Ψ⁻[tracer_name]
+    c⁻   = model.timestepper.Ψ⁻[tracer_name]
     c    = model.tracers[tracer_name]
 
     launch!(architecture(grid), grid, :xyz, _ssp_euler_substep_tracer_field!, c, grid, Δt, Gⁿ)
@@ -141,17 +141,17 @@ end
                    c_advection,
                    c_velocities)
 
-    launch!(architecture(grid), grid, :xyz, _ssp_blend_tracer_field!, c, grid, σc⁻, a, b)
+    launch!(architecture(grid), grid, :xyz, _ssp_blend_tracer_field!, c, grid, c⁻, a, b)
 
     return nothing
 end
 
-# (σĉ) = σᵐ⁻¹ cᵐ⁻¹ + Δt Gᵐ, where σ⁻ holds σᵐ⁻¹ once the grid has moved to σᵐ
+# (σĉ) = σᵐ⁻¹ cᵐ⁻¹ + Δt Gᵐ with σ = 1 + ε, where ε⁻ holds εᵐ⁻¹ once the grid has moved to εᵐ
 @kernel function _ssp_euler_substep_tracer_field!(c, grid, Δt, Gⁿ)
     i, j, k = @index(Global, NTuple)
-    σᶜᶜ⁻   = σ⁻(i, j, k, grid, Center(), Center(), Center())
     σ⁻¹ᶜᶜⁿ = σ⁻¹ⁿ(i, j, k, grid, Center(), Center(), Center())
-    @inbounds c[i, j, k] = (σᶜᶜ⁻ * c[i, j, k] + Δt * Gⁿ[i, j, k]) * σ⁻¹ᶜᶜⁿ
+    δε = εⁿ(i, j, k, grid, Center(), Center(), Center()) - ε⁻(i, j, k, grid, Center(), Center(), Center())
+    @inbounds c[i, j, k] += (Δt * Gⁿ[i, j, k] - δε * c[i, j, k]) * σ⁻¹ᶜᶜⁿ
 end
 
 #####

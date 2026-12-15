@@ -48,7 +48,7 @@ function geostrophic_adjustment_simulation(free_surface, grid, timestepper=:Quas
         for i in -1:grid.Nx+2
             Oceananigans.Models.HydrostaticFreeSurfaceModels.update_grid_scaling!(z, i, 1, grid)
         end
-        parent(z.σᶜᶜ⁻) .= parent(z.σᶜᶜⁿ)
+        parent(z.εᶜᶜ⁻) .= parent(z.εᶜᶜⁿ)
     end
 
     stop_iteration=10000

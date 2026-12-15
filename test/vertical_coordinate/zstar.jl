@@ -69,7 +69,11 @@ end
         grid_moving = RectilinearGrid(arch; size=(1, 1, 15), x=(0, 1), y=(0, 1), z=z_moving, topology=(Periodic, Periodic, Bounded))
 
         fill!(grid_moving.z.ηⁿ,   5)
-        fill!(grid_moving.z.σᶜᶜ⁻, 1.5)
+        fill!(grid_moving.z.εᶜᶜ⁻, 0.5)
+        fill!(grid_moving.z.εᶜᶜⁿ, 0.5)
+        fill!(grid_moving.z.εᶜᶠⁿ, 0.5)
+        fill!(grid_moving.z.εᶠᶠⁿ, 0.5)
+        fill!(grid_moving.z.εᶠᶜⁿ, 0.5)
         fill!(grid_moving.z.σᶜᶜⁿ, 1.5)
         fill!(grid_moving.z.σᶜᶠⁿ, 1.5)
         fill!(grid_moving.z.σᶠᶠⁿ, 1.5)
