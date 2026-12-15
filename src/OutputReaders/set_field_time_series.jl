@@ -34,7 +34,7 @@ function Fields.set!(fts::InMemoryFTS, path::String, args::String...; kwargs...)
         close(file)
     elseif endswith(path, ".nc")
         return set_from_netcdf!(fts, path, args...; kwargs...)
-    elseif endswith(path, ".zarr") || endswith(path, ".zip")
+    elseif endswith(path, ".zarr") || endswith(path, ".zip") || isdir(path)
         return set_from_zarr!(fts, path, args...; kwargs...)
     else
         error("Unsupported file extension: $(path)")

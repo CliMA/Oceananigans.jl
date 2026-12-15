@@ -31,10 +31,11 @@ const AVID = AdaptiveVerticallyImplicitDiscretization
     return ifelse(α > td.cfl, td.cfl / α, one(α))
 end
 
+# Average transport instead of velocity like in the implicit part
 @inline function explicit_velocity_scaleᶠᶜᶠ(i, j, k, grid, scheme, td::AVID, W)
     Δt = _unwrap_for_gpu(td.Δt)
     Δz⁻¹ = Δz⁻¹ᶠᶜᶠ(i, j, k, grid)
-    w  = symmetric_interpolate_xᶠᶜᶠ(i, j, k, grid, scheme, W)
+    w  = symmetric_interpolate_xᶠᶜᶠ(i, j, k, grid, scheme, Az_qᶜᶜᶠ, W) * Az⁻¹ᶠᶜᶠ(i, j, k, grid)
     α  = abs(w) * Δt * Δz⁻¹
     return ifelse(α > td.cfl, td.cfl / α, one(α))
 end
@@ -42,7 +43,7 @@ end
 @inline function explicit_velocity_scaleᶜᶠᶠ(i, j, k, grid, scheme, td::AVID, W)
     Δt = _unwrap_for_gpu(td.Δt)
     Δz⁻¹ = Δz⁻¹ᶜᶠᶠ(i, j, k, grid)
-    w  = symmetric_interpolate_yᶜᶠᶠ(i, j, k, grid, scheme, W)
+    w  = symmetric_interpolate_yᶜᶠᶠ(i, j, k, grid, scheme, Az_qᶜᶜᶠ, W) * Az⁻¹ᶜᶠᶠ(i, j, k, grid)
     α  = abs(w) * Δt * Δz⁻¹
     return ifelse(α > td.cfl, td.cfl / α, one(α))
 end
