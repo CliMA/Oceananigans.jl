@@ -2,8 +2,7 @@ using Oceananigans: prognostic_state, restore_prognostic_state!
 using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: CenterField, Field, XFaceField, YFaceField, ZFaceField, compute!, interpolate, xnode, ynode, znode
-using Oceananigans.Grids: Flat, topology
-using Oceananigans.Utils: KernelParameters
+using Oceananigans.Grids: volume_kernel_parameters
 using Statistics: mean
 
 mutable struct DynamicCoefficient{A, FT, S}
@@ -293,16 +292,10 @@ end
     @inbounds f̄[i, j, k] = filter(i, j, k, grid, f)
 end
 
-# Σ and the test-filtered velocities are read one point beyond the interior
-one_point_beyond_interior(N, topo) = 0:N+1
-one_point_beyond_interior(N, ::Type{Flat}) = 1:1
-
-strain_rate_kernel_parameters(grid) = KernelParameters(map(one_point_beyond_interior, size(grid), topology(grid))...)
-
+# Σ and the test-filtered velocities are read one point beyond the interior, which `volume_kernel_parameters` covers for halos of 2 or more
 function compute_test_filtered!(f̄, filter, f)
     grid = f̄.grid
-    parameters = KernelParameters(map(one_point_beyond_interior, size(f̄), topology(grid))...)
-    launch!(architecture(grid), grid, parameters, _compute_test_filtered!, f̄, grid, filter, f)
+    launch!(architecture(grid), grid, volume_kernel_parameters(grid), _compute_test_filtered!, f̄, grid, filter, f)
     return nothing
 end
 
@@ -356,7 +349,7 @@ function compute_coefficient_fields!(closure_fields, closure::DirectionallyAvera
     if cˢ.schedule(model)
         Σ = closure_fields.Σ
         Σ̄ = closure_fields.Σ̄
-        launch!(arch, grid, strain_rate_kernel_parameters(grid), _compute_Σ!, Σ, grid, velocities...)
+        launch!(arch, grid, volume_kernel_parameters(grid), _compute_Σ!, Σ, grid, velocities...)
         compute_test_filtered_velocities!(closure_fields, velocities...)
         ū, v̄, w̄ = closure_fields.ū, closure_fields.v̄, closure_fields.w̄
         launch!(arch, grid, :xyz, _compute_Σ̄!, Σ̄, grid, ū, v̄, w̄)
@@ -462,7 +455,7 @@ function TurbulenceClosures.initialize_closure_fields!(closure_fields, closure::
 
     Σ = closure_fields.Σ
     Σ̄ = closure_fields.Σ̄
-    launch!(arch, grid, strain_rate_kernel_parameters(grid), _compute_Σ!, Σ, grid, u, v, w)
+    launch!(arch, grid, volume_kernel_parameters(grid), _compute_Σ!, Σ, grid, u, v, w)
     compute_test_filtered_velocities!(closure_fields, u, v, w)
     ū, v̄, w̄ = closure_fields.ū, closure_fields.v̄, closure_fields.w̄
     launch!(arch, grid, :xyz, _compute_Σ̄!, Σ̄, grid, ū, v̄, w̄)
@@ -498,7 +491,7 @@ function TurbulenceClosures.step_closure_prognostics!(closure_fields, closure::L
 
         Σ = closure_fields.Σ
         Σ̄ = closure_fields.Σ̄
-        launch!(arch, grid, strain_rate_kernel_parameters(grid), _compute_Σ!, Σ, grid, u, v, w)
+        launch!(arch, grid, volume_kernel_parameters(grid), _compute_Σ!, Σ, grid, u, v, w)
         compute_test_filtered_velocities!(closure_fields, u, v, w)
         ū, v̄, w̄ = closure_fields.ū, closure_fields.v̄, closure_fields.w̄
         launch!(arch, grid, :xyz, _compute_Σ̄!, Σ̄, grid, ū, v̄, w̄)
