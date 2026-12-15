@@ -202,5 +202,6 @@ Base.summary(ts::QuasiAdamsBashforth2TimeStepper{FT}) where FT = string("QuasiAd
 function Base.show(io::IO, ts::QuasiAdamsBashforth2TimeStepper{FT}) where FT
     print(io, "QuasiAdamsBashforth2TimeStepper{$FT}", '\n')
     print(io, "├── χ: ", ts.χ, '\n')
-    print(io, "└── implicit_solver: ", isnothing(ts.implicit_solver) ? "nothing" : nameof(typeof(ts.implicit_solver)))
+    print(io, "├── implicit_solver: ", isnothing(ts.implicit_solver) ? "nothing" : nameof(typeof(ts.implicit_solver)), '\n')
+    print(io, "└── rounding: ", ts.rounding)
 end

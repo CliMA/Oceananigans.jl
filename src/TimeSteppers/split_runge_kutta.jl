@@ -112,7 +112,8 @@ julia> ts = SplitRungeKuttaTimeStepper(stages=3)
 SplitRungeKuttaTimeStepper
 ├── stages: 3
 ├── β: (3, 2, 1)
-└── implicit_solver: nothing
+├── implicit_solver: nothing
+└── rounding: nothing
 ```
 
 Create a 4-stage time stepper with custom coefficients
@@ -122,7 +123,8 @@ julia> ts = SplitRungeKuttaTimeStepper(coefficients=(2, 3, 4, 1))
 SplitRungeKuttaTimeStepper
 ├── stages: 4
 ├── β: (2, 3, 4, 1)
-└── implicit_solver: nothing
+├── implicit_solver: nothing
+└── rounding: nothing
 ```
 """
 function SplitRungeKuttaTimeStepper(; coefficients = nothing, stages = 3, rounding = nothing)
@@ -308,5 +310,6 @@ function Base.show(io::IO, ts::SplitRungeKuttaTimeStepper)
     print(io, "SplitRungeKuttaTimeStepper", '\n')
     print(io, "├── stages: ", ts.Nstages, '\n')
     print(io, "├── β: ", ts.β, '\n')
-    print(io, "└── implicit_solver: ", isnothing(ts.implicit_solver) ? "nothing" : nameof(typeof(ts.implicit_solver)))
+    print(io, "├── implicit_solver: ", isnothing(ts.implicit_solver) ? "nothing" : nameof(typeof(ts.implicit_solver)), '\n')
+    print(io, "└── rounding: ", ts.rounding)
 end
