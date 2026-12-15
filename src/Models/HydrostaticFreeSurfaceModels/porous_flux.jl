@@ -40,7 +40,7 @@ The transport per unit length across the face between columns `a` and `b` is
 Q = - κ \\, d(h) \\, (Φ_b - Φ_a) / Δ ,   Φ = g η + p′(kᵇ) - P(kᵇ) ,
 ```
 
-where `p′(kᵇ)` is the hydrostatic pressure anomaly at the lowest cell of a column, including the `top_load`,
+where `p′(kᵇ)` is the hydrostatic pressure anomaly at the lowest cell of a column, including the `top_pressure`,
 `P(kᵇ)` the hydrostatic pressure anomaly of `reference_tracers` at the same cell, `Δ` the distance between
 the columns and `h` the height of their shared open face. The porous thickness
 
@@ -75,7 +75,7 @@ julia> grid = ImmersedBoundaryGrid(underlying_grid, GridFittedVerticalBoundaries
 
 julia> reference_tracers = (; b = (x, z) -> 1e-4 * z);
 
-julia> model = HydrostaticFreeSurfaceModel(grid; tracers=:b, buoyancy=BuoyancyTracer(), top_load=TopLoad(reference_tracers),
+julia> model = HydrostaticFreeSurfaceModel(grid; tracers=:b, buoyancy=BuoyancyTracer(), top_pressure=TopPressure(reference_tracers),
                                            forcing=(; η = PorousFlux(; reference_tracers)));
 
 julia> model.forcing.η

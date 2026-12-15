@@ -20,7 +20,7 @@ function porous_model(FT, arch, Boundary; porous, timestepper=:SplitRungeKutta3)
     forcing = porous ? (; η = PorousFlux(; reference_tracers)) : NamedTuple()
 
     model = HydrostaticFreeSurfaceModel(grid; free_surface=SplitExplicitFreeSurface(grid; substeps=8), tracers=(:b, :c, :d),
-                                        buoyancy=BuoyancyTracer(), top_load=TopLoad(reference_tracers), forcing, timestepper,
+                                        buoyancy=BuoyancyTracer(), top_pressure=TopPressure(reference_tracers), forcing, timestepper,
                                         vertical_coordinate=ZStarCoordinate())
 
     set!(model, b=porous_reference_buoyancy, c=2, d=(x, y, z) -> 2 + z, η=porous_column((0.05, 0, 0, 0, 0, 0)))

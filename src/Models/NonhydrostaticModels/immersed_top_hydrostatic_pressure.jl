@@ -7,11 +7,11 @@ using Oceananigans.Operators: σⁿ
 ##### Hydrostatic pressure beneath an immersed top, integrated downward from the top
 #####
 
-update_hydrostatic_pressure!(pHY′, arch, ibg::GFBTIBG, buoyancy, tracers, top_load; parameters = surface_kernel_parameters(ibg)) =
-    launch!(arch, ibg, parameters, _update_immersed_top_hydrostatic_pressure!, pHY′, ibg, buoyancy, tracers, top_load)
+update_hydrostatic_pressure!(pHY′, arch, ibg::GFBTIBG, buoyancy, tracers, top_pressure; parameters = surface_kernel_parameters(ibg)) =
+    launch!(arch, ibg, parameters, _update_immersed_top_hydrostatic_pressure!, pHY′, ibg, buoyancy, tracers, top_pressure)
 
-update_hydrostatic_pressure!(pHY′, arch, ibg::PCBTIBG, buoyancy, tracers, top_load; parameters = surface_kernel_parameters(ibg)) =
-    launch!(arch, ibg, parameters, _update_immersed_top_hydrostatic_pressure!, pHY′, ibg, buoyancy, tracers, top_load)
+update_hydrostatic_pressure!(pHY′, arch, ibg::PCBTIBG, buoyancy, tracers, top_pressure; parameters = surface_kernel_parameters(ibg)) =
+    launch!(arch, ibg, parameters, _update_immersed_top_hydrostatic_pressure!, pHY′, ibg, buoyancy, tracers, top_pressure)
 
 update_hydrostatic_pressure!(::Nothing, arch, ::GFBTIBG, args...; kw...) = nothing
 update_hydrostatic_pressure!(::Nothing, arch, ::PCBTIBG, args...; kw...) = nothing
@@ -30,16 +30,16 @@ end
                   (zᶜ - rnode(i, j, k - 1, grid, c, c, c)) / 2)
 end
 
-@inline column_top_load(i, j, grid, ::Nothing) = zero(grid)
-@inline column_top_load(i, j, grid, top_load)  = @inbounds top_load[i, j, 1]
+@inline column_top_pressure(i, j, grid, ::Nothing) = zero(grid)
+@inline column_top_pressure(i, j, grid, top_pressure)  = @inbounds top_pressure[i, j, 1]
 
-@kernel function _update_immersed_top_hydrostatic_pressure!(pHY′, ibg, buoyancy, C, top_load)
+@kernel function _update_immersed_top_hydrostatic_pressure!(pHY′, ibg, buoyancy, C, top_pressure)
     i, j = @index(Global, NTuple)
     kᵇ = bottom_cell(i, j, ibg.underlying_grid, ibg.immersed_boundary)
     kᵗ = top_cell(i, j, ibg.underlying_grid, ibg.immersed_boundary)
     kᵗ = ifelse(kᵇ > kᵗ, 0, kᵗ)
     rᵗ = top_height(i, j, ibg)
-    Φ  = column_top_load(i, j, ibg, top_load)
+    Φ  = column_top_pressure(i, j, ibg, top_pressure)
     integrate_immersed_top_hydrostatic_pressure!(pHY′, i, j, ibg, kᵗ, rᵗ, Φ, buoyancy, C)
 end
 

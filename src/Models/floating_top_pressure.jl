@@ -12,7 +12,7 @@ using .NonhydrostaticModels: upper_half_spacing, lower_half_spacing
 """
 $(TYPEDSIGNATURES)
 
-Set the `top_load` of `model` to the weight of a floating top, such as an ice shelf,
+Set the `top_pressure` of `model` to the weight of a floating top, such as an ice shelf,
 whose base in hydrostatic equilibrium lies `ice_draft` below the top of the domain `rᵗ`.
 
 The potential of each column is
@@ -23,7 +23,7 @@ The potential of each column is
 
 where `d` is the `ice_draft`, `zᵗ` the `top_height` of the column, `g` the gravitational acceleration of the
 free surface, and `Φᵃ(zᵈ)` the hydrostatic pressure anomaly of `reference_tracers` integrated from `rᵗ` down
-to the floating base `zᵈ`. `Φ` equals the potential of `TopLoad` when `zᵗ = rᵗ - d` and vanishes without ice.
+to the floating base `zᵈ`. `Φ` equals the potential of `TopPressure` when `zᵗ = rᵗ - d` and vanishes without ice.
 
 The floating base is limited to the top `zᶠ` of the reference cell above the bottom, so grounded ice rests on
 a thin film of water that is never squeezed out (Goldberg et al., 2018).
@@ -37,7 +37,7 @@ Example
 ```jldoctest
 julia> using Oceananigans
 
-julia> using Oceananigans.Models: update_top_load!
+julia> using Oceananigans.Models: update_top_pressure!
 
 julia> underlying_grid = RectilinearGrid(size=(4, 10), y=(0, 4), z=(-100, 0), topology=(Flat, Bounded, Bounded));
 
@@ -47,7 +47,7 @@ julia> reference_tracers = (; b = (y, z) -> 1e-5 * z);
 
 julia> grid = ImmersedBoundaryGrid(underlying_grid, GridFittedVerticalBoundaries(; bottom_height=-100, top_height));
 
-julia> model = HydrostaticFreeSurfaceModel(grid; tracers=:b, buoyancy=BuoyancyTracer(), top_load=TopLoad(reference_tracers));
+julia> model = HydrostaticFreeSurfaceModel(grid; tracers=:b, buoyancy=BuoyancyTracer(), top_pressure=TopPressure(reference_tracers));
 
 julia> b = CenterField(underlying_grid);
 
@@ -57,9 +57,9 @@ julia> ice_draft = Field{Center, Center, Nothing}(grid);
 
 julia> set!(ice_draft, y -> y < 1 ? 40 : y < 2 ? 41 : 0);
 
-julia> update_top_load!(model, ice_draft, (; b));
+julia> update_top_pressure!(model, ice_draft, (; b));
 
-julia> model.pressure.top_load[1, 1:4, 1]
+julia> model.pressure.top_pressure[1, 1:4, 1]
 4-element Vector{Float64}:
  0.008
  9.8151
@@ -67,20 +67,20 @@ julia> model.pressure.top_load[1, 1:4, 1]
  0.0
 ```
 """
-function update_top_load!(model, ice_draft, reference_tracers)
+function update_top_pressure!(model, ice_draft, reference_tracers)
     grid = model.grid
-    Φ = model.pressure.top_load
-    validate_remeshing_top_load(Φ)
+    Φ = model.pressure.top_pressure
+    validate_remeshing_top_pressure(Φ)
     validate_remeshing_buoyancy(model.buoyancy)
 
     g = convert(eltype(grid), model.free_surface.gravitational_acceleration)
-    launch!(architecture(grid), grid, :xy, _compute_floating_top_load!, Φ, grid, ice_draft, g, model.buoyancy, reference_tracers)
+    launch!(architecture(grid), grid, :xy, _compute_floating_top_pressure!, Φ, grid, ice_draft, g, model.buoyancy, reference_tracers)
     fill_halo_regions!(Φ)
 
     return nothing
 end
 
-@kernel function _compute_floating_top_load!(Φ, grid, ice_draft, g, buoyancy, C)
+@kernel function _compute_floating_top_pressure!(Φ, grid, ice_draft, g, buoyancy, C)
     i, j = @index(Global, NTuple)
     rᵗ = rnode(i, j, grid.Nz + 1, grid.underlying_grid, c, c, f)
     zᵗ = top_height(i, j, grid)

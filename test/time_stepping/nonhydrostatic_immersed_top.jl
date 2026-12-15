@@ -15,8 +15,8 @@ end
 
 immersed_top_pressure_solver(grid) = ConjugateGradientPoissonSolver(grid; reltol=100eps(eltype(grid)), abstol=0, maxiter=10_000)
 
-function immersed_top_model(grid, free_surface; top_load=nothing)
-    return NonhydrostaticModel(grid; free_surface, buoyancy=BuoyancyTracer(), tracers=:b, top_load,
+function immersed_top_model(grid, free_surface; top_pressure=nothing)
+    return NonhydrostaticModel(grid; free_surface, buoyancy=BuoyancyTracer(), tracers=:b, top_pressure,
                                pressure_solver=immersed_top_pressure_solver(grid))
 end
 
@@ -41,9 +41,9 @@ function velocity_divergence(model)
 end
 
 function test_nonhydrostatic_immersed_top_rest_state(FT, arch, ImmersedBoundary, free_surface)
-    top_load = TopLoad((; b = (x, z) -> z / 2))
+    top_pressure = TopPressure((; b = (x, z) -> z / 2))
     grid = immersed_top_grid(arch, FT, ImmersedBoundary)
-    model = immersed_top_model(grid, free_surface; top_load)
+    model = immersed_top_model(grid, free_surface; top_pressure)
     set!(model, b=(x, z) -> z / 2)
 
     for _ in 1:10

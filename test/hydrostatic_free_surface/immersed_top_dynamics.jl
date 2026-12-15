@@ -298,7 +298,7 @@ function test_immersed_top_zstar_thin_face_depth(FT, arch)
     return nothing
 end
 
-function test_immersed_top_load_potential(FT, arch)
+function test_immersed_top_pressure_potential(FT, arch)
     underlying_grid = RectilinearGrid(arch, FT, size=(5, 3, 4), x=(0, 5), y=(0, 1), z=(-1, 0),
                                       topology=(Bounded, Periodic, Bounded))
 
@@ -313,7 +313,7 @@ function test_immersed_top_load_potential(FT, arch)
     for (Boundaries, Φ⁵) in ((GridFittedVerticalBoundaries, FT(0.125)), (PartialCellVerticalBoundaries, FT(0.1875)))
         ibg = ImmersedBoundaryGrid(underlying_grid, Boundaries(bottom_height=bottom, top_height=top))
 
-        Φ = Array(interior(top_load_potential(ibg, BuoyancyTracer(), (; b = (x, y, z) -> z))))
+        Φ = Array(interior(top_pressure_potential(ibg, BuoyancyTracer(), (; b = (x, y, z) -> z))))
 
         @test all(Φ[1, :, 1] .== 0)
         @test all(Φ[3, :, 1] .== 0)
@@ -321,12 +321,12 @@ function test_immersed_top_load_potential(FT, arch)
         @test all(Φ[2, :, 1] .≈ FT(0.125))
         @test all(Φ[5, :, 1] .≈ Φ⁵)
 
-        Φ² = Array(interior(top_load_potential(ibg, BuoyancyTracer(), (; b = (x, y, z) -> 2z))))
+        Φ² = Array(interior(top_pressure_potential(ibg, BuoyancyTracer(), (; b = (x, y, z) -> 2z))))
         @test all(isapprox.(Φ², 2 .* Φ; atol=100 * eps(FT)))
 
         T(x, y, z) = 20 + 2z
         S(x, y, z) = 35
-        Φˢʷ = Array(interior(top_load_potential(ibg, SeawaterBuoyancy(FT), (; T, S))))
+        Φˢʷ = Array(interior(top_pressure_potential(ibg, SeawaterBuoyancy(FT), (; T, S))))
         @test all(Φˢʷ[[1, 3, 4], :, 1] .== 0)
         @test all(abs.(Φˢʷ[[2, 5], :, 1]) .> 0)
     end
@@ -356,14 +356,14 @@ function test_immersed_top_rest_state(FT, arch)
         ibg = ImmersedBoundaryGrid(underlying_grid, Boundaries(bottom_height=-0.98, top_height=top))
 
         control = rest_state_model(ibg)
-        @test isnothing(control.pressure.top_load)
+        @test isnothing(control.pressure.top_pressure)
         @test maximum(abs, interior(control.velocities.u)) > 1e-3
 
-        Φ = top_load_potential(ibg, BuoyancyTracer(), (; b))
-        field_loaded = rest_state_model(ibg; top_load=Φ)
-        model = rest_state_model(ibg; top_load=TopLoad((; b)))
+        Φ = top_pressure_potential(ibg, BuoyancyTracer(), (; b))
+        field_loaded = rest_state_model(ibg; top_pressure=Φ)
+        model = rest_state_model(ibg; top_pressure=TopPressure((; b)))
 
-        @test Array(interior(model.pressure.top_load)) == Array(interior(Φ))
+        @test Array(interior(model.pressure.top_pressure)) == Array(interior(Φ))
         @test Array(interior(field_loaded.velocities.u)) == Array(interior(model.velocities.u))
 
         tol = 5000 * eps(FT)
@@ -372,15 +372,15 @@ function test_immersed_top_rest_state(FT, arch)
         @test maximum(abs, interior(model.free_surface.displacement)) ≤ tol
 
         unloaded = NonhydrostaticModel(ibg; buoyancy=BuoyancyTracer(), tracers=:b)
-        loaded = NonhydrostaticModel(ibg; buoyancy=BuoyancyTracer(), tracers=:b, top_load=Φ)
+        loaded = NonhydrostaticModel(ibg; buoyancy=BuoyancyTracer(), tracers=:b, top_pressure=Φ)
         set!(unloaded, b=b)
         set!(loaded, b=b)
         δp = Array(interior(loaded.pressures.pHY′)) .- Array(interior(unloaded.pressures.pHY′))
         @test all(isapprox.(δp, Array(interior(Φ)); atol=100 * eps(FT)))
     end
 
-    @test_throws ArgumentError HydrostaticFreeSurfaceModel(underlying_grid; buoyancy=BuoyancyTracer(), tracers=:b, top_load=TopLoad((; b)))
-    @test_throws ArgumentError NonhydrostaticModel(underlying_grid; buoyancy=BuoyancyTracer(), tracers=:b, top_load=TopLoad((; b)))
+    @test_throws ArgumentError HydrostaticFreeSurfaceModel(underlying_grid; buoyancy=BuoyancyTracer(), tracers=:b, top_pressure=TopPressure((; b)))
+    @test_throws ArgumentError NonhydrostaticModel(underlying_grid; buoyancy=BuoyancyTracer(), tracers=:b, top_pressure=TopPressure((; b)))
 
     return nothing
 end
@@ -390,11 +390,11 @@ function test_immersed_top_zstar_rest_state(FT, arch)
     underlying_grid = RectilinearGrid(arch, FT; size=(16, 20), x=(0, 1), z, topology=(Bounded, Flat, Bounded))
 
     top(x) = min(0, -0.93 + 1.7x)
-    top_load = TopLoad((; b = (x, z) -> z / 2))
+    top_pressure = TopPressure((; b = (x, z) -> z / 2))
 
     for Boundaries in (GridFittedVerticalBoundaries, PartialCellVerticalBoundaries)
         ibg = ImmersedBoundaryGrid(underlying_grid, Boundaries(bottom_height=-0.98, top_height=top))
-        model = rest_state_model(ibg; top_load, vertical_coordinate=ZStarCoordinate(), timestepper=:SplitRungeKutta3)
+        model = rest_state_model(ibg; top_pressure, vertical_coordinate=ZStarCoordinate(), timestepper=:SplitRungeKutta3)
 
         tol = 5000 * eps(FT)
         @test maximum(abs, interior(model.velocities.u)) ≤ tol
@@ -436,7 +436,7 @@ end
         @testset "z★ freshwater flux rest state beneath an immersed top [$FT, $(typeof(arch))]" test_immersed_top_zstar_freshwater_flux_rest_state(FT, arch)
         @testset "z★ znode beneath an immersed top [$FT, $(typeof(arch))]"     test_immersed_top_zstar_znode(FT, arch)
         @testset "z★ thin face depth beneath an immersed top [$FT, $(typeof(arch))]" test_immersed_top_zstar_thin_face_depth(FT, arch)
-        @testset "Top load potential [$FT, $(typeof(arch))]"                   test_immersed_top_load_potential(FT, arch)
+        @testset "Top pressure potential [$FT, $(typeof(arch))]"                   test_immersed_top_pressure_potential(FT, arch)
         @testset "Rest state beneath a loaded immersed top [$FT, $(typeof(arch))]" test_immersed_top_rest_state(FT, arch)
         @testset "z★ rest state beneath a loaded immersed top [$FT, $(typeof(arch))]" test_immersed_top_zstar_rest_state(FT, arch)
         @testset "Free surface faces beneath an immersed top [$FT, $(typeof(arch))]" test_immersed_top_free_surface_faces(FT, arch)
