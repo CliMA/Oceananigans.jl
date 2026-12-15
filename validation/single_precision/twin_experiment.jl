@@ -12,6 +12,16 @@
 #
 #     julia --project=validation/single_precision validation/single_precision/twin_experiment.jl member Float32 0
 #
+# A Stage 4 member, with the standard (`teos10`) or re-centered (`recentered`) equation of state and a
+# rounding treatment (a key of `twin_rounding_treatments`), optionally with another time stepper, is
+#
+#     julia --project=validation/single_precision validation/single_precision/twin_experiment.jl option Float32 recentered compensated
+#     julia --project=validation/single_precision validation/single_precision/twin_experiment.jl option Float32 recentered compensated SplitRungeKutta3
+#
+# and the comparison of every Stage 4 member with the Float64 control and ensemble is
+#
+#     julia --project=validation/single_precision validation/single_precision/twin_experiment.jl options
+#
 # Later stages can call `run_twin_member(FT; label, model_kwargs...)` with extra model keyword
 # arguments and pass the labels to `compare_twins`.
 
@@ -19,7 +29,7 @@ using Oceananigans
 using Oceananigans.Units
 using Oceananigans.Grids: MutableVerticalDiscretization
 using Oceananigans.Operators: Vᶜᶜᶜ, Vᶠᶜᶜ, Vᶜᶠᶜ
-using SeawaterPolynomials.TEOS10: TEOS10EquationOfState
+using SeawaterPolynomials.TEOS10: TEOS10EquationOfState, RecenteredTEOS10EquationOfState
 using Printf
 using Random
 using Statistics
@@ -78,7 +88,11 @@ end
 ##### Model
 #####
 
-function twin_model(FT; ensemble_member=0, model_kwargs...)
+# The re-centered equation of state takes its reference profiles from the member's own initial state
+twin_equation_of_state(FT, grid, T, S, ::Val{:teos10}) = TEOS10EquationOfState(FT)
+twin_equation_of_state(FT, grid, T, S, ::Val{:recentered}) = RecenteredTEOS10EquationOfState(grid, T, S)
+
+function twin_model(FT; ensemble_member=0, equation_of_state=:teos10, model_kwargs...)
     return with_default_float_type(FT) do
         grid = RectilinearGrid(CPU(), FT;
                                size = (Nx, Ny, Nz),
@@ -88,8 +102,11 @@ function twin_model(FT; ensemble_member=0, model_kwargs...)
                                halo = (4, 4, 4),
                                topology = (Periodic, Bounded, Bounded))
 
+        T, S = initial_tracers(grid; ensemble_member)
+        eos = twin_equation_of_state(FT, grid, T, S, Val(equation_of_state))
+
         default_kwargs = (coriolis = BetaPlane(latitude = -45),
-                          buoyancy = SeawaterBuoyancy(equation_of_state = TEOS10EquationOfState(FT)),
+                          buoyancy = SeawaterBuoyancy(equation_of_state = eos),
                           tracers = (:T, :S),
                           momentum_advection = WENO(),
                           tracer_advection = WENO(),
@@ -97,7 +114,6 @@ function twin_model(FT; ensemble_member=0, model_kwargs...)
                           closure = VerticalScalarDiffusivity(VerticallyImplicitTimeDiscretization(); ν = 1e-4, κ = 1e-5))
 
         model = HydrostaticFreeSurfaceModel(grid; merge(default_kwargs, model_kwargs)...)
-        T, S = initial_tracers(grid; ensemble_member)
         set!(model; T, S)
         model
     end
@@ -136,6 +152,18 @@ end
 #####
 
 member_label(FT, ensemble_member) = ensemble_member == 0 ? lowercase(string(FT)) : @sprintf("float64_member_%d", ensemble_member)
+
+# `StochasticRounding()` sums in the working precision (`TwoSum`); `WidenedSum` sums in Float64
+const twin_rounding_treatments = (nothing = nothing,
+                                  compensated = Compensated(),
+                                  stochastic_rounding = StochasticRounding(),
+                                  stochastic_rounding_widened_sum = StochasticRounding(UInt32(0), WidenedSum()))
+
+function option_label(FT, equation_of_state, rounding_key, timestepper)
+    parts = [lowercase(string(FT)), string(equation_of_state), string(rounding_key)]
+    timestepper === :QuasiAdamsBashforth2 || push!(parts, lowercase(string(timestepper)))
+    return join(parts, "_")
+end
 
 function run_twin_member(FT; ensemble_member=0, label=member_label(FT, ensemble_member), stop_time=stop_time, model_kwargs...)
     model = twin_model(FT; ensemble_member, model_kwargs...)
@@ -197,6 +225,11 @@ function compare_diagnostic(test_series, control_series, ensemble_series)
 
     ratio = [maximum(abs.(difference[n]) ./ max.(spread[n], floatmin())) for n in eachindex(control)]
 
+    # Distance from the control relative to the largest distance of a Float64 member from the control;
+    # at most 1 means the test is no farther from the control than some member is
+    largest_departure = [maximum(abs.(member[n] .- control[n]) for member in members) for n in eachindex(control)]
+    departure_ratio = [maximum(abs.(difference[n]) ./ max.(largest_departure[n], floatmin())) for n in eachindex(control)]
+
     comparison = Dict("final_test_drift" => last(test),
                       "final_control_drift" => last(control),
                       "final_test_minus_control" => last(difference),
@@ -205,6 +238,8 @@ function compare_diagnostic(test_series, control_series, ensemble_series)
                       "final_ensemble_maximum" => last(upper),
                       "final_ratio_to_ensemble_standard_deviation" => last(ratio),
                       "ratio_to_ensemble_standard_deviation" => ratio,
+                      "final_ratio_to_largest_member_departure" => last(departure_ratio),
+                      "ratio_to_largest_member_departure" => departure_ratio,
                       "inside_ensemble_envelope" => inside,
                       "fraction_of_times_inside_envelope" => mean(inside[2:end]))
 
@@ -261,6 +296,51 @@ end
 ##### Command line
 #####
 
+# Stage 4 members: (float type, equation of state, rounding, time stepper)
+const option_members = (A = ("Float32", "teos10", "nothing", "QuasiAdamsBashforth2"),
+                        B = ("Float32", "recentered", "nothing", "QuasiAdamsBashforth2"),
+                        C = ("Float32", "recentered", "compensated", "QuasiAdamsBashforth2"),
+                        D = ("Float32", "recentered", "stochastic_rounding", "QuasiAdamsBashforth2"),
+                        E = ("Float32", "teos10", "compensated", "QuasiAdamsBashforth2"),
+                        F = ("Float64", "recentered", "compensated", "QuasiAdamsBashforth2"),
+                        D_widened_sum = ("Float32", "recentered", "stochastic_rounding_widened_sum", "QuasiAdamsBashforth2"))
+
+option_member_label((FT, equation_of_state, rounding_key, timestepper)) =
+    option_label(FT == "Float32" ? Float32 : Float64, equation_of_state, rounding_key, Symbol(timestepper))
+
+function run_option_member(FT, equation_of_state, rounding_key, timestepper=:QuasiAdamsBashforth2)
+    label = option_label(FT, equation_of_state, rounding_key, timestepper)
+    rounding = twin_rounding_treatments[rounding_key]
+    return run_twin_member(FT; label, equation_of_state, timestepper = rounded_timestepper(timestepper, rounding))
+end
+
+# Members whose output is missing are skipped. The control and ensemble series, which every member
+# shares, are kept once under "float64"
+const shared_series = ("control_drift", "ensemble_standard_deviation", "ensemble_minimum", "ensemble_maximum")
+
+function compare_options(; control = "float64", ensemble = [member_label(Float64, m) for m in 1:ensemble_size])
+    results = Dict{String, Any}()
+    for (name, member) in pairs(option_members)
+        label = option_member_label(member)
+        isfile(joinpath(output_directory, label * ".toml")) || continue
+        result = compare_twins(; test = label, control, ensemble)
+
+        results["float64"] = Dict("configuration" => result["configuration"],
+                                  "performance" => filter(p -> first(p) != label, result["performance"]),
+                                  "comparison" => Dict(diagnostic => Dict(key => comparison[key] for key in shared_series if haskey(comparison, key))
+                                                       for (diagnostic, comparison) in result["comparison"]))
+
+        for comparison in values(result["comparison"]), key in shared_series
+            delete!(comparison, key)
+        end
+
+        delete!(result, "configuration")
+        result["performance"] = result["performance"][label]
+        results[string(name)] = merge(result, Dict("member" => collect(member)))
+    end
+    return results
+end
+
 function run_all_members()
     script = @__FILE__
     project = dirname(script)
@@ -275,6 +355,18 @@ if abspath(PROGRAM_FILE) == @__FILE__
     if length(ARGS) == 3 && ARGS[1] == "member"
         FT = ARGS[2] == "Float32" ? Float32 : Float64
         run_twin_member(FT; ensemble_member = parse(Int, ARGS[3]))
+    elseif length(ARGS) in (4, 5) && ARGS[1] == "option"
+        FT = ARGS[2] == "Float32" ? Float32 : Float64
+        timestepper = length(ARGS) == 5 ? Symbol(ARGS[5]) : :QuasiAdamsBashforth2
+        run_option_member(FT, Symbol(ARGS[3]), Symbol(ARGS[4]), timestepper)
+    elseif ARGS == ["options"]
+        results = compare_options()
+        for (name, result) in sort(collect(results), by=first)
+            name == "float64" && continue
+            println(name, ": ", result["test"])
+            print_comparison(result)
+        end
+        write_baseline("twin_experiment_options", results)
     else
         isempty(ARGS) && run_all_members()
         results = compare_twins()

@@ -231,3 +231,126 @@ Slow trend, Float32 result in K/century (Float64 recovers every trend to 1e-6):
 | 0.1 | 3.5 °C | `QuasiAdamsBashforth2` | 0 | 0 | 0.10000 | 0.10010 | 0.09991 |
 
 The stochastic values are means over the four cells of the column, for one seed.
+
+## Stage 4: twin experiment with the options
+
+The twin experiment above, rerun on this code with the options of Stages 1 and 3. Stage 2 is always on.
+The Stage 0 baseline is in `baselines/before_stage_4/twin_experiment.toml`; the comparisons below are in
+`baselines/twin_experiment_options.toml`.
+
+```
+julia --project=validation/single_precision validation/single_precision/twin_experiment.jl member Float64 0   # and members 1 to 5
+julia --project=validation/single_precision validation/single_precision/twin_experiment.jl option Float32 recentered compensated
+julia --project=validation/single_precision validation/single_precision/twin_experiment.jl options
+```
+
+| Member | Float type | Equation of state | `rounding` |
+|---|---|---|---|
+| A | Float32 | `TEOS10EquationOfState` | `nothing` |
+| B | Float32 | `RecenteredTEOS10EquationOfState(grid, Tᵢ, Sᵢ)` | `nothing` |
+| C | Float32 | re-centered | `Compensated()` |
+| D | Float32 | re-centered | `StochasticRounding()` (default, `TwoSum`) |
+| D, `WidenedSum` | Float32 | re-centered | `StochasticRounding` with `WidenedSum` (explicit) |
+| E | Float32 | `TEOS10EquationOfState` | `Compensated()` |
+| F | Float64 | re-centered | `Compensated()` |
+
+All use `QuasiAdamsBashforth2` and are compared with a new Float64 control and 5-member ensemble (standard
+TEOS-10, `rounding = nothing`) run on this code. The re-centered reference profiles are the horizontal means
+of each member's initial state. Both stochastic members use seed 0.
+
+### Float64 control against Stage 0
+
+The new Float64 control differs from the Stage 0 control by 0.42 ensemble standard deviations in heat
+content, 0.57 in salt content, 2e-8 in kinetic energy and 1e-7 in the level means at day 730, so the
+z-star changes of Stage 2 leave Float64 inside its own spread. Mean sea level differs by 4.2e-16 m (4 std of
+an ensemble whose spread is itself round-off, 1e-16 m).
+
+### Departure from the Float64 control
+
+|Float32 − Float64 control| / ensemble standard deviation at day 730 (Stage 0's measure; for level means,
+the largest over the 20 levels). The Stage 0 column is the Stage 0 Float32 run against the new control and
+ensemble.
+
+| Diagnostic | Stage 0 | A | B | C | D | D, `WidenedSum` | E | F (Float64) |
+|---|---|---|---|---|---|---|---|---|
+| Heat content | 4.8e12 | 5.5e12 | 5.5e12 | 3.8e6 | 1.5e7 | 2.0e7 | 2.2e6 | 3.7e3 |
+| Salt content | 5.4e12 | 6.1e12 | 6.1e12 | 6.0e5 | 5.1e7 | 2.4e7 | 2.1e6 | 4.5e3 |
+| Mean sea level | 8.1e8 | 1.4e8 | 8.0e8 | 6.8e8 | 1.2e9 | 8.4e8 | 5.5e7 | 2.5 |
+| Kinetic energy | 29 | 0.57 | 2.5 | 0.042 | 0.41 | 0.27 | 1.4 | 3.6e-8 |
+| Mean T by level | 140 | 150 | 150 | 0.15 | 0.99 | 2.0 | 40 | 8.6e-8 |
+| Mean S by level | 1.2e4 | 1.4e4 | 1.8e4 | 0.043 | 0.70 | 1.2 | 7.6 | 1.2e-5 |
+
+Over time (73 outputs, every 10 days), the largest ratio, and the last day it exceeds 1:
+
+| Diagnostic | A | B | C | D | D, `WidenedSum` | E |
+|---|---|---|---|---|---|---|
+| Kinetic energy | 4.3, day 580 | 3.5, day 730 | 0.042, never | 0.41, never | 0.58, never | 1.6, day 730 |
+| Mean T by level | 375, day 730 | 381, day 730 | 0.15, never | 0.99, never | 2.0, day 730 | 40, day 730 |
+| Mean S by level | 2.9e5, day 730 | 2.9e5, day 730 | 6.4, day 90 | 50, day 180 | 37, day 730 | 7.6, day 730 |
+
+The early excursions of C and D in salinity happen while the ensemble has barely spread (the standard
+deviation of the level-mean S change is 4e-8 to 2e-5 g/kg at day 10, against 1e-5 to 5e-4 g/kg at day 730).
+
+Changes at day 730, Float32 − Float64 control:
+
+| Diagnostic | A | B | C | D | D, `WidenedSum` | E | F | Ensemble std |
+|---|---|---|---|---|---|---|---|---|
+| Heat content [J] | -4.4e20 | -4.4e20 | +3.0e14 | +1.2e15 | -1.6e15 | +1.8e14 | +2.9e11 | 7.9e7 |
+| Salt content [kg] | -6.9e14 | -6.9e14 | +6.8e7 | +5.7e9 | +2.7e9 | +2.4e8 | +5.1e5 | 1.1e2 |
+| Kinetic energy [J] | -1.1e14 | +4.9e14 | +8.3e12 | -8.1e13 | +5.4e13 | -2.7e14 | +7.2e6 | 2.0e14 |
+| Mean T, levels 1 / 5 / 10 / 15 / 20 [K] | -2.1e-3 / -2.0e-2 / -2.1e-2 / -4.1e-2 / -9.0e-2 | -8.5e-4 / -2.0e-2 / -2.3e-2 / -3.1e-2 / -1.2e-2 | 6.3e-7 / -3.1e-7 / -9.2e-7 / -8.6e-7 / -7.2e-5 | -4.5e-6 / 3.0e-5 / -1.3e-5 / 3.4e-4 / -1.8e-3 | 2.7e-5 / 3.2e-5 / -4.5e-5 / -1.1e-3 / 3.3e-4 | -3.4e-4 / -2.8e-5 / -1.3e-4 / 1.7e-3 / -4.1e-2 | ≤ 1.4e-10 | 7.3e-5 / 1.4e-4 / 4.3e-4 / 8.1e-4 / 3.2e-3 |
+| Mean S, levels 1 / 5 / 10 / 15 / 20 [g/kg] | -6.2e-2 / -0.20 / -0.20 / -0.19 / -2.7e-2 | -1.5e-2 / -0.20 / -0.20 / -0.19 / -5.8e-3 | -2.1e-7 / 1.8e-7 / 1.6e-7 / -2.5e-7 / 7.5e-6 | 3.1e-6 / 4.4e-6 / -2.6e-6 / 5.5e-5 / -1.1e-4 | 4.5e-6 / 4.0e-6 / 4.0e-6 / -1.9e-4 / 3.0e-4 | 2.5e-5 / 1.4e-5 / -1.2e-4 / -3.0e-4 / 6.1e-4 | ≤ 1.5e-10 | 1.1e-5 / 2.1e-5 / 8.1e-5 / 1.5e-4 / 5.4e-4 |
+
+Heat and salt content are 8.05e22 J and 1.43e17 kg. Relative to them, A loses 0.55% of its heat and
+0.48% of its salt; C is off by 3.7e-9 and 4.8e-10, D by 1.5e-8 and 4.0e-8. The Float64 control itself
+loses 3.6e-12 of both, and every ensemble member loses the same fraction, so the ensemble spread of the
+totals is round-off (1e-15 relative) and no Float32 run can lie inside it. F, which is Float64, conserves
+both totals better than the control (heat change 0 J, salt +64 kg) and is therefore 3.7e3 and 4.5e3 standard
+deviations from it. In C the difference is already 3.6e14 J and 5.6e8 kg at day 10 and does not grow
+afterwards. In D it changes sign over the run.
+
+The envelope test of Stage 0 (Float32 between the smallest and largest member) fails at every output for the
+level means of every member, including F, whose level means agree with the control to 1e-10. On each level
+the control is often the smallest or largest member, so any departure from it on any of 20 levels is counted
+as outside. The ratio to the ensemble standard deviation is the usable measure.
+
+### Mean sea level
+
+Change of the domain-mean free surface over 730 days, and the largest change during the run:
+
+| Member | Change at day 730 [m] | Largest change [m] |
+|---|---|---|
+| Float64 control and members 1 to 5 | -6e-17 to +1.7e-16 | 2.0e-16 |
+| F | -9.9e-17 | 1.7e-16 |
+| A | -1.4e-8 | 4.0e-8 |
+| B | +8.2e-8 | 1.3e-7 |
+| C | +7.0e-8 | 1.6e-7 |
+| D | -1.2e-7 | 2.0e-7 |
+| D, `WidenedSum` | +8.6e-8 | 1.2e-7 |
+| E | -5.6e-9 | 6.2e-8 |
+
+The free surface is not treated by any `rounding`. In Float32 its mean wanders by up to 2e-7 m, changing
+sign between members and over time (C: -1.3e-8 at day 20, -8.7e-8 at day 540, +7.0e-8 at day 730), with no
+trend over 730 days. The Stage 0 Float32 run changed by -8.3e-8 m. 2e-7 m over the 1000 km × 1000 km domain is
+2e5 m³, or 5e-11 of the volume.
+
+### Cost
+
+All 730-day runs ran four at a time as separate single-threaded processes on a 10-core Apple-silicon Mac
+(4 performance cores), so the wall times are comparable with one another only roughly and not with Stage 0's.
+D ran last, alongside other work.
+
+| Member | Wall time | Per step | Model size | Peak RSS |
+|---|---|---|---|---|
+| Float64 control | 480 s | 9.1 ms | 12.5 MiB | 1026 MiB |
+| Float64 members 1 to 5 | 468 to 481 s | 8.9 to 9.2 ms | 12.5 MiB | 973 to 1187 MiB |
+| F | 473 s | 9.0 ms | 14.6 MiB | 1171 MiB |
+| A | 305 s | 5.8 ms | 6.3 MiB | 1180 MiB |
+| B | 311 s | 5.9 ms | 6.3 MiB | 1205 MiB |
+| C | 317 s | 6.0 ms | 7.3 MiB | 1105 MiB |
+| D | 334 s | 6.4 ms | 6.6 MiB | 1201 MiB |
+| D, `WidenedSum` | 337 s | 6.4 ms | 6.6 MiB | 1110 MiB |
+| E | 309 s | 5.9 ms | 7.3 MiB | 1264 MiB |
+
+`Compensated()` adds one residual field per tracer (1 MiB here). Peak RSS is dominated by the Julia runtime
+and compilation.
