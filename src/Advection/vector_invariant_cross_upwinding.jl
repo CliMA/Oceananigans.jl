@@ -45,8 +45,8 @@ using Oceananigans.Operators: Δrᶜᶜᶜ
     δ_stencil = scheme.upwinding.divergence_stencil
     cross_scheme = scheme.upwinding.cross_scheme
 
-    δᴿ   =    _biased_interpolate_xᶠᵃᵃ(i, j, k, grid, scheme, scheme.divergence_scheme, bias(û), δᴿᵁⱽ, δ_stencil, u, v)
-    δˢ   = _symmetric_interpolate_xᶠᵃᵃ(i, j, k, grid, scheme, cross_scheme, δˢᵁⱽ, u, v)
+    δᴿ   =    biased_interpolate_xᶠᶜᶜ(i, j, k, grid, scheme.divergence_scheme, bias(û), δᴿᵁⱽ, δ_stencil, u, v)
+    δˢ   = symmetric_interpolate_xᶠᶜᶜ(i, j, k, grid, cross_scheme, δˢᵁⱽ, u, v)
 
     return û * (δᴿ + δˢ)
 end
@@ -56,8 +56,8 @@ end
     δ_stencil = scheme.upwinding.divergence_stencil
     cross_scheme = scheme.upwinding.cross_scheme
 
-    δᴿ   =    _biased_interpolate_yᵃᶠᵃ(i, j, k, grid, scheme, scheme.divergence_scheme, bias(v̂), δᴿᵁⱽ, δ_stencil, u, v)
-    δˢ   = _symmetric_interpolate_yᵃᶠᵃ(i, j, k, grid, scheme, cross_scheme, δˢᵁⱽ, u, v)
+    δᴿ   =    biased_interpolate_yᶜᶠᶜ(i, j, k, grid, scheme.divergence_scheme, bias(v̂), δᴿᵁⱽ, δ_stencil, u, v)
+    δˢ   = symmetric_interpolate_yᶜᶠᶜ(i, j, k, grid, cross_scheme, δˢᵁⱽ, u, v)
 
     return v̂ * (δᴿ + δˢ)
 end
