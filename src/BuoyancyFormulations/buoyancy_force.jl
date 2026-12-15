@@ -7,11 +7,15 @@ using Oceananigans.Utils: launch!
 using KernelAbstractions: @kernel, @index
 using Adapt: Adapt
 
-struct BuoyancyForce{M, G, B}
+struct BuoyancyForce{M, G, B, R}
     formulation :: M
     gravity_unit_vector :: G
     gradients :: B
+    reference_pressure :: R
 end
+
+# `reference_pressure` is `nothing` except for the formulations and grids of `materialize_reference_pressure`
+BuoyancyForce(formulation, gravity_unit_vector, gradients) = BuoyancyForce(formulation, gravity_unit_vector, gradients, nothing)
 
 """
     BuoyancyForce(grid, formulation::AbstractBuoyancyFormulation; gravity_unit_vector=NegativeZDirection(), materialize_gradients=false)
@@ -74,7 +78,8 @@ BuoyancyForce(formulation::AbstractBuoyancyFormulation; materialize_gradients=fa
 Adapt.adapt_structure(to, bf::BuoyancyForce) =
     BuoyancyForce(Adapt.adapt(to, bf.formulation),
                   Adapt.adapt(to, bf.gravity_unit_vector),
-                  Adapt.adapt(to, bf.gradients))
+                  Adapt.adapt(to, bf.gradients),
+                  Adapt.adapt(to, bf.reference_pressure))
 
 @inline ĝ_x(bf) = @inbounds - bf.gravity_unit_vector[1]
 @inline ĝ_y(bf) = @inbounds - bf.gravity_unit_vector[2]
@@ -102,7 +107,20 @@ Adapt.adapt_structure(to, bf::BuoyancyForce) =
 @inline top_buoyancy_flux(i, j, grid, b::BuoyancyForce, args...) = top_buoyancy_flux(i, j, grid, b.formulation, args...)
 
 materialize_buoyancy(bf, grid; kw...) = bf
-materialize_buoyancy(formulation::AbstractBuoyancyFormulation, grid; kw...) = BuoyancyForce(grid, formulation; kw...)
+materialize_buoyancy(formulation::AbstractBuoyancyFormulation, grid; kw...) =
+    materialize_buoyancy(BuoyancyForce(grid, formulation; kw...), grid)
+
+function materialize_buoyancy(bf::BuoyancyForce, grid; kw...)
+    formulation = materialize_formulation(bf.formulation, grid)
+    reference_pressure = materialize_reference_pressure(formulation, bf.gravity_unit_vector, grid)
+    return BuoyancyForce(formulation, bf.gravity_unit_vector, bf.gradients, reference_pressure)
+end
+
+# Extended by formulations that must be checked against the grid or moved to its architecture
+materialize_formulation(formulation, grid) = formulation
+
+# Extended by formulations whose buoyancy perturbation omits a pressure that must be restored on `grid`
+materialize_reference_pressure(formulation, gravity_unit_vector, grid) = nothing
 
 # Fallback
 compute_buoyancy_gradients!(::BuoyancyForce{<:Any, <:Any, <:Nothing}, grid, tracers; kw...) = nothing

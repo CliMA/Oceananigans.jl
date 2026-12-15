@@ -394,6 +394,7 @@ function Oceananigans.prognostic_state(model::NonhydrostaticModel)
             timestepper = prognostic_state(model.timestepper),
             auxiliary_fields = prognostic_state(model.auxiliary_fields),
             boundary_transport = prognostic_state(model.boundary_transport),
+            buoyancy = prognostic_state(model.buoyancy),
             biogeochemistry = prognostic_state(model.biogeochemistry))
 end
 
@@ -406,6 +407,7 @@ function Oceananigans.restore_prognostic_state!(restored::NonhydrostaticModel, f
     restore_prognostic_state!(restored.closure_fields, from.closure_fields)
     restore_prognostic_state!(restored.auxiliary_fields, from.auxiliary_fields)
     restore_prognostic_state!(restored.boundary_transport, from.boundary_transport)
+    restore_prognostic_state!(restored.buoyancy, get(from, :buoyancy, nothing))
     restore_prognostic_state!(restored.biogeochemistry, from.biogeochemistry)
     return restored
 end

@@ -2,6 +2,7 @@ using Oceananigans.Advection: U_dot_∇u, U_dot_∇u_hydrostatic_metric, U_dot_�
 using Oceananigans.Biogeochemistry: biogeochemical_drift_velocity,
                                     biogeochemical_transition,
                                     include_biogeochemistry_transitions
+using Oceananigans.BuoyancyFormulations: reference_pressure_x_gradient, reference_pressure_y_gradient
 using Oceananigans.Forcings: with_advective_forcing
 using Oceananigans.Operators: ∂xᶠᶜᶜ, ∂yᶜᶠᶜ
 using Oceananigans.TurbulenceClosures: closure_auxiliary_velocity, immersed_∂ⱼ_τ₁ⱼ, immersed_∂ⱼ_τ₂ⱼ, immersed_∇_dot_qᶜ,
@@ -48,6 +49,7 @@ implicitly during time-stepping.
              - immersed_∂ⱼ_τ₁ⱼ(i, j, k, grid, velocities, u_immersed_bc, closure, closure_fields, clock, model_fields)
              - explicit_barotropic_pressure_x_gradient(i, j, k, grid, free_surface)
              - ∂xᶠᶜᶜ(i, j, k, grid, hydrostatic_pressure_anomaly)
+             - reference_pressure_x_gradient(i, j, k, grid, buoyancy)
              + forcing(i, j, k, grid, clock, model_fields))
 end
 
@@ -91,6 +93,7 @@ implicitly during time-stepping.
              - immersed_∂ⱼ_τ₂ⱼ(i, j, k, grid, velocities, v_immersed_bc, closure, closure_fields, clock, model_fields)
              - explicit_barotropic_pressure_y_gradient(i, j, k, grid, free_surface)
              - ∂yᶜᶠᶜ(i, j, k, grid, hydrostatic_pressure_anomaly)
+             - reference_pressure_y_gradient(i, j, k, grid, buoyancy)
              + forcing(i, j, k, grid, clock, model_fields))
 end
 

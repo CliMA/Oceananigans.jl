@@ -1,6 +1,7 @@
 using Oceananigans.Advection: Advection, WENO, VectorInvariant, adapt_advection_order, cell_advection_timescale, materialize_advection,
                               BoundsPreservation, OnlySelfUpwinding, CrossAndSelfUpwinding
-using Oceananigans.BuoyancyFormulations: BuoyancyFormulations, BuoyancyForce, NegativeZDirection, AbstractBuoyancyFormulation, validate_unit_vector
+using Oceananigans.BuoyancyFormulations: BuoyancyFormulations, BuoyancyForce, NegativeZDirection, AbstractBuoyancyFormulation,
+                                         materialize_buoyancy, validate_unit_vector
 using Oceananigans.Fields: XFaceField, YFaceField
 using Oceananigans.ImmersedBoundaries: GridFittedVerticalBoundaries, PartialCellVerticalBoundaries, GridFittedBoundary
 using Oceananigans.Models: Models, ExplicitFreeSurface, HydrostaticFreeSurfaceModel, ImplicitFreeSurface, PrescribedVelocityFields
@@ -52,6 +53,12 @@ function BuoyancyFormulations.BuoyancyForce(grid::MultiRegionGrids, formulation:
     gravity_unit_vector = validate_unit_vector(gravity_unit_vector)
     return BuoyancyForce(formulation, gravity_unit_vector, nothing)
 end
+
+# Every region has the vertical discretization and the immersed boundary type of the first
+BuoyancyFormulations.materialize_buoyancy(bf::BuoyancyForce, grid::MultiRegionGrids; kw...) = materialize_buoyancy(bf, getregion(grid, 1))
+
+BuoyancyFormulations.horizontal_mean_profile(::MultiRegionGrids, values) =
+    throw(ArgumentError("Reference profiles from horizontal means are not supported on multi-region grids; pass them to RecenteredTEOS10EquationOfState."))
 
 @inline Utils.isregional(pv::PrescribedVelocityFields) = isregional(pv.u) | isregional(pv.v) | isregional(pv.w)
 @inline Utils.regions(pv::PrescribedVelocityFields)    = regions(pv[findfirst(isregional, (pv.u, pv.v, pv.w))])

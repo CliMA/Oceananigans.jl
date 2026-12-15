@@ -24,6 +24,14 @@ const LaterallyVaryingΔzGrid = Union{PCBIBG, MutableGridOfSomeKind}
 @inline Grids.column_depthᶜᶠᵃ(i, j, k, grid::MutableGridOfSomeKind, η) = mutable_column_depth(static_column_depthᶜᶠᵃ(i, j, grid),  ℑyᵃᶠᵃ(i, j, k, grid, η))
 @inline Grids.column_depthᶠᶠᵃ(i, j, k, grid::MutableGridOfSomeKind, η) = mutable_column_depth(static_column_depthᶠᶠᵃ(i, j, grid), ℑxyᶠᶠᵃ(i, j, k, grid, η))
 
+# The stretching perturbation ε = η / h = σ - 1 of column (i, j), computed from `η` and `h` directly and
+# never as `σ - 1`, which cancels in single precision. Dry columns (h = 0) have σ = 1, so that ε = 0.
+@inline function stretching_perturbationᶜᶜᵃ(i, j, k, grid::MutableGridOfSomeKind)
+    h = static_column_depthᶜᶜᵃ(i, j, grid)
+    η = @inbounds grid.z.ηⁿ[i, j, 1]
+    return ifelse(h == 0, zero(grid), η / h)
+end
+
 const MutableImmersedTopGrid = ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Bounded, <:UnderlyingMutableGrid,
                                                     <:Union{GridFittedWithTop, PartialCellWithTop}}
 
@@ -43,6 +51,15 @@ end
 @inline Grids.column_depthᶠᶜᵃ(i, j, k, grid::MutableImmersedTopGrid, η) = static_column_depthᶠᶜᵃ(i, j, grid) * ℑxᶠᵃᵃ(i, j, k, grid, σⁿ, η)
 @inline Grids.column_depthᶜᶠᵃ(i, j, k, grid::MutableImmersedTopGrid, η) = static_column_depthᶜᶠᵃ(i, j, grid) * ℑyᵃᶠᵃ(i, j, k, grid, σⁿ, η)
 @inline Grids.column_depthᶠᶠᵃ(i, j, k, grid::MutableImmersedTopGrid, η) = static_column_depthᶠᶠᵃ(i, j, grid) * ℑxyᶠᶠᵃ(i, j, k, grid, σⁿ, η)
+
+# With z = r σ + η and σ = 1 + η / h, a surface of constant `r` is displaced by z - r = η (h + r) / h.
+# This is computed from `η` and `h` directly, never as `z - r` or from `σ - 1`, which cancel in single precision.
+# Dry columns (h = 0) have σ = 1, so that z - r = η.
+@inline function Grids.level_displacementᶜᶜᵃ(i, j, r, grid::MutableGridOfSomeKind)
+    h = static_column_depthᶜᶜᵃ(i, j, grid)
+    η = @inbounds grid.z.ηⁿ[i, j, 1]
+    return ifelse(h == 0, η, η * (h + r) / h)
+end
 
 # Convenience methods
 @inline Grids.column_depthᶜᶜᵃ(i, j, grid) = static_column_depthᶜᶜᵃ(i, j, grid)

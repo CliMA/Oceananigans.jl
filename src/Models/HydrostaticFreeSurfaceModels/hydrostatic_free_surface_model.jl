@@ -449,6 +449,7 @@ function Oceananigans.prognostic_state(model::HydrostaticFreeSurfaceModel)
             coriolis = prognostic_state(model.coriolis),
             auxiliary_fields = prognostic_state(model.auxiliary_fields),
             vertical_coordinate = prognostic_state(model.vertical_coordinate, model.grid),
+            buoyancy = prognostic_state(model.buoyancy),
             biogeochemistry = prognostic_state(model.biogeochemistry))
 end
 
@@ -463,6 +464,7 @@ function Oceananigans.restore_prognostic_state!(restored::HydrostaticFreeSurface
     restore_prognostic_state!(restored.closure_fields, from.closure_fields)
     restore_prognostic_state!(restored.auxiliary_fields, from.auxiliary_fields)
     restore_prognostic_state!(restored.vertical_coordinate, restored.grid, from.vertical_coordinate)
+    restore_prognostic_state!(restored.buoyancy, get(from, :buoyancy, nothing))
     restore_prognostic_state!(restored.biogeochemistry, from.biogeochemistry)
     return restored
 end
