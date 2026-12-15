@@ -106,7 +106,7 @@ function time_step!(model::AbstractModel{<:SSPRungeKutta3TimeStepper}, Δt; call
             model.clock.last_Δt = Δt
         end
 
-        update_stage_state!(model, stage, callbacks)
+        update_stage_state!(model, callbacks)
     end
 
     model.clock.iteration += 1
@@ -128,12 +128,12 @@ blended with the state cached at `tⁿ` by the Shu-Osher pair `(a, b)`. Implemen
 function ssp_substep! end
 
 """
-    update_stage_state!(model, stage, callbacks)
+    update_stage_state!(model, callbacks)
 
-Update the auxiliary state of `model` at the end of `stage` of a strong-stability-preserving Runge-Kutta step.
+Update the auxiliary state of `model` at the end of stage `model.clock.stage` of a strong-stability-preserving Runge-Kutta step.
 Defaults to `update_state!(model, callbacks)`; models extend it to do less work between stages.
 """
-update_stage_state!(model, stage, callbacks) = update_state!(model, callbacks)
+update_stage_state!(model, callbacks) = update_state!(model, callbacks)
 
 """
     finalize_time_step!(model, Δt, callbacks)
