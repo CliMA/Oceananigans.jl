@@ -250,7 +250,7 @@ end
 #####
 
 const tripolar_config = (
-    size = (16, 16, 4),
+    size = (16, 20, 4),
     z = (-100, 0),
     halo = (4, 4, 4),
     north_poles_latitude = 55,
