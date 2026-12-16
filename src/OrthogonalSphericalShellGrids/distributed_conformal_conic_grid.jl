@@ -5,11 +5,8 @@ const DistributedConformalConicGrid{FT, TX, TY, TZ, Z, CC, FC, CF, FF} =
     OrthogonalSphericalShellGrid{FT, TX, TY, TZ, Z, <:ConformalConic, CC, FC, CF, FF, <:Distributed}
 
 # The map with its first cell moved by `(i₀, j₀)` cells
-function shift_conformal_conic(mapping::ConformalConic, i₀, j₀)
-    x₁ = mapping.x₁ + i₀ * mapping.Δx
-    y₁ = mapping.y₁ + j₀ * mapping.Δy
-    return ConformalConic(ntuple(n -> getfield(mapping, n), 10)..., x₁, y₁, mapping.Δx, mapping.Δy)
-end
+shift_conformal_conic(mapping::ConformalConic, i₀, j₀) =
+    with_first_cell(mapping, mapping.x₁ + i₀ * mapping.Δx, mapping.y₁ + j₀ * mapping.Δy)
 
 # The number of cells before the rank's first cell, in x and y
 function rank_offsets(arch::Distributed, (Nx, Ny, _))

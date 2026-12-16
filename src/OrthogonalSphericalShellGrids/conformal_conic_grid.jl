@@ -24,6 +24,24 @@ struct ConformalConic{FT}
     Δy :: FT
 end
 
+# The same map with its first cell at `(x₁, y₁)`: every other field copied by name
+function with_first_cell(map::ConformalConic{FT}, x₁, y₁) where FT
+    return ConformalConic(map.central_longitude,
+                          map.latitude_of_origin,
+                          map.standard_parallel_1,
+                          map.standard_parallel_2,
+                          map.false_easting,
+                          map.false_northing,
+                          map.radius,
+                          map.cone_constant,
+                          map.scale_constant,
+                          map.origin_radius,
+                          convert(FT, x₁),
+                          convert(FT, y₁),
+                          map.Δx,
+                          map.Δy)
+end
+
 const ConformalConicGrid{FT, TX, TY, TZ, Z} =
     OrthogonalSphericalShellGrid{FT, TX, TY, TZ, Z,
                                  <:ConformalConic} where {FT, TX, TY, TZ, Z}
