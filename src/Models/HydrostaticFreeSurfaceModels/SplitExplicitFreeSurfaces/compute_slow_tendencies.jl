@@ -33,5 +33,7 @@ function HydrostaticFreeSurfaceModels.compute_free_surface_tendency!(grid, model
 
     fill_halo_regions!((GUⁿ, GVⁿ); async=true)
 
+    @apply_regionally store_stage_slow_forcing!(free_surface.slow_forcing, grid, GUⁿ, GVⁿ, model.pressure.pHY′, model.clock.stage)
+
     return nothing
 end
