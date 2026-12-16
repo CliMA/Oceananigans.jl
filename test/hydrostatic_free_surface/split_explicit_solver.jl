@@ -56,7 +56,7 @@ clock = Clock{Float64}(time=0)
                 Nsubsteps = calculate_substeps(sefs.substepping, 1)
                 fractional_Δt, weights, transport_weights = calculate_adaptive_settings(sefs.substepping, Nsubsteps) # barotropic time step in fraction of baroclinic step and averaging weights
 
-                iterate_split_explicit!(sefs, grid, GU, GV, Δτ, noforcing, clock, weights, transport_weights, Val(1))
+                iterate_split_explicit!(sefs, grid, GU, GV, Δτ, noforcing, clock, clock.time, weights, transport_weights, Val(1))
 
                 U_computed = Array(U.data.parent)[2:Nx+1, 2:Ny+1]
                 U_exact = (reshape(-cos.(grid.xᶠᵃᵃ), (length(grid.xᶜᵃᵃ), 1)).+reshape(0 * grid.yᵃᶜᵃ, (1, length(grid.yᵃᶜᵃ))))[2:Nx+1, 2:Ny+1]
@@ -93,9 +93,9 @@ clock = Clock{Float64}(time=0)
                 weights = sefs.substepping.averaging_weights
 
                 for _ in 1:Nt
-                    iterate_split_explicit!(sefs, grid, GU, GV, Δτ, noforcing, clock, weights, weights, Val(1))
+                    iterate_split_explicit!(sefs, grid, GU, GV, Δτ, noforcing, clock, clock.time, weights, weights, Val(1))
                 end
-                iterate_split_explicit!(sefs, grid, GU, GV, Δτ, noforcing, clock, weights, weights, Val(1))
+                iterate_split_explicit!(sefs, grid, GU, GV, Δτ, noforcing, clock, clock.time, weights, weights, Val(1))
 
                 U_computed = Array(deepcopy(interior(U)))
                 η_computed = Array(deepcopy(interior(η)))
@@ -140,7 +140,7 @@ clock = Clock{Float64}(time=0)
                 fractional_Δt, weights, transport_weights = calculate_adaptive_settings(sefs.substepping, Nsubsteps) # barotropic time step in fraction of baroclinic step and averaging weights
 
                 for step in 1:Nsubsteps
-                    iterate_split_explicit!(sefs, grid, GU, GV, Δτ, noforcing, clock, weights, transport_weights, Val(1))
+                    iterate_split_explicit!(sefs, grid, GU, GV, Δτ, noforcing, clock, clock.time, weights, transport_weights, Val(1))
                 end
 
                 U_computed = Array(deepcopy(interior(U)))
@@ -201,9 +201,9 @@ clock = Clock{Float64}(time=0)
 
                 weights = sefs.substepping.averaging_weights
                 for i in 1:Nt
-                    iterate_split_explicit!(sefs, grid, GU, GV, Δτ, noforcing, clock, weights, weights, Val(1))
+                    iterate_split_explicit!(sefs, grid, GU, GV, Δτ, noforcing, clock, clock.time, weights, weights, Val(1))
                 end
-                iterate_split_explicit!(sefs, grid, GU, GV, Δτ, noforcing, clock, weights, weights, Val(1))
+                iterate_split_explicit!(sefs, grid, GU, GV, Δτ, noforcing, clock, clock.time, weights, weights, Val(1))
 
                 η_mean_after = mean(Array(interior(η)))
 
@@ -296,11 +296,11 @@ end # end of testset loop
         Δτ = 1.0
         fractional_Δt, weights, transport_weights = calculate_adaptive_settings(sefs_extend.substepping, Nsubsteps)
 
-        iterate_split_explicit!(sefs_extend, sefs_extend.displacement.grid, GU, GV, Δτ, noforcing, clock, weights, transport_weights, Val(Nsubsteps))
+        iterate_split_explicit!(sefs_extend, sefs_extend.displacement.grid, GU, GV, Δτ, noforcing, clock, clock.time, weights, transport_weights, Val(Nsubsteps))
 
         fractional_Δt, weights, transport_weights = calculate_adaptive_settings(sefs_fill.substepping, Nsubsteps)
 
-        iterate_split_explicit!(sefs_fill, grid, GU, GV, Δτ, noforcing, clock, weights, transport_weights, Val(Nsubsteps))
+        iterate_split_explicit!(sefs_fill, grid, GU, GV, Δτ, noforcing, clock, clock.time, weights, transport_weights, Val(Nsubsteps))
 
         # Compare: both should give the same interior result
         η_extend = Array(interior(sefs_extend.displacement))
@@ -351,7 +351,7 @@ end
             set!(free_surface.displacement, (λ, φ, z) -> cosd(φ) * sind(λ - 20) + cosd(φ)^3 * cosd(3λ))
 
             fractional_Δt, weights, transport_weights = calculate_adaptive_settings(free_surface.substepping, Nsubsteps)
-            iterate_split_explicit!(free_surface, grid, GU, GV, Δτ, noforcing, clock, weights, transport_weights, Val(Nsubsteps))
+            iterate_split_explicit!(free_surface, grid, GU, GV, Δτ, noforcing, clock, clock.time, weights, transport_weights, Val(Nsubsteps))
 
             return free_surface
         end
