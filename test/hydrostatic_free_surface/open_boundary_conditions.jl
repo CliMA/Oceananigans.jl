@@ -3,8 +3,9 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 using Oceananigans
 using Oceananigans.BoundaryConditions: GravityWaveRadiation, NormalRadiation, GravityWaveRadiationBoundaryCondition, SurfaceWaveRadiationBoundaryCondition, fill_halo_regions!
 using Oceananigans.BoundaryConditions: ObliqueRadiation, oblique_radiation_update, normal_radiation_update
-using Oceananigans.BoundaryConditions: TracerReservoir, reservoir_update
+using Oceananigans.BoundaryConditions: TracerReservoir, reservoir_update, TransportTimeSeries
 using Oceananigans.Units
+using Oceananigans.Grids: MutableVerticalDiscretization
 using Oceananigans.MultiRegion: MultiRegionGrid, XPartition
 using Statistics: mean
 using Test
@@ -772,6 +773,132 @@ function test_gravity_wave_target_transport()
     return pinned && flat && drift && inert && wet_only && rejected
 end
 
+#####
+##### Test: exporting the free surface forcing through the targeted sides
+#####
+# A uniform surface freshwater flux on a z★ grid with land in the south raises the mean free surface by Jʷ Δt per
+# step; with `export_free_surface_forcing` the targeted sides carry it out in proportion to their wet lengths.
+
+function test_free_surface_forcing_export()
+    Nx, Ny, H = 8, 8, 10.0
+    Lx = Ly = 1e4
+    bottom = GridFittedBottom((x, y) -> y < Ly / 4 ? 0 : -H)
+    underlying_grid(topology) = RectilinearGrid(size = (Nx, Ny, 2), halo = (3, 3, 3), x = (0, Lx), y = (0, Ly),
+                                                z = MutableVerticalDiscretization((-H, 0)), topology = topology)
+    grid = ImmersedBoundaryGrid(underlying_grid((Open, Open, Bounded)), bottom)
+    wall_grid = ImmersedBoundaryGrid(underlying_grid((Bounded, Bounded, Bounded)), bottom)
+    Q, Jʷ, Δt, steps = 200.0, 1e-6, 30.0, 20
+
+    flather(target) = GravityWaveRadiationBoundaryCondition((0, 0); target_transport = target)
+    wet = Ny÷4+1:Ny
+    mean_η(model) = sum(interior(model.free_surface.displacement, :, wet, :)) / (Nx * length(wet))
+
+    function uniform_freshwater_flux()
+        flux = Field{Center, Center, Nothing}(grid)
+        set!(flux, (x, y) -> y < Ly / 4 ? 0 : Jʷ)
+        return flux
+    end
+
+    # The export follows the forcing at the clock the substeps use, so a forcing that varies within the step stays balanced
+    varying_freshwater_flux = Forcing((x, y, z, t) -> ifelse(y < Ly / 4, zero(t), Jʷ * (1 + t / (Δt * steps))))
+
+    function run_model(export_free_surface_forcing, target = Q;
+                       surface_freshwater_flux = uniform_freshwater_flux(), timestepper = :QuasiAdamsBashforth2)
+        boundary_conditions = (U = FieldBoundaryConditions(west = flather(target), east = flather(target)),
+                               V = FieldBoundaryConditions(south = flather(0), north = flather(0)),
+                               u = zero_normal_flow(:west, :east), v = zero_normal_flow(:south, :north))
+        free_surface = SplitExplicitFreeSurface(grid; substeps = 4, export_free_surface_forcing)
+        model = HydrostaticFreeSurfaceModel(grid; boundary_conditions, free_surface, timestepper, buoyancy = nothing, tracers = (),
+                                            forcing = (; η = surface_freshwater_flux))
+        η₀ = mean_η(model)
+        for _ in 1:steps
+            time_step!(model, Δt)
+        end
+        return mean_η(model) - η₀, model.free_surface.boundary_transport
+    end
+
+    rise, _ = run_model(false)
+    held, forcing_export = run_model(true)
+
+    raised = isapprox(rise, Jʷ * Δt * steps; rtol = 1e-6)
+    flat = abs(held) < 1e-6 * Jʷ * Δt * steps
+    exported = isapprox(forcing_export.exported_volume_flux[], Jʷ * Lx * Ly * 3 / 4; rtol = 1e-12)
+
+    # the west and east faces are wet over 3/4 of their length, the south face is dry
+    shares = map(target -> target.outward_share, forcing_export.boundary_transport.targets)
+    split = shares.west ≈ -3/10 && shares.east ≈ 3/10 && shares.south == 0 && shares.north ≈ 4/10
+
+    # west and east share a `NetInflow`, which carries their summed share out
+    net_held, net_export = run_model(true, NetInflow(0.0))
+    net_flat = abs(net_held) < 1e-6 * Jʷ * Δt * steps
+    net_shares = map(target -> target.outward_share, net_export.boundary_transport.targets)
+    net_split = net_shares.west ≈ 6/10 && net_shares.east ≈ 6/10 && net_shares.north ≈ 4/10
+
+    varying_flat = all((:QuasiAdamsBashforth2, :SplitRungeKutta3, :SSPRungeKutta3)) do timestepper
+        varying_held, _ = run_model(true; surface_freshwater_flux = varying_freshwater_flux, timestepper)
+        return abs(varying_held) < 1e-6 * Jʷ * Δt * steps
+    end
+
+    untargeted = try
+        HydrostaticFreeSurfaceModel(wall_grid; free_surface = SplitExplicitFreeSurface(wall_grid; substeps = 4, export_free_surface_forcing = true),
+                                    buoyancy = nothing, tracers = ())
+        false
+    catch error
+        error isa ArgumentError
+    end
+
+    return raised && flat && exported && split && net_flat && net_split && varying_flat && untargeted
+end
+
+# A time-dependent target is evaluated at the midpoint of each barotropic step, so after a step the face carries the
+# target at tⁿ⁺¹ - Δt / 2, for QuasiAdamsBashforth2, the last stage of SplitRungeKutta3, and the SSPRungeKutta3 blend.
+function test_gravity_wave_time_dependent_target_transport()
+    Nx, Ny, H = 8, 8, 10.0
+    Lx = Ly = 1e4
+    grid = RectilinearGrid(size = (Nx, Ny, 1), x = (0, Lx), y = (0, Ly), z = (-H, 0),
+                           topology = (Open, Bounded, Bounded))
+    Δy = Ly / Ny
+    Q = 200.0
+    Δt, steps = 30.0, 5
+
+    flather(target) = GravityWaveRadiationBoundaryCondition((0, 0); target_transport = target)
+
+    function run_model(west; timestepper = :QuasiAdamsBashforth2)
+        boundary_conditions = (; U = FieldBoundaryConditions(west = flather(west), east = flather(Q)),
+                                 u = zero_normal_flow(:west, :east))
+        model = HydrostaticFreeSurfaceModel(grid; boundary_conditions, timestepper,
+                                            free_surface = SplitExplicitFreeSurface(grid; substeps = 4),
+                                            buoyancy = nothing, tracers = ())
+        for _ in 1:steps
+            time_step!(model, Δt)
+        end
+        return model
+    end
+
+    west_transport(model) = sum(interior(model.free_surface.barotropic_velocities.U, 1, :, 1)) * Δy
+
+    series = TransportTimeSeries([0, 10Δt], [Q, 3Q])
+    with_series = run_model(series)
+    follows_series = isapprox(west_transport(with_series), series(with_series.clock.time - Δt / 2); rtol = 1e-12)
+
+    with_series_rk = run_model(series; timestepper = :SplitRungeKutta3)
+    follows_series_rk = isapprox(west_transport(with_series_rk), series(with_series_rk.clock.time - Δt / 2); rtol = 1e-12)
+
+    with_series_ssp = run_model(series; timestepper = :SSPRungeKutta3)
+    follows_series_ssp = isapprox(west_transport(with_series_ssp), series(with_series_ssp.clock.time - Δt / 2); rtol = 1e-12)
+
+    ramp = 2Q / 10Δt
+    with_callable = run_model(grid -> (t -> Q + ramp * t))
+    follows_callable = isapprox(west_transport(with_callable), west_transport(with_series); rtol = 1e-12)
+
+    constant_series = run_model(TransportTimeSeries([0, 10Δt], [Q, Q]))
+    constant_number = run_model(Q)
+    matches_number = interior(constant_series.free_surface.barotropic_velocities.U) ==
+                     interior(constant_number.free_surface.barotropic_velocities.U)
+
+    return follows_series && follows_series_rk && follows_series_ssp && follows_callable && matches_number
+end
+
 const latest_boundary_read_time = Ref(-Inf)
 const exterior_target_reads     = Ref(0)
 
@@ -962,11 +1089,12 @@ function test_gravity_wave_net_inflow()
     Q = 200.0
     Δt, steps = 30.0, 10
 
-    function run_model(target)
+    function run_model(target; timestepper = :QuasiAdamsBashforth2)
         west = GravityWaveRadiationBoundaryCondition((Q / Ly, 0); target_transport = target)
         east = GravityWaveRadiationBoundaryCondition((0, 0); target_transport = target)
         boundary_conditions = (; U = FieldBoundaryConditions(; west, east), u = zero_normal_flow(:west, :east))
-        model = HydrostaticFreeSurfaceModel(grid; boundary_conditions, free_surface = SplitExplicitFreeSurface(grid; substeps = 4),
+        model = HydrostaticFreeSurfaceModel(grid; boundary_conditions, timestepper,
+                                            free_surface = SplitExplicitFreeSurface(grid; substeps = 4),
                                             buoyancy = nothing, tracers = ())
         for _ in 1:steps
             time_step!(model, Δt)
@@ -995,7 +1123,17 @@ function test_gravity_wave_net_inflow()
     time_step!(changing, Δt)
     following = isapprox(net_inflow(changing), Q / 4; rtol = 1e-12)
 
-    return shared && rising && following
+    series = TransportTimeSeries([0, 20Δt], [0, Q])
+    follows_series = all((:QuasiAdamsBashforth2, :SplitRungeKutta3, :SSPRungeKutta3)) do timestepper
+        varying = run_model(NetInflow(series); timestepper)
+        return isapprox(net_inflow(varying), series(varying.clock.time - Δt / 2); rtol = 1e-12)
+    end
+
+    ramp(t) = Q * t / (20Δt)
+    functional = run_model(NetInflow(ramp))
+    follows_function = isapprox(net_inflow(functional), ramp(functional.clock.time - Δt / 2); rtol = 1e-12)
+
+    return shared && rising && following && follows_series && follows_function
 end
 
 # With the exterior free surface δ above the model's on both sides, Flather lets in √(gH) δ per unit length on every
@@ -1031,8 +1169,32 @@ end
         @test test_gravity_wave_target_transport()
     end
 
+    @testset "GravityWaveRadiation with a time-dependent target_transport" begin
+        @test test_gravity_wave_time_dependent_target_transport()
+    end
+
+    @testset "SplitExplicitFreeSurface exports the free surface forcing through targeted sides" begin
+        @test test_free_surface_forcing_export()
+    end
+
+    @testset "TransportTimeSeries rejects ill-formed times" begin
+        @test_throws ArgumentError TransportTimeSeries([0], [1.0])
+        @test_throws ArgumentError TransportTimeSeries([0, 0], [1.0, 2.0])
+        @test_throws ArgumentError TransportTimeSeries([1, 0], [1.0, 2.0])
+        @test_throws ArgumentError TransportTimeSeries([0, 1], [1.0])
+    end
+
     @testset "GravityWaveRadiation sides sharing a NetInflow" begin
         @test test_gravity_wave_net_inflow()
+    end
+
+    @testset "Sides carrying different NetInflow are rejected" begin
+        grid = RectilinearGrid(size = (4, 4, 1), x = (0, 1), y = (0, 1), z = (-1, 0), topology = (Open, Bounded, Bounded))
+        west = GravityWaveRadiationBoundaryCondition((0, 0); target_transport = NetInflow(1))
+        east = GravityWaveRadiationBoundaryCondition((0, 0); target_transport = NetInflow(2))
+        boundary_conditions = (; U = FieldBoundaryConditions(; west, east), u = zero_normal_flow(:west, :east))
+        @test_throws ArgumentError HydrostaticFreeSurfaceModel(grid; boundary_conditions, buoyancy = nothing, tracers = (),
+                                                               free_surface = SplitExplicitFreeSurface(grid; substeps = 4))
     end
 
     @testset "NetInflow shifted ∝ √H moves no water for a common exterior datum" begin
