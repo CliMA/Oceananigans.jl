@@ -64,7 +64,6 @@ function materialize_slow_forcing(sf::ProgressiveSlowForcing, grid, u_bcs, v_bcs
     Gⱽ = ntuple(m -> Field{Center, Face, Nothing}(grid, boundary_conditions = v_bcs), M)
 
     FT = eltype(grid)
-    
     weights = map(sf.weights) do (w₀, w₁, w₂)
         return (convert.(FT, w₀), convert.(FT, w₁), convert.(FT, w₂))
     end
