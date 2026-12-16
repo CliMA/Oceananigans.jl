@@ -144,7 +144,7 @@ If you use Oceananigans for your research, teaching, or fun 🤩, everyone in ou
 if you credit Oceananigans by name.
 
 The community has published a number of articles describing the development of Oceananigans,
-including a recent [preprint submitted to the Journal of Advances in Modeling Earth Systems](https://doi.org/10.48550/arXiv.2502.14148) that presents an overview of all the things that make Oceananigans unique:
+including a recent [preprint to appear in the Journal of Advances in Modeling Earth Systems](https://doi.org/10.48550/arXiv.2502.14148) that presents an overview of all the things that make Oceananigans unique:
 
 > "High-level, efficient ocean modeling at all scales with Oceananigans"
 >
@@ -152,7 +152,7 @@ including a recent [preprint submitted to the Journal of Advances in Modeling Ea
 > Chris Hill, Tomas Chor, Jago Strong-Wright, Xin Kai Lee, Francis Poulin, Andre Souza, Keaton J. Burns,
 > Siddhartha Bishnu, John Marshall, and Raffaele Ferrari
 >
-> submitted to the Journal of Advances in Modeling Earth Systems, arXiv:[2502.14148](https://doi.org/10.48550/arXiv.2502.14148)
+> to appear in the Journal of Advances in Modeling Earth Systems, arXiv:[2502.14148](https://doi.org/10.48550/arXiv.2502.14148)
 
 <details><summary>bibtex</summary>
   <pre><code>@article{Oceananigans-overview-paper-2025,
@@ -163,7 +163,7 @@ including a recent [preprint submitted to the Journal of Advances in Modeling Ea
   archivePrefix = {arXiv},
   eprint = {2502.14148},
   doi = {10.48550/arXiv.2502.14148},
-  notes = {submitted to the Journal of Advances in Modeling Earth Systems},
+  notes = {to appear in the Journal of Advances in Modeling Earth Systems},
 }</code></pre>
 </details>
 
@@ -177,7 +177,7 @@ the features they describe! Also, if you have developed a new feature in Oceanan
   *This paper describes the development of NORi, a machine-learning-augmented parameterization for ocean boundary layer mixing,
   trained and validated using large eddy simulations with Oceananigans and tested in a centennial double-gyre simulation.*
 
-* **Silvestri et al. (2026), ["A low-storage Runge-Kutta framework for nonlinear free-surface ocean models"](https://doi.org/10.22541/essoar.15002225/v1).**
+* **Silvestri et al. (2026), ["A conservative Runge-Kutta framework for non-linear free-surface ocean models"](https://doi.org/10.22541/essoar.15013755/v1).**
 
   *This paper describes the development of a Runge-Kutta timestepping scheme for the `HydrostaticFreeSurfaceModel`.*
 
