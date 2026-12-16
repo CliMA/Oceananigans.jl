@@ -244,6 +244,16 @@ Architectures.on_architecture(arch, coord::MutableVerticalDiscretization) =
                                   on_architecture(arch, coord.σᶜᶜ⁻),
                                   on_architecture(arch, coord.∂t_σ))
 
+# Grids moved with `on_architecture` are rebuilt from their reference coordinate, so copy the current state over
+copy_vertical_state!(target, source) = nothing
+
+function copy_vertical_state!(target::MutableVerticalDiscretization, source::MutableVerticalDiscretization)
+    for name in (:ηⁿ, :σᶜᶜⁿ, :σᶠᶜⁿ, :σᶜᶠⁿ, :σᶠᶠⁿ, :σ⁻¹ᶜᶜⁿ, :σ⁻¹ᶠᶜⁿ, :σ⁻¹ᶜᶠⁿ, :σ⁻¹ᶠᶠⁿ, :σᶜᶜ⁻, :∂t_σ)
+        copyto!(parent(getproperty(target, name)), parent(getproperty(source, name)))
+    end
+    return nothing
+end
+
 #####
 ##### Nodes and spacings (common to every grid)...
 #####
