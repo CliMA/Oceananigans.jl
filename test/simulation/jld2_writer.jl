@@ -1,10 +1,22 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Oceananigans.Fields: FunctionField, ZeroField, OneField, ConstantField
+using Oceananigans.OutputWriters: spawn_write
 
 #####
 ##### JLD2Writer tests
 #####
+
+function test_background_write_while_main_thread_is_busy()
+    task = spawn_write(() -> nothing)
+    start_time = time_ns()
+    # Wait without yielding, so that the write cannot borrow this thread
+    while !istaskdone(task) && time_ns() - start_time < 10e9
+        GC.safepoint()
+    end
+    @test istaskdone(task)
+    return nothing
+end
 
 function test_jld2_constant_field_output(arch)
     grid = RectilinearGrid(arch, size=(1, 1, 1), extent=(1, 1, 1))
@@ -637,6 +649,9 @@ for arch in archs
         test_jld2_size_file_splitting(arch, true)
 
         test_asynchronous_output(JLD2Writer, arch)
+
+        has_spare_thread = Threads.nthreads(:default) > 1 || Threads.threadpool() === :interactive
+        has_spare_thread && test_background_write_while_main_thread_is_busy()
 
         #####
         ##### Time-averaging
