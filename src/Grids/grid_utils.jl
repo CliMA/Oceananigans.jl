@@ -26,12 +26,16 @@ for (instantiated) location `ℓ`, topology `T`, dimension length `N` and halo s
     end
 end
 
+# Horizontal coordinate arrays may carry more halo points than the grid
+@inline coordinate_halo(ξ::AbstractOffsetArray, dim, H) = 1 - firstindex(ξ, dim)
+@inline coordinate_halo(ξ, dim, H) = H
+
 @inline function _property(ξ, ℓx, ℓy, Tx, Ty, Nx, Ny, Hx, Hy, with_halos)
     if with_halos
         return ξ
     else
-        i = interior_parent_indices(ℓx, Tx(), Nx, Hx)
-        j = interior_parent_indices(ℓy, Ty(), Ny, Hy)
+        i = interior_parent_indices(ℓx, Tx(), Nx, coordinate_halo(ξ, 1, Hx))
+        j = interior_parent_indices(ℓy, Ty(), Ny, coordinate_halo(ξ, 2, Hy))
         return view(parent(ξ), i, j)
     end
 end
