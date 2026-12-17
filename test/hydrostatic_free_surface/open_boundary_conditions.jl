@@ -5,6 +5,7 @@ using Oceananigans.BoundaryConditions: GravityWaveRadiation, NormalRadiation, Gr
 using Oceananigans.BoundaryConditions: ObliqueRadiation, oblique_radiation_update, normal_radiation_update
 using Oceananigans.BoundaryConditions: TracerReservoir, reservoir_update
 using Oceananigans.BoundaryConditions: TidalBoundaryValue, BoundaryValueSum, getbc
+using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: RungeKutta3Scheme
 using Oceananigans.Units
 using Oceananigans.MultiRegion: MultiRegionGrid, XPartition
 using Statistics: mean
@@ -866,7 +867,7 @@ function stepped_exterior_states(timestepper)
 end
 
 # The energy a model leaves in the domain after radiating a surface pulse
-function radiated_pulse_energy(timestepper; Lx = 1000.0)
+function radiated_pulse_energy(timestepper; Lx = 1000.0, free_surface_keywords = (;))
     grid  = RectilinearGrid(size = (60, 1, 1), x = (0, Lx), y = (0, 100), z = (-100, 0),
                             topology = (Open, Periodic, Bounded))
     u_bcs = FieldBoundaryConditions(east = NormalFlowBoundaryCondition(0; scheme = NormalRadiation(outflow_timescale = 100.0)),
@@ -879,7 +880,7 @@ function radiated_pulse_energy(timestepper; Lx = 1000.0)
                                     west = SurfaceWaveRadiationBoundaryCondition())
 
     model = HydrostaticFreeSurfaceModel(grid; timestepper, buoyancy = nothing, tracers = (),
-                                        free_surface = SplitExplicitFreeSurface(grid; substeps = 10),
+                                        free_surface = SplitExplicitFreeSurface(grid; substeps = 10, free_surface_keywords...),
                                         boundary_conditions = (u = u_bcs, U = U_bcs, η = η_bcs))
 
     set!(model, η = (x, y, z) -> 0.01 * exp(-(x - Lx/2)^2 / (2 * (Lx/10)^2)))
@@ -1123,6 +1124,12 @@ end
 
     @testset "SSPRungeKutta3 radiates a surface pulse" begin
         @test radiated_pulse_energy(:SSPRungeKutta3) < 1e-3
+    end
+
+    @testset "RungeKutta3Scheme steps the exterior states at every stage [$timestepper]" for
+        timestepper in (:SplitRungeKutta3, :SSPRungeKutta3)
+
+        @test radiated_pulse_energy(timestepper; free_surface_keywords = (; timestepper = RungeKutta3Scheme())) < 1e-3
     end
 
     @testset "GravityWaveRadiation–SurfaceWaveRadiation default pairing" begin
