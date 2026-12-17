@@ -58,6 +58,8 @@ end
     i, j = @index(Global, NTuple)
     k_top = grid.Nz+1
 
+    Δτ = step_value(Δτ)
+
     cache_previous_velocities!(timestepper, i, j, 1, U, V)
 
     Hᶠᶜ = x_column_depth(i, j, k_top, grid, filled_halos, η) # topology-aware column
@@ -77,6 +79,9 @@ end
 @kernel function _split_explicit_free_surface!(averaging_weight, transport_weight, grid, filled_halos, Δτ, η, U, V, F, clock, η̅, U̅, V̅, Ũ, Ṽ, timestepper)
     i, j = @index(Global, NTuple)
     k_top = grid.Nz+1
+
+    Δτ = step_value(Δτ)
+    clock = step_value(clock)
 
     cache_previous_free_surface!(timestepper, i, j, k_top, η)
 
@@ -225,26 +230,50 @@ function iterate_split_explicit_in_halo!(free_surface, grid, GUⁿ, GVⁿ, Δτ�
 
     exchange_interval = halo_exchange_interval(free_surface, grid, Nsubsteps)
 
-    U_args = (grid, Val(false), Δτᴮ, η, U, V, GUⁿ, GVⁿ, g, timestepper)
-    η_args = (grid, Val(false), Δτᴮ, η, U, V, F, clock, η̅, U̅, V̅, Ũ, Ṽ, timestepper)
+    state_args = (grid, η, U, V)
+    U_args = (GUⁿ, GVⁿ, g, timestepper)
+    η_args = (η̅, U̅, V̅, Ũ, Ṽ, timestepper)
 
-    GC.@preserve U_args η_args begin
+    GC.@preserve state_args U_args η_args begin
         # We need to perform ~50 time-steps which means launching ~100 very small kernels: we are limited by latency of
         # argument conversion to GPU-compatible values. To alleviate this penalty we convert first and then we substep!
+        converted_state_args = convert_to_device(arch, state_args)
         converted_U_args = convert_to_device(arch, U_args)
         converted_η_args = convert_to_device(arch, η_args)
 
-        @unroll for substep in 1:Nsubsteps
-            @inbounds averaging_weight = weights[substep]
-            @inbounds transport_weight = transport_weights[substep]
+        # The values that change from one call to the next, read in the kernels with `step_value`
+        step_values = (; Δτ = Δτᴮ, clock = convert_to_device(arch, clock))
 
-            if exchange_halos(free_surface, substep, exchange_interval)
-                fill_halo_regions!((U, V, η))
-            end
+        # The substeps between two halo exchanges launch only kernels, so each such run can be captured
+        first_substep = 1
+        while first_substep <= Nsubsteps
+            last_substep = min(first_substep + exchange_interval - 1, Nsubsteps)
+            first_substep > 1 && fill_halo_regions!((U, V, η))
 
-            barotropic_velocity_kernel!(converted_U_args...)
-            free_surface_kernel!(averaging_weight, transport_weight, converted_η_args...)
+            launch_captured!(substep_barotropic_mode!, child_architecture(arch), step_values,
+                             barotropic_velocity_kernel!, free_surface_kernel!,
+                             converted_state_args, converted_U_args, F, converted_η_args,
+                             weights, transport_weights, Val(first_substep), Val(last_substep))
+
+            first_substep = last_substep + 1
         end
+    end
+
+    return nothing
+end
+
+function substep_barotropic_mode!(step_values, barotropic_velocity_kernel!, free_surface_kernel!,
+                                  state_args, U_args, F, η_args, weights, transport_weights,
+                                  ::Val{first_substep}, ::Val{last_substep}) where {first_substep, last_substep}
+    grid, η, U, V = state_args
+
+    @unroll for substep in first_substep:last_substep
+        @inbounds averaging_weight = weights[substep]
+        @inbounds transport_weight = transport_weights[substep]
+
+        barotropic_velocity_kernel!(grid, Val(false), step_values.Δτ, η, U, V, U_args...)
+        free_surface_kernel!(averaging_weight, transport_weight, grid, Val(false), step_values.Δτ, η, U, V, F,
+                             step_values.clock, η_args...)
     end
 
     return nothing
