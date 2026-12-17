@@ -1,6 +1,7 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
-using Oceananigans.Advection: div_Uc, materialize_advection, update_advection!, bounds_preserving_limiter, update_bounds_preserving_limiter!
+using Oceananigans.Advection: div_Uc, materialize_advection, update_advection!, bounds_preserving_limiter, update_bounds_preserving_limiter!,
+                              _advective_tracer_flux_x, _advective_tracer_flux_y, _advective_tracer_flux_z, upwind_biased_product
 using Oceananigans.TimeSteppers: AdaptiveVerticallyImplicitDiscretization
 using Oceananigans.Operators: Vᶜᶜᶜ
 using Random
@@ -105,6 +106,58 @@ end
             default_cᵐⁱⁿ, default_cᵐᵃˣ = advect_forward_euler!(grid, scheme, c, U, N, 100, courant_number)
 
             @test default_cᵐⁱⁿ < -1e-12 || default_cᵐᵃˣ > 1 + 1e-12
+        end
+
+        # The limiter θ blends each face's reconstruction between the WENO value (θ = 1) and the
+        # value in the cell it was made in (θ = 0), which makes the face flux first-order upwind.
+        @testset "Limited face fluxes" begin
+            grid, bounded, c, U = periodic_advection_setup(5, (0, 1), N)
+            unbounded = materialize_advection(WENO(order=5), grid)
+
+            Random.seed!(1234)
+            set!(c, (x, y, z) -> rand())
+            set!(U.u, (x, y, z) -> rand() - 1/2)
+            set!(U.v, (x, y, z) -> rand() - 1/2)
+            set!(U.w, (x, y, z) -> rand() - 1/2)
+            foreach(fill_halo_regions!, (c, U...))
+
+            θ = bounded.bounds.limiter
+            interior_faces = Iterators.product(1:N, 1:N, 1:N)
+
+            fill!(θ, 1)
+            @test all(interior_faces) do (i, j, k)
+                (_advective_tracer_flux_x(i, j, k, grid, bounded, U.u, c) ≈ _advective_tracer_flux_x(i, j, k, grid, unbounded, U.u, c) &&
+                 _advective_tracer_flux_y(i, j, k, grid, bounded, U.v, c) ≈ _advective_tracer_flux_y(i, j, k, grid, unbounded, U.v, c) &&
+                 _advective_tracer_flux_z(i, j, k, grid, bounded, U.w, c) ≈ _advective_tracer_flux_z(i, j, k, grid, unbounded, U.w, c))
+            end
+
+            fill!(θ, 0)
+            Δx, Δy, Δz = 1/N, 1/N, 1/N
+            @test all(interior_faces) do (i, j, k)
+                (_advective_tracer_flux_x(i, j, k, grid, bounded, U.u, c) ≈ Δy * Δz * upwind_biased_product(U.u[i, j, k], c[i-1, j, k], c[i, j, k]) &&
+                 _advective_tracer_flux_y(i, j, k, grid, bounded, U.v, c) ≈ Δx * Δz * upwind_biased_product(U.v[i, j, k], c[i, j-1, k], c[i, j, k]) &&
+                 _advective_tracer_flux_z(i, j, k, grid, bounded, U.w, c) ≈ Δx * Δy * upwind_biased_product(U.w[i, j, k], c[i, j, k-1], c[i, j, k]))
+            end
+        end
+
+        @testset "FluxFormAdvection limits every direction" begin
+            grid, bounded, c, U = periodic_advection_setup(5, (0, 1), N)
+            flux_form = materialize_advection(FluxFormAdvection(WENO(order=5, bounds=(0, 1)), WENO(order=5, bounds=(0, 1)),
+                                                                WENO(order=5, bounds=(0, 1))), grid)
+
+            Random.seed!(1234)
+            set!(c, (x, y, z) -> rand() > 0.5 ? 1 : rand())
+            set!(U.u, 1)
+            set!(U.v, 0.7)
+            set!(U.w, -0.3)
+            foreach(fill_halo_regions!, (c, U...))
+
+            update_bounds_preserving_limiter!(bounded, grid, c)
+            update_bounds_preserving_limiter!(flux_form, grid, c)
+
+            @test all(Iterators.product(1:N, 1:N, 1:N)) do (i, j, k)
+                div_Uc(i, j, k, grid, flux_form, U, c) ≈ div_Uc(i, j, k, grid, bounded, U, c)
+            end
         end
     end
 
