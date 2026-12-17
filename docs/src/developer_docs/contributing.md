@@ -184,9 +184,24 @@ to instantiate the documentation environment and then
 JULIA_DEBUG=Documenter julia --project=docs/ docs/make.jl
 ```
 
-If the documentation built is successful, you can open `docs/build/index.html` in your favorite browser.Providing the environment variable
-`JULIA_DEBUG=Documenter` will provide with more information in the documentation build process and
-thus help figuring out a potential bug.
+If the documentation build is successful, preview the generated VitePress site from the `docs`
+directory:
+
+```console
+cd docs
+npm install
+npm run docs:dev
+```
+
+Open the local URL printed by VitePress (typically `http://localhost:5173/`). The development
+server watches the generated documentation and refreshes the browser when it changes. The VitePress
+output is generated under `docs/build/.documenter`, so `docs/build/index.html` is not the entry
+point to open directly.
+
+For a production-style preview, run `npm run docs:build` followed by `npm run docs:preview`, and
+open the URL printed by VitePress. Providing the environment variable `JULIA_DEBUG=Documenter`
+gives more information during the Julia documentation build and can help diagnose a potential
+bug.
 
 ## Compiler annotations
 
