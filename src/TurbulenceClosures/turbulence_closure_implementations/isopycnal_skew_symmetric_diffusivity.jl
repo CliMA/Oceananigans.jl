@@ -115,12 +115,25 @@ function Adapt.adapt_structure(to, closure::ISSD{TD, A, <:Any, <:Any, <:Any, <:A
                                                        Adapt.adapt(to, closure.slope_limiter))
 end
 
+# The triad slopes and their tapering factors depend only on buoyancy and the grid, so they are computed
+# once per `update_state!` into cell-centered fields rather than on every face of every tracer. ϵ and S are
+# stored separately so that the fluxes keep their floating-point expression order.
+#
+# The kernel fills every index the fluxes read except the vertical halo levels k = 0 and k = Nz+1, which only
+# enter the bottom and top z-fluxes: there the tapering factors are zero, as the fields are. The fields get no
+# boundary conditions, because a halo fill would overwrite the horizontal halo values the kernel computed.
+const triad_field_names = (:ϵx⁺⁺, :ϵx⁺⁻, :ϵx⁻⁺, :ϵx⁻⁻, :ϵy⁺⁺, :ϵy⁺⁻, :ϵy⁻⁺, :ϵy⁻⁻,
+                           :Sx⁺⁺, :Sx⁺⁻, :Sx⁻⁺, :Sx⁻⁻, :Sy⁺⁺, :Sy⁺⁻, :Sy⁻⁺, :Sy⁻⁻)
+
 function build_closure_fields(grid, clock, tracer_names, bcs, closure::FlavorOfISSD{TD, A}) where {TD, A}
+    triads = NamedTuple{triad_field_names}(Tuple(Field{Center, Center, Center}(grid; boundary_conditions = nothing)
+                                                 for _ in triad_field_names))
+
     closure_fields = if TD() isa VerticallyImplicitTimeDiscretization
         # Precompute the _tapered_ 33 component of the isopycnal rotation tensor
-        (; ϵκR₃₃ = ZFaceField(grid))
+        merge((; ϵκR₃₃ = ZFaceField(grid)), triads)
     else
-        NamedTuple()
+        triads
     end
 
     if A() isa AdvectiveFormulation
@@ -138,6 +151,10 @@ function compute_closure_fields!(closure_fields, closure::FlavorOfISSD{TD}, mode
     tracers = buoyancy_tracers(model)
     buoyancy = buoyancy_force(model)
 
+    launch!(arch, grid, parameters,
+            triad_compute_tapered_slopes!,
+            closure_fields, grid, closure, buoyancy, tracers)
+
     if TD() isa VerticallyImplicitTimeDiscretization
         launch!(arch, grid, parameters,
                 triad_compute_tapered_R₃₃!,
@@ -154,7 +171,34 @@ end
     closure = getclosure(i, j, closure)
     κ  = closure.κ_symmetric
     sl = closure.slope_limiter
-    @inbounds K.ϵκR₃₃[i, j, k] = ϵκR₃₃(i, j, k, grid, κ, clock, sl, b, C)
+    @inbounds K.ϵκR₃₃[i, j, k] = ϵκR₃₃(i, j, k, grid, κ, clock, K, C)
+end
+
+# The 8 triad slopes and 8 tapering factors that live at each cell
+@kernel function triad_compute_tapered_slopes!(K, grid, closure, b, C)
+    i, j, k, = @index(Global, NTuple)
+    closure = getclosure(i, j, closure)
+    sl = closure.slope_limiter
+
+    @inbounds begin
+        K.ϵx⁺⁺[i, j, k] = ϵx⁺⁺(i, j, k, grid, sl, b, C)
+        K.ϵx⁺⁻[i, j, k] = ϵx⁺⁻(i, j, k, grid, sl, b, C)
+        K.ϵx⁻⁺[i, j, k] = ϵx⁻⁺(i, j, k, grid, sl, b, C)
+        K.ϵx⁻⁻[i, j, k] = ϵx⁻⁻(i, j, k, grid, sl, b, C)
+        K.ϵy⁺⁺[i, j, k] = ϵy⁺⁺(i, j, k, grid, sl, b, C)
+        K.ϵy⁺⁻[i, j, k] = ϵy⁺⁻(i, j, k, grid, sl, b, C)
+        K.ϵy⁻⁺[i, j, k] = ϵy⁻⁺(i, j, k, grid, sl, b, C)
+        K.ϵy⁻⁻[i, j, k] = ϵy⁻⁻(i, j, k, grid, sl, b, C)
+
+        K.Sx⁺⁺[i, j, k] = Sx⁺⁺(i, j, k, grid, b, C)
+        K.Sx⁺⁻[i, j, k] = Sx⁺⁻(i, j, k, grid, b, C)
+        K.Sx⁻⁺[i, j, k] = Sx⁻⁺(i, j, k, grid, b, C)
+        K.Sx⁻⁻[i, j, k] = Sx⁻⁻(i, j, k, grid, b, C)
+        K.Sy⁺⁺[i, j, k] = Sy⁺⁺(i, j, k, grid, b, C)
+        K.Sy⁺⁻[i, j, k] = Sy⁺⁻(i, j, k, grid, b, C)
+        K.Sy⁻⁺[i, j, k] = Sy⁻⁺(i, j, k, grid, b, C)
+        K.Sy⁻⁻[i, j, k] = Sy⁻⁻(i, j, k, grid, b, C)
+    end
 end
 
 #####
@@ -245,10 +289,10 @@ end
     κˢ⁺, κᴬ⁺ = κˢ_κᴬᶜᶜᶜ(i-1, j, k, grid, loc, closure, clock, C)
     κˢ⁻, κᴬ⁻ = κˢ_κᴬᶜᶜᶜ(i,   j, k, grid, loc, closure, clock, C)
 
-    ϵ⁺⁺ = ϵx⁺⁺(i-1, j, k, grid, sl, b, C)
-    ϵ⁺⁻ = ϵx⁺⁻(i-1, j, k, grid, sl, b, C)
-    ϵ⁻⁺ = ϵx⁻⁺(i,   j, k, grid, sl, b, C)
-    ϵ⁻⁻ = ϵx⁻⁻(i,   j, k, grid, sl, b, C)
+    ϵ⁺⁺ = (@inbounds K.ϵx⁺⁺[i-1, j, k])
+    ϵ⁺⁻ = (@inbounds K.ϵx⁺⁻[i-1, j, k])
+    ϵ⁻⁺ = (@inbounds K.ϵx⁻⁺[i,   j, k])
+    ϵ⁻⁻ = (@inbounds K.ϵx⁻⁻[i,   j, k])
 
     # Small slope approximation
     ∂x_c = ∂xᵣᶠᶜᶜ(i, j, k, grid, c)
@@ -260,10 +304,10 @@ end
     #           |      |
     # k   ------|------|
 
-    Fx = (ϵ⁺⁺ * (κˢ⁺ * ∂x_c + (κˢ⁺ - κᴬ⁺) * Sx⁺⁺(i-1, j, k, grid, b, C) * ∂zᶜᶜᶠ(i-1, j, k+1, grid, c)) +
-          ϵ⁺⁻ * (κˢ⁺ * ∂x_c + (κˢ⁺ - κᴬ⁺) * Sx⁺⁻(i-1, j, k, grid, b, C) * ∂zᶜᶜᶠ(i-1, j, k,   grid, c)) +
-          ϵ⁻⁺ * (κˢ⁻ * ∂x_c + (κˢ⁻ - κᴬ⁻) * Sx⁻⁺(i,   j, k, grid, b, C) * ∂zᶜᶜᶠ(i,   j, k+1, grid, c)) +
-          ϵ⁻⁻ * (κˢ⁻ * ∂x_c + (κˢ⁻ - κᴬ⁻) * Sx⁻⁻(i,   j, k, grid, b, C) * ∂zᶜᶜᶠ(i,   j, k,   grid, c))) / 4
+    Fx = (ϵ⁺⁺ * (κˢ⁺ * ∂x_c + (κˢ⁺ - κᴬ⁺) * (@inbounds K.Sx⁺⁺[i-1, j, k]) * ∂zᶜᶜᶠ(i-1, j, k+1, grid, c)) +
+          ϵ⁺⁻ * (κˢ⁺ * ∂x_c + (κˢ⁺ - κᴬ⁺) * (@inbounds K.Sx⁺⁻[i-1, j, k]) * ∂zᶜᶜᶠ(i-1, j, k,   grid, c)) +
+          ϵ⁻⁺ * (κˢ⁻ * ∂x_c + (κˢ⁻ - κᴬ⁻) * (@inbounds K.Sx⁻⁺[i,   j, k]) * ∂zᶜᶜᶠ(i,   j, k+1, grid, c)) +
+          ϵ⁻⁻ * (κˢ⁻ * ∂x_c + (κˢ⁻ - κᴬ⁻) * (@inbounds K.Sx⁻⁻[i,   j, k]) * ∂zᶜᶜᶠ(i,   j, k,   grid, c))) / 4
 
     return - Fx
 end
@@ -279,17 +323,17 @@ end
     κˢ⁺, κᴬ⁺ = κˢ_κᴬᶜᶜᶜ(i, j-1, k, grid, loc, closure, clock, C)
     κˢ⁻, κᴬ⁻ = κˢ_κᴬᶜᶜᶜ(i, j,   k, grid, loc, closure, clock, C)
 
-    ϵ⁺⁺ = ϵy⁺⁺(i, j-1, k, grid, sl, b, C)
-    ϵ⁺⁻ = ϵy⁺⁻(i, j-1, k, grid, sl, b, C)
-    ϵ⁻⁺ = ϵy⁻⁺(i, j,   k, grid, sl, b, C)
-    ϵ⁻⁻ = ϵy⁻⁻(i, j,   k, grid, sl, b, C)
+    ϵ⁺⁺ = (@inbounds K.ϵy⁺⁺[i, j-1, k])
+    ϵ⁺⁻ = (@inbounds K.ϵy⁺⁻[i, j-1, k])
+    ϵ⁻⁺ = (@inbounds K.ϵy⁻⁺[i, j,   k])
+    ϵ⁻⁻ = (@inbounds K.ϵy⁻⁻[i, j,   k])
 
     ∂y_c = ∂yᵣᶜᶠᶜ(i, j, k, grid, c)
 
-    Fy = (ϵ⁺⁺ * (κˢ⁺ * ∂y_c + (κˢ⁺ - κᴬ⁺) * Sy⁺⁺(i, j-1, k, grid, b, C) * ∂zᶜᶜᶠ(i, j-1, k+1, grid, c)) +
-          ϵ⁺⁻ * (κˢ⁺ * ∂y_c + (κˢ⁺ - κᴬ⁺) * Sy⁺⁻(i, j-1, k, grid, b, C) * ∂zᶜᶜᶠ(i, j-1, k,   grid, c)) +
-          ϵ⁻⁺ * (κˢ⁻ * ∂y_c + (κˢ⁻ - κᴬ⁻) * Sy⁻⁺(i, j,   k, grid, b, C) * ∂zᶜᶜᶠ(i, j,   k+1, grid, c)) +
-          ϵ⁻⁻ * (κˢ⁻ * ∂y_c + (κˢ⁻ - κᴬ⁻) * Sy⁻⁻(i, j,   k, grid, b, C) * ∂zᶜᶜᶠ(i, j,   k,   grid, c))) / 4
+    Fy = (ϵ⁺⁺ * (κˢ⁺ * ∂y_c + (κˢ⁺ - κᴬ⁺) * (@inbounds K.Sy⁺⁺[i, j-1, k]) * ∂zᶜᶜᶠ(i, j-1, k+1, grid, c)) +
+          ϵ⁺⁻ * (κˢ⁺ * ∂y_c + (κˢ⁺ - κᴬ⁺) * (@inbounds K.Sy⁺⁻[i, j-1, k]) * ∂zᶜᶜᶠ(i, j-1, k,   grid, c)) +
+          ϵ⁻⁺ * (κˢ⁻ * ∂y_c + (κˢ⁻ - κᴬ⁻) * (@inbounds K.Sy⁻⁺[i, j,   k]) * ∂zᶜᶜᶠ(i, j,   k+1, grid, c)) +
+          ϵ⁻⁻ * (κˢ⁻ * ∂y_c + (κˢ⁻ - κᴬ⁻) * (@inbounds K.Sy⁻⁻[i, j,   k]) * ∂zᶜᶜᶠ(i, j,   k,   grid, c))) / 4
 
     return - Fy
 end
@@ -305,15 +349,15 @@ end
     κˢ⁻, κᴬ⁻ = κˢ_κᴬᶜᶜᶜ(i, j, k,   grid, loc, closure, clock, C)
     κˢ⁺, κᴬ⁺ = κˢ_κᴬᶜᶜᶜ(i, j, k-1, grid, loc, closure, clock, C)
 
-    ϵˣ⁻⁻ = ϵx⁻⁻(i, j, k,   grid, sl, b, C)
-    ϵˣ⁺⁻ = ϵx⁺⁻(i, j, k,   grid, sl, b, C)
-    ϵˣ⁻⁺ = ϵx⁻⁺(i, j, k-1, grid, sl, b, C)
-    ϵˣ⁺⁺ = ϵx⁺⁺(i, j, k-1, grid, sl, b, C)
+    ϵˣ⁻⁻ = (@inbounds K.ϵx⁻⁻[i, j, k])
+    ϵˣ⁺⁻ = (@inbounds K.ϵx⁺⁻[i, j, k])
+    ϵˣ⁻⁺ = (@inbounds K.ϵx⁻⁺[i, j, k-1])
+    ϵˣ⁺⁺ = (@inbounds K.ϵx⁺⁺[i, j, k-1])
 
-    ϵʸ⁻⁻ = ϵy⁻⁻(i, j, k,   grid, sl, b, C)
-    ϵʸ⁺⁻ = ϵy⁺⁻(i, j, k,   grid, sl, b, C)
-    ϵʸ⁻⁺ = ϵy⁻⁺(i, j, k-1, grid, sl, b, C)
-    ϵʸ⁺⁺ = ϵy⁺⁺(i, j, k-1, grid, sl, b, C)
+    ϵʸ⁻⁻ = (@inbounds K.ϵy⁻⁻[i, j, k])
+    ϵʸ⁺⁻ = (@inbounds K.ϵy⁺⁻[i, j, k])
+    ϵʸ⁻⁺ = (@inbounds K.ϵy⁻⁺[i, j, k-1])
+    ϵʸ⁺⁺ = (@inbounds K.ϵy⁺⁺[i, j, k-1])
 
     # Triad diagram:
     #
@@ -328,53 +372,52 @@ end
     # |     |     |     |
     # --------------------
 
-    κR₃₁_∂x_c = ((κˢ⁻ + κᴬ⁻) * ϵˣ⁻⁻ * Sx⁻⁻(i, j, k,   grid, b, C) * ∂xᵣᶠᶜᶜ(i,   j, k,   grid, c) +
-                 (κˢ⁻ + κᴬ⁻) * ϵˣ⁺⁻ * Sx⁺⁻(i, j, k,   grid, b, C) * ∂xᵣᶠᶜᶜ(i+1, j, k,   grid, c) +
-                 (κˢ⁺ + κᴬ⁺) * ϵˣ⁻⁺ * Sx⁻⁺(i, j, k-1, grid, b, C) * ∂xᵣᶠᶜᶜ(i,   j, k-1, grid, c) +
-                 (κˢ⁺ + κᴬ⁺) * ϵˣ⁺⁺ * Sx⁺⁺(i, j, k-1, grid, b, C) * ∂xᵣᶠᶜᶜ(i+1, j, k-1, grid, c)) / 4
+    κR₃₁_∂x_c = ((κˢ⁻ + κᴬ⁻) * ϵˣ⁻⁻ * (@inbounds K.Sx⁻⁻[i, j, k]) * ∂xᵣᶠᶜᶜ(i,   j, k,   grid, c) +
+                 (κˢ⁻ + κᴬ⁻) * ϵˣ⁺⁻ * (@inbounds K.Sx⁺⁻[i, j, k]) * ∂xᵣᶠᶜᶜ(i+1, j, k,   grid, c) +
+                 (κˢ⁺ + κᴬ⁺) * ϵˣ⁻⁺ * (@inbounds K.Sx⁻⁺[i, j, k-1]) * ∂xᵣᶠᶜᶜ(i,   j, k-1, grid, c) +
+                 (κˢ⁺ + κᴬ⁺) * ϵˣ⁺⁺ * (@inbounds K.Sx⁺⁺[i, j, k-1]) * ∂xᵣᶠᶜᶜ(i+1, j, k-1, grid, c)) / 4
 
-    κR₃₂_∂y_c = ((κˢ⁻ + κᴬ⁻) * ϵʸ⁻⁻ * Sy⁻⁻(i, j, k,   grid, b, C) * ∂yᵣᶜᶠᶜ(i, j,   k,   grid, c) +
-                 (κˢ⁻ + κᴬ⁻) * ϵʸ⁺⁻ * Sy⁺⁻(i, j, k,   grid, b, C) * ∂yᵣᶜᶠᶜ(i, j+1, k,   grid, c) +
-                 (κˢ⁺ + κᴬ⁺) * ϵʸ⁻⁺ * Sy⁻⁺(i, j, k-1, grid, b, C) * ∂yᵣᶜᶠᶜ(i, j,   k-1, grid, c) +
-                 (κˢ⁺ + κᴬ⁺) * ϵʸ⁺⁺ * Sy⁺⁺(i, j, k-1, grid, b, C) * ∂yᵣᶜᶠᶜ(i, j+1, k-1, grid, c)) / 4
+    κR₃₂_∂y_c = ((κˢ⁻ + κᴬ⁻) * ϵʸ⁻⁻ * (@inbounds K.Sy⁻⁻[i, j, k]) * ∂yᵣᶜᶠᶜ(i, j,   k,   grid, c) +
+                 (κˢ⁻ + κᴬ⁻) * ϵʸ⁺⁻ * (@inbounds K.Sy⁺⁻[i, j, k]) * ∂yᵣᶜᶠᶜ(i, j+1, k,   grid, c) +
+                 (κˢ⁺ + κᴬ⁺) * ϵʸ⁻⁺ * (@inbounds K.Sy⁻⁺[i, j, k-1]) * ∂yᵣᶜᶠᶜ(i, j,   k-1, grid, c) +
+                 (κˢ⁺ + κᴬ⁺) * ϵʸ⁺⁺ * (@inbounds K.Sy⁺⁺[i, j, k-1]) * ∂yᵣᶜᶠᶜ(i, j+1, k-1, grid, c)) / 4
 
-    κϵ_R₃₃_∂z_c = explicit_R₃₃_∂z_c(i, j, k, grid, TD(), clock, c, closure, b, C)
+    κϵ_R₃₃_∂z_c = explicit_R₃₃_∂z_c(i, j, k, grid, TD(), clock, c, closure, K, C)
 
     return - κR₃₁_∂x_c - κR₃₂_∂y_c - κϵ_R₃₃_∂z_c
 end
 
 # The antisymmetric tensor has no 33 component, so only the symmetric diffusivity enters here.
-@inline function ϵκR₃₃(i, j, k, grid, κ, clock, sl, b, C)
+@inline function ϵκR₃₃(i, j, k, grid, κ, clock, K, C)
     loc = (Center(), Center(), Center())
 
     κ⁻ = κᶜᶜᶜ(i, j, k,   grid, loc, κ, clock, C)
     κ⁺ = κᶜᶜᶜ(i, j, k-1, grid, loc, κ, clock, C)
 
-    ϵˣ⁻⁻ = ϵx⁻⁻(i, j, k,   grid, sl, b, C)
-    ϵˣ⁺⁻ = ϵx⁺⁻(i, j, k,   grid, sl, b, C)
-    ϵˣ⁻⁺ = ϵx⁻⁺(i, j, k-1, grid, sl, b, C)
-    ϵˣ⁺⁺ = ϵx⁺⁺(i, j, k-1, grid, sl, b, C)
+    ϵˣ⁻⁻ = (@inbounds K.ϵx⁻⁻[i, j, k])
+    ϵˣ⁺⁻ = (@inbounds K.ϵx⁺⁻[i, j, k])
+    ϵˣ⁻⁺ = (@inbounds K.ϵx⁻⁺[i, j, k-1])
+    ϵˣ⁺⁺ = (@inbounds K.ϵx⁺⁺[i, j, k-1])
 
-    ϵʸ⁻⁻ = ϵy⁻⁻(i, j, k,   grid, sl, b, C)
-    ϵʸ⁺⁻ = ϵy⁺⁻(i, j, k,   grid, sl, b, C)
-    ϵʸ⁻⁺ = ϵy⁻⁺(i, j, k-1, grid, sl, b, C)
-    ϵʸ⁺⁺ = ϵy⁺⁺(i, j, k-1, grid, sl, b, C)
+    ϵʸ⁻⁻ = (@inbounds K.ϵy⁻⁻[i, j, k])
+    ϵʸ⁺⁻ = (@inbounds K.ϵy⁺⁻[i, j, k])
+    ϵʸ⁻⁺ = (@inbounds K.ϵy⁻⁺[i, j, k-1])
+    ϵʸ⁺⁺ = (@inbounds K.ϵy⁺⁺[i, j, k-1])
 
-    ϵκR₃₃ = (κ⁻ * (ϵˣ⁻⁻ * Sx⁻⁻(i, j, k,   grid, b, C)^2 + ϵʸ⁻⁻ * Sy⁻⁻(i, j, k,   grid, b, C)^2  +
-                   ϵˣ⁺⁻ * Sx⁺⁻(i, j, k,   grid, b, C)^2 + ϵʸ⁺⁻ * Sy⁺⁻(i, j, k,   grid, b, C)^2) +
-             κ⁺ * (ϵˣ⁻⁺ * Sx⁻⁺(i, j, k-1, grid, b, C)^2 + ϵʸ⁻⁺ * Sy⁻⁺(i, j, k-1, grid, b, C)^2  +
-                   ϵˣ⁺⁺ * Sx⁺⁺(i, j, k-1, grid, b, C)^2 + ϵʸ⁺⁺ * Sy⁺⁺(i, j, k-1, grid, b, C)^2)) / 4
+    ϵκR₃₃ = (κ⁻ * (ϵˣ⁻⁻ * (@inbounds K.Sx⁻⁻[i, j, k])^2 + ϵʸ⁻⁻ * (@inbounds K.Sy⁻⁻[i, j, k])^2  +
+                   ϵˣ⁺⁻ * (@inbounds K.Sx⁺⁻[i, j, k])^2 + ϵʸ⁺⁻ * (@inbounds K.Sy⁺⁻[i, j, k])^2) +
+             κ⁺ * (ϵˣ⁻⁺ * (@inbounds K.Sx⁻⁺[i, j, k-1])^2 + ϵʸ⁻⁺ * (@inbounds K.Sy⁻⁺[i, j, k-1])^2  +
+                   ϵˣ⁺⁺ * (@inbounds K.Sx⁺⁺[i, j, k-1])^2 + ϵʸ⁺⁺ * (@inbounds K.Sy⁺⁺[i, j, k-1])^2)) / 4
 
     return ϵκR₃₃
 end
 
-@inline function explicit_R₃₃_∂z_c(i, j, k, grid, ::ExplicitTimeDiscretization, clock, c, closure, b, C)
-    κ  = closure.κ_symmetric
-    sl = closure.slope_limiter
-    return ϵκR₃₃(i, j, k, grid, κ, clock, sl, b, C) * ∂zᶜᶜᶠ(i, j, k, grid, c)
+@inline function explicit_R₃₃_∂z_c(i, j, k, grid, ::ExplicitTimeDiscretization, clock, c, closure, K, C)
+    κ = closure.κ_symmetric
+    return ϵκR₃₃(i, j, k, grid, κ, clock, K, C) * ∂zᶜᶜᶠ(i, j, k, grid, c)
 end
 
-@inline explicit_R₃₃_∂z_c(i, j, k, grid, ::VerticallyImplicitTimeDiscretization, clock, c, closure, b, C) = zero(grid)
+@inline explicit_R₃₃_∂z_c(i, j, k, grid, ::VerticallyImplicitTimeDiscretization, clock, c, closure, K, C) = zero(grid)
 
 @inline κzᶜᶜᶠ(i, j, k, grid, closure::FlavorOfISSD, K, ::Val{id}, clock, fields) where id = @inbounds K.ϵκR₃₃[i, j, k]
 
