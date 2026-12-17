@@ -1,4 +1,4 @@
-using DocStringExtensions: TYPEDEF, TYPEDFIELDS
+using DocStringExtensions: TYPEDEF
 using Oceananigans.Fields: Field
 using Oceananigans.ImmersedBoundaries: ImmersedTopIBG, immersed_cell, bottom_cell, top_cell
 using Oceananigans.Operators: Az_∂zᶜᶜᶠ
@@ -15,15 +15,12 @@ using Oceananigans.Solvers: Solvers, V∇²ᶜᶜᶜ
 $(TYPEDEF)
 
 `ConjugateGradientPoissonSolver` for a `NonhydrostaticModel` with an implicit free surface on a grid with an
-immersed top. The top face of a column covered by the immersed top is masked, so its vertical velocity is
-kept here between time steps.
-
-$(TYPEDFIELDS)
+immersed top. The top face of a column covered by the immersed top is masked, so its vertical velocity
+(`surface_vertical_velocity`) is kept here between time steps, alongside the `conjugate_gradient_poisson_solver`
+that applies the free-surface condition.
 """
 struct ImmersedTopFreeSurfacePoissonSolver{S, W}
-    "conjugate-gradient Poisson solver with the free-surface condition"
     conjugate_gradient_poisson_solver :: S
-    "vertical velocity at the top of each column covered by the immersed top"
     surface_vertical_velocity :: W
 end
 
