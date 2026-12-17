@@ -42,7 +42,7 @@ export
     # Boundary conditions
     BoundaryCondition,
     FluxBoundaryCondition, ValueBoundaryCondition, GradientBoundaryCondition, NormalFlowBoundaryCondition, GravityWaveRadiationBoundaryCondition,
-    IMEXTimeDiscretization, IMEXFluxBoundaryCondition,
+    IMEXFluxBoundaryCondition,
     PerturbationAdvection, BalancedTransport, GravityWaveRadiation, NormalRadiation, SurfaceWaveRadiation, NetInflow,
     TidalHarmonics, tidal_forcing, tidal_boundary_conditions, tidal_atlas_constants,
     FieldBoundaryConditions,
@@ -81,6 +81,7 @@ export
     TKEDissipationVerticalDiffusivity,
     RiBasedVerticalDiffusivity,
     ExplicitTimeDiscretization,
+    IMEXTimeDiscretization,
     VerticallyImplicitTimeDiscretization,
     AdaptiveVerticallyImplicitDiscretization,
     viscosity, diffusivity,
@@ -94,7 +95,7 @@ export
     ConservativeFormulation, VectorInvariantFormulation,
     PressureField, fields, ZCoordinate, ZStarCoordinate,
     BulkDrag, LinearFormulation, QuadraticFormulation,
-    BoundaryConditionOperation,
+    BoundaryConditionOperation, TopPressure, top_pressure_potential,
 
     # Hydrostatic free surface model stuff
     VectorInvariant, ExplicitFreeSurface, ImplicitFreeSurface, SplitExplicitFreeSurface,

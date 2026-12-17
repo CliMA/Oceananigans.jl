@@ -24,6 +24,7 @@ function Fields.Field(loc::Tuple{<:LX, <:LY, <:LZ}, grid::DistributedGrid, data,
     arch = architecture(grid)
     rank = arch.local_rank
     local_bcs = inject_halo_communication_boundary_conditions(global_bcs, loc, rank, arch.connectivity, topology(grid))
+    local_bcs = FieldBoundaryConditions(indices, local_bcs) # window bcs if necessary
     buffers = communication_buffers(grid, data, local_bcs)
 
     return Field{LX, LY, LZ}(grid, data, local_bcs, indices, op, status, buffers)
