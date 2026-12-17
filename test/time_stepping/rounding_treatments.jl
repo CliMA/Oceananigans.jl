@@ -1,6 +1,7 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Oceananigans: prognostic_fields
+using Oceananigans.BuoyancyFormulations: ∂z_b
 using Oceananigans.Grids: MutableVerticalDiscretization
 using Oceananigans.RoundingTreatments: Compensated, RoundToNearest, StochasticRounding, TwoSum, WidenedSum,
                                        materialize_rounding, random_bits, rounded_add, rounded_add!, rounding_key
@@ -211,6 +212,67 @@ end
     @test bitwise_equal(snapshot(restarted.model), snapshot(simulation.model))
 
     rm(dir; recursive=true)
+end
+
+#####
+##### Salinity below the spacing of its sum
+#####
+
+# Convection of salinity that increases upward by less than the spacing of a Float32 near 35 g kg⁻¹ per level
+function salinity_convection_model(arch, FT, timestepper)
+    grid = RectilinearGrid(arch, FT; size=(4, 4, 16), x=(0, 4e5), y=(0, 4e5), z=(-160, 0), topology=(Periodic, Periodic, Bounded))
+    closure = ConvectiveAdjustmentVerticalDiffusivity(VerticallyImplicitTimeDiscretization(), FT; convective_κz=1, background_κz=1e-5)
+    buoyancy = SeawaterBuoyancy(FT; equation_of_state=LinearEquationOfState(FT))
+    model = HydrostaticFreeSurfaceModel(grid; timestepper, closure, buoyancy, tracers = (:T, :S),
+                                        momentum_advection = nothing, tracer_advection = nothing)
+
+    S = [35 + 1e-6 * sin(π * z / 320) + 1e-8 * sin(i + 2j) for i in 1:4, j in 1:4, z in znodes(grid, Center())]
+    set!(model, T=10, S=S)
+    residuals = model.timestepper.residuals
+
+    if !isnothing(residuals)
+        @test all(==(0), interior(residuals.S))
+        set!(residuals.S, S .- Float64.(Array(interior(model.tracers.S))))
+        update_state!(model)
+    end
+
+    return model
+end
+
+salinity_with_residual(model, ::Nothing) = Float64.(Array(interior(model.tracers.S)))
+salinity_with_residual(model, residuals) = Float64.(Array(interior(model.tracers.S))) .+ Array(interior(residuals.S))
+
+function buoyancy_frequency_and_surface_salinity_change(arch, FT, timestepper)
+    model = salinity_convection_model(arch, FT, timestepper)
+    N² = [@allowscalar(∂z_b(2, 2, k, model.grid, model.buoyancy, model.tracers)) for k in 2:16]
+    Sᵢ = salinity_with_residual(model, model.timestepper.residuals)
+
+    for _ in 1:8
+        time_step!(model, 600)
+    end
+
+    δS = salinity_with_residual(model, model.timestepper.residuals) .- Sᵢ
+
+    return N², δS[:, :, 16]
+end
+
+@testset "Compensated salinity below its spacing drives the mixing [$name, $(typeof(arch))]" for
+    arch in archs, name in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+
+    N², δS = buoyancy_frequency_and_surface_salinity_change(arch, Float64, name)
+    compensated_N², compensated_δS = buoyancy_frequency_and_surface_salinity_change(arch, Float32, template(Val(name), Compensated()))
+    rounded_N², rounded_δS = buoyancy_frequency_and_surface_salinity_change(arch, Float32, name)
+
+    @test all(<(0), N²)
+    @test maximum(abs, compensated_N² .- N²) < 1e-4 * maximum(abs, N²)
+    @test maximum(abs, rounded_N² .- N²) > 0.5 * maximum(abs, N²)
+
+    @test maximum(abs, compensated_δS .- δS) < 1e-3 * maximum(abs, δS)
+    @test maximum(abs, rounded_δS .- δS) > 0.5 * maximum(abs, δS)
+
+    # Without Float32 rounding the residuals change the result at round-off only
+    _, double_δS = buoyancy_frequency_and_surface_salinity_change(arch, Float64, template(Val(name), Compensated()))
+    @test maximum(abs, double_δS .- δS) < 1e-12
 end
 
 @testset "SSPRungeKutta3TimeStepper rejects a rounding treatment in HydrostaticFreeSurfaceModel" begin

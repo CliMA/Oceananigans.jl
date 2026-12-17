@@ -2,17 +2,19 @@ using Oceananigans.BoundaryConditions: NoFluxBoundaryCondition
 using Oceananigans.Utils: prettysummary
 
 """
-    SeawaterBuoyancy{FT, EOS, T, S} <: AbstractBuoyancyFormulation{EOS}
+    SeawaterBuoyancy{FT, EOS, T, S, R} <: AbstractBuoyancyFormulation{EOS}
 
 Buoyancy formulation for seawater. `T` and `S` are either `nothing` if both
 temperature and salinity are active, or of type `FT` if temperature
-or salinity are constant, respectively.
+or salinity are constant, respectively. `tracer_residuals` holds the residuals of the
+`Compensated` temperature and salinity sums of the time stepper, or `nothing` for each.
 """
-struct SeawaterBuoyancy{FT, EOS, T, S} <: AbstractBuoyancyFormulation{EOS}
+struct SeawaterBuoyancy{FT, EOS, T, S, R} <: AbstractBuoyancyFormulation{EOS}
     equation_of_state :: EOS
     gravitational_acceleration :: FT
     constant_temperature :: T
     constant_salinity :: S
+    tracer_residuals :: R
 end
 
 required_tracers(::SeawaterBuoyancy) = (:T, :S)
@@ -117,9 +119,35 @@ function SeawaterBuoyancy(FT = Oceananigans.defaults.FloatType;
     constant_temperature = isnothing(constant_temperature) ? nothing : convert(FT, constant_temperature)
     constant_salinity = isnothing(constant_salinity) ? nothing : convert(FT, constant_salinity)
 
-    return SeawaterBuoyancy{FT, typeof(equation_of_state), typeof(constant_temperature), typeof(constant_salinity)}(
-                            equation_of_state, gravitational_acceleration, constant_temperature, constant_salinity)
+    return SeawaterBuoyancy(equation_of_state, gravitational_acceleration, constant_temperature, constant_salinity,
+                            (T = nothing, S = nothing))
 end
+
+Adapt.adapt_structure(to, buoyancy::SeawaterBuoyancy) =
+    SeawaterBuoyancy(Adapt.adapt(to, buoyancy.equation_of_state),
+                     Adapt.adapt(to, buoyancy.gravitational_acceleration),
+                     Adapt.adapt(to, buoyancy.constant_temperature),
+                     Adapt.adapt(to, buoyancy.constant_salinity),
+                     Adapt.adapt(to, buoyancy.tracer_residuals))
+
+"""
+$(TYPEDSIGNATURES)
+
+Return `buoyancy` with the `residuals` of the `Compensated` temperature and salinity sums, which its
+gradients then include: a salinity near 35 g kg⁻¹ is stored in `Float32` in steps of 4 × 10⁻⁶ g kg⁻¹,
+and the residual holds what the stored value lost.
+"""
+with_tracer_residuals(buoyancy, residuals) = buoyancy
+
+with_tracer_residuals(buoyancy::SeawaterBuoyancy, residuals::NamedTuple) =
+    SeawaterBuoyancy(buoyancy.equation_of_state, buoyancy.gravitational_acceleration,
+                     buoyancy.constant_temperature, buoyancy.constant_salinity,
+                     (T = get(residuals, :T, nothing), S = get(residuals, :S, nothing)))
+
+# The derivative `∂` of `c` and of the residual `r` of its compensated sum, taken separately:
+# their sum is rounded back to `c` where the residual is smaller than the spacing of `c`.
+@inline compensated(∂, i, j, k, grid, c, ::Nothing) = ∂(i, j, k, grid, c)
+@inline compensated(∂, i, j, k, grid, c, r) = ∂(i, j, k, grid, c) + ∂(i, j, k, grid, r)
 
 const TemperatureSeawaterBuoyancy = SeawaterBuoyancy{FT, EOS, <:Nothing, <:Number} where {FT, EOS}
 const SalinitySeawaterBuoyancy = SeawaterBuoyancy{FT, EOS, <:Number, <:Nothing} where {FT, EOS}
@@ -162,16 +190,18 @@ interfaces in `x` and cell centers in `y` and `z`.
 """
 @inline function ∂x_b(i, j, k, grid, b::SeawaterBuoyancy, C)
     T, S = get_temperature_and_salinity(b, C)
+    r = b.tracer_residuals
     return b.gravitational_acceleration * (
-           thermal_expansionᶠᶜᶜ(i, j, k, grid, b.equation_of_state, T, S) * ∂xᶠᶜᶜ(i, j, k, grid, T)
-        - haline_contractionᶠᶜᶜ(i, j, k, grid, b.equation_of_state, T, S) * ∂xᶠᶜᶜ(i, j, k, grid, S) )
+           thermal_expansionᶠᶜᶜ(i, j, k, grid, b.equation_of_state, T, S) * compensated(∂xᶠᶜᶜ, i, j, k, grid, T, r.T)
+        - haline_contractionᶠᶜᶜ(i, j, k, grid, b.equation_of_state, T, S) * compensated(∂xᶠᶜᶜ, i, j, k, grid, S, r.S) )
 end
 
 @inline function ∂xᵣ_b(i, j, k, grid, b::SeawaterBuoyancy, C)
     T, S = get_temperature_and_salinity(b, C)
+    r = b.tracer_residuals
     return b.gravitational_acceleration * (
-           thermal_expansionᶠᶜᶜ(i, j, k, grid, b.equation_of_state, T, S) * ∂xᵣᶠᶜᶜ(i, j, k, grid, T)
-        - haline_contractionᶠᶜᶜ(i, j, k, grid, b.equation_of_state, T, S) * ∂xᵣᶠᶜᶜ(i, j, k, grid, S) )
+           thermal_expansionᶠᶜᶜ(i, j, k, grid, b.equation_of_state, T, S) * compensated(∂xᵣᶠᶜᶜ, i, j, k, grid, T, r.T)
+        - haline_contractionᶠᶜᶜ(i, j, k, grid, b.equation_of_state, T, S) * compensated(∂xᵣᶠᶜᶜ, i, j, k, grid, S, r.S) )
 end
 
 """
@@ -195,16 +225,18 @@ interfaces in `y` and cell centers in `x` and `z`.
 """
 @inline function ∂y_b(i, j, k, grid, b::SeawaterBuoyancy, C)
     T, S = get_temperature_and_salinity(b, C)
+    r = b.tracer_residuals
     return b.gravitational_acceleration * (
-           thermal_expansionᶜᶠᶜ(i, j, k, grid, b.equation_of_state, T, S) * ∂yᶜᶠᶜ(i, j, k, grid, T)
-        - haline_contractionᶜᶠᶜ(i, j, k, grid, b.equation_of_state, T, S) * ∂yᶜᶠᶜ(i, j, k, grid, S) )
+           thermal_expansionᶜᶠᶜ(i, j, k, grid, b.equation_of_state, T, S) * compensated(∂yᶜᶠᶜ, i, j, k, grid, T, r.T)
+        - haline_contractionᶜᶠᶜ(i, j, k, grid, b.equation_of_state, T, S) * compensated(∂yᶜᶠᶜ, i, j, k, grid, S, r.S) )
 end
 
 @inline function ∂yᵣ_b(i, j, k, grid, b::SeawaterBuoyancy, C)
     T, S = get_temperature_and_salinity(b, C)
+    r = b.tracer_residuals
     return b.gravitational_acceleration * (
-           thermal_expansionᶜᶠᶜ(i, j, k, grid, b.equation_of_state, T, S) * ∂yᵣᶜᶠᶜ(i, j, k, grid, T)
-        - haline_contractionᶜᶠᶜ(i, j, k, grid, b.equation_of_state, T, S) * ∂yᵣᶜᶠᶜ(i, j, k, grid, S) )
+           thermal_expansionᶜᶠᶜ(i, j, k, grid, b.equation_of_state, T, S) * compensated(∂yᵣᶜᶠᶜ, i, j, k, grid, T, r.T)
+        - haline_contractionᶜᶠᶜ(i, j, k, grid, b.equation_of_state, T, S) * compensated(∂yᵣᶜᶠᶜ, i, j, k, grid, S, r.S) )
 end
 
 """
@@ -228,9 +260,10 @@ interfaces in `z` and cell centers in `x` and `y`.
 """
 @inline function ∂z_b(i, j, k, grid, b::SeawaterBuoyancy, C)
     T, S = get_temperature_and_salinity(b, C)
+    r = b.tracer_residuals
     return b.gravitational_acceleration * (
-           thermal_expansionᶜᶜᶠ(i, j, k, grid, b.equation_of_state, T, S) * ∂zᶜᶜᶠ(i, j, k, grid, T)
-        - haline_contractionᶜᶜᶠ(i, j, k, grid, b.equation_of_state, T, S) * ∂zᶜᶜᶠ(i, j, k, grid, S) )
+           thermal_expansionᶜᶜᶠ(i, j, k, grid, b.equation_of_state, T, S) * compensated(∂zᶜᶜᶠ, i, j, k, grid, T, r.T)
+        - haline_contractionᶜᶜᶠ(i, j, k, grid, b.equation_of_state, T, S) * compensated(∂zᶜᶜᶠ, i, j, k, grid, S, r.S) )
 end
 
 #####

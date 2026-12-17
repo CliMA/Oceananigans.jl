@@ -1,5 +1,5 @@
 using Oceananigans.Operators: ε⁰, ε⁻, εⁿ, σ⁻¹ⁿ, σⁿ, ∂t_σ
-using Oceananigans.RoundingTreatments: Compensated, RoundToNearest, rounded_add!, rounding_key
+using Oceananigans.RoundingTreatments: rounded_add!, rounding_key
 using Oceananigans.TimeSteppers: _ab2_step_field!, implicit_step!
 
 #####

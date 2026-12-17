@@ -338,15 +338,18 @@ function solve_implicit_step!(rounding, field, implicit_solver, args, key, resid
     grid = implicit_solver.grid
     arch = Architectures.architecture(grid)
 
-    launch!(arch, grid, :xyz, _compute_implicit_increment_source!, increment, grid, args)
+    launch!(arch, grid, :xyz, _compute_implicit_increment_source!, increment, grid, args, residual)
     solve!(increment, implicit_solver, increment, args...)
     launch!(arch, grid, :xyz, _add_implicit_increment!, field, increment, rounding, key, residual)
 
     return nothing
 end
 
-# Row k of b = (I - A) ϕ, with the diffusive fluxes written with differences of ϕ
-@kernel function _compute_implicit_increment_source!(b, grid, args)
+@inline residual_difference(::Nothing, i, j, k⁺, k) = 0
+@inline residual_difference(r, i, j, k⁺, k) = @inbounds r[i, j, k⁺] - r[i, j, k]
+
+# Row k of b = (I - A) ϕ, with the diffusive fluxes written with differences of ϕ and of its residual r
+@kernel function _compute_implicit_increment_source!(b, grid, args, r)
     i, j, k = @index(Global, NTuple)
     clo, K, id, ℓx, ℓy, ℓz, Δt, clk, fields, advection, w, density, top_bc, bottom_bc, immersed_bc, ϕ, forcing = args
 
@@ -362,7 +365,9 @@ end
 
     @inbounds begin
         ϕ⁻, ϕᵏ, ϕ⁺ = ϕ[i, j, k-1], ϕ[i, j, k], ϕ[i, j, k+1]
-        b[i, j, k] = - masked_multiply(duκ, ϕ⁺ - ϕᵏ) - masked_multiply(dlκ, ϕ⁻ - ϕᵏ) -
+        δϕ⁺ = (ϕ⁺ - ϕᵏ) + residual_difference(r, i, j, k+1, k)
+        δϕ⁻ = (ϕ⁻ - ϕᵏ) + residual_difference(r, i, j, k-1, k)
+        b[i, j, k] = - masked_multiply(duκ, δϕ⁺) - masked_multiply(dlκ, δϕ⁻) -
                        masked_multiply(duw, ϕ⁺) - masked_multiply(dlw, ϕ⁻) - masked_multiply(dL + dw + dbc + dF, ϕᵏ)
     end
 end

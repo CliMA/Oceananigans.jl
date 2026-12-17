@@ -222,6 +222,9 @@ With a `rounding` treatment in the time stepper, the explicit and the implicit i
 are added to the tracer with `rounded_add!`.
 """
 function rk_substep_tracers!(tracers, model, Δt)
+    # Every stage restarts from the state at tⁿ, and so from the residuals of that state
+    copy_residuals!(model.timestepper.residuals, model.timestepper.residuals⁻)
+
     foreach_name(tracers) do val_tracer_index, val_tracer_name
         rk_substep_tracer!(model, Δt, val_tracer_index, val_tracer_name)
     end
@@ -240,7 +243,7 @@ end
     c  = model.tracers[tracer_name]
 
     stage     = model.clock.stage
-    rounding  = stage_rounding(model.timestepper.rounding, stage, model.timestepper.Nstages)
+    rounding  = model.timestepper.rounding
     residual  = tracer_residual(model.timestepper.residuals, tracer_name)
     iteration = model.clock.iteration
     key       = rounding_key(rounding, iteration, 2stage - 1, tracer_index)
@@ -270,11 +273,6 @@ end
                    increment = model.timestepper.implicit_increment)
     return nothing
 end
-
-# Every stage restarts from the state at tⁿ, so only the last stage accumulates: the residual
-# belongs to that state, and the earlier stages round their predictions to nearest.
-@inline stage_rounding(rounding, stage, Nstages) = rounding
-@inline stage_rounding(::Compensated, stage, Nstages) = stage == Nstages ? Compensated() : RoundToNearest()
 
 #####
 ##### Tracer update in mutable vertical coordinates

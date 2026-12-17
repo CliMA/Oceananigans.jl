@@ -13,6 +13,7 @@ Fields
 - `rounding`: Round-off treatment of the tracer updates of `HydrostaticFreeSurfaceModel`
   (see `Oceananigans.RoundingTreatments`), or `nothing`.
 - `residuals`: Residual fields of `Compensated` rounding (or `nothing`).
+- `residuals⁻`: The `residuals` cached at the beginning of the time step, from which every stage restarts (or `nothing`).
 - `implicit_increment`: Increment of the vertically implicit solve under a `rounding` treatment (or `nothing`).
 """
 struct SplitRungeKuttaTimeStepper{B, TG, PF, TI, R, E, D} <: AbstractTimeStepper
@@ -23,6 +24,7 @@ struct SplitRungeKuttaTimeStepper{B, TG, PF, TI, R, E, D} <: AbstractTimeStepper
     implicit_solver :: TI
     rounding :: R
     residuals :: E
+    residuals⁻ :: E
     implicit_increment :: D
 end
 
@@ -34,6 +36,7 @@ end
                                Ψ⁻::PF = map(similar, prognostic_fields),
                                rounding = nothing,
                                residuals = nothing,
+                               residuals⁻ = nothing,
                                implicit_increment = nothing,
                                kwargs...) where {TI, TG, PF}
 
@@ -75,12 +78,13 @@ function SplitRungeKuttaTimeStepper(grid, prognostic_fields, args...;
                                     Ψ⁻::PF = map(similar, prognostic_fields),
                                     rounding = nothing,
                                     residuals = nothing,
+                                    residuals⁻ = nothing,
                                     implicit_increment = nothing,
                                     kwargs...) where {TI, TG, PF}
 
     Nstages = length(coefficients)
     rounding = materialize_rounding(rounding, architecture(grid))
-    return SplitRungeKuttaTimeStepper(Nstages, coefficients, Gⁿ, Ψ⁻, implicit_solver, rounding, residuals, implicit_increment)
+    return SplitRungeKuttaTimeStepper(Nstages, coefficients, Gⁿ, Ψ⁻, implicit_solver, rounding, residuals, residuals⁻, implicit_increment)
 end
 
 """
@@ -131,7 +135,7 @@ function SplitRungeKuttaTimeStepper(; coefficients = nothing, stages = 3, roundi
     if isnothing(coefficients) # coefficients takes the priority
         coefficients = tuple(collect(stages:-1:1)...)
     end
-    return SplitRungeKuttaTimeStepper(length(coefficients), coefficients, nothing, nothing, nothing, rounding, nothing, nothing)
+    return SplitRungeKuttaTimeStepper(length(coefficients), coefficients, nothing, nothing, nothing, rounding, nothing, nothing, nothing)
 end
 
 """
