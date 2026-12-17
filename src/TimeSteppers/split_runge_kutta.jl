@@ -1,5 +1,5 @@
 """
-    SplitRungeKuttaTimeStepper{B, TG, PF, TI} <: AbstractTimeStepper
+    SplitRungeKuttaTimeStepper{B, TG, PF, TI, R, E, D} <: AbstractTimeStepper
 
 Hold parameters and tendency fields for a low-storage, n-th order split Runge-Kutta time-stepping scheme.
 
@@ -10,13 +10,22 @@ Fields
 - `Gⁿ`: Tendency fields at the current substep.
 - `Ψ⁻`: Prognostic fields cached at the beginning of the time step (before substeps).
 - `implicit_solver`: Solver for implicit time stepping of diffusion (or `nothing`).
+- `rounding`: Round-off treatment of the tracer updates of `HydrostaticFreeSurfaceModel`
+  (see `Oceananigans.RoundingTreatments`), or `nothing`.
+- `residuals`: Residual fields of `Compensated` rounding (or `nothing`).
+- `residuals⁻`: The `residuals` cached at the beginning of the time step, from which every stage restarts (or `nothing`).
+- `implicit_increment`: Increment of the vertically implicit solve under a `rounding` treatment (or `nothing`).
 """
-struct SplitRungeKuttaTimeStepper{B, TG, PF, TI} <: AbstractTimeStepper
+struct SplitRungeKuttaTimeStepper{B, TG, PF, TI, R, E, D} <: AbstractTimeStepper
     Nstages :: Int
     β  :: B
     Gⁿ :: TG
     Ψ⁻ :: PF # prognostic state at the previous timestep
     implicit_solver :: TI
+    rounding :: R
+    residuals :: E
+    residuals⁻ :: E
+    implicit_increment :: D
 end
 
 """
@@ -25,6 +34,10 @@ end
                                coefficients = (3, 2, 1),
                                Gⁿ::TG = map(similar, prognostic_fields),
                                Ψ⁻::PF = map(similar, prognostic_fields),
+                               rounding = nothing,
+                               residuals = nothing,
+                               residuals⁻ = nothing,
+                               implicit_increment = nothing,
                                kwargs...) where {TI, TG, PF}
 
 Return an ``n``th-order `SplitRungeKuttaTimeStepper` on `grid` and with `tracers`.
@@ -63,17 +76,22 @@ function SplitRungeKuttaTimeStepper(grid, prognostic_fields, args...;
                                     coefficients = (3, 2, 1),
                                     Gⁿ::TG = map(similar, prognostic_fields),
                                     Ψ⁻::PF = map(similar, prognostic_fields),
+                                    rounding = nothing,
+                                    residuals = nothing,
+                                    residuals⁻ = nothing,
+                                    implicit_increment = nothing,
                                     kwargs...) where {TI, TG, PF}
 
     Nstages = length(coefficients)
-    B = typeof(coefficients)
-    return SplitRungeKuttaTimeStepper{B, TG, PF, TI}(Nstages, coefficients, Gⁿ, Ψ⁻, implicit_solver)
+    rounding = materialize_rounding(rounding, architecture(grid))
+    return SplitRungeKuttaTimeStepper(Nstages, coefficients, Gⁿ, Ψ⁻, implicit_solver, rounding, residuals, residuals⁻, implicit_increment)
 end
 
 """
 $(SIGNATURES)
 
-Construct a `SplitRungeKuttaTimeStepper` by specifying either `coefficients` or number of `stages`.
+Construct a `SplitRungeKuttaTimeStepper` by specifying either `coefficients` or number of `stages`,
+and the `rounding` treatment.
 
 This simplified constructor creates a "template" time stepper without tendency or state fields,
 useful for passing to model constructors which will then build the full time stepper.
@@ -83,6 +101,8 @@ Keyword Arguments
 - `coefficients`: A tuple of coefficients `(β₁, β₂, ..., βₙ)` for each stage.
 - `stages`: Number of stages `n`. If provided, coefficients default to `(n, n-1, ..., 1)`.
             if `coefficients` is specified, this keyword argument is ignored.
+- `rounding`: Round-off treatment of the tracer updates of `HydrostaticFreeSurfaceModel`
+              (see `Oceananigans.RoundingTreatments`). Default: `nothing`.
 
 Examples
 ========
@@ -96,7 +116,8 @@ julia> ts = SplitRungeKuttaTimeStepper(stages=3)
 SplitRungeKuttaTimeStepper
 ├── stages: 3
 ├── β: (3, 2, 1)
-└── implicit_solver: nothing
+├── implicit_solver: nothing
+└── rounding: nothing
 ```
 
 Create a 4-stage time stepper with custom coefficients
@@ -106,14 +127,15 @@ julia> ts = SplitRungeKuttaTimeStepper(coefficients=(2, 3, 4, 1))
 SplitRungeKuttaTimeStepper
 ├── stages: 4
 ├── β: (2, 3, 4, 1)
-└── implicit_solver: nothing
+├── implicit_solver: nothing
+└── rounding: nothing
 ```
 """
-function SplitRungeKuttaTimeStepper(; coefficients = nothing, stages = 3)
+function SplitRungeKuttaTimeStepper(; coefficients = nothing, stages = 3, rounding = nothing)
     if isnothing(coefficients) # coefficients takes the priority
         coefficients = tuple(collect(stages:-1:1)...)
     end
-    return SplitRungeKuttaTimeStepper{typeof(coefficients), Nothing, Nothing, Nothing}(length(coefficients), coefficients, nothing, nothing, nothing)
+    return SplitRungeKuttaTimeStepper(length(coefficients), coefficients, nothing, nothing, nothing, rounding, nothing, nothing, nothing)
 end
 
 """
@@ -271,9 +293,14 @@ end
 ##### Checkpointing
 #####
 
-# SplitRungeKuttaTimeStepper is self-starting!
-Oceananigans.prognostic_state(ts::SplitRungeKuttaTimeStepper) = nothing
+# SplitRungeKuttaTimeStepper is self-starting, apart from the residuals of `Compensated` rounding
+Oceananigans.prognostic_state(ts::SplitRungeKuttaTimeStepper) = isnothing(ts.residuals) ? nothing : (; residuals = prognostic_state(ts.residuals))
 Oceananigans.restore_prognostic_state!(restored::SplitRungeKuttaTimeStepper, ::Nothing) = restored
+
+function Oceananigans.restore_prognostic_state!(restored::SplitRungeKuttaTimeStepper, from)
+    restore_prognostic_state!(restored.residuals, from.residuals)
+    return restored
+end
 
 #####
 ##### Show methods
@@ -287,5 +314,6 @@ function Base.show(io::IO, ts::SplitRungeKuttaTimeStepper)
     print(io, "SplitRungeKuttaTimeStepper", '\n')
     print(io, "├── stages: ", ts.Nstages, '\n')
     print(io, "├── β: ", ts.β, '\n')
-    print(io, "└── implicit_solver: ", isnothing(ts.implicit_solver) ? "nothing" : nameof(typeof(ts.implicit_solver)))
+    print(io, "├── implicit_solver: ", isnothing(ts.implicit_solver) ? "nothing" : nameof(typeof(ts.implicit_solver)), '\n')
+    print(io, "└── rounding: ", ts.rounding)
 end

@@ -59,6 +59,10 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
     # are filled within the time-stepping after the state evolution.
     fill_halo_regions!(tracers, model.clock, fields(model); async=true)
 
+    # The buoyancy gradients read the residuals of `Compensated` rounding next to the tracers
+    residuals = timestepper_residuals(model.timestepper)
+    isnothing(residuals) || fill_halo_regions!(residuals)
+
     # Compute diagnostic quantities
     @apply_regionally begin
         surface_params = surface_kernel_parameters(grid)

@@ -7,17 +7,41 @@ initial_temperature = 1.5
 timestepper = "QuasiAdamsBashforth2"
 trend_per_century = 0.04
 
-    ["trend_0.04_T1.5_QuasiAdamsBashforth2".Float32]
+    ["trend_0.04_T1.5_QuasiAdamsBashforth2".Float32_compensated]
+    maximum_change_per_century = 0.039999961853027344
+    mean_change_per_century = 0.039999961853027344
+    minimum_change_per_century = 0.039999961853027344
+    wall_time_seconds = 0.324589
+
+    ["trend_0.04_T1.5_QuasiAdamsBashforth2".Float32_nothing]
     maximum_change_per_century = 0.0
     mean_change_per_century = 0.0
     minimum_change_per_century = 0.0
-    wall_time_seconds = 0.735225
+    wall_time_seconds = 0.48305525
+
+    ["trend_0.04_T1.5_QuasiAdamsBashforth2".Float32_round_to_nearest]
+    maximum_change_per_century = 0.0
+    mean_change_per_century = 0.0
+    minimum_change_per_century = 0.0
+    wall_time_seconds = 0.32686
+
+    ["trend_0.04_T1.5_QuasiAdamsBashforth2".Float32_stochastic_rounding_two_sum]
+    maximum_change_per_century = 0.04008376598358154
+    mean_change_per_century = 0.0400366485118866
+    minimum_change_per_century = 0.0399932861328125
+    wall_time_seconds = 0.451395667
+
+    ["trend_0.04_T1.5_QuasiAdamsBashforth2".Float32_stochastic_rounding_widened_sum]
+    maximum_change_per_century = 0.04007160663604736
+    mean_change_per_century = 0.03999832272529602
+    minimum_change_per_century = 0.03995788097381592
+    wall_time_seconds = 0.332819292
 
     ["trend_0.04_T1.5_QuasiAdamsBashforth2".Float64]
     maximum_change_per_century = 0.03999999998467452
     mean_change_per_century = 0.03999999998467452
     minimum_change_per_century = 0.03999999998467452
-    wall_time_seconds = 0.472780458
+    wall_time_seconds = 0.701106584
 
 ["trend_0.04_T1.5_QuasiAdamsBashforth2_implicit_diffusion"]
 implicit_diffusion = true
@@ -25,17 +49,41 @@ initial_temperature = 1.5
 timestepper = "QuasiAdamsBashforth2"
 trend_per_century = 0.04
 
-    ["trend_0.04_T1.5_QuasiAdamsBashforth2_implicit_diffusion".Float32]
+    ["trend_0.04_T1.5_QuasiAdamsBashforth2_implicit_diffusion".Float32_compensated]
+    maximum_change_per_century = 0.039999961853027344
+    mean_change_per_century = 0.039999961853027344
+    minimum_change_per_century = 0.039999961853027344
+    wall_time_seconds = 0.456709916
+
+    ["trend_0.04_T1.5_QuasiAdamsBashforth2_implicit_diffusion".Float32_nothing]
     maximum_change_per_century = 0.0
     mean_change_per_century = 0.0
     minimum_change_per_century = 0.0
-    wall_time_seconds = 0.617508083
+    wall_time_seconds = 0.574720959
+
+    ["trend_0.04_T1.5_QuasiAdamsBashforth2_implicit_diffusion".Float32_round_to_nearest]
+    maximum_change_per_century = 0.0
+    mean_change_per_century = 0.0
+    minimum_change_per_century = 0.0
+    wall_time_seconds = 0.521833459
+
+    ["trend_0.04_T1.5_QuasiAdamsBashforth2_implicit_diffusion".Float32_stochastic_rounding_two_sum]
+    maximum_change_per_century = 0.04008162021636963
+    mean_change_per_century = 0.0400366485118866
+    minimum_change_per_century = 0.039992570877075195
+    wall_time_seconds = 0.496574833
+
+    ["trend_0.04_T1.5_QuasiAdamsBashforth2_implicit_diffusion".Float32_stochastic_rounding_widened_sum]
+    maximum_change_per_century = 0.04006838798522949
+    mean_change_per_century = 0.039997994899749756
+    minimum_change_per_century = 0.03995954990386963
+    wall_time_seconds = 0.479410625
 
     ["trend_0.04_T1.5_QuasiAdamsBashforth2_implicit_diffusion".Float64]
     maximum_change_per_century = 0.039999999908417516
     mean_change_per_century = 0.039999999836889344
     minimum_change_per_century = 0.03999999978878743
-    wall_time_seconds = 0.583866625
+    wall_time_seconds = 0.577860542
 
 ["trend_0.04_T1.5_SplitRungeKutta3"]
 implicit_diffusion = false
@@ -43,17 +91,83 @@ initial_temperature = 1.5
 timestepper = "SplitRungeKutta3"
 trend_per_century = 0.04
 
-    ["trend_0.04_T1.5_SplitRungeKutta3".Float32]
+    ["trend_0.04_T1.5_SplitRungeKutta3".Float32_compensated]
+    maximum_change_per_century = 0.039999961853027344
+    mean_change_per_century = 0.039999961853027344
+    minimum_change_per_century = 0.039999961853027344
+    wall_time_seconds = 1.64156125
+
+    ["trend_0.04_T1.5_SplitRungeKutta3".Float32_nothing]
     maximum_change_per_century = 0.0
     mean_change_per_century = 0.0
     minimum_change_per_century = 0.0
-    wall_time_seconds = 0.882156458
+    wall_time_seconds = 0.897024167
+
+    ["trend_0.04_T1.5_SplitRungeKutta3".Float32_round_to_nearest]
+    maximum_change_per_century = 0.0
+    mean_change_per_century = 0.0
+    minimum_change_per_century = 0.0
+    wall_time_seconds = 0.861142417
+
+    ["trend_0.04_T1.5_SplitRungeKutta3".Float32_stochastic_rounding_two_sum]
+    maximum_change_per_century = 0.040082693099975586
+    mean_change_per_century = 0.04000195860862732
+    minimum_change_per_century = 0.03993880748748779
+    wall_time_seconds = 0.892613917
+
+    ["trend_0.04_T1.5_SplitRungeKutta3".Float32_stochastic_rounding_widened_sum]
+    maximum_change_per_century = 0.04004061222076416
+    mean_change_per_century = 0.039978981018066406
+    minimum_change_per_century = 0.03992187976837158
+    wall_time_seconds = 0.88537575
 
     ["trend_0.04_T1.5_SplitRungeKutta3".Float64]
     maximum_change_per_century = 0.03999999998467452
     mean_change_per_century = 0.03999999998467452
     minimum_change_per_century = 0.03999999998467452
-    wall_time_seconds = 0.859819875
+    wall_time_seconds = 0.750492
+
+["trend_0.04_T1.5_SplitRungeKutta3_implicit_diffusion"]
+implicit_diffusion = true
+initial_temperature = 1.5
+timestepper = "SplitRungeKutta3"
+trend_per_century = 0.04
+
+    ["trend_0.04_T1.5_SplitRungeKutta3_implicit_diffusion".Float32_compensated]
+    maximum_change_per_century = 0.039999961853027344
+    mean_change_per_century = 0.039999961853027344
+    minimum_change_per_century = 0.039999961853027344
+    wall_time_seconds = 2.141145667
+
+    ["trend_0.04_T1.5_SplitRungeKutta3_implicit_diffusion".Float32_nothing]
+    maximum_change_per_century = 0.0
+    mean_change_per_century = 0.0
+    minimum_change_per_century = 0.0
+    wall_time_seconds = 0.949810791
+
+    ["trend_0.04_T1.5_SplitRungeKutta3_implicit_diffusion".Float32_round_to_nearest]
+    maximum_change_per_century = 0.0
+    mean_change_per_century = 0.0
+    minimum_change_per_century = 0.0
+    wall_time_seconds = 1.078163916
+
+    ["trend_0.04_T1.5_SplitRungeKutta3_implicit_diffusion".Float32_stochastic_rounding_two_sum]
+    maximum_change_per_century = 0.040081143379211426
+    mean_change_per_century = 0.04000276327133179
+    minimum_change_per_century = 0.039943575859069824
+    wall_time_seconds = 1.193107
+
+    ["trend_0.04_T1.5_SplitRungeKutta3_implicit_diffusion".Float32_stochastic_rounding_widened_sum]
+    maximum_change_per_century = 0.040035128593444824
+    mean_change_per_century = 0.03997868299484253
+    minimum_change_per_century = 0.03992414474487305
+    wall_time_seconds = 1.177102834
+
+    ["trend_0.04_T1.5_SplitRungeKutta3_implicit_diffusion".Float64]
+    maximum_change_per_century = 0.039999999908417516
+    mean_change_per_century = 0.039999999836889344
+    minimum_change_per_century = 0.03999999978878743
+    wall_time_seconds = 0.914045791
 
 ["trend_0.04_T3.5_QuasiAdamsBashforth2"]
 implicit_diffusion = false
@@ -61,17 +175,41 @@ initial_temperature = 3.5
 timestepper = "QuasiAdamsBashforth2"
 trend_per_century = 0.04
 
-    ["trend_0.04_T3.5_QuasiAdamsBashforth2".Float32]
+    ["trend_0.04_T3.5_QuasiAdamsBashforth2".Float32_compensated]
+    maximum_change_per_century = 0.039999961853027344
+    mean_change_per_century = 0.039999961853027344
+    minimum_change_per_century = 0.039999961853027344
+    wall_time_seconds = 0.25983175
+
+    ["trend_0.04_T3.5_QuasiAdamsBashforth2".Float32_nothing]
     maximum_change_per_century = 0.0
     mean_change_per_century = 0.0
     minimum_change_per_century = 0.0
-    wall_time_seconds = 0.2728665
+    wall_time_seconds = 0.25941775
+
+    ["trend_0.04_T3.5_QuasiAdamsBashforth2".Float32_round_to_nearest]
+    maximum_change_per_century = 0.0
+    mean_change_per_century = 0.0
+    minimum_change_per_century = 0.0
+    wall_time_seconds = 0.262081875
+
+    ["trend_0.04_T3.5_QuasiAdamsBashforth2".Float32_stochastic_rounding_two_sum]
+    maximum_change_per_century = 0.040082454681396484
+    mean_change_per_century = 0.04000657796859741
+    minimum_change_per_century = 0.03997397422790527
+    wall_time_seconds = 0.2812975
+
+    ["trend_0.04_T3.5_QuasiAdamsBashforth2".Float32_stochastic_rounding_widened_sum]
+    maximum_change_per_century = 0.040123701095581055
+    mean_change_per_century = 0.04000687599182129
+    minimum_change_per_century = 0.039946794509887695
+    wall_time_seconds = 0.263875792
 
     ["trend_0.04_T3.5_QuasiAdamsBashforth2".Float64]
     maximum_change_per_century = 0.04000000017931882
     mean_change_per_century = 0.04000000017931882
     minimum_change_per_century = 0.04000000017931882
-    wall_time_seconds = 0.393730875
+    wall_time_seconds = 0.239709375
 
 ["trend_0.10_T1.5_QuasiAdamsBashforth2"]
 implicit_diffusion = false
@@ -79,17 +217,41 @@ initial_temperature = 1.5
 timestepper = "QuasiAdamsBashforth2"
 trend_per_century = 0.1
 
-    ["trend_0.10_T1.5_QuasiAdamsBashforth2".Float32]
+    ["trend_0.10_T1.5_QuasiAdamsBashforth2".Float32_compensated]
+    maximum_change_per_century = 0.10000002384185791
+    mean_change_per_century = 0.10000002384185791
+    minimum_change_per_century = 0.10000002384185791
+    wall_time_seconds = 0.261055583
+
+    ["trend_0.10_T1.5_QuasiAdamsBashforth2".Float32_nothing]
     maximum_change_per_century = 0.10449886322021484
     mean_change_per_century = 0.10449886322021484
     minimum_change_per_century = 0.10449886322021484
-    wall_time_seconds = 0.266174584
+    wall_time_seconds = 0.262656167
+
+    ["trend_0.10_T1.5_QuasiAdamsBashforth2".Float32_round_to_nearest]
+    maximum_change_per_century = 0.10449886322021484
+    mean_change_per_century = 0.10449886322021484
+    minimum_change_per_century = 0.10449886322021484
+    wall_time_seconds = 0.261540541
+
+    ["trend_0.10_T1.5_QuasiAdamsBashforth2".Float32_stochastic_rounding_two_sum]
+    maximum_change_per_century = 0.10001718997955322
+    mean_change_per_century = 0.09999871253967285
+    minimum_change_per_century = 0.0999840497970581
+    wall_time_seconds = 0.272360209
+
+    ["trend_0.10_T1.5_QuasiAdamsBashforth2".Float32_stochastic_rounding_widened_sum]
+    maximum_change_per_century = 0.10001718997955322
+    mean_change_per_century = 0.09999871253967285
+    minimum_change_per_century = 0.0999840497970581
+    wall_time_seconds = 0.278479416
 
     ["trend_0.10_T1.5_QuasiAdamsBashforth2".Float64]
     maximum_change_per_century = 0.10000000005900844
     mean_change_per_century = 0.10000000005900844
     minimum_change_per_century = 0.10000000005900844
-    wall_time_seconds = 0.266025625
+    wall_time_seconds = 0.236869708
 
 ["trend_0.10_T1.5_QuasiAdamsBashforth2_implicit_diffusion"]
 implicit_diffusion = true
@@ -97,17 +259,41 @@ initial_temperature = 1.5
 timestepper = "QuasiAdamsBashforth2"
 trend_per_century = 0.1
 
-    ["trend_0.10_T1.5_QuasiAdamsBashforth2_implicit_diffusion".Float32]
+    ["trend_0.10_T1.5_QuasiAdamsBashforth2_implicit_diffusion".Float32_compensated]
+    maximum_change_per_century = 0.10000002384185791
+    mean_change_per_century = 0.10000002384185791
+    minimum_change_per_century = 0.10000002384185791
+    wall_time_seconds = 0.391327125
+
+    ["trend_0.10_T1.5_QuasiAdamsBashforth2_implicit_diffusion".Float32_nothing]
     maximum_change_per_century = 0.10449886322021484
     mean_change_per_century = 0.10449886322021484
     minimum_change_per_century = 0.10449886322021484
-    wall_time_seconds = 0.346728875
+    wall_time_seconds = 0.323407792
+
+    ["trend_0.10_T1.5_QuasiAdamsBashforth2_implicit_diffusion".Float32_round_to_nearest]
+    maximum_change_per_century = 0.10449886322021484
+    mean_change_per_century = 0.10449886322021484
+    minimum_change_per_century = 0.10449886322021484
+    wall_time_seconds = 0.392785208
+
+    ["trend_0.10_T1.5_QuasiAdamsBashforth2_implicit_diffusion".Float32_stochastic_rounding_two_sum]
+    maximum_change_per_century = 0.10001707077026367
+    mean_change_per_century = 0.09999880194664001
+    minimum_change_per_century = 0.09998536109924316
+    wall_time_seconds = 0.41045325
+
+    ["trend_0.10_T1.5_QuasiAdamsBashforth2_implicit_diffusion".Float32_stochastic_rounding_widened_sum]
+    maximum_change_per_century = 0.10001707077026367
+    mean_change_per_century = 0.0999985933303833
+    minimum_change_per_century = 0.09998464584350586
+    wall_time_seconds = 0.410372833
 
     ["trend_0.10_T1.5_QuasiAdamsBashforth2_implicit_diffusion".Float64]
     maximum_change_per_century = 0.09999999998127129
     mean_change_per_century = 0.09999999990831421
     minimum_change_per_century = 0.09999999985925112
-    wall_time_seconds = 0.337632125
+    wall_time_seconds = 0.305589
 
 ["trend_0.10_T1.5_SplitRungeKutta3"]
 implicit_diffusion = false
@@ -115,17 +301,41 @@ initial_temperature = 1.5
 timestepper = "SplitRungeKutta3"
 trend_per_century = 0.1
 
-    ["trend_0.10_T1.5_SplitRungeKutta3".Float32]
+    ["trend_0.10_T1.5_SplitRungeKutta3".Float32_compensated]
+    maximum_change_per_century = 0.10000002384185791
+    mean_change_per_century = 0.10000002384185791
+    minimum_change_per_century = 0.10000002384185791
+    wall_time_seconds = 1.4119625
+
+    ["trend_0.10_T1.5_SplitRungeKutta3".Float32_nothing]
     maximum_change_per_century = 0.10449886322021484
     mean_change_per_century = 0.10449886322021484
     minimum_change_per_century = 0.10449886322021484
-    wall_time_seconds = 0.67075325
+    wall_time_seconds = 0.737778375
+
+    ["trend_0.10_T1.5_SplitRungeKutta3".Float32_round_to_nearest]
+    maximum_change_per_century = 0.10449886322021484
+    mean_change_per_century = 0.10449886322021484
+    minimum_change_per_century = 0.10449886322021484
+    wall_time_seconds = 0.725390667
+
+    ["trend_0.10_T1.5_SplitRungeKutta3".Float32_stochastic_rounding_two_sum]
+    maximum_change_per_century = 0.10003042221069336
+    mean_change_per_century = 0.10002067685127258
+    minimum_change_per_century = 0.100014328956604
+    wall_time_seconds = 0.767263875
+
+    ["trend_0.10_T1.5_SplitRungeKutta3".Float32_stochastic_rounding_widened_sum]
+    maximum_change_per_century = 0.10003042221069336
+    mean_change_per_century = 0.10002067685127258
+    minimum_change_per_century = 0.100014328956604
+    wall_time_seconds = 0.769362292
 
     ["trend_0.10_T1.5_SplitRungeKutta3".Float64]
     maximum_change_per_century = 0.10000000005900844
     mean_change_per_century = 0.10000000005900844
     minimum_change_per_century = 0.10000000005900844
-    wall_time_seconds = 0.693039458
+    wall_time_seconds = 0.570081459
 
 ["trend_0.10_T3.5_QuasiAdamsBashforth2"]
 implicit_diffusion = false
@@ -133,14 +343,38 @@ initial_temperature = 3.5
 timestepper = "QuasiAdamsBashforth2"
 trend_per_century = 0.1
 
-    ["trend_0.10_T3.5_QuasiAdamsBashforth2".Float32]
+    ["trend_0.10_T3.5_QuasiAdamsBashforth2".Float32_compensated]
+    maximum_change_per_century = 0.09999990463256836
+    mean_change_per_century = 0.09999990463256836
+    minimum_change_per_century = 0.09999990463256836
+    wall_time_seconds = 0.258890375
+
+    ["trend_0.10_T3.5_QuasiAdamsBashforth2".Float32_nothing]
     maximum_change_per_century = 0.0
     mean_change_per_century = 0.0
     minimum_change_per_century = 0.0
-    wall_time_seconds = 0.272393792
+    wall_time_seconds = 0.2621735
+
+    ["trend_0.10_T3.5_QuasiAdamsBashforth2".Float32_round_to_nearest]
+    maximum_change_per_century = 0.0
+    mean_change_per_century = 0.0
+    minimum_change_per_century = 0.0
+    wall_time_seconds = 0.259730917
+
+    ["trend_0.10_T3.5_QuasiAdamsBashforth2".Float32_stochastic_rounding_two_sum]
+    maximum_change_per_century = 0.10018229484558105
+    mean_change_per_century = 0.10009872913360596
+    minimum_change_per_century = 0.09997105598449707
+    wall_time_seconds = 0.276036208
+
+    ["trend_0.10_T3.5_QuasiAdamsBashforth2".Float32_stochastic_rounding_widened_sum]
+    maximum_change_per_century = 0.10003471374511719
+    mean_change_per_century = 0.09990644454956055
+    minimum_change_per_century = 0.09984469413757324
+    wall_time_seconds = 0.263867125
 
     ["trend_0.10_T3.5_QuasiAdamsBashforth2".Float64]
     maximum_change_per_century = 0.10000000005900844
     mean_change_per_century = 0.10000000005900844
     minimum_change_per_century = 0.10000000005900844
-    wall_time_seconds = 0.267231542
+    wall_time_seconds = 0.249014333

@@ -24,6 +24,7 @@ using Oceananigans.BoundaryConditions: BoundaryConditions, cache_boundary_condit
 using Oceananigans.Fields: Fields
 using Oceananigans.Grids: Center
 using Oceananigans.Operators: ε⁰, εⁿ, σ⁻¹ⁿ
+using Oceananigans.RoundingTreatments: materialize_rounding
 using Oceananigans.Units: Units
 using Oceananigans.Utils: @apply_regionally,
                           AbstractTimeDiscretization,
@@ -135,10 +136,10 @@ end
 TimeStepper(::Val{:SSPRungeKutta3}, args...; kwargs...) = SSPRungeKutta3TimeStepper(args...; kwargs...)
 
 TimeStepper(ts::SplitRungeKuttaTimeStepper, grid, prognostic_fields; kw...) =
-    SplitRungeKuttaTimeStepper(grid, prognostic_fields; coefficients=ts.β, kw...)
+    SplitRungeKuttaTimeStepper(grid, prognostic_fields; coefficients=ts.β, rounding=ts.rounding, kw...)
 
 TimeStepper(ts::QuasiAdamsBashforth2TimeStepper, grid, prognostic_fields; kw...) =
-    QuasiAdamsBashforth2TimeStepper(grid, prognostic_fields; χ=ts.χ, kw...)
+    QuasiAdamsBashforth2TimeStepper(grid, prognostic_fields; χ=ts.χ, rounding=ts.rounding, kw...)
 
 function first_time_step!(model::AbstractModel, Δt)
     initialize!(model)
@@ -172,5 +173,20 @@ function Oceananigans.restore_prognostic_state!(restored::AbstractTimeStepper, f
 end
 
 Oceananigans.restore_prognostic_state!(::AbstractTimeStepper, ::Nothing) = nothing
+
+function Oceananigans.prognostic_state(timestepper::QuasiAdamsBashforth2TimeStepper)
+    return (Gⁿ = prognostic_state(timestepper.Gⁿ),
+            G⁻ = prognostic_state(timestepper.G⁻),
+            residuals = prognostic_state(timestepper.residuals))
+end
+
+function Oceananigans.restore_prognostic_state!(restored::QuasiAdamsBashforth2TimeStepper, from)
+    restore_prognostic_state!(restored.Gⁿ, from.Gⁿ)
+    restore_prognostic_state!(restored.G⁻, from.G⁻)
+    restore_prognostic_state!(restored.residuals, get(from, :residuals, nothing))
+    return restored
+end
+
+Oceananigans.restore_prognostic_state!(::QuasiAdamsBashforth2TimeStepper, ::Nothing) = nothing
 
 end # module

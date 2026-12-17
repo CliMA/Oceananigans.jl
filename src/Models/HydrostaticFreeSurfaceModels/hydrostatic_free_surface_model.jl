@@ -5,7 +5,7 @@ using Oceananigans.Architectures: AbstractArchitecture, ReactantState
 using Oceananigans.Biogeochemistry: AbstractBiogeochemistry, biogeochemical_auxiliary_fields, validate_biogeochemistry
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions, needs_implicit_solver,
                                        regularize_field_boundary_conditions, validate_implicit_explicit_flux_locations
-using Oceananigans.BuoyancyFormulations: materialize_buoyancy, validate_buoyancy
+using Oceananigans.BuoyancyFormulations: materialize_buoyancy, validate_buoyancy, with_tracer_residuals
 using Oceananigans.DistributedComputations: Distributed
 using Oceananigans.Fields: CenterField, Field, TracerFields, ZeroField, tracernames
 using Oceananigans.Forcings: model_forcing, penetrative_radiation
@@ -14,6 +14,7 @@ using Oceananigans.Grids: AbstractHorizontallyCurvilinearGrid, Center, Face, Mut
 using Oceananigans.ImmersedBoundaries: GridFittedBoundary, ImmersedBoundaryGrid
 using Oceananigans.Models: AbstractModel, extract_boundary_conditions, materialize_tracers, timestepper_name,
                            validate_model_halo, validate_tracer_advection
+using Oceananigans.RoundingTreatments: Compensated
 using Oceananigans.TimeSteppers: AbstractLagrangianParticles, Clock, TimeStepper, materialize_clock!,
                                  materialize_lagrangian_particles, reconcile_state!,
                                  time_discretization, update_state!
@@ -314,7 +315,10 @@ function build_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, timeste
     Gⁿ = hydrostatic_tendency_fields(velocities, free_surface, grid, tracer_names, boundary_conditions)
     G⁻ = previous_hydrostatic_tendency_fields(timestepper, velocities, free_surface, grid, tracer_names, boundary_conditions)
     cached_state = previous_hydrostatic_state_fields(timestepper, velocities, free_surface, tracers)
-    timestepper = TimeStepper(timestepper, grid, prognostic_fields; implicit_solver, Gⁿ, G⁻, cached_state...)
+    compensated_tracers = Base.structdiff(tracers, NamedTuple{closure_required_tracers(closure)})
+    rounding_fields = hydrostatic_rounding_fields(timestepper_rounding(timestepper), timestepper, grid, compensated_tracers, implicit_solver)
+    buoyancy = with_tracer_residuals(buoyancy, get(rounding_fields, :residuals, nothing))
+    timestepper = TimeStepper(timestepper, grid, prognostic_fields; implicit_solver, Gⁿ, G⁻, cached_state..., rounding_fields...)
     particles = materialize_lagrangian_particles(particles, timestepper)
     materialize_clock!(clock, timestepper)
 
@@ -353,6 +357,24 @@ previous_hydrostatic_state_fields(::MultiStage, velocities, free_surface, tracer
                   previous_free_surface_fields(velocities, free_surface)))
 
 previous_free_surface_fields(velocities, ::Nothing) = NamedTuple()
+
+timestepper_rounding(timestepper) = nothing
+timestepper_rounding(timestepper::Union{QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper}) = timestepper.rounding
+
+timestepper_rounding(timestepper::SSPRungeKutta3TimeStepper) = isnothing(timestepper.rounding) ? nothing :
+    throw(ArgumentError("HydrostaticFreeSurfaceModel does not support `rounding` with SSPRungeKutta3TimeStepper"))
+
+# The fields that a round-off treatment of the tracer updates needs, as keyword arguments for `TimeStepper`
+hydrostatic_rounding_fields(::Nothing, timestepper, grid, tracers, implicit_solver) = NamedTuple()
+
+function hydrostatic_rounding_fields(rounding, timestepper, grid, tracers, implicit_solver)
+    residuals = rounding isa Compensated ? map(similar, tracers) : nothing
+    implicit_increment = isnothing(implicit_solver) ? nothing : CenterField(grid)
+    return merge((; residuals, implicit_increment), previous_residual_fields(timestepper, residuals))
+end
+
+previous_residual_fields(timestepper, residuals) = NamedTuple()
+previous_residual_fields(::SplitRungeKuttaTimeStepper, residuals::NamedTuple) = (; residuals⁻ = map(similar, residuals))
 
 previous_free_surface_fields(velocities, free_surface) =
     (; η = previous_displacement_field(velocities, free_surface))

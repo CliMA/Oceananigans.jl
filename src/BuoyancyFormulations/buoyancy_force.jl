@@ -119,6 +119,9 @@ end
 # Extended by formulations that must be checked against the grid or moved to its architecture
 materialize_formulation(formulation, grid) = formulation
 
+with_tracer_residuals(bf::BuoyancyForce, residuals) =
+    BuoyancyForce(with_tracer_residuals(bf.formulation, residuals), bf.gravity_unit_vector, bf.gradients, bf.reference_pressure)
+
 # Extended by formulations whose buoyancy perturbation omits a pressure that must be restored on `grid`
 materialize_reference_pressure(formulation, gravity_unit_vector, grid) = nothing
 

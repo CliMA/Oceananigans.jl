@@ -320,7 +320,8 @@ Architectures.on_architecture(arch, buoyancy::RecenteredSeawaterBuoyancy) =
     SeawaterBuoyancy(on_architecture(arch, buoyancy.equation_of_state),
                      buoyancy.gravitational_acceleration,
                      buoyancy.constant_temperature,
-                     buoyancy.constant_salinity)
+                     buoyancy.constant_salinity,
+                     buoyancy.tracer_residuals)
 
 function Architectures.on_architecture(arch, eos::RecenteredEquationOfState)
     polynomial = eos.seawater_polynomial
@@ -332,12 +333,6 @@ function Architectures.on_architecture(arch, eos::RecenteredEquationOfState)
 
     return BoussinesqEquationOfState(polynomial, eos.reference_density)
 end
-
-Adapt.adapt_structure(to, buoyancy::RecenteredSeawaterBuoyancy) =
-    SeawaterBuoyancy(Adapt.adapt(to, buoyancy.equation_of_state),
-                     Adapt.adapt(to, buoyancy.gravitational_acceleration),
-                     Adapt.adapt(to, buoyancy.constant_temperature),
-                     Adapt.adapt(to, buoyancy.constant_salinity))
 
 #####
 ##### Checkpointing

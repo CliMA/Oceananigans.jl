@@ -81,7 +81,8 @@ model.timestepper
 # output
 QuasiAdamsBashforth2TimeStepper{Float64}
 ├── χ: 0.1
-└── implicit_solver: nothing
+├── implicit_solver: nothing
+└── rounding: nothing
 ```
 
 ```jldoctest
@@ -118,7 +119,8 @@ model.timestepper
 # output
 QuasiAdamsBashforth2TimeStepper{Float64}
 ├── χ: 0.125
-└── implicit_solver: nothing
+├── implicit_solver: nothing
+└── rounding: nothing
 ```
 
 The `HydrostaticFreeSurfaceModel` supports a `SplitRungeKutta` time stepper with 2 to 5 stages using convenience constructors
@@ -139,7 +141,8 @@ model.timestepper
 SplitRungeKuttaTimeStepper
 ├── stages: 5
 ├── β: (5, 4, 3, 2, 1)
-└── implicit_solver: nothing
+├── implicit_solver: nothing
+└── rounding: nothing
 ```
 
 For custom coefficients, it is also possible to construct a `SplitRungeKuttaTimeStepper` directly:
@@ -157,7 +160,8 @@ model.timestepper
 SplitRungeKuttaTimeStepper
 ├── stages: 4
 ├── β: (4.3, 3.2, 2.1, 1.0)
-└── implicit_solver: nothing
+├── implicit_solver: nothing
+└── rounding: nothing
 ```
 
 ## Extending time steppers for custom models

@@ -2,7 +2,8 @@
 #
 # 20 levels of 200 m, κ = 1e-5 m² s⁻¹, Δt = 3600 s (κΔt/Δz² = 9e-7), no fluxes, 200 000 steps,
 # T = 1.5 + 0.05 cos(6π(k - ½)/20). Records the rms Float32 error against Float64 relative to the
-# true change, and the drift of the column mean (which is conserved exactly by the continuous problem).
+# true change, and the drift of the column mean (which is conserved exactly by the continuous problem),
+# for each round-off treatment of the tracer updates. The Float64 reference always uses `rounding = nothing`.
 #
 # Run with
 #
@@ -25,7 +26,8 @@ const record_interval = 20_000
 
 initial_temperature(k) = 1.5 + 0.05 * cos(6π * (k - 1/2) / Nz)
 
-function column_model(FT; timestepper, parameter_float_type)
+function column_model(FT; timestepper, parameter_float_type, rounding=nothing)
+    timestepper = rounded_timestepper(timestepper, rounding)
     grid = RectilinearGrid(CPU(), FT; size=Nz, z=(-Nz * Δz, 0), topology=(Flat, Flat, Bounded))
     closure = VerticalScalarDiffusivity(VerticallyImplicitTimeDiscretization(), parameter_float_type(FT); κ)
     model = HydrostaticFreeSurfaceModel(grid; closure, timestepper, tracers=:T, buoyancy=nothing)
@@ -35,8 +37,8 @@ end
 
 column_temperature(model) = Float64.(vec(interior(model.tracers.T)))
 
-function run_column(FT; timestepper, parameter_float_type)
-    model = column_model(FT; timestepper, parameter_float_type)
+function run_column(FT; kwargs...)
+    model = column_model(FT; kwargs...)
     history = [column_temperature(model)]
     wall_time = @elapsed for step in 1:total_steps
         time_step!(model, Δt)
@@ -52,8 +54,8 @@ function discrete_exact_temperature(steps)
     return [1.5 + amplitude * cos(6π * (k - 1/2) / Nz) for k in 1:Nz]
 end
 
-function column_diffusion_baseline(timestepper; parameter_float_type)
-    float32_history, float32_wall_time = run_column(Float32; timestepper, parameter_float_type)
+function column_diffusion_baseline(timestepper; parameter_float_type, rounding=nothing)
+    float32_history, float32_wall_time = run_column(Float32; timestepper, parameter_float_type, rounding)
     float64_history, float64_wall_time = run_column(Float64; timestepper, parameter_float_type)
 
     steps = collect(0:record_interval:total_steps)
@@ -64,6 +66,7 @@ function column_diffusion_baseline(timestepper; parameter_float_type)
     float64_error_against_exact = rms(float64_history[end] .- discrete_exact_temperature(total_steps))
 
     results = Dict("timestepper" => string(timestepper),
+                   "rounding" => string(rounding),
                    "closure_float_type_for_float32_run" => string(parameter_float_type(Float32)),
                    "steps" => steps,
                    "rms_true_change" => true_change,
@@ -77,8 +80,8 @@ function column_diffusion_baseline(timestepper; parameter_float_type)
                    "float32_wall_time_seconds" => float32_wall_time,
                    "float64_wall_time_seconds" => float64_wall_time)
 
-    @printf("%s, κ::%s: rms true change %.3e K, Float32 rms error %.3e K (%.2f× true change), Float32 mean drift %.3e K, Float64 mean drift %.1e K\n",
-            timestepper, parameter_float_type(Float32), true_change[end], float32_error[end], float32_error[end] / true_change[end],
+    @printf("%s, %s, κ::%s: rms true change %.3e K, Float32 rms error %.3e K (%.2f× true change), Float32 mean drift %.3e K, Float64 mean drift %.1e K\n",
+            timestepper, rounding, parameter_float_type(Float32), true_change[end], float32_error[end], float32_error[end] / true_change[end],
             float32_mean_drift[end], float64_mean_drift[end])
 
     return results
@@ -94,8 +97,11 @@ model_float_type(FT) = FT
 float64_parameters(FT) = Float64
 
 for timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
-    results[string(timestepper)] = column_diffusion_baseline(timestepper; parameter_float_type=model_float_type)
     results[string(timestepper, "_float64_closure")] = column_diffusion_baseline(timestepper; parameter_float_type=float64_parameters)
+
+    for (name, rounding) in pairs(rounding_treatments)
+        results[string(timestepper, "_", name)] = column_diffusion_baseline(timestepper; parameter_float_type=model_float_type, rounding)
+    end
 end
 
 write_baseline("column_diffusion", results)

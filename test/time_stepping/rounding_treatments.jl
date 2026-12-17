@@ -1,0 +1,282 @@
+include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
+
+using Oceananigans: prognostic_fields
+using Oceananigans.BuoyancyFormulations: ∂z_b
+using Oceananigans.Grids: MutableVerticalDiscretization
+using Oceananigans.RoundingTreatments: Compensated, RoundToNearest, StochasticRounding, TwoSum, WidenedSum,
+                                       materialize_rounding, random_bits, rounded_add, rounded_add!, rounding_key
+using Oceananigans.TimeSteppers: AdaptiveVerticallyImplicitDiscretization, IMEXTimeDiscretization,
+                                 QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper
+using Oceananigans.Utils: launch!
+
+#####
+##### Rounded sums
+#####
+
+@testset "Stochastically rounded sums [$FT, $(nameof(typeof(summation)))]" for FT in (Float32, Float64), summation in (TwoSum(), WidenedSum())
+    a = FT(300)
+    rounding = StochasticRounding(UInt32(7), summation)
+    key = rounding_key(rounding, 3, 2, 1)
+
+    # Exactly representable sums are not perturbed
+    @test all(rounded_add(rounding, a, FT(1), i, 1, 1, key) == a + 1 for i in 1:1000)
+    @test all(rounded_add(rounding, -a, FT(0), i, 1, 1, key) == -a for i in 1:1000)
+    @test rounded_add(rounding, zero(FT), zero(FT), 1, 1, 1, key) == 0
+
+    # A sub-ulp increment rounds to one of the two neighbors, with the right mean
+    δ = eps(a) / 4
+    sums = [rounded_add(rounding, a, δ, i, j, 1, key) for i in 1:200, j in 1:200]
+    @test all(s -> s == a || s == nextfloat(a), sums)
+    @test mean(Float64.(sums) .- Float64(a)) ≈ Float64(δ) rtol=0.05
+
+    sums = [rounded_add(rounding, a, -δ, i, j, 1, key) for i in 1:200, j in 1:200]
+    @test all(s -> s == a || s == prevfloat(a), sums)
+    @test mean(Float64.(sums) .- Float64(a)) ≈ -Float64(δ) rtol=0.05
+
+    # An increment larger than the state
+    sums = [rounded_add(rounding, FT(1e-3), FT(-1) + eps(FT(1)) / 3, i, 1, 1, key) for i in 1:10000]
+    exact = big(FT(1e-3)) + big(FT(-1) + eps(FT(1)) / 3)
+    @test all(s -> abs(big(s) - exact) < eps(FT(1)), sums)
+end
+
+@testset "Rounding treatments" begin
+    @test rounded_add(nothing, 300f0, 1f-5, 1, 1, 1, UInt32(0)) === 300f0 + 1f-5
+    @test rounded_add(RoundToNearest(), 300f0, 1f-5, 1, 1, 1, UInt32(0)) === 300f0 + 1f-5
+
+    keys = [rounding_key(StochasticRounding(seed = s), n, m, f) for s in 0:1, n in 0:3, m in 1:6, f in 0:4]
+    @test allunique(keys)
+    @test rounding_key(nothing, 5, 2, 1) === UInt32(0)
+    @test rounding_key(Compensated(), 5, 2, 1) === UInt32(0)
+
+    @test StochasticRounding(seed = -1).seed === typemax(UInt32)
+    @test materialize_rounding(StochasticRounding(seed = 3), CPU()) === StochasticRounding(UInt32(3), TwoSum())
+    @test materialize_rounding(StochasticRounding(seed = 3), GPU(nothing)) === StochasticRounding(UInt32(3), TwoSum())
+    @test materialize_rounding(StochasticRounding(UInt32(3), WidenedSum()), CPU()) === StochasticRounding(UInt32(3), WidenedSum())
+    @test materialize_rounding(Compensated(), CPU()) === Compensated()
+    @test sprint(show, StochasticRounding(UInt32(3), TwoSum())) == "StochasticRounding(seed=3, summation=TwoSum())"
+end
+
+# Increments of a quarter of the gap between floats: round-to-nearest loses all of them
+@testset "Compensated sums [$FT]" for FT in (Float32, Float64)
+    a = FT(300)
+    δ = eps(a) / 4
+    Nsums = 1000
+    residual = zeros(FT, 1, 1, 1)
+
+    plain = a
+    compensated = a
+    for _ in 1:Nsums
+        plain = rounded_add!(residual, nothing, plain, δ, 1, 1, 1, UInt32(0))
+        compensated = rounded_add!(residual, Compensated(), compensated, δ, 1, 1, 1, UInt32(0))
+    end
+
+    @test plain == a
+    @test compensated == a + Nsums * δ
+
+    # A sum that is not representable leaves its rounding error in the residual
+    residual .= 0
+    s = rounded_add!(residual, Compensated(), a, δ, 1, 1, 1, UInt32(0))
+    @test s == a
+    @test residual[1, 1, 1] == δ
+end
+
+@kernel function _fill_random_bits!(bits, key)
+    i, j, k = @index(Global, NTuple)
+    @inbounds bits[i, j, k] = random_bits(i, j, k, key)
+end
+
+@testset "Random bits are independent of the architecture [$(typeof(arch))]" for arch in archs
+    grid = RectilinearGrid(arch; size=(4, 3, 2), extent=(1, 1, 1))
+    key = rounding_key(StochasticRounding(seed = 11), 123456, 5, 2)
+    bits = on_architecture(arch, zeros(UInt32, size(grid)...))
+    launch!(arch, grid, :xyz, _fill_random_bits!, bits, key)
+
+    @test Array(bits) == [random_bits(i, j, k, key) for i in 1:4, j in 1:3, k in 1:2]
+    @test allunique(Array(bits))
+end
+
+#####
+##### Hydrostatic models
+#####
+
+@inline surface_flux(i, j, grid, clock, fields, p) = @inbounds p * fields.c[i, j, grid.Nz]
+
+# Every piece of the vertically implicit system acts on c: diffusion, advection, a boundary flux and a relaxation
+function rounding_test_model(arch, FT, timestepper; mutable_grid=true)
+    Nx, Ny, Nz = 6, 6, 6
+    faces = collect(range(-1000, 0, length=Nz+1))
+    z = mutable_grid ? MutableVerticalDiscretization(faces) : faces
+    underlying_grid = RectilinearGrid(arch, FT; size=(Nx, Ny, Nz), x=(0, 120e3), y=(0, 120e3), z, halo=(5, 5, 4),
+                                      topology=(Periodic, Bounded, Bounded))
+
+    ridge(x, y) = -1000 + 600 * exp(-((x - 60e3)^2 + (y - 50e3)^2) / 1e9)
+    grid = ImmersedBoundaryGrid(underlying_grid, PartialCellBottom(ridge; minimum_fractional_cell_height=0.2))
+
+    implicit = VerticallyImplicitTimeDiscretization()
+    closure = (VerticalScalarDiffusivity(implicit, FT; ν=1e-3, κ=1e-4), HorizontalScalarDiffusivity(FT; ν=100, κ=50))
+    tracer_advection = WENO(FT; order=5, time_discretization=AdaptiveVerticallyImplicitDiscretization(FT; cfl=0.01))
+    c_top = FluxBoundaryCondition(surface_flux; discrete_form=true, parameters=FT(1e-4), time_discretization=IMEXTimeDiscretization())
+    boundary_conditions = (; c = FieldBoundaryConditions(top=c_top))
+    forcing = (; c = Relaxation(rate=FT(1e-4), target=FT(0.5), time_discretization=IMEXTimeDiscretization()))
+
+    model = HydrostaticFreeSurfaceModel(grid; timestepper, closure, tracer_advection, boundary_conditions, forcing,
+                                        tracers = (:b, :c),
+                                        buoyancy = BuoyancyTracer(),
+                                        coriolis = FPlane(FT; f=1e-4),
+                                        momentum_advection = WENOVectorInvariant(FT; order=5),
+                                        free_surface = SplitExplicitFreeSurface(grid; substeps=20))
+
+    ηᵢ(x, y, z) = 0.5 * exp(-((x - 40e3)^2 + (y - 70e3)^2) / 4e8)
+    bᵢ(x, y, z) = 1e-2 * (1 + z / 1000) + 1e-4 * sin(2π * x / 120e3) * cos(π * y / 120e3)
+    cᵢ(x, y, z) = 1 + 0.3 * sin(2π * y / 120e3) * (1 + z / 1000)
+    set!(model.free_surface.displacement, ηᵢ)
+    set!(model, b=bᵢ, c=cᵢ)
+
+    return model
+end
+
+template(::Val{:QuasiAdamsBashforth2}, rounding) = QuasiAdamsBashforth2TimeStepper(; rounding)
+template(::Val{:SplitRungeKutta3}, rounding) = SplitRungeKuttaTimeStepper(; rounding)
+
+function time_step_and_snapshot(arch, FT, timestepper; Nsteps=6, Δt=120, kw...)
+    model = rounding_test_model(arch, FT, timestepper; kw...)
+    for _ in 1:Nsteps
+        time_step!(model, Δt)
+    end
+    return snapshot(model), model
+end
+
+snapshot(model) = map(field -> Array(interior(field)), prognostic_fields(model))
+bitwise_equal(a, b) = all(map(isequal, a, b))
+largest_difference(a, b) = maximum(map((x, y) -> maximum(abs, x .- y) / maximum(abs, y), a, b))
+
+@testset "Rounding treatments agree to round-off in Float64 [$name, $(mutable_grid ? "z-star" : "static") grid, $(typeof(arch))]" for
+    arch in archs, name in (:QuasiAdamsBashforth2, :SplitRungeKutta3), mutable_grid in (true, false)
+
+    reference, _ = time_step_and_snapshot(arch, Float64, name; mutable_grid)
+    unrounded, model = time_step_and_snapshot(arch, Float64, template(Val(name), nothing); mutable_grid)
+
+    @test bitwise_equal(unrounded, reference)
+    @test isnothing(model.timestepper.rounding)
+    @test isnothing(model.timestepper.residuals)
+    @test isnothing(model.timestepper.implicit_increment)
+
+    for rounding in (RoundToNearest(), Compensated(), StochasticRounding(seed = 1), StochasticRounding(UInt32(1), WidenedSum()))
+        rounded, model = time_step_and_snapshot(arch, Float64, template(Val(name), rounding); mutable_grid)
+        @test model.timestepper.rounding === materialize_rounding(rounding, arch)
+        @test !bitwise_equal(rounded, reference)
+        @test largest_difference(rounded, reference) < 1e-12
+    end
+
+    # The compensation is not optimized away
+    _, model = time_step_and_snapshot(arch, Float64, template(Val(name), Compensated()); mutable_grid)
+    for tracer_name in (:b, :c)
+        residual = Array(interior(model.timestepper.residuals[tracer_name]))
+        tracer = Array(interior(model.tracers[tracer_name]))
+        @test any(!=(0), residual)
+        @test all(abs.(residual) .<= eps.(tracer) ./ 2)
+    end
+end
+
+@testset "Stochastic rounding is reproducible [$name, $(typeof(arch))]" for arch in archs, name in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+    stochastic, _ = time_step_and_snapshot(arch, Float32, template(Val(name), StochasticRounding(UInt32(1), TwoSum())))
+    repeated, _   = time_step_and_snapshot(arch, Float32, template(Val(name), StochasticRounding(UInt32(1), TwoSum())))
+    reseeded, _   = time_step_and_snapshot(arch, Float32, template(Val(name), StochasticRounding(UInt32(2), TwoSum())))
+
+    @test bitwise_equal(stochastic, repeated)
+    @test !bitwise_equal(stochastic, reseeded)
+end
+
+@testset "Rounding treatments restart from a checkpoint [$name, $(nameof(typeof(rounding))), $(typeof(arch))]" for
+    arch in archs, name in (:QuasiAdamsBashforth2, :SplitRungeKutta3), rounding in (Compensated(), StochasticRounding(seed = 4))
+
+    dir = mktempdir()
+    Δt = 120
+
+    simulation = Simulation(rounding_test_model(arch, Float32, template(Val(name), rounding)); Δt, stop_iteration=6, verbose=false)
+    simulation.output_writers[:checkpointer] = Checkpointer(simulation.model; dir, prefix="rounding", schedule=IterationInterval(3))
+    run!(simulation)
+
+    restarted = Simulation(rounding_test_model(arch, Float32, template(Val(name), rounding)); Δt, stop_iteration=6, verbose=false)
+    pickup_log = (:info, r"^Picking up simulation from checkpoint file .+\.jld2; last modified \(UTC\): ")
+    @test_logs pickup_log set!(restarted; checkpoint=joinpath(dir, "rounding_iteration3.jld2"))
+
+    if rounding isa Compensated
+        checkpoint = jldopen(file -> file["simulation/model/timestepper/residuals/c/data"], joinpath(dir, "rounding_iteration3.jld2"))
+        @test any(!=(0), checkpoint)
+        @test Array(parent(restarted.model.timestepper.residuals.c)) == checkpoint
+    end
+
+    run!(restarted)
+
+    @test bitwise_equal(snapshot(restarted.model), snapshot(simulation.model))
+
+    rm(dir; recursive=true)
+end
+
+#####
+##### Salinity below the spacing of its sum
+#####
+
+# Convection of salinity that increases upward by less than the spacing of a Float32 near 35 g kg⁻¹ per level
+function salinity_convection_model(arch, FT, timestepper)
+    grid = RectilinearGrid(arch, FT; size=(4, 4, 16), x=(0, 4e5), y=(0, 4e5), z=(-160, 0), topology=(Periodic, Periodic, Bounded))
+    closure = ConvectiveAdjustmentVerticalDiffusivity(VerticallyImplicitTimeDiscretization(), FT; convective_κz=1, background_κz=1e-5)
+    buoyancy = SeawaterBuoyancy(FT; equation_of_state=LinearEquationOfState(FT))
+    model = HydrostaticFreeSurfaceModel(grid; timestepper, closure, buoyancy, tracers = (:T, :S),
+                                        momentum_advection = nothing, tracer_advection = nothing)
+
+    S = [35 + 1e-6 * sin(π * z / 320) + 1e-8 * sin(i + 2j) for i in 1:4, j in 1:4, z in znodes(grid, Center())]
+    set!(model, T=10, S=S)
+    residuals = model.timestepper.residuals
+
+    if !isnothing(residuals)
+        @test all(==(0), interior(residuals.S))
+        set!(residuals.S, S .- Float64.(Array(interior(model.tracers.S))))
+        update_state!(model)
+    end
+
+    return model
+end
+
+salinity_with_residual(model, ::Nothing) = Float64.(Array(interior(model.tracers.S)))
+salinity_with_residual(model, residuals) = Float64.(Array(interior(model.tracers.S))) .+ Array(interior(residuals.S))
+
+function buoyancy_frequency_and_surface_salinity_change(arch, FT, timestepper)
+    model = salinity_convection_model(arch, FT, timestepper)
+    N² = [@allowscalar(∂z_b(2, 2, k, model.grid, model.buoyancy, model.tracers)) for k in 2:16]
+    Sᵢ = salinity_with_residual(model, model.timestepper.residuals)
+
+    for _ in 1:8
+        time_step!(model, 600)
+    end
+
+    δS = salinity_with_residual(model, model.timestepper.residuals) .- Sᵢ
+
+    return N², δS[:, :, 16]
+end
+
+@testset "Compensated salinity below its spacing drives the mixing [$name, $(typeof(arch))]" for
+    arch in archs, name in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+
+    N², δS = buoyancy_frequency_and_surface_salinity_change(arch, Float64, name)
+    compensated_N², compensated_δS = buoyancy_frequency_and_surface_salinity_change(arch, Float32, template(Val(name), Compensated()))
+    rounded_N², rounded_δS = buoyancy_frequency_and_surface_salinity_change(arch, Float32, name)
+
+    @test all(<(0), N²)
+    @test maximum(abs, compensated_N² .- N²) < 1e-4 * maximum(abs, N²)
+    @test maximum(abs, rounded_N² .- N²) > 0.5 * maximum(abs, N²)
+
+    @test maximum(abs, compensated_δS .- δS) < 1e-3 * maximum(abs, δS)
+    @test maximum(abs, rounded_δS .- δS) > 0.5 * maximum(abs, δS)
+
+    # Without Float32 rounding the residuals change the result at round-off only
+    _, double_δS = buoyancy_frequency_and_surface_salinity_change(arch, Float64, template(Val(name), Compensated()))
+    @test maximum(abs, double_δS .- δS) < 1e-12
+end
+
+@testset "SSPRungeKutta3TimeStepper rejects a rounding treatment in HydrostaticFreeSurfaceModel" begin
+    grid = RectilinearGrid(CPU(); size=(2, 2, 2), extent=(1, 1, 1), topology=(Periodic, Periodic, Bounded))
+    timestepper = SSPRungeKutta3TimeStepper(grid, (; c = CenterField(grid)); rounding = Compensated())
+    @test_throws ArgumentError HydrostaticFreeSurfaceModel(grid; timestepper)
+end

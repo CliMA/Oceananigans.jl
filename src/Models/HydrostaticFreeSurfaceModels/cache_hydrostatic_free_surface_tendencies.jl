@@ -87,13 +87,20 @@ The cached fields are stored in `model.timestepper.Ψ⁻` and serve as the base 
 for all substeps within a single time step. Each substep computes `U = U⁰ + Δτ * G`.
 
 On a mutable vertical coordinate (z-star), the stretching perturbation `ε` of the grid
-is cached along with them.
+is cached along with them, and so are the residuals of `Compensated` rounding.
 """
 function TimeSteppers.cache_current_fields!(model::HydrostaticFreeSurfaceModel)
     cache_current_fields!(model, Val(keys(prognostic_fields(model))))
     cache_stretching_perturbation!(model.grid)
+    cache_residuals!(model.timestepper)
     return nothing
 end
+
+cache_residuals!(timestepper) = nothing
+cache_residuals!(timestepper::SplitRungeKuttaTimeStepper) = copy_residuals!(timestepper.residuals⁻, timestepper.residuals)
+
+copy_residuals!(::Nothing, residuals) = nothing
+copy_residuals!(to, from) = foreach((a, b) -> parent(a) .= parent(b), to, from)
 
 cache_stretching_perturbation!(grid) = nothing
 cache_stretching_perturbation!(grid::MutableGridOfSomeKind) = parent(grid.z.εᶜᶜ⁰) .= parent(grid.z.εᶜᶜⁿ)

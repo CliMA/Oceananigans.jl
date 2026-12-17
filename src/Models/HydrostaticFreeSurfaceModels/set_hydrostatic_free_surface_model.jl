@@ -68,6 +68,7 @@ model.velocities.u
         end
 
         @apply_regionally set!(ϕ, value, model.clock, fields(model))
+        reset_residual!(timestepper_residuals(model.timestepper), fldname)
     end
 
     reconcile_state && reconcile_state!(model)
@@ -76,6 +77,12 @@ model.velocities.u
     return nothing
 end
 
+timestepper_residuals(timestepper) = nothing
+timestepper_residuals(timestepper::Union{QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper}) = timestepper.residuals
+
+# A tracer that is set anew has lost nothing to rounding yet
+reset_residual!(::Nothing, name) = nothing
+reset_residual!(residuals, name) = haskey(residuals, name) && fill!(residuals[name], 0)
 
 const IntrinsicCoordinateGrid = Union{
     OrthogonalSphericalShellGrid,
