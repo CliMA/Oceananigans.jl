@@ -147,6 +147,8 @@ If you have work using Oceananigans that you would like to have listed here, ple
 
 1. Whitley, V., Wenegrat, J. O., and Thomas, L. N. (2026). [Submesoscale dynamics of dense overflows. Part I: Potential vorticity fluxes and symmetric instability](https://doi.org/10.31223/X5G527), _EarthArXiv preprint_. DOI: [10.31223/X5G527](https://doi.org/10.31223/X5G527)
 
+1. Xu, X., Campbell, S. A., and Poulin, F. J. (2026). [Turing instability of a closed nutrient-phytoplankton-zooplankton-detritus model](https://doi.org/10.48550/arXiv.2611.10221), _arXiv preprint_, arXiv:2611.10221. DOI: [10.48550/arXiv.2611.10221](https://doi.org/10.48550/arXiv.2611.10221)
+
 1. Ma, Y., Holland, P. R., Zhao, K. X., Nash, J. D., Dutrieux, P., Schmidt, C., and Taylor, J. R. (2026). [Transition from buoyancy-driven to shear-driven melting in a buoyant plume at a vertical ice face](https://doi.org/10.31223/X5BJ82), _EarthArXiv preprint_. DOI: [10.31223/X5BJ82](https://doi.org/10.31223/X5BJ82)
 
 1. Haine, T. W. N. (2026). [On robust diagnostic planetary geostrophy](https://doi.org/10.22541/essoar.15011616/v1), _ESS Open Archive_. DOI: [10.22541/essoar.15011616/v1](https://doi.org/10.22541/essoar.15011616/v1)
@@ -189,13 +191,19 @@ If you have work using Oceananigans that you would like to have listed here, ple
 
 1. Lefauve, A., Bassett, C., Plotnick, D. S., Lavery, A. C., and Geyer, W. R. (2026). [The structure and lifecycle of stratified mixing by shear instabilities in continuously forced flows](https://doi.org/10.1029/2025JC023905), _Journal of Geophysical Research: Oceans_, **131(7)**, e2025JC023905. DOI: [10.1029/2025JC023905](https://doi.org/10.1029/2025JC023905)
 
+1. Das, S. and Chatterjee, D. (2026). [Wind-stratification controls on energy pathways to mixed layer deepening by Langmuir circulation](https://doi.org/10.1063/5.0340765), _Physics of Fluids_, **38(7)**, 076602. DOI: [10.1063/5.0340765](https://doi.org/10.1063/5.0340765)
+
 1. Kalathoor, S. P. (2026). [Route survival and spectral modification of finite-depth salt-finger plume forests under imposed mean shear](https://doi.org/10.48550/arXiv.2607.07012), _arXiv preprint_, arXiv:2607.07012. DOI: [10.48550/arXiv.2607.07012](https://doi.org/10.48550/arXiv.2607.07012)
+
+1. Stenner, J., Harder, H., and Peitz, S. (2026). [Sparse sensor placement in multi-agent reinforcement learning control of Rayleigh-Bénard convection](https://doi.org/10.48550/arXiv.2606.30238), _arXiv preprint_, arXiv:2606.30238. DOI: [10.48550/arXiv.2606.30238](https://doi.org/10.48550/arXiv.2606.30238)
 
 1. Kalathoor, S. P. (2026). [Interfacial spectral memory as a state variable for finite-depth salt-finger exchange](https://doi.org/10.48550/arXiv.2606.26045), _arXiv preprint_, arXiv:2606.26045. DOI: [10.48550/arXiv.2606.26045](https://doi.org/10.48550/arXiv.2606.26045)
 
 1. Kalathoor, S. P. (2026). [Interfacial roughness spectra and finite-depth salt-finger mixing at a two-layer thermohaline interface](https://doi.org/10.48550/arXiv.2606.21131), _arXiv preprint_, arXiv:2606.21131. DOI: [10.48550/arXiv.2606.21131](https://doi.org/10.48550/arXiv.2606.21131)
 
 1. Knudsen, L., Wenegrat, J., Hilditch, J., and Thomas, L. N. (2026). [Parametric subharmonic instability in the ocean bottom boundary layer](https://doi.org/10.48550/arXiv.2605.28555), _arXiv preprint_, arXiv:2605.28555. DOI: [10.48550/arXiv.2605.28555](https://doi.org/10.48550/arXiv.2605.28555)
+
+1. Wu, W. (2026). [Vertical transport at curved ocean fronts](https://doi.org/10.1575/1912/73006), _PhD thesis_, Massachusetts Institute of Technology and Woods Hole Oceanographic Institution. DOI: [10.1575/1912/73006](https://doi.org/10.1575/1912/73006)
 
 1. Nguyen, V. H. (2026). [Shoal bathymetry influence on offshore transport and mixing](https://doi.org/10.17615/n59p-f272), _Honors thesis_, The University of North Carolina at Chapel Hill. DOI: [10.17615/n59p-f272](https://doi.org/10.17615/n59p-f272)
 
@@ -242,6 +250,8 @@ If you have work using Oceananigans that you would like to have listed here, ple
 1. Allende, S., Couston, L.-A., Thalabard, S., and Favier, B. (2026). [Meltwater transport and mixing-layer growth near the ice–ocean interface](https://doi.org/10.1017/jfm.2026.11887), _Journal of Fluid Mechanics_, **1040**, A50. DOI: [10.1017/jfm.2026.11887](https://doi.org/10.1017/jfm.2026.11887)
 
 1. Zhang, Y., Kang, W., and Marshall, J. (2026). [How does ice shell geometry shape ocean dynamics on icy moons?](https://doi.org/10.1029/2025JE009528), _Journal of Geophysical Research: Planets_, **131(7)**, e2025JE009528. DOI: [10.1029/2025JE009528](https://doi.org/10.1029/2025JE009528)
+
+1. Wu, W., Middleton, L., Tarry, D. R., D'Asaro, E. A., and Mahadevan, A. (2025). [Curvature-induced subduction in a cyclonic eddy](https://doi.org/10.1175/JPO-D-25-0063.1), _Journal of Physical Oceanography_, **55(12)**, 2313–2334. DOI: [10.1175/JPO-D-25-0063.1](https://doi.org/10.1175/JPO-D-25-0063.1)
 
 1. Huang, J., Chamecki, M., Li, Q., and Chen, B. (2025). [The role of longitudinal alignment between surface and bottom forcing on the full-column turbulence mixing in the coastal ocean](https://doi.org/10.1016/j.ocemod.2025.102637), _Ocean Modelling_, **199**, 102637. DOI: [10.1016/j.ocemod.2025.102637](https://doi.org/10.1016/j.ocemod.2025.102637)
 
