@@ -125,8 +125,8 @@ function Oceananigans.Solvers.solve!(ϕ, solver::TracedTridiagonalSolver, rhs, a
     d = ifelse.(inactive, one(T), B)
     f = ifelse.(inactive, zero(T), F)
 
-    X, _ = Reactant.Ops.tridiagonal_solve(dl, d, du, reshape(f, size(f)..., 1))
-    Φ = permutedims(reshape(X, size(f)), invperm(permutation))
+    X, _ = Reactant.Ops.tridiagonal_solve(dl, d, du, Reactant.Ops.reshape(f, size(f)..., 1))
+    Φ = permutedims(Reactant.Ops.reshape(X, size(f)...), invperm(permutation))
     launch!(grid.architecture, grid, :xyz, _copy_solution!, ϕ, Φ)
     return nothing
 end
