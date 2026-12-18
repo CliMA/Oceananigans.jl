@@ -25,6 +25,7 @@ mutable struct ZarrWriter{O, T, S, A, FS, C, CH, G, DN, DT} <: AbstractOutputWri
     file_splitting :: FS
     compressor :: C
     chunks :: CH
+    time_chunk :: Int
     dimension_name_generator :: DN
     dimension_type :: DT
     initialized :: Bool
@@ -51,6 +52,7 @@ end
                part = 1,
                store = nothing,
                chunks = nothing,
+               time_chunk = 1,
                compressor = nothing,
                asynchronous = false)
 
@@ -109,11 +111,17 @@ Keyword arguments
 
 ## Chunking and compression
 
-- `chunks`: Tuple specifying the chunk shape (excluding the time axis, which is always
-            chunked at 1). Default `nothing` chooses a sensible per-axis default: the
-            full local extent on each axis for serial runs; GCD of local extents across
-            ranks for distributed runs. Each component must divide every rank's local
-            extent along its axis.
+- `chunks`: Tuple specifying the chunk shape, excluding the time axis (see `time_chunk`).
+            Default `nothing` chooses a sensible per-axis default: the full local extent
+            on each axis for serial runs; GCD of local extents across ranks for
+            distributed runs. Each component must divide every rank's local extent along
+            its axis.
+
+- `time_chunk`: Number of output times per chunk along the time axis, for every output and for
+                `time`. Default: `1`. A larger value means fewer, larger objects (for example,
+                an hour of samples per object), at the cost of rewriting the open chunk at
+                every write. Applies to new stores only; appending to an existing store keeps
+                its chunks.
 
 - `compressor`: A Zarr compressor (e.g. `Zarr.BloscCompressor()`, `Zarr.ZlibCompressor()`)
                 or `nothing` for no compression. Default: `nothing`.
