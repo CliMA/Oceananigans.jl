@@ -37,8 +37,10 @@ definitions:
     if [ "\$TEST_GROUP" = "distributed_memory_allocation" ]; then export JULIA_NUM_THREADS=1; fi
     # Reactant segfaults in the GC (heap corruption) with JULIA_NUM_THREADS > 1
     if [ "\$TEST_GROUP" = "distributed_reactant" ]; then export JULIA_NUM_THREADS=1; fi
+    # Reactant cannot raise kernels with forced bounds checks: https://github.com/EnzymeAD/Reactant.jl/issues/2347
+    if [ "\$TEST_GROUP" = "distributed_reactant" ]; then export CHECK_BOUNDS=auto; fi
     if [ "\$TEST_ARCHITECTURE" = "GPU" ]; then export JULIA_LOAD_PATH="\$JULIA_LOAD_PATH:\$PWD/.buildkite/distributed/reactant_gpu_preferences"; fi
-    srun julia -O0 --color=yes --project -e 'using Pkg; Pkg.test()'
+    srun julia -O0 --color=yes --project -e 'using Pkg; Pkg.test(julia_args=["--check-bounds=" * get(ENV, "CHECK_BOUNDS", "yes")])'
 
 steps:
   - label: "initialize CPU"
