@@ -16,6 +16,25 @@ using Oceananigans.Utils: getregion, _getregion
 
     @apply_regionally a = b + 1
     @test a == MultiRegionObject((5, 6, 7))
+
+    # Keyword arguments after a semicolon, in a call, an assignment and a block
+    shifted(x; shift=0) = x + shift
+    store!(out, x; shift=0) = (out[1] = x + shift; nothing)
+    kwargs = (; shift=2)
+    out = MultiRegionObject(([0], [0], [0]))
+
+    @apply_regionally c = shifted(b; shift=1)
+    @test c == MultiRegionObject((5, 6, 7))
+
+    @apply_regionally store!(out, b; shift=1)
+    @test out.regional_objects == ([5], [6], [7])
+
+    @apply_regionally begin
+        store!(out, b; kwargs...)
+        c = shifted(a; kwargs...)
+    end
+    @test out.regional_objects == ([6], [7], [8])
+    @test c == MultiRegionObject((7, 8, 9))
 end
 
 struct RegionalPair{A, B}
