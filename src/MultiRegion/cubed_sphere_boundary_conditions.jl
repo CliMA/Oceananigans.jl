@@ -5,6 +5,7 @@ using Oceananigans.MultiRegion: number_of_regions
 using Oceananigans.Utils: launch!
 
 function BoundaryConditions.fill_halo_regions!(field::CubedSphereField{<:Center, <:Center}, args...; kwargs...)
+    isnothing(getregion(field.boundary_conditions, 1)) && return nothing
     grid = field.grid
 
     multiregion_field = Reference(field.data.regional_objects)
