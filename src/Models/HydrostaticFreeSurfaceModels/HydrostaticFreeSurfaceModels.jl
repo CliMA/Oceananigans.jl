@@ -10,7 +10,8 @@ using DocStringExtensions: TYPEDFIELDS
 using KernelAbstractions: @index, @kernel
 
 using Oceananigans: Oceananigans, fields, prognostic_fields
-using Oceananigans.Advection: Advection, cell_advection_timescale
+using Oceananigans.Advection: Advection, PartialVectorInvariant, cell_advection_timescale,
+    horizontal_advection_U, horizontal_advection_V, vertical_advection_U, vertical_advection_V
 using Oceananigans.Architectures: Architectures, architecture, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!, step_boundary_conditions!
 using Oceananigans.Coriolis: Coriolis
