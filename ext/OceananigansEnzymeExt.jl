@@ -529,4 +529,44 @@ function EnzymeCore.EnzymeRules.reverse(config,
     return (nothing, nothing)
 end
 
+# Forward mode: each lane's tangent is the same solve, ḃ ← L⁺ ḃ and ϕ̇ ← Re(L⁺ ḃ), done in place in
+# that lane's shadow storage, so the primal storage still holds L⁺ b on return.
+
+using Oceananigans.Solvers: copy_real_component!
+using Oceananigans.Fields: indices
+using Oceananigans.Utils: launch!
+
+function EnzymeCore.EnzymeRules.forward(config,
+                                        func::EnzymeCore.Const{typeof(Oceananigans.Solvers.solve!)},
+                                        ::Type{RT},
+                                        ϕ::EnzymeCore.Annotation,
+                                        solver::FFTSolverShadow) where RT
+    s = solver.val
+    func.val(ϕ.val, s)
+    arch = architecture(s)
+    λx, λy, λz = s.eigenvalues
+    dϕs = shadows(ϕ)
+    for (i, ds) in enumerate(shadows(solver))
+        ḃ = ds.storage
+        ḃ === s.storage && continue        # runtime activity: inactive solver shadows alias the primal
+        apply_transforms!(s.transforms.forward, ḃ, s.buffer)
+        spectral_poisson_solve!(ḃ, ḃ, λx, λy, λz, 0, arch, s.grid)  # pointwise, so in place is safe
+        apply_transforms!(s.transforms.backward, ḃ, s.buffer)
+        isnothing(dϕs) || launch!(arch, s.grid, :xyz, copy_real_component!, dϕs[i], ḃ, indices(dϕs[i]))
+    end
+
+    needs_primal = EnzymeCore.EnzymeRules.needs_primal(config)
+    needs_shadow = EnzymeCore.EnzymeRules.needs_shadow(config)
+    width = EnzymeCore.EnzymeRules.width(config)
+    if needs_primal && needs_shadow
+        return width == 1 ? EnzymeCore.Duplicated(ϕ.val, dϕs[1]) : EnzymeCore.BatchDuplicated(ϕ.val, dϕs)
+    elseif needs_shadow
+        return width == 1 ? dϕs[1] : dϕs
+    elseif needs_primal
+        return ϕ.val
+    else
+        return nothing
+    end
+end
+
 end

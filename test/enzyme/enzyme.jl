@@ -502,3 +502,58 @@ end
           nonhydrostatic_objective(model, b₀ .- ε .* δ, Δt, Nt)) / 2ε
     @test isapprox(sum(db₀ .* δ), fd; rtol=1e-5)
 end
+
+@testset "Enzyme forward mode + FFT-based Poisson solver" begin
+    using Oceananigans.Solvers: FFTBasedPoissonSolver, solve!
+    using Random: Xoshiro
+
+    rng = Xoshiro(43)
+
+    for topo in ((Periodic, Periodic, Periodic), (Periodic, Periodic, Bounded), (Bounded, Periodic, Bounded))
+        grid = RectilinearGrid(CPU(); topology=topo, size=(8, 6, 4), extent=(1, 2, 3))
+        solver = FFTBasedPoissonSolver(grid)
+        ϕ = CenterField(grid)
+        b = randn(rng, size(grid)...)
+        c = randn(rng, size(grid)...)
+        δ₁ = randn(rng, size(b)...)
+        δ₂ = randn(rng, size(b)...)
+
+        ε = 1e-6
+        fd(δ) = (fft_poisson_objective(ϕ, solver, b .+ ε .* δ, c) - fft_poisson_objective(ϕ, solver, b .- ε .* δ, c)) / 2ε
+        fd₁ = fd(δ₁)
+        fd₂ = fd(δ₂)
+
+        tangent = autodiff(set_runtime_activity(Forward), fft_poisson_objective, Duplicated,
+                           Duplicated(ϕ, Enzyme.make_zero(ϕ)), Duplicated(solver, Enzyme.make_zero(solver)),
+                           Duplicated(b, copy(δ₁)), Const(c))
+        @test isapprox(only(tangent), fd₁; rtol=1e-6)
+
+        tangents = autodiff(set_runtime_activity(Forward), fft_poisson_objective, BatchDuplicated,
+                            BatchDuplicated(ϕ, (Enzyme.make_zero(ϕ), Enzyme.make_zero(ϕ))),
+                            BatchDuplicated(solver, (Enzyme.make_zero(solver), Enzyme.make_zero(solver))),
+                            BatchDuplicated(b, (copy(δ₁), copy(δ₂))), Const(c))
+        t₁, t₂ = values(only(tangents))
+        @test isapprox(t₁, fd₁; rtol=1e-6)
+        @test isapprox(t₂, fd₂; rtol=1e-6)
+    end
+
+    grid = RectilinearGrid(CPU(); topology=(Periodic, Periodic, Bounded), size=(8, 8, 8), extent=(1, 1, 1))
+    model = NonhydrostaticModel(grid; tracers=:b, buoyancy=BuoyancyTracer(), advection=Centered())
+    z = znodes(grid, Center())
+    b₀ = [1e-2 * z[k] + 1e-3 * randn(rng) for i in 1:8, j in 1:8, k in 1:8]
+    Δt, Nt = 0.01, 3
+    δ₁ = randn(rng, size(b₀)...)
+    δ₂ = randn(rng, size(b₀)...)
+
+    ε = 1e-6
+    fd(δ) = (nonhydrostatic_objective(model, b₀ .+ ε .* δ, Δt, Nt) - nonhydrostatic_objective(model, b₀ .- ε .* δ, Δt, Nt)) / 2ε
+    fd₁ = fd(δ₁)
+    fd₂ = fd(δ₂)
+
+    tangents = autodiff(set_runtime_activity(Forward), nonhydrostatic_objective, BatchDuplicated,
+                        BatchDuplicated(model, (Enzyme.make_zero(model), Enzyme.make_zero(model))),
+                        BatchDuplicated(b₀, (copy(δ₁), copy(δ₂))), Const(Δt), Const(Nt))
+    t₁, t₂ = values(only(tangents))
+    @test isapprox(t₁, fd₁; rtol=1e-5)
+    @test isapprox(t₂, fd₂; rtol=1e-5)
+end
