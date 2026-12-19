@@ -44,6 +44,8 @@ definitions:
     srun julia -O0 --color=yes --project -e 'using Pkg; Pkg.test(julia_args=["--check-bounds=" * get(ENV, "CHECK_BOUNDS", "yes")])'
 
 steps:
+  # Need separate CPU and GPU init steps because Reactant_jll: GPU jobs need a build with CUDA, 
+  # but this requires libcuda, which CPU nodes don't have
   - label: "initialize CPU"
     key: "init_cpu"
     env:
@@ -59,20 +61,17 @@ steps:
       slurm_mem: 50G
       slurm_ntasks: 1
 
-  # Reactant_jll fixes its artifact at precompile time. GPU jobs need the CUDA one, which fails to load on CPU nodes (no libcuda),
-  # so each architecture must precompile its own variant in its own init step.
+  # Runs after init_cpu: concurrent installs into the empty shared depot collide
   - label: "initialize GPU"
     key: "init_gpu"
     env:
       TEST_GROUP: "init"
       TEST_ARCHITECTURE: "GPU"
       MPI_TEST: "false"
-    # runs after init_cpu: concurrent installs into the empty shared depot collide
     depends_on: "init_cpu"
     timeout_in_minutes: 5440
     command:
       - echo "--- Initialize distributed GPU tests"
-      # appended here, after the climacommon module has set JULIA_LOAD_PATH; GPU jobs build and load the CUDA Reactant_jll
       - export JULIA_LOAD_PATH="\$JULIA_LOAD_PATH:\$PWD/.buildkite/distributed/reactant_gpu_preferences"
       - "julia -O0 --project -e 'using Pkg; Pkg.test()'"
     agents:
