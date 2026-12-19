@@ -265,8 +265,8 @@ end
 ##### A substepper collects, once per baroclinic step, everything that does not change from substep to substep.
 
 # Fixed arities: a vararg splat boxes the argument list on every launch
-@inline apply_barotropic_kernel!(kernel, args, w₁, w₂)     = kernel(w₁, w₂, args...)
-@inline apply_barotropic_kernel!(kernel, args, w₁, w₂, w₃) = kernel(w₁, w₂, w₃, args...)
+@inline apply_barotropic_kernel!(kernel, worksize, args, w₁, w₂)     = kernel(w₁, w₂, args...; ndrange = Utils.launch_ndrange(worksize))
+@inline apply_barotropic_kernel!(kernel, worksize, args, w₁, w₂, w₃) = kernel(w₁, w₂, w₃, args...; ndrange = Utils.launch_ndrange(worksize))
 
 function barotropic_substepper(timestepper::ForwardBackwardScheme, free_surface, arch, grid, parameters, substep_arguments)
 
@@ -281,8 +281,8 @@ function barotropic_substepper(timestepper::ForwardBackwardScheme, free_surface,
     filled_halos = substep_filled_halos(free_surface)
 
     @apply_regionally workspec = Utils.possibly_load_active_cells_map(grid, parameters, false)
-    @apply_regionally velocity_kernel!, _     = configure_kernel(arch, grid, workspec, _split_explicit_barotropic_velocity!)
-    @apply_regionally free_surface_kernel!, _ = configure_kernel(arch, grid, workspec, _split_explicit_free_surface!)
+    @apply_regionally velocity_kernel!, worksize = configure_kernel(arch, grid, workspec, _split_explicit_barotropic_velocity!)
+    @apply_regionally free_surface_kernel!, _    = configure_kernel(arch, grid, workspec, _split_explicit_free_surface!)
 
     U_args = (grid, filled_halos, Δτᴮ, η, U, V, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w, g, U̅, V̅, timestepper)
     η_args = (grid, filled_halos, Δτᴮ, η, U, V, F, clock, η̅, Ũ, Ṽ, timestepper)
@@ -299,6 +299,7 @@ function barotropic_substepper(timestepper::ForwardBackwardScheme, free_surface,
 
     return (; free_surface_kernel!,
               velocity_kernel!,
+              worksize,
               η_args = converted_η_args,
               U_args = converted_U_args,
               velocity_halos,
@@ -321,7 +322,7 @@ function barotropic_substepper(timestepper::RungeKutta3Scheme, free_surface, arc
     filled_halos = substep_filled_halos(free_surface)
 
     @apply_regionally workspec = Utils.possibly_load_active_cells_map(grid, parameters, false)
-    @apply_regionally stage_kernel!, _ = configure_kernel(arch, grid, workspec, _barotropic_stage!)
+    @apply_regionally stage_kernel!, worksize = configure_kernel(arch, grid, workspec, _barotropic_stage!)
 
     stages_Δτ = (Δτᴮ / 3, Δτᴮ / 2, Δτᴮ)
     Nstages   = length(stages_Δτ)
@@ -365,6 +366,7 @@ function barotropic_substepper(timestepper::RungeKutta3Scheme, free_surface, arc
     barotropic_model_fields = (; U, V, η)
 
     return (; stage_kernel!,
+              worksize,
               stage_args,
               stage_halos,
               stage_pins,
@@ -379,12 +381,12 @@ function barotropic_substep!(::ForwardBackwardScheme, substepper, arch, substep_
 
     fill_barotropic_halos!(arch, substep_clock, substepper.free_surface_halos, halo_exchange)
     @apply_regionally cache_boundary_conditions!((U, V, η), substep_clock, barotropic_model_fields)
-    @apply_regionally apply_barotropic_kernel!(substepper.velocity_kernel!, substepper.U_args, averaging_weight, sᵐ)
+    @apply_regionally apply_barotropic_kernel!(substepper.velocity_kernel!, substepper.worksize, substepper.U_args, averaging_weight, sᵐ)
     @apply_regionally step_boundary_conditions!((U, V), substep_clock, barotropic_model_fields, Δτᴮ)
 
     fill_barotropic_halos!(arch, substep_clock, substepper.velocity_halos, halo_exchange)
     pin_barotropic_faces!(substepper.face_pins)
-    @apply_regionally apply_barotropic_kernel!(substepper.free_surface_kernel!, substepper.η_args, averaging_weight, transport_weight)
+    @apply_regionally apply_barotropic_kernel!(substepper.free_surface_kernel!, substepper.worksize, substepper.η_args, averaging_weight, transport_weight)
     @apply_regionally step_boundary_conditions!((η,), substep_clock, barotropic_model_fields, Δτᴮ)
 
     return nothing
@@ -404,7 +406,7 @@ end
 
     fill_barotropic_halos!(arch, substep_clock, first(halos), halo_exchange)
     pin_barotropic_faces!(first(pins))
-    @apply_regionally apply_barotropic_kernel!(substepper.stage_kernel!, first(args), averaging_weight, transport_weight, sᵐ)
+    @apply_regionally apply_barotropic_kernel!(substepper.stage_kernel!, substepper.worksize, first(args), averaging_weight, transport_weight, sᵐ)
     step_stage_boundaries!(first(boundaries), substep_clock)
 
     return barotropic_stages!(substepper, arch, substep_clock, Base.tail(args), Base.tail(halos),
@@ -422,7 +424,7 @@ end
     fill_barotropic_halos!(arch, substep_clock, first(stage_halos), halo_exchange)
     pin_barotropic_faces!(first(stage_pins))
     @apply_regionally cache_boundary_conditions!(barotropic_model_fields, substep_clock, barotropic_model_fields)
-    @apply_regionally apply_barotropic_kernel!(substepper.stage_kernel!, first(stage_args), averaging_weight, transport_weight, sᵐ)
+    @apply_regionally apply_barotropic_kernel!(substepper.stage_kernel!, substepper.worksize, first(stage_args), averaging_weight, transport_weight, sᵐ)
     step_stage_boundaries!(first(stage_boundaries), substep_clock)
 
     return barotropic_stages!(substepper, arch, substep_clock, Base.tail(stage_args), Base.tail(stage_halos),
