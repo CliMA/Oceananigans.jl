@@ -617,6 +617,51 @@ end
     end
 end
 
+@testset "ZarrWriter [time chunks]" begin
+    for arch in archs
+        grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1), topology=(Periodic, Periodic, Bounded))
+        model = NonhydrostaticModel(grid; tracers=:c)
+        set!(model, u=(x, y, z) -> sin(2π * x) * z, c=(x, y, z) -> z)
+
+        dir = mktempdir()
+        outputs = (; u=model.velocities.u, c̄=Average(model.tracers.c, dims=(1, 2)))
+        writer(filename, time_chunk, overwrite_files) = ZarrWriter(model, outputs; filename, dir, time_chunk, overwrite_files,
+                                                                   schedule=IterationInterval(1))
+
+        # 11 output times in chunks of 4: two full chunks and a partial one
+        simulation = Simulation(model; Δt=0.01, stop_iteration=10, verbose=false)
+        simulation.output_writers[:chunked] = writer("chunked", 4, true)
+        simulation.output_writers[:reference] = writer("reference", 1, true)
+        run!(simulation)
+
+        for name in ("time", "u", "c̄")
+            @test Zarr.zopen(joinpath(dir, "chunked.zarr"))[name].metadata.chunks[end] == 4
+            @test length(filter(!startswith("."), readdir(joinpath(dir, "chunked.zarr", name)))) == 3
+        end
+
+        # Appending fills the partial chunk and opens a new one; an existing store keeps its chunks
+        simulation = Simulation(model; Δt=0.01, stop_iteration=13, verbose=false)
+        simulation.output_writers[:chunked] = writer("chunked", 1, false)
+        simulation.output_writers[:reference] = writer("reference", 1, false)
+        run!(simulation)
+
+        chunked = Zarr.zopen(joinpath(dir, "chunked.zarr"))
+        reference = Zarr.zopen(joinpath(dir, "reference.zarr"))
+        @test chunked["u"].metadata.chunks[end] == 4
+        @test length(chunked["time"]) == 14
+        @test chunked["time"][:] == reference["time"][:]
+        @test chunked["u"][:, :, :, :] == reference["u"][:, :, :, :]
+        @test chunked["c̄"][:, :] == reference["c̄"][:, :]
+
+        u = FieldTimeSeries(joinpath(dir, "chunked.zarr"), "u")
+        u_reference = FieldTimeSeries(joinpath(dir, "reference.zarr"), "u")
+        @test u.times == u_reference.times
+        @test Array(interior(u)) == Array(interior(u_reference))
+
+        rm(dir; recursive=true)
+    end
+end
+
 #####
 ##### Alternative stores: DictStore and ZipStore
 #####

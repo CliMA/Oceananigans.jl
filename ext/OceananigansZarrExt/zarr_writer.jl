@@ -17,6 +17,7 @@ function OutputWriters.ZarrWriter(model::AbstractModel, outputs;
                                   part = 1,
                                   store = nothing,
                                   chunks = nothing,
+                                  time_chunk = 1,
                                   compressor = nothing,
                                   dimensions = Dict{String, Any}(),
                                   include_grid_metrics = true,
@@ -117,6 +118,7 @@ function OutputWriters.ZarrWriter(model::AbstractModel, outputs;
                       file_splitting,
                       compressor,
                       chunks,
+                      time_chunk,
                       dimension_name_generator,
                       dimension_type,
                       false,
@@ -319,7 +321,7 @@ Base.@nospecializeinfer function initialize_zarr_store!(@nospecialize(writer::Za
             "standard_name"     => "time",
             "axis"              => "T",
         )
-        Zarr.zcreate(writer.dimension_type, g, "time", 0; chunks=(1,), attrs=time_attrs)
+        Zarr.zcreate(writer.dimension_type, g, "time", 0; chunks=(writer.time_chunk,), attrs=time_attrs)
 
         grid_groups = write_zarr_grid_reconstruction!(g, serialize_grids)
 
@@ -360,7 +362,7 @@ end
     define_zarr_output_variable!(g, writer, output, name, model)
 
 Create a Zarr array for `output` under group `g`, with shape `(spatial_dims..., 0)` and
-chunk `(spatial_chunks..., 1)`. Time grows along the last axis.
+chunk `(spatial_chunks..., writer.time_chunk)`. Time grows along the last axis.
 
 Dispatched on output type:
   - `AbstractField`: uses field location + grid to name dims via `trilocation_dim_name`.
@@ -417,7 +419,7 @@ Base.@nospecializeinfer function define_zarr_output_variable!(g, @nospecialize(w
     end
 
     shape  = (spatial_size...,    0)
-    chunks = (spatial_chunks..., 1)
+    chunks = (spatial_chunks..., writer.time_chunk)
 
     # _ARRAY_DIMENSIONS in C order (reverse of Julia order, then `time` last in Julia
     # but first in C order — i.e., the reversed sequence ends in the slowest-varying axis).
@@ -506,7 +508,7 @@ function define_zarr_output_variable!(g, writer::ZarrWriter, output, name, model
     end
 
     shape  = (spatial_size...,    0)
-    chunks = (spatial_chunks..., 1)
+    chunks = (spatial_chunks..., writer.time_chunk)
     array_dimensions = reverse(String[user_dims..., "time"])
 
     attrs = zarr_attribute_dict(get(writer.output_attributes, name, Dict()))
@@ -706,7 +708,7 @@ function Base.show(io::IO, ow::ZarrWriter)
               "├── store: ", store_str, "\n",
               "├── $Noutputs outputs: ", prettykeys(ow.outputs), show_averaging_schedule(averaging_schedule), "\n",
               "├── array_type: ", show_array_type(ow.array_type), "\n",
-              "├── chunks: ", chunks_str, "\n",
+              "├── chunks: ", chunks_str, ", time_chunk: ", ow.time_chunk, "\n",
               "├── compressor: ", compressor_str, "\n",
               "└── file_splitting: ", summary(ow.file_splitting))
 end
