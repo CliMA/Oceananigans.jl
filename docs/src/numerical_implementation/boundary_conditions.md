@@ -460,7 +460,8 @@ boundary values set by `GravityWaveRadiation`, and finally ``\eta`` is advanced 
 `SplitExplicitFreeSurface` adds `SurfaceWaveRadiation` on ``\eta`` at every boundary where ``U`` or ``V``
 has a `GravityWaveRadiation` condition, unless boundary conditions for ``\eta`` are given.
 [`tidal_boundary_conditions`](@ref) builds both conditions on every lateral boundary from the harmonic
-constants of a tidal atlas.
+constants of a tidal atlas. Their exterior states are [`TidalBoundaryValue`](@ref)s, which
+[`BoundaryValueSum`](@ref) adds to other exterior states, such as the transport and elevation of an outer model.
 
 ### Net transport through open boundaries
 
