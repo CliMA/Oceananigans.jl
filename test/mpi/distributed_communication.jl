@@ -47,6 +47,28 @@ function reduction_is_global(partition; N = 16, Nz = 4)
     return maximum(c) == global_position_value(N - 1/2, N - 1/2) && minimum(c) == global_position_value(1/2, 1/2)
 end
 
+# A field windowed along a dimension stores no halo cells there, so it has nothing to communicate along it.
+# Output writers build computed outputs this way when `with_halos = false`.
+function windowed_computed_fields_are_correct(partition; N = 16, Nz = 4)
+    arch = Distributed(child_arch; partition)
+    grid = RectilinearGrid(arch; size = (N, N, Nz), extent = (N, N, Nz), halo = (3, 3, 3),
+                           topology = (Periodic, Periodic, Bounded))
+    c = CenterField(grid)
+    set!(c, (x, y, z) -> global_position_value(x, y))
+    fill_halo_regions!(c)
+
+    Nx, Ny, _ = size(grid)
+    Hz = halo_size(grid)[3]
+    full = Field(2c)
+    interior_window = Field(2c; indices = (1:Nx, 1:Ny, 1:Nz))
+    top_window = Field(2c; indices = (:, :, Nz))
+
+    correct = Array(parent(interior_window)) == Array(interior(full))
+    # Windowed in z only: the halos in x and y are still communicated
+    correct &= Array(parent(top_window)) == Array(parent(full))[:, :, (Hz + Nz):(Hz + Nz)]
+    return correct
+end
+
 staging_options = child_arch isa GPU ? (true, false) : (false,)
 staging_options = MPI.has_cuda() || !(child_arch isa GPU) ? staging_options : (true,)
 
@@ -55,6 +77,7 @@ staging_options = MPI.has_cuda() || !(child_arch isa GPU) ? staging_options : (t
     for partition in (Partition(4, 1), Partition(1, 4), Partition(2, 2))
         @test filled_halos_are_correct(partition)
         @test reduction_is_global(partition)
+        @test windowed_computed_fields_are_correct(partition)
     end
     delete!(ENV, "OCEANANIGANS_HOST_STAGED_COMMUNICATION")
 end
