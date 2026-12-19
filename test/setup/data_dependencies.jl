@@ -15,17 +15,18 @@ datadep"cubed_sphere_32_grid"
 # Downloading the regression fields
 path = "https://github.com/simone-silvestri/OceananigansArtifacts.jl/raw/refs/heads/ss/new-data-for-regression-2/data_for_regression_tests/"
 dynamic_smagorinsky_path = "https://github.com/tomchor/OceananigansArtifacts.jl/raw/f8bd84ed26cea087162658d7bbd1413c9c16231c/data_for_regression_tests/"
+hydrostatic_path = "https://github.com/aklocker42/OceananigansArtifacts.jl/raw/3b29aa6c5f9b14371b05f9533899d6442b1670e0/data_for_regression_tests/"
 
 # DataDeps caches by name and never re-downloads while the cache directory exists. CI agents keep a
 # persistent depot, so the version suffix must be bumped whenever the reference data is regenerated.
-dh = DataDep("regression_truth_data_v6",
+dh = DataDep("regression_truth_data_v7",
     "Data for Regression tests",
-    [path * "hydrostatic_free_turbulence_regression_Periodic_ImplicitFreeSurface.jld2",
-     path * "hydrostatic_free_turbulence_regression_Periodic_ExplicitFreeSurface.jld2",
-     path * "hydrostatic_free_turbulence_regression_Periodic_SplitExplicitFreeSurface.jld2",
-     path * "hydrostatic_free_turbulence_regression_Bounded_ImplicitFreeSurface.jld2",
-     path * "hydrostatic_free_turbulence_regression_Bounded_ExplicitFreeSurface.jld2",
-     path * "hydrostatic_free_turbulence_regression_Bounded_SplitExplicitFreeSurface.jld2",
+    [hydrostatic_path * "hydrostatic_free_turbulence_regression_Periodic_ImplicitFreeSurface.jld2",
+     hydrostatic_path * "hydrostatic_free_turbulence_regression_Periodic_ExplicitFreeSurface.jld2",
+     hydrostatic_path * "hydrostatic_free_turbulence_regression_Periodic_SplitExplicitFreeSurface.jld2",
+     hydrostatic_path * "hydrostatic_free_turbulence_regression_Bounded_ImplicitFreeSurface.jld2",
+     hydrostatic_path * "hydrostatic_free_turbulence_regression_Bounded_ExplicitFreeSurface.jld2",
+     hydrostatic_path * "hydrostatic_free_turbulence_regression_Bounded_SplitExplicitFreeSurface.jld2",
      path * "hydrostatic_rotation_regression_Static_Nothing_AB2.jld2",
      path * "hydrostatic_rotation_regression_Static_CATKE_AB2.jld2",
      path * "hydrostatic_rotation_regression_Static_Nothing_RK3.jld2",
@@ -51,11 +52,11 @@ DataDeps.register(dh)
 
 # A download that fails partway leaves the cache poisoned
 reference_filenames = basename.(dh.remotepath)
-datadep_path = DataDeps.try_determine_load_path("regression_truth_data_v6", pwd())
+datadep_path = DataDeps.try_determine_load_path("regression_truth_data_v7", pwd())
 
 if datadep_path !== nothing && !(isdir(datadep_path) && all(f -> isfile(joinpath(datadep_path, f)), reference_filenames))
     @info "Discarding incomplete regression truth data at $datadep_path"
     rm(datadep_path; force=true, recursive=true)
 end
 
-datadep"regression_truth_data_v6"
+datadep"regression_truth_data_v7"
