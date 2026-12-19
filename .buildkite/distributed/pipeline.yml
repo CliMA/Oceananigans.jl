@@ -44,7 +44,7 @@ definitions:
     srun julia -O0 --color=yes --project -e 'using Pkg; Pkg.test(julia_args=["--check-bounds=" * get(ENV, "CHECK_BOUNDS", "yes")])'
 
 steps:
-  # Need separate CPU and GPU init steps because Reactant_jll: GPU jobs need a build with CUDA, 
+  # Need separate CPU and GPU init steps because Reactant_jll: GPU jobs need a build with CUDA,
   # but this requires libcuda, which CPU nodes don't have
   - label: "initialize CPU"
     key: "init_cpu"
