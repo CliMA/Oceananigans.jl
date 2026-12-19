@@ -1,3 +1,4 @@
+using Oceananigans.BuoyancyFormulations: compensated
 using Oceananigans.Fields: VelocityFields
 
 struct AdvectiveFormulation end
@@ -234,9 +235,20 @@ end
 #   * ┏ : Sx⁺⁻ / Sy⁺⁻
 #
 
+# With a residual `r` of the compensated sum of `c`, each tracer gradient is the gradient of `c` plus that of `r`:
+# the slopes are taken from both, and a flux of `c` alone would not cancel along the isopycnals they define.
+@inline function ∇_dot_qᶜ(i, j, k, grid, closure::ISSD, K, id, c, clock, fields, buoyancy, r)
+    disc = TimeSteppers.time_discretization(closure)
+    ∇F = (δxᶜᵃᵃ(i, j, k, grid, Ax_qᶠᶜᶜ, _diffusive_flux_x, disc, closure, K, id, c, clock, fields, buoyancy, r) +
+          δyᵃᶜᵃ(i, j, k, grid, Ay_qᶜᶠᶜ, _diffusive_flux_y, disc, closure, K, id, c, clock, fields, buoyancy, r) +
+          δzᵃᵃᶜ(i, j, k, grid, Az_qᶜᶜᶠ, _diffusive_flux_z, disc, closure, K, id, c, clock, fields, buoyancy, r))
+
+    return V⁻¹ᶜᶜᶜ(i, j, k, grid) * ∇F
+end
+
 # defined at fcc
 @inline function diffusive_flux_x(i, j, k, grid, closure::FlavorOfISSD, K, ::Val{id},
-                                  c, clock, C, b) where id
+                                  c, clock, C, b, r=nothing) where id
 
     closure = getclosure(i, j, closure)
     sl = closure.slope_limiter
@@ -251,7 +263,7 @@ end
     ϵ⁻⁻ = ϵx⁻⁻(i,   j, k, grid, sl, b, C)
 
     # Small slope approximation
-    ∂x_c = ∂xᵣᶠᶜᶜ(i, j, k, grid, c)
+    ∂x_c = compensated(∂xᵣᶠᶜᶜ, i, j, k, grid, c, r)
 
     #       i-1     i
     # k+1  -------------
@@ -260,17 +272,17 @@ end
     #           |      |
     # k   ------|------|
 
-    Fx = (ϵ⁺⁺ * (κˢ⁺ * ∂x_c + (κˢ⁺ - κᴬ⁺) * Sx⁺⁺(i-1, j, k, grid, b, C) * ∂zᶜᶜᶠ(i-1, j, k+1, grid, c)) +
-          ϵ⁺⁻ * (κˢ⁺ * ∂x_c + (κˢ⁺ - κᴬ⁺) * Sx⁺⁻(i-1, j, k, grid, b, C) * ∂zᶜᶜᶠ(i-1, j, k,   grid, c)) +
-          ϵ⁻⁺ * (κˢ⁻ * ∂x_c + (κˢ⁻ - κᴬ⁻) * Sx⁻⁺(i,   j, k, grid, b, C) * ∂zᶜᶜᶠ(i,   j, k+1, grid, c)) +
-          ϵ⁻⁻ * (κˢ⁻ * ∂x_c + (κˢ⁻ - κᴬ⁻) * Sx⁻⁻(i,   j, k, grid, b, C) * ∂zᶜᶜᶠ(i,   j, k,   grid, c))) / 4
+    Fx = (ϵ⁺⁺ * (κˢ⁺ * ∂x_c + (κˢ⁺ - κᴬ⁺) * Sx⁺⁺(i-1, j, k, grid, b, C) * compensated(∂zᶜᶜᶠ, i-1, j, k+1, grid, c, r)) +
+          ϵ⁺⁻ * (κˢ⁺ * ∂x_c + (κˢ⁺ - κᴬ⁺) * Sx⁺⁻(i-1, j, k, grid, b, C) * compensated(∂zᶜᶜᶠ, i-1, j, k,   grid, c, r)) +
+          ϵ⁻⁺ * (κˢ⁻ * ∂x_c + (κˢ⁻ - κᴬ⁻) * Sx⁻⁺(i,   j, k, grid, b, C) * compensated(∂zᶜᶜᶠ, i,   j, k+1, grid, c, r)) +
+          ϵ⁻⁻ * (κˢ⁻ * ∂x_c + (κˢ⁻ - κᴬ⁻) * Sx⁻⁻(i,   j, k, grid, b, C) * compensated(∂zᶜᶜᶠ, i,   j, k,   grid, c, r))) / 4
 
     return - Fx
 end
 
 # defined at cfc
 @inline function diffusive_flux_y(i, j, k, grid, closure::FlavorOfISSD, K, ::Val{id},
-                                  c, clock, C, b) where id
+                                  c, clock, C, b, r=nothing) where id
 
     closure = getclosure(i, j, closure)
     sl = closure.slope_limiter
@@ -284,19 +296,19 @@ end
     ϵ⁻⁺ = ϵy⁻⁺(i, j,   k, grid, sl, b, C)
     ϵ⁻⁻ = ϵy⁻⁻(i, j,   k, grid, sl, b, C)
 
-    ∂y_c = ∂yᵣᶜᶠᶜ(i, j, k, grid, c)
+    ∂y_c = compensated(∂yᵣᶜᶠᶜ, i, j, k, grid, c, r)
 
-    Fy = (ϵ⁺⁺ * (κˢ⁺ * ∂y_c + (κˢ⁺ - κᴬ⁺) * Sy⁺⁺(i, j-1, k, grid, b, C) * ∂zᶜᶜᶠ(i, j-1, k+1, grid, c)) +
-          ϵ⁺⁻ * (κˢ⁺ * ∂y_c + (κˢ⁺ - κᴬ⁺) * Sy⁺⁻(i, j-1, k, grid, b, C) * ∂zᶜᶜᶠ(i, j-1, k,   grid, c)) +
-          ϵ⁻⁺ * (κˢ⁻ * ∂y_c + (κˢ⁻ - κᴬ⁻) * Sy⁻⁺(i, j,   k, grid, b, C) * ∂zᶜᶜᶠ(i, j,   k+1, grid, c)) +
-          ϵ⁻⁻ * (κˢ⁻ * ∂y_c + (κˢ⁻ - κᴬ⁻) * Sy⁻⁻(i, j,   k, grid, b, C) * ∂zᶜᶜᶠ(i, j,   k,   grid, c))) / 4
+    Fy = (ϵ⁺⁺ * (κˢ⁺ * ∂y_c + (κˢ⁺ - κᴬ⁺) * Sy⁺⁺(i, j-1, k, grid, b, C) * compensated(∂zᶜᶜᶠ, i, j-1, k+1, grid, c, r)) +
+          ϵ⁺⁻ * (κˢ⁺ * ∂y_c + (κˢ⁺ - κᴬ⁺) * Sy⁺⁻(i, j-1, k, grid, b, C) * compensated(∂zᶜᶜᶠ, i, j-1, k,   grid, c, r)) +
+          ϵ⁻⁺ * (κˢ⁻ * ∂y_c + (κˢ⁻ - κᴬ⁻) * Sy⁻⁺(i, j,   k, grid, b, C) * compensated(∂zᶜᶜᶠ, i, j,   k+1, grid, c, r)) +
+          ϵ⁻⁻ * (κˢ⁻ * ∂y_c + (κˢ⁻ - κᴬ⁻) * Sy⁻⁻(i, j,   k, grid, b, C) * compensated(∂zᶜᶜᶠ, i, j,   k,   grid, c, r))) / 4
 
     return - Fy
 end
 
 # defined at ccf
 @inline function diffusive_flux_z(i, j, k, grid, closure::FlavorOfISSD{TD}, K, ::Val{id},
-                                  c, clock, C, b) where {TD, id}
+                                  c, clock, C, b, r=nothing) where {TD, id}
 
     closure = getclosure(i, j, closure)
     sl = closure.slope_limiter
@@ -328,17 +340,17 @@ end
     # |     |     |     |
     # --------------------
 
-    κR₃₁_∂x_c = ((κˢ⁻ + κᴬ⁻) * ϵˣ⁻⁻ * Sx⁻⁻(i, j, k,   grid, b, C) * ∂xᵣᶠᶜᶜ(i,   j, k,   grid, c) +
-                 (κˢ⁻ + κᴬ⁻) * ϵˣ⁺⁻ * Sx⁺⁻(i, j, k,   grid, b, C) * ∂xᵣᶠᶜᶜ(i+1, j, k,   grid, c) +
-                 (κˢ⁺ + κᴬ⁺) * ϵˣ⁻⁺ * Sx⁻⁺(i, j, k-1, grid, b, C) * ∂xᵣᶠᶜᶜ(i,   j, k-1, grid, c) +
-                 (κˢ⁺ + κᴬ⁺) * ϵˣ⁺⁺ * Sx⁺⁺(i, j, k-1, grid, b, C) * ∂xᵣᶠᶜᶜ(i+1, j, k-1, grid, c)) / 4
+    κR₃₁_∂x_c = ((κˢ⁻ + κᴬ⁻) * ϵˣ⁻⁻ * Sx⁻⁻(i, j, k,   grid, b, C) * compensated(∂xᵣᶠᶜᶜ, i,   j, k,   grid, c, r) +
+                 (κˢ⁻ + κᴬ⁻) * ϵˣ⁺⁻ * Sx⁺⁻(i, j, k,   grid, b, C) * compensated(∂xᵣᶠᶜᶜ, i+1, j, k,   grid, c, r) +
+                 (κˢ⁺ + κᴬ⁺) * ϵˣ⁻⁺ * Sx⁻⁺(i, j, k-1, grid, b, C) * compensated(∂xᵣᶠᶜᶜ, i,   j, k-1, grid, c, r) +
+                 (κˢ⁺ + κᴬ⁺) * ϵˣ⁺⁺ * Sx⁺⁺(i, j, k-1, grid, b, C) * compensated(∂xᵣᶠᶜᶜ, i+1, j, k-1, grid, c, r)) / 4
 
-    κR₃₂_∂y_c = ((κˢ⁻ + κᴬ⁻) * ϵʸ⁻⁻ * Sy⁻⁻(i, j, k,   grid, b, C) * ∂yᵣᶜᶠᶜ(i, j,   k,   grid, c) +
-                 (κˢ⁻ + κᴬ⁻) * ϵʸ⁺⁻ * Sy⁺⁻(i, j, k,   grid, b, C) * ∂yᵣᶜᶠᶜ(i, j+1, k,   grid, c) +
-                 (κˢ⁺ + κᴬ⁺) * ϵʸ⁻⁺ * Sy⁻⁺(i, j, k-1, grid, b, C) * ∂yᵣᶜᶠᶜ(i, j,   k-1, grid, c) +
-                 (κˢ⁺ + κᴬ⁺) * ϵʸ⁺⁺ * Sy⁺⁺(i, j, k-1, grid, b, C) * ∂yᵣᶜᶠᶜ(i, j+1, k-1, grid, c)) / 4
+    κR₃₂_∂y_c = ((κˢ⁻ + κᴬ⁻) * ϵʸ⁻⁻ * Sy⁻⁻(i, j, k,   grid, b, C) * compensated(∂yᵣᶜᶠᶜ, i, j,   k,   grid, c, r) +
+                 (κˢ⁻ + κᴬ⁻) * ϵʸ⁺⁻ * Sy⁺⁻(i, j, k,   grid, b, C) * compensated(∂yᵣᶜᶠᶜ, i, j+1, k,   grid, c, r) +
+                 (κˢ⁺ + κᴬ⁺) * ϵʸ⁻⁺ * Sy⁻⁺(i, j, k-1, grid, b, C) * compensated(∂yᵣᶜᶠᶜ, i, j,   k-1, grid, c, r) +
+                 (κˢ⁺ + κᴬ⁺) * ϵʸ⁺⁺ * Sy⁺⁺(i, j, k-1, grid, b, C) * compensated(∂yᵣᶜᶠᶜ, i, j+1, k-1, grid, c, r)) / 4
 
-    κϵ_R₃₃_∂z_c = explicit_R₃₃_∂z_c(i, j, k, grid, TD(), clock, c, closure, b, C)
+    κϵ_R₃₃_∂z_c = explicit_R₃₃_∂z_c(i, j, k, grid, TD(), clock, c, r, closure, b, C)
 
     return - κR₃₁_∂x_c - κR₃₂_∂y_c - κϵ_R₃₃_∂z_c
 end
@@ -368,13 +380,13 @@ end
     return ϵκR₃₃
 end
 
-@inline function explicit_R₃₃_∂z_c(i, j, k, grid, ::ExplicitTimeDiscretization, clock, c, closure, b, C)
+@inline function explicit_R₃₃_∂z_c(i, j, k, grid, ::ExplicitTimeDiscretization, clock, c, r, closure, b, C)
     κ  = closure.κ_symmetric
     sl = closure.slope_limiter
-    return ϵκR₃₃(i, j, k, grid, κ, clock, sl, b, C) * ∂zᶜᶜᶠ(i, j, k, grid, c)
+    return ϵκR₃₃(i, j, k, grid, κ, clock, sl, b, C) * compensated(∂zᶜᶜᶠ, i, j, k, grid, c, r)
 end
 
-@inline explicit_R₃₃_∂z_c(i, j, k, grid, ::VerticallyImplicitTimeDiscretization, clock, c, closure, b, C) = zero(grid)
+@inline explicit_R₃₃_∂z_c(i, j, k, grid, ::VerticallyImplicitTimeDiscretization, clock, c, r, closure, b, C) = zero(grid)
 
 @inline κzᶜᶜᶠ(i, j, k, grid, closure::FlavorOfISSD, K, ::Val{id}, clock, fields) where id = @inbounds K.ϵκR₃₃[i, j, k]
 

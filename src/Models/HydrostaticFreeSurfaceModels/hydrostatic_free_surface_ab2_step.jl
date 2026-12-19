@@ -284,7 +284,7 @@ end
 end
 
 @inline tracer_residual(::Nothing, tracer_name) = nothing
-@inline tracer_residual(residuals, tracer_name) = residuals[tracer_name]
+@inline tracer_residual(residuals, tracer_name) = get(residuals, tracer_name, nothing)
 
 #####
 ##### Tracer update in mutable vertical coordinates

@@ -52,3 +52,12 @@ end
 
     return V⁻¹ᶜᶜᶜ(i, j, k, grid) * ∇F
 end
+
+# The flux of a tracer `c` whose compensated sum has the residual `r`. A flux is linear in its tracer, so the flux of
+# the residual is added to the flux of `c`. A closure whose flux costs much more than its tracer gradients
+# extends this method and differences `c` and `r` inside one flux.
+@inline ∇_dot_qᶜ(i, j, k, grid, closure::AbstractTurbulenceClosure, K, id, c, clock, fields, buoyancy, r) =
+    ∇_dot_qᶜ(i, j, k, grid, closure, K, id, c, clock, fields, buoyancy) + residual_∇_dot_qᶜ(i, j, k, grid, closure, K, id, r, clock, fields, buoyancy)
+
+@inline residual_∇_dot_qᶜ(i, j, k, grid, closure, K, id, r, clock, fields, buoyancy) = ∇_dot_qᶜ(i, j, k, grid, closure, K, id, r, clock, fields, buoyancy)
+@inline residual_∇_dot_qᶜ(i, j, k, grid, closure, K, id, ::Nothing, clock, fields, buoyancy) = zero(grid)
