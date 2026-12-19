@@ -230,6 +230,32 @@ end
 end
 
 #####
+##### Reductions
+#####
+
+@testset "NCCL reductions of device arrays" begin
+    arch = NCCLDistributed(GPU(); partition=Partition(4, 1, 1))
+    rank = arch.local_rank
+    Nranks = MPI.Comm_size(arch.communicator)
+
+    for FT in (Float32, Float64, Int64)
+        x = CuArray(FT[rank + 1, 2rank])
+        @test Array(Oceananigans.DistributedComputations.all_reduce!(+, copy(x), arch)) == FT[sum(1:Nranks), Nranks * (Nranks - 1)]
+        @test Array(Oceananigans.DistributedComputations.all_reduce!(max, copy(x), arch)) == FT[Nranks, 2(Nranks - 1)]
+        @test Array(Oceananigans.DistributedComputations.all_reduce!(min, copy(x), arch)) == FT[1, 0]
+    end
+
+    # Reductions that NCCL does not support are staged through the host.
+    @test Array(Oceananigans.DistributedComputations.all_reduce!(|, CuArray([rank == 0, false]), arch)) == [true, false]
+
+    grid = RectilinearGrid(arch, size=(16, 4, 2), extent=(1, 1, 1))
+    c = CenterField(grid)
+    set!(c, rank + 1)
+    @test sum(c) == 4 * 4 * 2 * sum(1:Nranks)
+    @test maximum(c) == Nranks
+end
+
+#####
 ##### Transpose round-trip
 #####
 
