@@ -133,13 +133,13 @@ function test_een_triad_structure(FT)
 
     # Verify triad definitions: each omits one corner
     # 𝒯⁺⁺ omits SW → sums NW + NE + SE
-    @test 𝒯⁺⁺(i, j, k, grid, coriolis) ≈ f_nw + f_ne + f_se
+    @test 𝒯⁺⁺(i, j, k, grid, fᶠᶠᵃ, coriolis) ≈ f_nw + f_ne + f_se
     # 𝒯⁻⁺ omits SE → sums SW + NW + NE
-    @test 𝒯⁻⁺(i, j, k, grid, coriolis) ≈ f_sw + f_nw + f_ne
+    @test 𝒯⁻⁺(i, j, k, grid, fᶠᶠᵃ, coriolis) ≈ f_sw + f_nw + f_ne
     # 𝒯⁺⁻ omits NW → sums NE + SE + SW
-    @test 𝒯⁺⁻(i, j, k, grid, coriolis) ≈ f_ne + f_se + f_sw
+    @test 𝒯⁺⁻(i, j, k, grid, fᶠᶠᵃ, coriolis) ≈ f_ne + f_se + f_sw
     # 𝒯⁻⁻ omits NE → sums SE + SW + NW
-    @test 𝒯⁻⁻(i, j, k, grid, coriolis) ≈ f_se + f_sw + f_nw
+    @test 𝒯⁻⁻(i, j, k, grid, fᶠᶠᵃ, coriolis) ≈ f_se + f_sw + f_nw
 
     # For constant f, each triad = 3f. Near the pole f is approximately constant.
     grid_pole = LatitudeLongitudeGrid(CPU(), FT,
@@ -150,7 +150,7 @@ function test_een_triad_structure(FT)
 
     f_mean = fᶠᶠᵃ(2, 2, 1, grid_pole, coriolis)
     for triad_fn in (𝒯⁺⁺, 𝒯⁻⁺, 𝒯⁺⁻, 𝒯⁻⁻)
-        @test abs(triad_fn(2, 2, 1, grid_pole, coriolis) - 3 * f_mean) / abs(3 * f_mean) < 0.01
+        @test abs(triad_fn(2, 2, 1, grid_pole, fᶠᶠᵃ, coriolis) - 3 * f_mean) / abs(3 * f_mean) < 0.01
     end
 end
 
@@ -489,6 +489,9 @@ function test_coriolis_work_with_partial_cells(FT)
         # Exact up to roundoff for EnergyConserving, which uses the thickness-weighted flux on partial cells
         @test relative_coriolis_work(grid, coriolis(EnergyConserving()), U) < 100 * eps(FT)
 
+        # Exact for TriadScheme too, whose triads use q = f / h on partial cells
+        @test relative_coriolis_work(grid, coriolis(TriadScheme()), U) < 100 * eps(FT)
+
         # Not for EnstrophyConserving, whose work vanishes only for uniform Δz
         @test relative_coriolis_work(grid, coriolis(EnstrophyConserving()), U) > 1e-3
 
@@ -525,13 +528,14 @@ function test_coriolis_work_with_zstar(FT)
         U = random_masked_velocities(grid)
 
         @test relative_coriolis_work(grid, coriolis(EnergyConserving()), U) < 100 * eps(FT)
+        @test relative_coriolis_work(grid, coriolis(TriadScheme()), U) < 100 * eps(FT)
         @test relative_coriolis_work(grid, coriolis(EnstrophyConserving()), U) > 1e-3
         @test relative_vorticity_work(grid, VectorInvariant(vorticity_scheme=EnergyConserving()), U) < 100 * eps(FT)
     end
 end
 
 #####
-##### 11. With uniform Δz, EnergyConserving on a PartialCellBottom grid matches the GridFittedBottom grid
+##### 11. With uniform Δz, EnergyConserving and TriadScheme on a PartialCellBottom grid match the GridFittedBottom grid
 #####
 
 function test_partial_cell_energy_conserving_uniform_Δz(FT)
@@ -540,17 +544,19 @@ function test_partial_cell_energy_conserving_uniform_Δz(FT)
     bottom_height = fill(FT(-200), Nx, Ny)
     bottom_height[1:3, 1:2] .= 0 # some land
 
-    coriolis = HydrostaticSphericalCoriolis(FT, scheme=EnergyConserving())
-
     grid_fitted_grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(bottom_height))
     partial_cell_grid = ImmersedBoundaryGrid(underlying_grid, PartialCellBottom(bottom_height))
 
     U_grid_fitted = random_masked_velocities(grid_fitted_grid)
     U_partial_cell = random_masked_velocities(partial_cell_grid)
 
-    for j in 1:Ny, i in 1:Nx
-        @test x_f_cross_U(i, j, 1, partial_cell_grid, coriolis, U_partial_cell) ≈ x_f_cross_U(i, j, 1, grid_fitted_grid, coriolis, U_grid_fitted)
-        @test y_f_cross_U(i, j, 1, partial_cell_grid, coriolis, U_partial_cell) ≈ y_f_cross_U(i, j, 1, grid_fitted_grid, coriolis, U_grid_fitted)
+    for scheme in (EnergyConserving(), TriadScheme()), j in 1:Ny, i in 1:Nx
+        coriolis = HydrostaticSphericalCoriolis(FT; scheme)
+        # Wall-normal velocities are not stepped, and TriadScheme uses corners outside the domain there
+        peripheral_node(i, j, 1, grid_fitted_grid, Face(), Center(), Center()) ||
+            @test x_f_cross_U(i, j, 1, partial_cell_grid, coriolis, U_partial_cell) ≈ x_f_cross_U(i, j, 1, grid_fitted_grid, coriolis, U_grid_fitted)
+        peripheral_node(i, j, 1, grid_fitted_grid, Center(), Face(), Center()) ||
+            @test y_f_cross_U(i, j, 1, partial_cell_grid, coriolis, U_partial_cell) ≈ y_f_cross_U(i, j, 1, grid_fitted_grid, coriolis, U_grid_fitted)
     end
 end
 
@@ -648,7 +654,7 @@ for arch in archs
                 test_coriolis_work_with_zstar(FT)
             end
 
-            @testset "EnergyConserving on PartialCellBottom with uniform Δz [$FT]" begin
+            @testset "EnergyConserving and TriadScheme on PartialCellBottom with uniform Δz [$FT]" begin
                 test_partial_cell_energy_conserving_uniform_Δz(FT)
             end
         end
