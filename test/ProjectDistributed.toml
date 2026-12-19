@@ -67,6 +67,5 @@ TimesDates = "0.3"
 Zarr = "0.10, 0.11"
 julia = "1.10"
 
-# lets the GPU-only Reactant_jll preferences in .buildkite/distributed/reactant_gpu_preferences apply
 [extras]
 Reactant_jll = "0192cb87-2b54-54ad-80e0-3be72ad8a3c0"
