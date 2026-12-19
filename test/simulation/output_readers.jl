@@ -1,6 +1,7 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Oceananigans.Units: Time
+using Oceananigans.Utils: getvalue
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: indices, interpolate, interpolate!
 using Oceananigans.OutputReaders: Cyclical, Clamp, Linear, SplitFilePath, cpu_interpolating_time_indices,
@@ -856,6 +857,40 @@ function test_precomputed_time_interpolator(arch)
     return nothing
 end
 
+@kernel function _read_with_getvalue!(value, series, grid, time)
+    i, j, k = @index(Global, NTuple)
+    @inbounds value[i, j, k] = getvalue(series, i, j, k, grid, time)
+end
+
+@kernel function _read_named_tuple_with_getvalue!(value, series, grid, time)
+    i, j, k = @index(Global, NTuple)
+    v = getvalue((; series, offset=1), i, j, k, grid, time)
+    @inbounds value[i, j, k] = v.series + v.offset
+end
+
+function test_getvalue_field_time_series(arch)
+    grid = RectilinearGrid(arch, size=(2, 2, 2), extent=(1, 1, 1))
+    fts = FieldTimeSeries{Center, Center, Center}(grid, [0, 1, 3])
+    for n in 1:3
+        set!(fts[n], (x, y, z) -> n * x + z)
+    end
+
+    value = CenterField(grid)
+    t = 2.25
+    expected = 0.375 * Array(interior(fts[2])) + 0.625 * Array(interior(fts[3]))
+    time_interpolator = cpu_interpolating_time_indices(arch, fts.times, fts.time_indexing, t)
+
+    for time in (Clock(time=t), Time(t), time_interpolator)
+        launch!(arch, grid, :xyz, _read_with_getvalue!, value, fts, grid, time)
+        @test Array(interior(value)) ≈ expected
+
+        launch!(arch, grid, :xyz, _read_named_tuple_with_getvalue!, value, fts, grid, time)
+        @test Array(interior(value)) ≈ expected .+ 1
+    end
+
+    return nothing
+end
+
 # `Float32` data with `Float64` times: an exact hit and an interpolated read have one type
 function test_type_stable_time_interpolation()
     grid = RectilinearGrid(Float32; size = (2, 2, 2), extent = (1, 1, 1))
@@ -1054,6 +1089,10 @@ end
     for arch in archs
         @testset "Precomputed TimeInterpolator [$(typeof(arch))]" begin
             test_precomputed_time_interpolator(arch)
+        end
+
+        @testset "getvalue reads a FieldTimeSeries at a clock's time [$(typeof(arch))]" begin
+            test_getvalue_field_time_series(arch)
         end
     end
 
