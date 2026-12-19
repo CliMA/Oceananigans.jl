@@ -21,9 +21,9 @@ using Oceananigans.Architectures: Architectures, AbstractArchitecture, AbstractS
 using Oceananigans.BoundaryConditions: BoundaryConditions, Bottom, BottomAndTop, East, North, South,
                                        SouthAndNorth, Top, West, WestAndEast
 using Oceananigans.Fields: Fields, AbstractField, CenterField, data, field
-using Oceananigans.Grids: Grids, BoundaryTopology, Bounded, Center, CenterFoldConnected, CenterFolded, Closed,
-                          Connected, Face, FaceFoldConnected, FaceFolded, Flat, Open, OrthogonalSphericalShellGrid,
-                          Periodic, TwoSided, XYZRegularRG, grid
+using Oceananigans.Grids: Grids, BoundaryTopology, Bounded, CallableDiscretization, Center, CenterFoldConnected,
+                          CenterFolded, Closed, Connected, Face, FaceFoldConnected, FaceFolded, Flat, Open,
+                          OrthogonalSphericalShellGrid, Periodic, TwoSided, XYZRegularRG, grid
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaries, ImmersedBoundaryGrid,
                                        materialize_immersed_boundary
 using Oceananigans.Solvers: Solvers, GridWithFourierTridiagonalSolver, compute_preconditioner_rhs!,

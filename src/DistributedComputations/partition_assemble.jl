@@ -107,6 +107,33 @@ function partition_coordinate(c::Tuple, n, arch, dim)
 end
 
 """
+    PartitionedFaces(faces, N, offset, topology)
+
+The part of a coordinate with explicit `faces` (a vector or a function of the face index) that starts `offset` cells
+into the whole coordinate, which has `N` cells and `topology`.
+"""
+struct PartitionedFaces{C, T}
+    faces :: C
+    N :: Int
+    offset :: Int
+    topology :: T
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Return the local component of the grid `coordinate` with global `topology`, which has local length `n` and is
+distributed on `arch`itecture in the x-, y-, or z- `dim`ension.
+"""
+partition_coordinate(c, n, arch, dim, topology) = partition_coordinate(c, n, arch, dim)
+
+function partition_coordinate(c::Union{AbstractVector, Function, CallableDiscretization}, n, arch, dim, topology)
+    nl = concatenate_local_sizes(n, arch, dim)
+    r  = arch.local_index[dim]
+    return PartitionedFaces(c, sum(nl), sum(nl[1:r-1]), topology)
+end
+
+"""
 $(TYPEDSIGNATURES)
 
 Builds a linear global coordinate vector along dimension `dim` given a local coordinate

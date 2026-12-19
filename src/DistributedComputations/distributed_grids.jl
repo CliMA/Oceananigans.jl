@@ -27,6 +27,33 @@ function Grids.generate_coordinate(FT, topo::AbstractTopology, n, H, p::Partitio
     end
 end
 
+# This rank's part of a coordinate with explicit faces: the whole coordinate at this rank's indices, so that
+# halos across rank boundaries hold the neighbors' faces
+function Grids.generate_coordinate(FT, topo::AbstractTopology, n, H, p::PartitionedFaces, coordinate_name, arch)
+    whole = generate_coordinate(FT, p.topology, p.N, H, p.faces, coordinate_name, CPU())
+    whole_F, whole_C, whole_Δᶠ, whole_Δᶜ = coordinate_arrays(whole...)
+
+    TF = total_length(Face(),   topo, n, H)
+    TC = total_length(Center(), topo, n, H)
+    o  = p.offset
+
+    F  = StaticStridesOffsetArray(on_architecture(arch, [whole_F[o + i]  for i in 1-H:TF-H]),   -H)
+    C  = StaticStridesOffsetArray(on_architecture(arch, [whole_C[o + i]  for i in 1-H:TC-H]),   -H)
+    Δᶠ = StaticStridesOffsetArray(on_architecture(arch, [whole_Δᶠ[o + i] for i in -H:TC-H]),    -H - 1)
+    Δᶜ = StaticStridesOffsetArray(on_architecture(arch, [whole_Δᶜ[o + i] for i in 1-H:TF-1-H]), -H)
+
+    L = whole_F[o + n + 1] - whole_F[o + 1]
+
+    if coordinate_name == :z
+        return L, StaticVerticalDiscretization(F, C, Δᶠ, Δᶜ)
+    else
+        return L, F, C, Δᶠ, Δᶜ
+    end
+end
+
+coordinate_arrays(L, F, C, Δᶠ, Δᶜ) = (F, C, Δᶠ, Δᶜ)
+coordinate_arrays(L, z::StaticVerticalDiscretization) = (z.cᵃᵃᶠ, z.cᵃᵃᶜ, z.Δᵃᵃᶠ, z.Δᵃᵃᶜ)
+
 const DistributedGrid{FT, TX, TY, TZ} = Union{
     AbstractGrid{FT, TX, TY, TZ, <:Distributed{<:CPU}},
     AbstractGrid{FT, TX, TY, TZ, <:Distributed{<:GPU}},
@@ -116,9 +143,9 @@ function Grids.RectilinearGrid(arch::Distributed,
 
     local_topo = (TX, TY, TZ)
 
-    xl = Rx == 1 ? x : partition_coordinate(x, nx, arch, 1)
-    yl = Ry == 1 ? y : partition_coordinate(y, ny, arch, 2)
-    zl = Rz == 1 ? z : partition_coordinate(z, nz, arch, 3)
+    xl = Rx == 1 ? x : partition_coordinate(x, nx, arch, 1, topology[1]())
+    yl = Ry == 1 ? y : partition_coordinate(y, ny, arch, 2, topology[2]())
+    zl = Rz == 1 ? z : partition_coordinate(z, nz, arch, 3, topology[3]())
 
     Lx, xᶠᵃᵃ, xᶜᵃᵃ, Δxᶠᵃᵃ, Δxᶜᵃᵃ = generate_coordinate(FT, local_topo, local_sz, halo, xl, :x, 1, child_architecture(arch))
     Ly, yᵃᶠᵃ, yᵃᶜᵃ, Δyᵃᶠᵃ, Δyᵃᶜᵃ = generate_coordinate(FT, local_topo, local_sz, halo, yl, :y, 2, child_architecture(arch))
@@ -165,9 +192,9 @@ function Grids.LatitudeLongitudeGrid(arch::Distributed,
 
     local_topo = (TX, TY, TZ)
 
-    λl = Rx == 1 ? longitude : partition_coordinate(longitude, nλ, arch, 1)
-    φl = Ry == 1 ? latitude  : partition_coordinate(latitude,  nφ, arch, 2)
-    zl = Rz == 1 ? z         : partition_coordinate(z,         nz, arch, 3)
+    λl = Rx == 1 ? longitude : partition_coordinate(longitude, nλ, arch, 1, topology[1]())
+    φl = Ry == 1 ? latitude  : partition_coordinate(latitude,  nφ, arch, 2, topology[2]())
+    zl = Rz == 1 ? z         : partition_coordinate(z,         nz, arch, 3, topology[3]())
 
     # Calculate all direction (which might be stretched)
     # A direction is regular if the domain passed is a Tuple{<:Real, <:Real},
