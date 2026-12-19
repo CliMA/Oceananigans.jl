@@ -136,7 +136,8 @@ where `c = C[tracer_index]`.
                                                           closure_fields,
                                                           auxiliary_fields,
                                                           clock,
-                                                          forcing) where tracer_index
+                                                          forcing,
+                                                          residual) where tracer_index
 
     @inbounds c = tracers[tracer_index]
     model_fields = merge(hydrostatic_fields(velocities, free_surface, tracers),
@@ -151,7 +152,7 @@ where `c = C[tracer_index]`.
 
     return ( - div_Uc(i, j, k, grid, advection, total_velocities, c)
              + immersed_top_advective_form_correctionᶜᶜᶜ(i, j, k, grid, advection, total_velocities, c)
-             - ∇_dot_qᶜ(i, j, k, grid, closure, closure_fields, val_tracer_index, c, clock, model_fields, buoyancy)
+             - ∇_dot_qᶜ(i, j, k, grid, closure, closure_fields, val_tracer_index, c, clock, model_fields, buoyancy, residual)
              - immersed_∇_dot_qᶜ(i, j, k, grid, c, c_immersed_bc, closure, closure_fields, val_tracer_index, clock, model_fields)
              + bgc_tendency
              + forcing(i, j, k, grid, clock, model_fields))

@@ -121,6 +121,7 @@ end
     @inbounds c_advection   = model.advection[tracer_name]
     @inbounds c_forcing     = model.forcing[tracer_name]
     @inbounds c_immersed_bc = immersed_boundary_condition(model.tracers[tracer_name])
+    c_residual = tracer_residual(timestepper_residuals(model.timestepper), tracer_name)
 
     launch!(arch, grid, kernel_parameters,
             compute_hydrostatic_free_surface_Gc!,
@@ -139,7 +140,8 @@ end
             model.closure_fields,
             model.auxiliary_fields,
             model.clock,
-            c_forcing)
+            c_forcing,
+            c_residual)
 
     return nothing
 end
@@ -247,11 +249,11 @@ end
                                                       val_tracer_index, val_tracer_name, advection, closure,
                                                       c_immersed_bc, buoyancy, biogeochemistry,
                                                       velocities, free_surface, tracers, closure_fields, auxiliary_fields,
-                                                      clock, forcing)
+                                                      clock, forcing, residual)
     i, j, k = @index(Global, NTuple)
     @inbounds Gc[i, j, k] = hydrostatic_free_surface_tracer_tendency(i, j, k, grid,
                                                                      val_tracer_index, val_tracer_name, advection, closure,
                                                                      c_immersed_bc, buoyancy, biogeochemistry, velocities,
                                                                      free_surface, tracers, closure_fields, auxiliary_fields,
-                                                                     clock, forcing)
+                                                                     clock, forcing, residual)
 end

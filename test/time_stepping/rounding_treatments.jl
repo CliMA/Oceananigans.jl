@@ -7,6 +7,7 @@ using Oceananigans.RoundingTreatments: Compensated, RoundToNearest, StochasticRo
                                        materialize_rounding, random_bits, rounded_add, rounded_add!, rounding_key
 using Oceananigans.TimeSteppers: AdaptiveVerticallyImplicitDiscretization, IMEXTimeDiscretization,
                                  QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper
+using Oceananigans.TurbulenceClosures: IsopycnalSkewSymmetricDiffusivity
 using Oceananigans.Utils: launch!
 
 #####
@@ -272,6 +273,53 @@ end
 
     # Without Float32 rounding the residuals change the result at round-off only
     _, double_δS = buoyancy_frequency_and_surface_salinity_change(arch, Float64, template(Val(name), Compensated()))
+    @test maximum(abs, double_δS .- δS) < 1e-12
+end
+
+#####
+##### Isopycnal diffusion of salinity below the spacing of its sum
+#####
+
+# Salinity that varies by less than the spacing of a Float32 near 35 g kg⁻¹, across isopycnals that temperature tilts
+function isopycnal_salinity_change(arch, FT, timestepper)
+    grid = RectilinearGrid(arch, FT; size=(8, 4, 16), x=(0, 8e5), y=(0, 4e5), z=(-1600, 0), topology=(Periodic, Periodic, Bounded))
+    closure = IsopycnalSkewSymmetricDiffusivity(FT; κ_skew=500, κ_symmetric=800)
+    buoyancy = SeawaterBuoyancy(FT; equation_of_state=LinearEquationOfState(FT; haline_contraction=0))
+    model = HydrostaticFreeSurfaceModel(grid; timestepper, closure, buoyancy, tracers = (:T, :S),
+                                        momentum_advection = nothing, tracer_advection = nothing)
+
+    x, y, z = nodes(grid, Center(), Center(), Center())
+    T = [10 + 5e-3 * z + 0.5 * sin(2π * x / 8e5) for x in x, y in y, z in z]
+    S = [35 + 1e-6 * sin(2π * x / 8e5) * cos(π * z / 1600) + 1e-8 * sin(i + 2j) for (i, x) in enumerate(x), j in 1:4, z in z]
+    set!(model, T=T, S=S)
+    residuals = model.timestepper.residuals
+
+    if !isnothing(residuals)
+        set!(residuals.S, S .- Float64.(Array(interior(model.tracers.S))))
+        update_state!(model)
+    end
+
+    Sᵢ = salinity_with_residual(model, residuals)
+
+    for _ in 1:8
+        time_step!(model, 3600)
+    end
+
+    return salinity_with_residual(model, residuals) .- Sᵢ
+end
+
+@testset "Compensated salinity below its spacing diffuses along isopycnals [$name, $(typeof(arch))]" for
+    arch in archs, name in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+
+    δS = isopycnal_salinity_change(arch, Float64, name)
+    compensated_δS = isopycnal_salinity_change(arch, Float32, template(Val(name), Compensated()))
+    rounded_δS = isopycnal_salinity_change(arch, Float32, name)
+
+    @test maximum(abs, δS) > 1e-9
+    @test maximum(abs, compensated_δS .- δS) < 1e-2 * maximum(abs, δS)
+    @test maximum(abs, rounded_δS .- δS) > 0.5 * maximum(abs, δS)
+
+    double_δS = isopycnal_salinity_change(arch, Float64, template(Val(name), Compensated()))
     @test maximum(abs, double_δS .- δS) < 1e-12
 end
 
