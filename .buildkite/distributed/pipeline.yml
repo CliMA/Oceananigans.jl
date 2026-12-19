@@ -22,6 +22,7 @@ definitions:
     - "🍊 distributed_vertical_coordinate_1"
     - "🍇 distributed_vertical_coordinate_2"
     - "🧠 distributed_memory_allocation"
+    - "🧪 distributed_reactant"
     # nccl_extension intentionally GPU-only — added to the GPU matrix below.
 
   retry_config: &retry_config
@@ -34,32 +35,56 @@ definitions:
     export TEST_GROUP="\${group#* }"
     # allocation baselines are single-threaded: multithreaded CPU kernel launches allocate tasks
     if [ "\$TEST_GROUP" = "distributed_memory_allocation" ]; then export JULIA_NUM_THREADS=1; fi
-    srun julia -O0 --color=yes --project -e 'using Pkg; Pkg.test()'
+    # Reactant segfaults in the GC (heap corruption) with JULIA_NUM_THREADS > 1
+    if [ "\$TEST_GROUP" = "distributed_reactant" ]; then export JULIA_NUM_THREADS=1; fi
+    # Reactant cannot raise kernels with forced bounds checks: https://github.com/EnzymeAD/Reactant.jl/issues/2347
+    if [ "\$TEST_GROUP" = "distributed_reactant" ]; then export CHECK_BOUNDS=auto; fi
+    if [ "\$TEST_ARCHITECTURE" = "GPU" ]; then export JULIA_LOAD_PATH="\$JULIA_LOAD_PATH:\$PWD/.buildkite/distributed/reactant_gpu_preferences"; fi
+    srun julia -O0 --color=yes --project -e 'using Pkg; Pkg.test(julia_args=["--check-bounds=" * get(ENV, "CHECK_BOUNDS", "yes")])'
 
 steps:
-  - label: "initialize"
-    key: "init_central"
+  - label: "initialize CPU"
+    key: "init_cpu"
+    env:
+      TEST_GROUP: "init"
+      TEST_ARCHITECTURE: "CPU"
+      MPI_TEST: "false"
+    timeout_in_minutes: 5440
+    command:
+      - echo "--- Initialize distributed CPU tests"
+      - mv test/ProjectDistributed.toml test/Project.toml
+      - "julia -O0 --project -e 'using Pkg; Pkg.test()'"
+    agents:
+      slurm_mem: 50G
+      slurm_ntasks: 1
+
+  # Reactant_jll fixes its artifact at precompile time. GPU jobs need the CUDA one, which fails to load on CPU nodes (no libcuda),
+  # so each architecture must precompile its own variant in its own init step.
+  - label: "initialize GPU"
+    key: "init_gpu"
     env:
       TEST_GROUP: "init"
       TEST_ARCHITECTURE: "GPU"
       MPI_TEST: "false"
+    # runs after init_cpu: concurrent installs into the empty shared depot collide
+    depends_on: "init_cpu"
     timeout_in_minutes: 5440
     command:
-      - echo "--- Initialize distributed tests"
-      - mv test/ProjectDistributed.toml test/Project.toml
+      - echo "--- Initialize distributed GPU tests"
+      # appended here, after the climacommon module has set JULIA_LOAD_PATH; GPU jobs build and load the CUDA Reactant_jll
+      - export JULIA_LOAD_PATH="\$JULIA_LOAD_PATH:\$PWD/.buildkite/distributed/reactant_gpu_preferences"
       - "julia -O0 --project -e 'using Pkg; Pkg.test()'"
     agents:
       slurm_mem: 50G
       slurm_ntasks: 1
       slurm_gpus_per_task: 1
 
-  - wait
-
   - label: "CPU - {{ matrix.group }} tests"
     key: "distributed_tests_cpu"
     env:
       TEST_ARCHITECTURE: "CPU"
       JULIA_NUM_THREADS: 4
+    depends_on: "init_cpu"
     command: *test_command
     timeout_in_minutes: 5440
     agents:
@@ -76,6 +101,7 @@ steps:
     env:
       TEST_ARCHITECTURE: "GPU"
       JULIA_NUM_THREADS: 4
+    depends_on: "init_gpu"
     command: *test_command
     timeout_in_minutes: 5440
     agents:
@@ -95,6 +121,7 @@ steps:
           - "🍊 distributed_vertical_coordinate_1"
           - "🍇 distributed_vertical_coordinate_2"
           - "🧠 distributed_memory_allocation"
+          - "🧪 distributed_reactant"
           - "⚡ nccl_extension"
 
   - wait
