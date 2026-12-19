@@ -384,6 +384,24 @@ interior_array(a, i, j, k) = Array(interior(a, i, j, k))
             end
         end
 
+        @testset "Array conditions on immersed reduced fields [$arch, $FT]" for FT in float_types
+            underlying_grid = RectilinearGrid(arch, FT; size=(4, 4, 2), extent=(1, 1, 1))
+            grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom((x, y) -> x < 1/2 ? 0 : -1))
+            c = Field{Center, Center, Nothing}(grid)
+            set!(c, 1)
+
+            @test sum(c) == 8
+            @test sum(c; condition=trues(size(c))) == 8
+            @test sum(c; condition=falses(size(c))) == 0
+
+            condition = fill(true, size(c))
+            condition[:, 1:size(c, 2)÷2, :] .= false
+            @test sum(c; condition) == 4
+            @test sum(c; condition=on_architecture(arch, condition)) == 4
+            @test sum(c; condition=(i, j, k, grid, c) -> j > size(grid, 2)÷2) == 4
+            @test only(Array(interior(sum(c; condition, dims=(1, 2))))) == 4
+        end
+
         @testset "Immersed Fields reduction [$(typeof(arch))]" begin
             @info "  Testing reductions of immersed Fields [$(typeof(arch))]"
             underlying_grid = RectilinearGrid(arch, size=(3, 3, 3), extent=(1, 1, 1))
