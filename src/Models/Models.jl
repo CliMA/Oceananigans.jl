@@ -15,7 +15,7 @@ export
     LinearFormulation, QuadraticFormulation,
     BoundaryAdjacentMean, boundary_total_area,
     initialize_boundary_transport, enforce_net_zero_transport!,
-    TopPressure, top_pressure_potential
+    TopPressure, top_pressure_potential, PorousFlux
 
 using Adapt: Adapt, adapt
 using GPUArraysCore: GPUArraysCore
@@ -36,7 +36,7 @@ using Oceananigans.OutputWriters: OutputWriters, checkpointer_address
 using Oceananigans.Solvers: Solvers
 using Oceananigans.TimeSteppers: TimeSteppers, Clock, clock_convert, kernel_time_type, reset!
 using Oceananigans.Units: Time
-using Oceananigans.Utils: @apply_regionally, TYPEDSIGNATURES
+using Oceananigans.Utils: @apply_regionally, SIGNATURES, TYPEDSIGNATURES
 
 # A prototype interface for AbstractModel.
 #
@@ -136,7 +136,7 @@ using .NonhydrostaticModels: NonhydrostaticModel, PressureField, BackgroundField
 using .HydrostaticFreeSurfaceModels:
     HydrostaticFreeSurfaceModel,
     ExplicitFreeSurface, ImplicitFreeSurface, SplitExplicitFreeSurface,
-    PrescribedVelocityFields, ZStarCoordinate, ZCoordinate
+    PrescribedVelocityFields, ZStarCoordinate, ZCoordinate, PorousFlux
 
 using .ShallowWaterModels: ShallowWaterModel, ConservativeFormulation, VectorInvariantFormulation
 using .LagrangianParticleTracking: LagrangianParticles, DroguedParticleDynamics, CountingSort, ComparisonSort,
@@ -265,6 +265,8 @@ include("buoyancy_operation.jl")
 include("boundary_condition_operation.jl")
 include("forcing_operation.jl")
 include("set_model.jl")
+include("remesh_immersed_top.jl")
+include("floating_top_pressure.jl")
 
 # Implementation of the diagnostic for computing the dissipation rate
 include("VarianceDissipationComputations/VarianceDissipationComputations.jl")

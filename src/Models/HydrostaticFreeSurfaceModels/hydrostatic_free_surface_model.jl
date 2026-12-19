@@ -332,6 +332,7 @@ function build_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, timeste
     model_fields = merge(hydrostatic_fields(velocities, free_surface, tracers), auxiliary_fields)
     closure = with_penetrative_radiation(closure, penetrative_radiation(forcing))
     forcing = model_forcing(forcing, model_fields, prognostic_fields)
+    forcing = materialize_porous_flux(forcing, grid, buoyancy, free_surface, tracer_names)
     transport_velocities = transport_velocity_fields(velocities)
 
     boundary_transport = initialize_targeted_boundary_transport(velocities)
@@ -455,6 +456,7 @@ function Oceananigans.prognostic_state(model::HydrostaticFreeSurfaceModel)
             coriolis = prognostic_state(model.coriolis),
             auxiliary_fields = prognostic_state(model.auxiliary_fields),
             vertical_coordinate = prognostic_state(model.vertical_coordinate, model.grid),
+            top_pressure = prognostic_state(model.pressure.top_pressure),
             biogeochemistry = prognostic_state(model.biogeochemistry))
 end
 
@@ -469,7 +471,9 @@ function Oceananigans.restore_prognostic_state!(restored::HydrostaticFreeSurface
     restore_prognostic_state!(restored.closure_fields, from.closure_fields)
     restore_prognostic_state!(restored.auxiliary_fields, from.auxiliary_fields)
     restore_prognostic_state!(restored.vertical_coordinate, restored.grid, from.vertical_coordinate)
+    restore_prognostic_state!(restored.pressure.top_pressure, get(from, :top_pressure, nothing))
     restore_prognostic_state!(restored.biogeochemistry, from.biogeochemistry)
+    match_free_surface_grid!(restored.free_surface, restored.grid)
     return restored
 end
 
