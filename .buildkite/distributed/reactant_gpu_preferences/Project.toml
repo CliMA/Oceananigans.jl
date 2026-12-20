@@ -1,0 +1,6 @@
+[deps]
+Reactant_jll = "0192cb87-2b54-54ad-80e0-3be72ad8a3c0"
+
+[preferences.Reactant_jll]
+gpu = "cuda"
+gpu_version = "12.9"
