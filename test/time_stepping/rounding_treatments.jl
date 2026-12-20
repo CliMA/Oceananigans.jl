@@ -103,7 +103,7 @@ end
 @inline surface_flux(i, j, grid, clock, fields, p) = @inbounds p * fields.c[i, j, grid.Nz]
 
 # Every piece of the vertically implicit system acts on c: diffusion, advection, a boundary flux and a relaxation
-function rounding_test_model(arch, FT, timestepper; mutable_grid=true)
+function rounding_test_model(arch, FT, timestepper; mutable_grid=true, cfl=0.01)
     Nx, Ny, Nz = 6, 6, 6
     faces = collect(range(-1000, 0, length=Nz+1))
     z = mutable_grid ? MutableVerticalDiscretization(faces) : faces
@@ -115,13 +115,13 @@ function rounding_test_model(arch, FT, timestepper; mutable_grid=true)
 
     implicit = VerticallyImplicitTimeDiscretization()
     closure = (VerticalScalarDiffusivity(implicit, FT; ν=1e-3, κ=1e-4), HorizontalScalarDiffusivity(FT; ν=100, κ=50))
-    tracer_advection = WENO(FT; order=5, time_discretization=AdaptiveVerticallyImplicitDiscretization(FT; cfl=0.01))
+    tracer_advection = WENO(FT; order=5, time_discretization=AdaptiveVerticallyImplicitDiscretization(FT; cfl))
     c_top = FluxBoundaryCondition(surface_flux; discrete_form=true, parameters=FT(1e-4), time_discretization=IMEXTimeDiscretization())
     boundary_conditions = (; c = FieldBoundaryConditions(top=c_top))
     forcing = (; c = Relaxation(rate=FT(1e-4), target=FT(0.5), time_discretization=IMEXTimeDiscretization()))
 
     model = HydrostaticFreeSurfaceModel(grid; timestepper, closure, tracer_advection, boundary_conditions, forcing,
-                                        tracers = (:b, :c),
+                                        tracers = (:b, :c, :s),
                                         buoyancy = BuoyancyTracer(),
                                         coriolis = FPlane(FT; f=1e-4),
                                         momentum_advection = WENOVectorInvariant(FT; order=5),
@@ -131,7 +131,7 @@ function rounding_test_model(arch, FT, timestepper; mutable_grid=true)
     bᵢ(x, y, z) = 1e-2 * (1 + z / 1000) + 1e-4 * sin(2π * x / 120e3) * cos(π * y / 120e3)
     cᵢ(x, y, z) = 1 + 0.3 * sin(2π * y / 120e3) * (1 + z / 1000)
     set!(model.free_surface.displacement, ηᵢ)
-    set!(model, b=bᵢ, c=cᵢ)
+    set!(model, b=bᵢ, c=cᵢ, s=35)
 
     return model
 end
@@ -213,6 +213,42 @@ end
     @test bitwise_equal(snapshot(restarted.model), snapshot(simulation.model))
 
     rm(dir; recursive=true)
+end
+
+#####
+##### Advection of a uniform tracer
+#####
+
+# The largest departure of the tracer `s`, which starts uniform at 35 and has no sources, in units of its spacing
+function uniform_tracer_departure(arch, timestepper; kw...)
+    _, model = time_step_and_snapshot(arch, Float32, timestepper; Nsteps=30, kw...)
+    s = Float64.(Array(interior(model.tracers.s)))
+    residuals = model.timestepper.residuals
+    isnothing(residuals) || (s .+= Array(interior(residuals.s)))
+    wet = Array(interior(model.tracers.s)) .!= 0
+    return maximum(abs, s[wet] .- 35) / eps(35f0)
+end
+
+@testset "A uniform tracer stays uniform with compensated sums [$(mutable_grid ? "z-star" : "static") grid, $(typeof(arch))]" for
+    arch in archs, mutable_grid in (true, false)
+
+    compensated = template(Val(:SplitRungeKutta3), Compensated())
+
+    # The tracer is advected relative to each cell, and nothing is left of its size
+    @test uniform_tracer_departure(arch, compensated; mutable_grid, cfl=100) == 0
+    @test uniform_tracer_departure(arch, :SplitRungeKutta3; mutable_grid, cfl=100) > 1
+
+    # With the vertical advection implicit almost everywhere
+    @test uniform_tracer_departure(arch, compensated; mutable_grid, cfl=1e-5) < 0.01
+end
+
+@testset "Advection relative to the cell agrees with the flux form in Float64 with implicit vertical advection [$(typeof(arch))]" for arch in archs
+    reference, _ = time_step_and_snapshot(arch, Float64, :SplitRungeKutta3; cfl=1e-5)
+    explicit, _ = time_step_and_snapshot(arch, Float64, :SplitRungeKutta3; cfl=100)
+    relative, _ = time_step_and_snapshot(arch, Float64, template(Val(:SplitRungeKutta3), Compensated()); cfl=1e-5)
+
+    @test largest_difference(explicit, reference) > 1e-6
+    @test largest_difference(relative, reference) < 1e-12
 end
 
 #####
