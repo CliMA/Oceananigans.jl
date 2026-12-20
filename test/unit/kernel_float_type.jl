@@ -3,6 +3,8 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 using Adapt: adapt
 using Oceananigans.Architectures: Float32Adaptor
 using Oceananigans.TurbulenceClosures: CATKEVerticalDiffusivity
+using Oceananigans.TimeSteppers: ModifiedRungeKutta4TimeStepper
+using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: ProgressiveSlowForcing
 
 function has_float64(T, seen=Set{Any}())
     T in seen && return false
@@ -76,6 +78,13 @@ end
                                                       boundary_conditions = (; u=u_bcs),
                                                       forcing = (; T=Relaxation(rate=FT(1/10days), target=FT(20))))
 
+            progressive_slow_forcing = HydrostaticFreeSurfaceModel(grid;
+                                                                   clock = Clock(time=zero(FT), last_Δt=FT(Inf)),
+                                                                   timestepper = :ModifiedRungeKutta4,
+                                                                   buoyancy = BuoyancyTracer(),
+                                                                   tracers = :b,
+                                                                   free_surface = SplitExplicitFreeSurface(grid; substeps=10, slow_forcing=ProgressiveSlowForcing(ModifiedRungeKutta4TimeStepper())))
+
             nonhydrostatic = NonhydrostaticModel(grid;
                                                  clock = Clock(time=zero(FT), last_Δt=FT(Inf)),
                                                  advection = WENO(),
@@ -87,7 +96,7 @@ end
                                                  forcing = (; b=Relaxation(rate=FT(1/hour), mask=GaussianMask{:z}(center=FT(-100), width=FT(5)))),
                                                  background_fields = (; b=BackgroundField(stratification, parameters=(; N²=FT(1e-5)))))
 
-            return (; hydrostatic, nonhydrostatic)
+            return (; hydrostatic, progressive_slow_forcing, nonhydrostatic)
         end
 
         @testset "Float32Adaptor converts Float64 model components" for model in models(Float64)
