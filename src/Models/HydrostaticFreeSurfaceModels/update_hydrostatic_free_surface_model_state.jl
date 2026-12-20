@@ -66,7 +66,7 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
         κ_params = horizontally_extended_interior_kernel_parameters(grid)
         compute_buoyancy_gradients!(model.buoyancy, grid, tracers, parameters=volume_params)
         update_vertical_velocities!(model.velocities, grid, model, parameters=surface_params)
-        update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers, parameters=surface_params)
+        update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers, model.pressure.top_pressure, parameters=surface_params)
         compute_closure_fields!(model.closure_fields, model.closure, model, parameters=κ_params)
     end
 
@@ -102,6 +102,10 @@ function mask_immersed_horizontal_velocities!(velocities)
     mask_immersed_field!(velocities.v)
     return nothing
 end
+
+TurbulenceClosures.tracer_advecting_velocities(model::HydrostaticFreeSurfaceModel, val_tracer_name::Val{tracer_name}) where tracer_name =
+    tracer_advecting_velocities(model.transport_velocities, model.biogeochemistry, model.closure,
+                                model.closure_fields, model.forcing[tracer_name], val_tracer_name)
 
 function TurbulenceClosures.step_closure_prognostics!(model::HydrostaticFreeSurfaceModel, Δt::Number)
     step_closure_prognostics!(model.closure_fields, model.closure, model, Δt)

@@ -142,7 +142,7 @@ function Fields.Field(location, file::NCDataset, name::String, iter;
     end
 
     grid_index = try file[name].attrib["grid_index"] catch; 1 end
-    isnothing(grid) && (grid = reconstruct_grid(file; grid_index))
+    isnothing(grid) && (grid = reconstruct_grid(file; grid_index, architecture))
     variable_dimensions = dimnames(file[name])
     time_slice = (ntuple(_ -> :, length(variable_dimensions)-1)..., iter)
     raw_data = file[name][time_slice...]
