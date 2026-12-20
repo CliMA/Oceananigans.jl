@@ -110,6 +110,12 @@ biogeochemical drift velocity, the closure's auxiliary velocity and any advectiv
     return with_advective_forcing(forcing, total_velocities)
 end
 
+# The residual of a tracer whose advection is taken relative to the cell, as `div_Uc` does with a residual: the
+# tracer update then needs the divergence of the advecting velocities, which is known from the change of the cell
+# volume only for the transport velocities, and is written here only for the split Runge-Kutta stages.
+@inline cell_relative_residual(timestepper, residual, advecting_velocities, transport_velocities) = nothing
+@inline cell_relative_residual(::SplitRungeKuttaTimeStepper, residual, ::U, ::U) where U = residual
+
 """
 Return the tendency for a tracer field with index `tracer_index`
 at grid point `i, j, k`.
@@ -137,7 +143,8 @@ where `c = C[tracer_index]`.
                                                           auxiliary_fields,
                                                           clock,
                                                           forcing,
-                                                          residual) where tracer_index
+                                                          residual,
+                                                          advected_residual) where tracer_index
 
     @inbounds c = tracers[tracer_index]
     model_fields = merge(hydrostatic_fields(velocities, free_surface, tracers),
@@ -150,7 +157,7 @@ where `c = C[tracer_index]`.
                    biogeochemical_transition(i, j, k, grid, biogeochemistry, val_tracer_name, clock, model_fields) :
                    zero(grid)
 
-    return ( - div_Uc(i, j, k, grid, advection, total_velocities, c)
+    return ( - div_Uc(i, j, k, grid, advection, total_velocities, c, advected_residual)
              + immersed_top_advective_form_correctionᶜᶜᶜ(i, j, k, grid, advection, total_velocities, c)
              - ∇_dot_qᶜ(i, j, k, grid, closure, closure_fields, val_tracer_index, c, clock, model_fields, buoyancy, residual)
              - immersed_∇_dot_qᶜ(i, j, k, grid, c, c_immersed_bc, closure, closure_fields, val_tracer_index, clock, model_fields)
