@@ -1,3 +1,4 @@
+using Oceananigans.Advection: implicit_advection_diagonal, implicit_advection_lower_diagonal, implicit_advection_upper_diagonal
 using Oceananigans.ImmersedBoundaries: MutableGridOfSomeKind, peripheral_node
 using Oceananigans.TimeSteppers: cache_current_fields!, implicit_step!, rk_substep!
 
@@ -248,13 +249,16 @@ end
     iteration = model.clock.iteration
     key       = rounding_key(rounding, iteration, 2stage - 1, tracer_index)
 
-    launch!(architecture(grid), grid, :xyz,
-            _rk_substep_tracer_field!, c, grid, Δt, Gⁿ, Ψ⁻, rounding, key, residual)
-
     # The adaptive implicit advection must see the same total velocity as the explicit flux, drift included
     @inbounds c_advection = model.advection[tracer_name]
     c_velocities = tracer_advecting_velocities(model.transport_velocities, model.biogeochemistry, closure,
                                                model.closure_fields, model.forcing[tracer_name], Val(tracer_name))
+
+    advected_residual = cell_relative_residual(model.timestepper, residual, c_velocities, model.transport_velocities)
+
+    launch!(architecture(grid), grid, :xyz,
+            _rk_substep_tracer_field!, c, grid, Δt, Gⁿ, Ψ⁻, rounding, key, residual,
+            advected_residual, c_advection, c_velocities.w)
 
     implicit_step!(c,
                    model.timestepper.implicit_solver,
@@ -286,12 +290,29 @@ end
 
 # σc is the evolved quantity, with σ = 1 + ε, so tracer fields need to be evolved
 # accounting for the stretching perturbations of the new stage and of the beginning of the step.
-@kernel function _rk_substep_tracer_field!(c, grid, Δt, Gⁿ, c⁻, rounding, key, residual)
+@kernel function _rk_substep_tracer_field!(c, grid, Δt, Gⁿ, c⁻, rounding, key, residual, advected_residual, advection, w)
     i, j, k = @index(Global, NTuple)
     σ⁻¹ᶜᶜⁿ = σ⁻¹ⁿ(i, j, k, grid, Center(), Center(), Center())
     δε = εⁿ(i, j, k, grid, Center(), Center(), Center()) - ε⁰(i, j, k, grid, Center(), Center(), Center())
     @inbounds begin
-        Δc = (Δt * Gⁿ[i, j, k] - δε * c⁻[i, j, k]) * σ⁻¹ᶜᶜⁿ
+        Δc = Δt * Gⁿ[i, j, k] * σ⁻¹ᶜᶜⁿ + volume_change_increment(i, j, k, grid, advected_residual, c, c⁻, δε, σ⁻¹ᶜᶜⁿ, advection, w, Δt)
         c[i, j, k] = rounded_add!(residual, rounding, c⁻[i, j, k], Δc, i, j, k, key)
     end
+end
+
+# What the change δε of the cell volume over the stage does to a tracer whose tendency holds the flux form of
+# advection, 𝛁⋅(𝐯 c): the tracer of the start of the step is diluted
+@inline volume_change_increment(i, j, k, grid, ::Nothing, c, c⁻, δε, σ⁻¹, advection, w, Δt) = @inbounds - δε * c⁻[i, j, k] * σ⁻¹
+
+# With advection relative to the cell, the tendency holds 𝛁⋅(𝐯 c) - c 𝛁⋅𝐯 for the tracer `c` of the stage. The
+# explicit transports diverge by what changes the cell volume less what the implicit vertical advection carries,
+# whose tridiagonal coefficients sum to `d`, so `- c 𝛁⋅𝐯` adds `(δε / σ + d) c` and only differences of the tracer are
+# multiplied by δε. `d` is zero where the vertical advection is explicit.
+@inline function volume_change_increment(i, j, k, grid, advected_residual, c, c⁻, δε, σ⁻¹, advection, w, Δt)
+    ℓ = Center()
+    d = (implicit_advection_upper_diagonal(i, j, k,   grid, advection, w, Δt, ℓ, ℓ, ℓ) +
+         implicit_advection_lower_diagonal(i, j, k-1, grid, advection, w, Δt, ℓ, ℓ, ℓ) +
+         implicit_advection_diagonal(i, j, k, grid, advection, w, Δt, ℓ, ℓ, ℓ))
+
+    return @inbounds δε * (c[i, j, k] - c⁻[i, j, k]) * σ⁻¹ + d * c[i, j, k]
 end
