@@ -1,5 +1,12 @@
 using Oceananigans.Utils: KernelParameters
 
+# A rigid lid needs zero net transport into the domain; a free surface absorbs any net transport.
+correct_boundary_transport!(velocities, boundary_transport, ::Nothing) =
+    enforce_net_zero_transport!(velocities, boundary_transport)
+
+correct_boundary_transport!(velocities, boundary_transport, free_surface) =
+    enforce_target_transports!(velocities, boundary_transport)
+
 """
 $(TYPEDSIGNATURES)
 
@@ -10,7 +17,7 @@ function compute_pressure_correction!(model::NonhydrostaticModel, Δt)
     # Mask immersed velocities
     mask_immersed_field!(model.velocities)
     fill_halo_regions!(model.velocities, model.clock, fields(model))
-    enforce_net_zero_transport!(model.velocities, model.boundary_transport)
+    correct_boundary_transport!(model.velocities, model.boundary_transport, model.free_surface)
 
     p_Δt = model.pressures.pNHS
     solve_for_pressure!(p_Δt, model.pressure_solver, model.free_surface, model.velocities, Δt)

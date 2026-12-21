@@ -464,10 +464,10 @@ constants of a tidal atlas.
 
 ### Net transport through open boundaries
 
-Before the pressure solve of a [`NonhydrostaticModel`](@ref), the boundary-normal velocities set by the
-schemes are corrected so that the net volume transport into the domain vanishes. The `target_transport`
-keyword argument of the schemes gives the user more control on how the correction is distributed among
-the boundaries.
+Before the pressure solve of a [`NonhydrostaticModel`](@ref) with a rigid lid, the boundary-normal
+velocities set by the schemes are corrected so that the net volume transport into the domain vanishes.
+The `target_transport` keyword argument of the schemes gives the user more control on how the correction
+is distributed among the boundaries.
 
 The correction has two steps. First, the normal velocity on every boundary whose scheme has a
 `target_transport` ``Q`` is shifted uniformly so that the transport through that boundary matches the
@@ -481,7 +481,8 @@ all boundaries that have a scheme and no target. If every boundary with a scheme
 targets and the transport through boundaries with a prescribed normal velocity must add up to zero net
 transport into the domain.
 
-A [`HydrostaticFreeSurfaceModel`](@ref) skips the second step because the free surface absorbs a net
-imbalance. A net transport through the open boundaries changes the mean free surface height, so the
-targets do not need to add up to zero net transport. With a `SplitExplicitFreeSurface` the transport can
-be controlled through the `target_transport` of `GravityWaveRadiation` on the barotropic transport.
+A [`HydrostaticFreeSurfaceModel`](@ref) and a `NonhydrostaticModel` with a free surface skip the second
+step because the free surface absorbs a net imbalance. A net transport through the open boundaries
+changes the mean free surface height, so the targets do not need to add up to zero net transport. With a
+`SplitExplicitFreeSurface` the transport can be controlled through the `target_transport` of
+`GravityWaveRadiation` on the barotropic transport.

@@ -449,6 +449,36 @@ function test_balanced_transport_boundaries(arch, FT; N = 8)
     end
 end
 
+function test_free_surface_absorbs_net_transport(arch, FT; N = 4)
+    grid = RectilinearGrid(arch, FT, size=(N, N, N), extent=(1, 1, 1), topology=(Open, Bounded, Bounded))
+    scheme(target_transport) = PerturbationAdvection(; inflow_timescale=1e-1, outflow_timescale=1e-1, target_transport)
+    Δt = FT(1e-3)
+    η₀ = FT(0.01)
+
+    # Without targets, and with targets that do not balance
+    for (Qʷ, Qᵉ) in ((nothing, nothing), (1, 1/2)), timestepper in (:RungeKutta3, :QuasiAdamsBashforth2)
+        u_bcs = FieldBoundaryConditions(west = NormalFlowBoundaryCondition(FT(1); scheme=scheme(Qʷ)),
+                                        east = NormalFlowBoundaryCondition(FT(1/2); scheme=scheme(Qᵉ)))
+        free_surface = ImplicitFreeSurface(gravitational_acceleration=10)
+        model = NonhydrostaticModel(grid; boundary_conditions=(; u=u_bcs), free_surface, timestepper)
+        η = model.free_surface.displacement
+        u = model.velocities.u
+
+        set!(model, u = (x, y, z) -> 1 - x/2, displacement = η₀)
+        @test all(Array(interior(η)) .== η₀)
+
+        net_inflow = zero(FT)
+        for _ in 1:5
+            time_step!(model, Δt)
+            net_inflow += Δt * (boundary_plane_transport(u, :west) - boundary_plane_transport(u, :east))
+        end
+
+        # The surface area is 1. The stages of RungeKutta3 have different boundary transports without targets.
+        @test net_inflow > 2 * Δt
+        @test sum(Array(interior(η))) / N^2 - η₀ ≈ net_inflow rtol=1e-2
+    end
+end
+
 function test_net_zero_transport_for_momentum(arch, FT; N = 4)
     # Mass-flux use: the correction is uniform in momentum over each boundary, so the velocity
     # increment scales as 1/ρ and the mass-flux integral closes exactly for any ρ(z).
@@ -973,6 +1003,7 @@ test_boundary_conditions(C, FT, ArrayType) = (integer_bc(C, FT, ArrayType),
         test_fixed_imposed_velocity_open_boundary_conserves_mass(arch, FT)
         test_net_zero_transport_skips_immersed_faces(arch, FT)
         test_balanced_transport_boundaries(arch, FT)
+        test_free_surface_absorbs_net_transport(arch, FT)
         test_net_zero_transport_for_momentum(arch, FT)
     end
 
