@@ -206,3 +206,10 @@ end
     set!(getregion(c, 2), NaN)
     @test hasnan(c)
 end
+
+@testset "Multi-region grid held by reference [$(summary(arch))]" for arch in archs
+    grid = RectilinearGrid(arch; size=(8, 8, 1), extent=(1, 1, 1))
+    mrg = MultiRegionGrid(grid; partition=XPartition(2))
+    @test on_architecture(arch, mrg) === mrg
+    @test sizeof(typeof(CenterField(mrg))) < sizeof(typeof(grid))
+end
