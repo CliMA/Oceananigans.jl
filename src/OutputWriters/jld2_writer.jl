@@ -283,6 +283,9 @@ Base.@nospecializeinfer function initialize_jld2_file!(filepath, init, jld2_kw, 
                     @warn "error $err thrown when trying to write grid_index for $name"
                 end
             end
+            if field isa StationColumns
+                serializeproperty!(file, "timeseries/$name/serialized/stations", field.stations)
+            end
             try
                 file["timeseries/$name/serialized/location"] = location(field)
                 file["timeseries/$name/serialized/indices"] = indices(field)

@@ -216,6 +216,40 @@ the other supported compressors.
 
 See [`JLD2Writer`](@ref) for more information.
 
+## Station columns
+
+Comparing a model with moorings or tide gauges needs the columns at a few scattered horizontal indices.
+[`StationColumns`](@ref) holds the columns of several fields at all of the stations in one output,
+
+```@example station_columns
+using Oceananigans
+using NCDatasets
+
+grid = RectilinearGrid(size=(16, 16, 8), extent=(1, 1, 1))
+model = HydrostaticFreeSurfaceModel(grid; tracers=(:T, :S))
+simulation = Simulation(model, Δt=1e-3, stop_iteration=2)
+
+T, S = model.tracers
+η = model.free_surface.displacement
+
+stations = StationColumns((; T, S, η), [2, 5, 11], [3, 7, 4]; attributes = (; name = ["A", "B", "C"]))
+
+simulation.output_writers[:stations] = NetCDFWriter(model, (; stations),
+                                                    filename = "stations.nc",
+                                                    schedule = IterationInterval(1))
+
+run!(simulation)
+
+dataset = NCDataset("stations.nc")
+dimnames(dataset["T"]), dimnames(dataset["η"]), dataset["station_name"][:]
+```
+
+```@example station_columns
+close(dataset); nothing # hide
+```
+
+Interpolation between columns, time averages of columns, [`ZarrWriter`](@ref) and distributed grids are not supported.
+
 ## Time-averaged output
 
 Time-averaged output is specified by setting the `schedule` keyword argument for either `NetCDFWriter` or

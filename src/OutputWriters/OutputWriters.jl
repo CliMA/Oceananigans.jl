@@ -4,7 +4,7 @@ export
     JLD2Writer, NetCDFWriter, ZarrWriter,
     Checkpointer, checkpoint,
     written_names,
-    WindowedTimeAverage, AveragedSpecifiedTimes, FileSizeLimit, TimeDerivative,
+    WindowedTimeAverage, AveragedSpecifiedTimes, FileSizeLimit, TimeDerivative, StationColumns,
     TimeInterval, IterationInterval, WallTimeInterval, AveragedTimeInterval,
     FilteredTimeInterval, AbstractFilterKernel, LanczosKernel, BoxcarKernel, HanningKernel
 
@@ -55,6 +55,7 @@ include("averaged_specified_times.jl")
 include("windowed_time_average.jl")
 include("time_derivative.jl")
 include("output_construction.jl")
+include("station_columns.jl")
 include("jld2_writer.jl")
 include("filtered_time_interval.jl")
 include("output_attributes.jl")
