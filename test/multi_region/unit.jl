@@ -213,3 +213,26 @@ end
     @test on_architecture(arch, mrg) === mrg
     @test sizeof(typeof(CenterField(mrg))) < sizeof(typeof(grid))
 end
+
+@testset "Inferred results of construct_regionally" begin
+    a = MultiRegionObject((1, 2.0)) # regions whose results have different types
+    b = MultiRegionObject((3, 4))
+    shift(x, y; offset=0) = x + y + offset
+    scaled_shift(x, y; scale=1, offset=0) = scale * (x + y) + offset
+    pair(x, y) = (x, 2y)
+
+    @test (@inferred construct_regionally(+, a, 1)) == MultiRegionObject((2, 3.0))
+    @test (@inferred construct_regionally(shift, 1, b; offset=a)) == MultiRegionObject((5, 7.0)) # regional keyword argument
+    @test (@inferred construct_regionally(shift, 1, 2; offset=b)) == MultiRegionObject((6, 7))   # only a keyword is regional
+    @test (@inferred construct_regionally(scaled_shift, 1, 2; scale=2, offset=b)) == MultiRegionObject((9, 10))
+
+    c = MultiRegionObject((1, 2.0, 3, 4f0, 5, 6))
+    @test (@inferred construct_regionally(+, c, 1)) == MultiRegionObject((2, 3.0, 4, 5f0, 6, 7))
+
+    construct_pair(x, y) = construct_regionally(2, pair, x, y)
+    @test (@inferred construct_pair(b, 1)) == (b, MultiRegionObject((2, 2)))
+
+    @apply_regionally x, y = pair(a, b)
+    @test x == a
+    @test y == MultiRegionObject((6, 8))
+end
