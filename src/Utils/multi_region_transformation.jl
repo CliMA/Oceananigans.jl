@@ -165,23 +165,23 @@ end
     end
 end
 
+# The first regional argument. The recursion lets the compiler infer its type.
+@inline first_regional(t::Tuple{}) = nothing
+@inline first_regional(t::Tuple) = isregional(first(t)) ? first(t) : first_regional(Base.tail(t))
+
 @inline function multi_region_construct(Nreturns::Int, regional_func::Base.Callable, args...; kwargs...)
-    multi_region_args   = isnothing(findfirst(isregional, args))   ? nothing :   args[findfirst(isregional, args)]
-    multi_region_kwargs = isnothing(findfirst(isregional, kwargs)) ? nothing : kwargs[findfirst(isregional, kwargs)]
+    regional_arg = first_regional((args..., values(values(kwargs))...))
 
-    R = isnothing(multi_region_args) ? regions(multi_region_kwargs) : regions(multi_region_args)
-
-    # Evaluate regional_func on the device of that region and collect
-    # return values
-    regional_return_values = Vector(undef, length(R))
-    for r in R
-        regional_return_values[r] = regional_func(map(Base.Fix2(getregion, r), args)...; map(Base.Fix2(getregion, r), values(kwargs))...)
+    # Regions are numbered from 1. A tuple with one element per region, unlike a `Vector`,
+    # lets the compiler infer the types of the regional results.
+    regional_return_values = ntuple(Val(length(regions(regional_arg)))) do r
+        regional_func(map(Base.Fix2(getregion, r), args)...; map(Base.Fix2(getregion, r), values(kwargs))...)
     end
 
     if Nreturns == 1
-        return MultiRegionObject(Tuple(regional_return_values))
+        return MultiRegionObject(regional_return_values)
     else
-        return Tuple(MultiRegionObject(Tuple(regional_return_values[r][i] for r in 1:length(R))) for i in 1:Nreturns)
+        return ntuple(i -> MultiRegionObject(map(values -> values[i], regional_return_values)), Val(Nreturns))
     end
 end
 
