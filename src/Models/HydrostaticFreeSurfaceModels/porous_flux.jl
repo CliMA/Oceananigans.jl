@@ -226,6 +226,8 @@ end
     (Tˣ(i, j, grid, p.transport) - Tˣ(i + 1, j, grid, p.transport) +
      Tʸ(i, j, grid, p.transport) - Tʸ(i, j + 1, grid, p.transport)) * Az⁻¹ᶜᶜᶜ(i, j, 1, grid)
 
+porous_volume_flux(p::PorousVolumeFlux) = p
+
 @inline function volume_sourceᶜᶜᶜ(i, j, k, grid, p::PorousVolumeFlux)
     Q = p.transport
     _, kʷ = extremal_cells(i - 1, j, i, j, grid)

@@ -16,7 +16,7 @@ For static grids, only step 2 is performed. The `velocities` argument can be eit
 """
 function update_vertical_velocities!(velocities, grid, model; parameters = surface_kernel_parameters(grid))
     update_grid_vertical_velocity!(velocities, model, grid, model.vertical_coordinate; parameters)
-    compute_w_from_continuity!(velocities, grid, get(model.forcing, :η, nothing); parameters)
+    compute_w_from_continuity!(velocities, grid, porous_volume_flux(get(model.forcing, :η, nothing)); parameters)
     return nothing
 end
 
@@ -51,6 +51,9 @@ compute_w_from_continuity!(model; kwargs...) =
 
 compute_w_from_continuity!(velocities, grid, volume_forcing=nothing; parameters = surface_kernel_parameters(grid)) =
     launch!(architecture(grid), grid, parameters, _compute_w_from_continuity!, velocities, grid, volume_forcing)
+
+# Only a `PorousVolumeFlux` is passed to the kernel, since other `η` forcings allocate on CPU launches
+porous_volume_flux(forcing) = nothing
 
 # Volume added to cell `(i, j, k)` per unit horizontal area, extended by `PorousVolumeFlux`
 @inline volume_sourceᶜᶜᶜ(i, j, k, grid, volume_forcing) = zero(grid)
