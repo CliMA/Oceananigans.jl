@@ -7,7 +7,7 @@ using Oceananigans.RoundingTreatments: Compensated, RoundToNearest, StochasticRo
                                        materialize_rounding, random_bits, rounded_add, rounded_add!, rounding_key
 using Oceananigans.TimeSteppers: AdaptiveVerticallyImplicitDiscretization, IMEXTimeDiscretization,
                                  QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper
-using Oceananigans.TurbulenceClosures: IsopycnalSkewSymmetricDiffusivity
+using Oceananigans.TurbulenceClosures: CATKEVerticalDiffusivity, IsopycnalSkewSymmetricDiffusivity
 using Oceananigans.Utils: launch!
 using SeawaterPolynomials.TEOS10: RecenteredTEOS10EquationOfState
 
@@ -364,6 +364,43 @@ end
 
     double_δp = pressure_difference_below_salinity_spacing(arch, Float64, template(Val(name), Compensated()))
     @test abs(double_δp - δp) < 1e-12 * abs(δp)
+end
+
+#####
+##### The stratification that CATKE sees
+#####
+
+# The tracer diffusivity of CATKE in a column whose salinity is stably stratified by less than the spacing of a
+# Float32 near 35 g kg⁻¹, or uniform when `stratified = false`
+function catke_diffusivity_below_salinity_spacing(arch, FT, timestepper; stratified = true)
+    grid = RectilinearGrid(arch, FT; size=16, z=(-160, 0), topology=(Flat, Flat, Bounded))
+    buoyancy = SeawaterBuoyancy(FT; equation_of_state=LinearEquationOfState(FT))
+    model = HydrostaticFreeSurfaceModel(grid; timestepper, buoyancy, closure = CATKEVerticalDiffusivity(FT), tracers = (:T, :S),
+                                        momentum_advection = nothing, tracer_advection = nothing)
+
+    S = [35 - stratified * 2e-8 * z for i in 1:1, j in 1:1, z in znodes(grid, Center())]
+    set!(model, T=10, S=S, e=1e-8)
+    residuals = model.timestepper.residuals
+
+    if !isnothing(residuals)
+        set!(residuals.S, S .- Float64.(Array(interior(model.tracers.S))))
+        update_state!(model)
+    end
+
+    return Float64.(Array(interior(model.closure_fields.κc, 1, 1, 2:16)))
+end
+
+@testset "Compensated salinity below its spacing stratifies CATKE [$name, $(typeof(arch))]" for
+    arch in archs, name in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+
+    κ = catke_diffusivity_below_salinity_spacing(arch, Float64, name)
+    unstratified_κ = catke_diffusivity_below_salinity_spacing(arch, Float64, name; stratified = false)
+    compensated_κ = catke_diffusivity_below_salinity_spacing(arch, Float32, template(Val(name), Compensated()))
+    rounded_κ = catke_diffusivity_below_salinity_spacing(arch, Float32, name)
+
+    @test maximum(abs, unstratified_κ .- κ) > 0.1 * maximum(κ)
+    @test maximum(abs, compensated_κ .- κ) < 1e-2 * maximum(κ)
+    @test maximum(abs, rounded_κ .- κ) > 0.1 * maximum(κ)
 end
 
 @testset "SSPRungeKutta3TimeStepper rejects a rounding treatment in HydrostaticFreeSurfaceModel" begin
