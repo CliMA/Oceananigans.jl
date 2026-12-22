@@ -24,6 +24,10 @@ at the top of the domain, so that kinetic, potential and free surface energy are
         pᵏ -= z_dot_g_bᶜᶜᶠ(i, j, k+1, grid, buoyancy, C) * Δzᶜᶜᶠ(i, j, k+1, grid)
         @inbounds pHY′[i, j, k] = pᵏ
     end
+
+    # Local halo fills skip the corners of distributed grids, which the chain rule of z★ reads
+    @inbounds pHY′[i, j, 0]           = pHY′[i, j, 1]
+    @inbounds pHY′[i, j, grid.Nz + 1] = pHY′[i, j, grid.Nz]
 end
 
 update_hydrostatic_pressure!(model; kwargs...) = update_hydrostatic_pressure!(model.grid, model; kwargs...)

@@ -56,6 +56,7 @@ function rotation_with_shear_test(grid, closure=nothing; timestepper=:QuasiAdams
     # too small for repetible testing. We cap it at 0.1
     cᵢ(λ, φ, z) = max(Gaussian(λ, φ - 5, 10), 0.1)
     vᵢ(λ, φ, z) = 0.1
+    bᵢ(λ, φ, z) = z + 0.1 * sind(λ)
 
     free_surface = SplitExplicitFreeSurface(grid; substeps = 8, gravitational_acceleration = g)
     coriolis     = HydrostaticSphericalCoriolis(rotation_rate = 1)
@@ -70,7 +71,7 @@ function rotation_with_shear_test(grid, closure=nothing; timestepper=:QuasiAdams
                                         tracer_advection = WENO(order=3),
                                         buoyancy = BuoyancyTracer())
 
-    set!(model, u=uᵢ, v=vᵢ, c=cᵢ, η=ηᵢ)
+    set!(model, u=uᵢ, v=vᵢ, c=cᵢ, η=ηᵢ, b=bᵢ)
 
     Δt_local = 0.1 * Δ_min(grid) / sqrt(g * grid.Lz)
     Δt = all_reduce(min, Δt_local, architecture(grid))
@@ -116,10 +117,7 @@ for arch in archs
 
             child_arch = child_architecture(arch)
 
-            # TODO: MutableVerticalDiscretization does not lead to exactly equal solutions.
-            # For the moment we remove the offending tests, but we need to investigate this...
-            # z_faces = [(-1, 0), MutableVerticalDiscretization((-1, 0))]
-            z_faces = [(-1, 0)]
+            z_faces = [(-1, 0), MutableVerticalDiscretization((-1, 0))]
 
             for z_face in z_faces
                 underlying_grid = LatitudeLongitudeGrid(arch,
