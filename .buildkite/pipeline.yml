@@ -115,7 +115,18 @@ steps:
       julia +$JULIA_VERSION --color=yes --project=docs/ -e \
         'using Pkg; Pkg.instantiate()'
       # Expensive examples are built only on main, tags, or PRs labeled "build all examples"
-      if [[ "$BUILDKITE_BRANCH" == "main" || -n "$BUILDKITE_TAG" || "$BUILDKITE_PULL_REQUEST_LABELS" == *"build all examples"* ]]; then
+      labels="$BUILDKITE_PULL_REQUEST_LABELS"
+      # Relayed fork PRs are built as pushes to ci/pr-<N>, without pull request metadata
+      if [[ "$BUILDKITE_BRANCH" =~ ^ci/pr-([0-9]+)$$ ]]; then
+        pr="$${BASH_REMATCH[1]}"
+        if response=$$(curl -sSf "https://api.github.com/repos/CliMA/Oceananigans.jl/issues/$$pr/labels"); then
+          labels=$$(grep -o '"name": *"[^"]*"' <<< "$$response" | cut -d'"' -f4 | paste -sd,)
+        else
+          echo "Could not read the labels of pull request $$pr"
+        fi
+        echo "Labels of pull request $$pr: $$labels"
+      fi
+      if [[ "$BUILDKITE_BRANCH" == "main" || -n "$BUILDKITE_TAG" || "$$labels" == *"build all examples"* ]]; then
         export OCEANANIGANS_BUILD_ALL_EXAMPLES=true
       fi
 
