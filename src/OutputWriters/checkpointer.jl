@@ -198,10 +198,10 @@ function Oceananigans.write_output!(c::Checkpointer, simulation)
 
     t1 = time_ns()
 
-    state = prognostic_state(simulation)
+    live_state = prognostic_state(simulation)
 
     # On the CPU `prognostic_state` returns live arrays, which the simulation changes while a background write runs
-    c.asynchronous && (state = deepcopy(state))
+    state = c.asynchronous ? deepcopy(live_state) : live_state
 
     write_to_disk!(c) do
         write_checkpoint_file(filepath, state)
