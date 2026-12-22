@@ -48,8 +48,8 @@ end
 
 # Throw with the tuple of indices rather than with the indices as separate arguments, so that the indices
 # are not used in every error branch, which is expensive to compile with forced bounds checks.
-@noinline throw_ssoa_boundserror(a, I) = throw(BoundsError(a, I))
-@inline Base.checkbounds(a::SSOA, I...) = (checkbounds(Bool, a, I...) || throw_ssoa_boundserror(a, I); nothing)
+# Reactant can raise kernels that call `Base.throw_boundserror`.
+@inline Base.checkbounds(a::SSOA, I...) = (checkbounds(Bool, a, I...) || Base.throw_boundserror(a, I); nothing)
 Base.dropdims(a::SSOA; dims) = StaticStridesOffsetArray(dropdims(parent(a); dims), OffsetArrays.offsets(a)[setdiff(1:ndims(a), dims)]...)
 
 @inline function Base.getindex(a::SSOA{T, N, S, O, <:DenseArray}, I::Vararg{Int, N}) where {T, N, S, O}
