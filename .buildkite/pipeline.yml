@@ -9,6 +9,13 @@ env:
   JULIA_CUDA_USE_COMPAT: false
 agents:
   queue: "Oceananigans"
+# Approved fork pull requests are built from the branch ci/pr-<N> (see
+# .github/workflows/BuildkiteRelay.yml), whose build status Buildkite names
+# buildkite/oceananigans: report it as the pull-request status that branch protection requires.
+notify:
+  - github_commit_status:
+      context: "buildkite/oceananigans/pr"
+    if: build.branch =~ /^ci\/pr-/
 with:
   coverage: false
 
