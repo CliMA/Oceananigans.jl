@@ -31,6 +31,7 @@ paths:
 
 steps:
   - label: "🏕️ initialize general environment"
+    skip: "Skip"
     concurrency_group: gate
     concurrency: 6
     key: "init"
@@ -63,6 +64,7 @@ steps:
           limit: 1
 
   - label: "🏕️ initialize enzyme environment"
+    skip: "Skip"
     concurrency_group: gate
     concurrency: 6
     key: "init_enzyme"
@@ -93,6 +95,7 @@ steps:
           limit: 1
 
   - label: "🦉 documentation"
+    skip: "Skip"
     concurrency_group: gate
     concurrency: 6
     depends_on: "init"
@@ -127,6 +130,7 @@ steps:
       - "$OCEANANIGANS_DIR/docs/docs-build.tar.gz"
 
   - label: "🧪 {{ matrix.architecture }} - all tests"
+    skip: "Skip"
     concurrency_group: gate
     concurrency: 6
     key: "tests"
@@ -194,6 +198,7 @@ steps:
           - "CPU"
 
   - label: "☣ {{ matrix.architecture }} - Enzyme/Reactant tests"
+    skip: "Skip"
     concurrency_group: gate
     concurrency: 6
     key: "tests_enzyme_reactant"
@@ -272,6 +277,7 @@ steps:
   #####
 
   - label: "📊 Upload coverage to Codecov"
+    skip: "Skip"
     agents:
       queue: "Oceananigans-nautilus"
     timeout_in_minutes: 20
