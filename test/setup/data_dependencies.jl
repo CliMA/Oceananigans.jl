@@ -15,7 +15,7 @@ datadep"cubed_sphere_32_grid"
 # Downloading the regression fields
 path = "https://github.com/simone-silvestri/OceananigansArtifacts.jl/raw/refs/heads/ss/new-data-for-regression-2/data_for_regression_tests/"
 dynamic_smagorinsky_path = "https://github.com/tomchor/OceananigansArtifacts.jl/raw/f8bd84ed26cea087162658d7bbd1413c9c16231c/data_for_regression_tests/"
-hydrostatic_path = "https://github.com/aklocker42/OceananigansArtifacts.jl/raw/3b29aa6c5f9b14371b05f9533899d6442b1670e0/data_for_regression_tests/"
+hydrostatic_path = "https://github.com/glwagner/OceananigansArtifacts.jl/raw/4ffbc1e0c28598e02db177ac905d9819d6e5c860/data_for_regression_tests/"
 
 # DataDeps caches by name and never re-downloads while the cache directory exists. CI agents keep a
 # persistent depot, so the version suffix must be bumped whenever the reference data is regenerated.
