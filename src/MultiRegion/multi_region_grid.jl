@@ -13,14 +13,17 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
                                                                                   FixedTimeStepSize,
                                                                                   materialize_kernel_parameters
 
-mutable struct MultiRegionGrid{FT, TX, TY, TZ, CZ, P, C, G, Arch <: AbstractSerialArchitecture} <: AbstractUnderlyingGrid{FT, TX, TY, TZ, CZ, Arch, Nothing}
+mutable struct MultiRegionGrid{FT, TX, TY, TZ, CZ, P, C, G, Arch <: AbstractSerialArchitecture, R} <: AbstractUnderlyingGrid{FT, TX, TY, TZ, CZ, Arch, Nothing}
     const architecture :: Arch
     const partition :: P
     const connectivity :: C
     const region_grids :: G
+    const region_grid_references :: R # one for each region, shared by the fields on that region
 
     function MultiRegionGrid{FT, TX, TY, TZ, CZ}(arch::A, partition::P, connectivity::C, region_grids::G) where {FT, TX, TY, TZ, CZ, P, C, G, A <: AbstractSerialArchitecture}
-        return new{FT, TX, TY, TZ, CZ, P, C, G, A}(arch, partition, connectivity, region_grids)
+        references = map(grid_reference, Tuple(region_grids.regional_objects))
+        R = typeof(references)
+        return new{FT, TX, TY, TZ, CZ, P, C, G, A, R}(arch, partition, connectivity, region_grids, references)
     end
 end
 
@@ -33,6 +36,13 @@ const MultiRegionGrids{FT, TX, TY, TZ} = Union{MultiRegionGrid{FT, TX, TY, TZ}, 
 
 @inline  Utils.getregion(mrg::MultiRegionGrid, r) = _getregion(mrg.region_grids, r)
 @inline Utils._getregion(mrg::MultiRegionGrid, r) =  getregion(mrg.region_grids, r)
+
+# The reference to a region's grid that the fields on that region share.
+# Other multi-region grids have none, and return the region's grid. The two methods alternate like `getregion` and `_getregion`.
+@inline  region_grid_reference(mrg::MultiRegionGrid, r) = mrg.region_grid_references[r]
+@inline _region_grid_reference(mrg::MultiRegionGrid, r) = mrg.region_grid_references[r]
+@inline  region_grid_reference(grid, r) =  getregion(grid, r)
+@inline _region_grid_reference(grid, r) = _getregion(grid, r)
 
 # Convenience
 @inline Base.getindex(mrg::MultiRegionGrids, r::Int) = getregion(mrg, r)
@@ -308,6 +318,7 @@ const MRG = MultiRegionGrid
 @inline get_multi_property(mrg::MRG, ::Val{:partition})              = getfield(mrg, :partition)
 @inline get_multi_property(mrg::MRG, ::Val{:connectivity})           = getfield(mrg, :connectivity)
 @inline get_multi_property(mrg::MRG, ::Val{:region_grids})           = getfield(mrg, :region_grids)
+@inline get_multi_property(mrg::MRG, ::Val{:region_grid_references}) = getfield(mrg, :region_grid_references)
 
 @inline multiregion_split_explicit_halos(old_halos, step_halo, ::XPartition) = (max(step_halo, old_halos[1]), old_halos[2], old_halos[3])
 @inline multiregion_split_explicit_halos(old_halos, step_halo, ::YPartition) = (old_halos[1], max(step_halo, old_halos[2]), old_halos[3])

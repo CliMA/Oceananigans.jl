@@ -16,7 +16,7 @@ using Oceananigans.Architectures: AbstractArchitecture, AbstractSerialArchitectu
 using Oceananigans.BoundaryConditions: BoundaryConditions, East, North, South, SouthAndNorth, West, WestAndEast,
                                        fill_halo_regions!
 using Oceananigans.DistributedComputations: DistributedComputations, insert_connected_topology
-using Oceananigans.Fields: Field, location
+using Oceananigans.Fields: Field, grid_reference, location
 using Oceananigans.Grids: Grids, AbstractGrid, AbstractUnderlyingGrid, BoundarySide, Bounded, Center, Connected, Face,
                           Flat, OrthogonalSphericalShellGrid, Periodic, TwoSided, on_architecture
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid

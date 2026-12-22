@@ -34,7 +34,7 @@ Base.:(==)(a::MultiRegionField, b::MultiRegionField) = all(construct_regionally(
                               parameters = _getregion(f.parameters, r))
 
 @inline Utils.getregion(f::MultiRegionField{LX, LY, LZ}, r) where {LX, LY, LZ} =
-    Field{LX, LY, LZ}(_getregion(f.grid, r),
+    Field{LX, LY, LZ}(_region_grid_reference(f.grid, r),
                       _getregion(f.data, r),
                       _getregion(f.boundary_conditions, r),
                       _getregion(f.indices, r),
@@ -49,7 +49,7 @@ Base.:(==)(a::MultiRegionField, b::MultiRegionField) = all(construct_regionally(
                               parameters = getregion(f.parameters, r))
 
 @inline Utils._getregion(f::MultiRegionField{LX, LY, LZ}, r) where {LX, LY, LZ} =
-    Field{LX, LY, LZ}(getregion(f.grid, r),
+    Field{LX, LY, LZ}(region_grid_reference(f.grid, r),
                       getregion(f.data, r),
                       getregion(f.boundary_conditions, r),
                       getregion(f.indices, r),
