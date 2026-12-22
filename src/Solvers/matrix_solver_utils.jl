@@ -1,7 +1,7 @@
 using Oceananigans.Architectures
 using Oceananigans.Architectures: device
 import Oceananigans.Architectures: architecture, unified_array
-using CUDA, CUDA.CUSPARSE
+using CUDA
 using KernelAbstractions: @kernel, @index
 
 using LinearAlgebra, SparseArrays

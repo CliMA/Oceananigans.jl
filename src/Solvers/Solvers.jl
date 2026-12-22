@@ -11,6 +11,16 @@ export
 using Statistics
 using FFTW
 using CUDA
+@static if isdefined(CUDA, :cuSPARSE)
+    using CUDA.cuSPARSE: CuSparseMatrixCSC
+else
+    using CUDA.CUSPARSE: CuSparseMatrixCSC
+end
+@static if isdefined(CUDA, :cuFFT)
+    using CUDA: cuFFT
+else
+    using CUDA: CUFFT as cuFFT
+end
 using SparseArrays
 using KernelAbstractions
 
