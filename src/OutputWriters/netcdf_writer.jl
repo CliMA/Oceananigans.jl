@@ -26,6 +26,7 @@ mutable struct NetCDFWriter{G, GM, O, T, A, FS, DN, DT} <: AbstractOutputWriter
     initialized :: Bool
     asynchronous :: Bool
     task :: Union{Nothing, Task}
+    buffers :: IdDict{Any, Any}
 end
 
 # method in OceananigansNCDatasetsExt

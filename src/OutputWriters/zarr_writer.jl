@@ -30,6 +30,7 @@ mutable struct ZarrWriter{O, T, S, A, FS, C, CH, G, DN, DT} <: AbstractOutputWri
     initialized :: Bool
     asynchronous :: Bool
     task :: Union{Nothing, Task}
+    buffers :: IdDict{Any, Any}
 end
 
 # method in OceananigansZarrExt

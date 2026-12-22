@@ -23,6 +23,7 @@ mutable struct JLD2Writer{O, T, D, IF, IN, FS, KW} <: AbstractOutputWriter
     initialized :: Bool
     asynchronous :: Bool
     task :: Union{Nothing, Task}
+    buffers :: IdDict{Any, Any}
 end
 
 noinit(args...) = nothing
@@ -205,7 +206,7 @@ function JLD2Writer(model, outputs; filename, schedule,
     # Note: file initialization is deferred until `initialize!(writer, model)` is called
     # (typically when `run!` is invoked on a Simulation containing this writer)
     return JLD2Writer(filepath, d_outputs, schedule, array_type, init,
-                      including, part, file_splitting, overwrite_files, verbose, jld2_kw, false, asynchronous, nothing)
+                      including, part, file_splitting, overwrite_files, verbose, jld2_kw, false, asynchronous, nothing, IdDict())
 end
 
 # Inferring this for a concrete model type means inferring `serializeproperty!` for the
