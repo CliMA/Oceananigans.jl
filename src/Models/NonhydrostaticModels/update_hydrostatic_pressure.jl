@@ -25,10 +25,17 @@ at the top of the domain, so that kinetic, potential and free surface energy are
         @inbounds pHY′[i, j, k] = pᵏ
     end
 
-    # Local halo fills skip the corners of distributed grids, which the chain rule of z★ reads
+    fill_vertical_halos!(pHY′, i, j, grid)
+end
+
+# Local halo fills skip the corners of distributed grids, which the chain rule of z★ reads
+@inline function fill_vertical_halos!(pHY′, i, j, grid)
     @inbounds pHY′[i, j, 0]           = pHY′[i, j, 1]
     @inbounds pHY′[i, j, grid.Nz + 1] = pHY′[i, j, grid.Nz]
+    return nothing
 end
+
+@inline fill_vertical_halos!(pHY′, i, j, ::AbstractGrid{<:Any, <:Any, <:Any, <:Flat}) = nothing
 
 update_hydrostatic_pressure!(model; kwargs...) = update_hydrostatic_pressure!(model.grid, model; kwargs...)
 update_hydrostatic_pressure!(::AbstractGrid{<:Any, <:Any, <:Any, <:Flat}, model; kwargs...) = nothing
