@@ -13,6 +13,8 @@ mutable struct Checkpointer{T} <: AbstractOutputWriter
     overwrite_files :: Bool
     verbose :: Bool
     cleanup :: Bool
+    asynchronous :: Bool
+    task :: Union{Nothing, Task}
 end
 
 """
@@ -44,20 +46,25 @@ Keyword arguments
 
 - `cleanup`: Previous checkpoint files are deleted once a new checkpoint file is written.
              Default: `false`.
+
+- `asynchronous`: Write the checkpoint to disk on a background task while the simulation continues.
+                  The state is copied to host memory first, so this needs room for one more copy of it.
+                  Default: `false`.
 """
 function Checkpointer(model; schedule,
                       dir = ".",
                       prefix = "checkpoint",
                       overwrite_files = false,
                       verbose = false,
-                      cleanup = false)
+                      cleanup = false,
+                      asynchronous = false)
 
     dir, prefix = splitdir(joinpath(dir, prefix))
     mkpath(dir)
     filename = with_architecture_suffix(architecture(model), string(prefix, ".jld2"), ".jld2")
     prefix = String(chop(filename, tail=length(".jld2")))
 
-    return Checkpointer(schedule, dir, prefix, overwrite_files, verbose, cleanup)
+    return Checkpointer(schedule, dir, prefix, overwrite_files, verbose, cleanup, asynchronous, nothing)
 end
 
 #####
@@ -183,9 +190,9 @@ function cleanup_checkpoints(checkpointer)
     return nothing
 end
 
-Base.wait(::Checkpointer) = nothing
-
 function Oceananigans.write_output!(c::Checkpointer, simulation)
+    wait(c)
+
     iter = iteration(simulation)
     filepath = checkpoint_path(iter, c)
 
@@ -193,14 +200,17 @@ function Oceananigans.write_output!(c::Checkpointer, simulation)
 
     state = prognostic_state(simulation)
 
-    jldopen(filepath, "w") do file
-        serializeproperty!(file, "simulation", state)
+    # On the CPU `prognostic_state` returns live arrays, which the simulation changes while a background write runs
+    c.asynchronous && (state = deepcopy(state))
+
+    write_to_disk!(c) do
+        write_checkpoint_file(filepath, state)
+
+        t2, sz = time_ns(), filesize(filepath)
+        c.verbose && @info "Checkpointing done: time=$(prettytime((t2 - t1) * 1e-9)), size=$(pretty_filesize(sz))"
+
+        c.cleanup && cleanup_checkpoints(c)
     end
-
-    t2, sz = time_ns(), filesize(filepath)
-    c.verbose && @info "Checkpointing done: time=$(prettytime((t2 - t1) * 1e-9)), size=$(pretty_filesize(sz))"
-
-    c.cleanup && cleanup_checkpoints(c)
 
     return nothing
 end
@@ -472,23 +482,29 @@ function checkpoint(simulation; filepath=nothing)
     checkpointers = filter(w -> w isa Checkpointer, collect(values(simulation.output_writers)))
 
     if !isnothing(filepath)
-        write_checkpoint_file(filepath, simulation)
+        write_checkpoint_file(filepath, prognostic_state(simulation))
     elseif length(checkpointers) == 1
         write_output!(first(checkpointers), simulation)
+        wait(first(checkpointers))
     else
         iter = iteration(simulation)
         default_filepath = "checkpoint_iteration$(iter).jld2"
         @warn "No checkpointer (or multiple checkpointers) found, using default filepath: $default_filepath"
-        write_checkpoint_file(default_filepath, simulation)
+        write_checkpoint_file(default_filepath, prognostic_state(simulation))
     end
 
     return nothing
 end
 
-function write_checkpoint_file(filepath, simulation)
-    state = prognostic_state(simulation)
-    jldopen(filepath, "w") do file
+# Renaming a complete file means a job killed mid-write never leaves a partial checkpoint that pickup would choose
+function write_checkpoint_file(filepath, state)
+    partial_filepath = filepath * ".partial"
+
+    jldopen(partial_filepath, "w") do file
         serializeproperty!(file, "simulation", state)
     end
+
+    mv(partial_filepath, filepath; force=true)
+
     return filepath
 end
