@@ -74,11 +74,14 @@ const LinearSalinitySeawaterBuoyancy = SeawaterBuoyancy{FT, <:LinearEquationOfSt
 #####
 
 @inline buoyancy_perturbationᶜᶜᶜ(i, j, k, grid, b::LinearSeawaterBuoyancy, C) =
-    @inbounds b.gravitational_acceleration * (b.equation_of_state.thermal_expansion * C.T[i, j, k] -
-                                              b.equation_of_state.haline_contraction * C.S[i, j, k])
+    with_residual_buoyancy(@inbounds(b.gravitational_acceleration * (b.equation_of_state.thermal_expansion * C.T[i, j, k] -
+                                                                     b.equation_of_state.haline_contraction * C.S[i, j, k])),
+                           i, j, k, grid, b, C)
 
 @inline buoyancy_perturbationᶜᶜᶜ(i, j, k, grid, b::LinearTemperatureSeawaterBuoyancy, C) =
-    @inbounds b.gravitational_acceleration * b.equation_of_state.thermal_expansion * C.T[i, j, k]
+    with_residual_buoyancy(@inbounds(b.gravitational_acceleration * b.equation_of_state.thermal_expansion * C.T[i, j, k]),
+                           i, j, k, grid, b, C)
 
 @inline buoyancy_perturbationᶜᶜᶜ(i, j, k, grid, b::LinearSalinitySeawaterBuoyancy, C) =
-    @inbounds - b.gravitational_acceleration * b.equation_of_state.haline_contraction * C.S[i, j, k]
+    with_residual_buoyancy(@inbounds(- b.gravitational_acceleration * b.equation_of_state.haline_contraction * C.S[i, j, k]),
+                           i, j, k, grid, b, C)

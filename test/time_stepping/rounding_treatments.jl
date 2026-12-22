@@ -9,6 +9,7 @@ using Oceananigans.TimeSteppers: AdaptiveVerticallyImplicitDiscretization, IMEXT
                                  QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper
 using Oceananigans.TurbulenceClosures: IsopycnalSkewSymmetricDiffusivity
 using Oceananigans.Utils: launch!
+using SeawaterPolynomials.TEOS10: RecenteredTEOS10EquationOfState
 
 #####
 ##### Rounded sums
@@ -321,6 +322,48 @@ end
 
     double_δS = isopycnal_salinity_change(arch, Float64, template(Val(name), Compensated()))
     @test maximum(abs, double_δS .- δS) < 1e-12
+end
+
+#####
+##### The hydrostatic pressure of salinity below its spacing
+#####
+
+# The pressure anomaly at the bottom of two columns whose salinities differ by less than the spacing of a Float32
+# near 35 g kg⁻¹, less each other
+function pressure_difference_below_salinity_spacing(arch, FT, timestepper)
+    grid = RectilinearGrid(arch, FT; size=(4, 1, 8), x=(0, 4e5), y=(0, 1e5), z=(-800, 0), topology=(Periodic, Periodic, Bounded))
+    equation_of_state = RecenteredTEOS10EquationOfState(grid, (x, y, z) -> 10, (x, y, z) -> 35)
+    buoyancy = SeawaterBuoyancy(FT; equation_of_state)
+    model = HydrostaticFreeSurfaceModel(grid; timestepper, buoyancy, tracers = (:T, :S),
+                                        momentum_advection = nothing, tracer_advection = nothing)
+
+    S = [35 + 1e-7 * i for i in 1:4, j in 1:1, k in 1:8]
+    set!(model, T=10, S=S)
+    residuals = model.timestepper.residuals
+
+    if !isnothing(residuals)
+        set!(residuals.S, S .- Float64.(Array(interior(model.tracers.S))))
+        update_state!(model)
+    end
+
+    p = Float64.(Array(interior(model.pressure.pHY′)))
+
+    return p[3, 1, 1] - p[2, 1, 1]
+end
+
+@testset "Compensated salinity below its spacing reaches the hydrostatic pressure [$name, $(typeof(arch))]" for
+    arch in archs, name in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+
+    δp = pressure_difference_below_salinity_spacing(arch, Float64, name)
+    compensated_δp = pressure_difference_below_salinity_spacing(arch, Float32, template(Val(name), Compensated()))
+    rounded_δp = pressure_difference_below_salinity_spacing(arch, Float32, name)
+
+    @test abs(δp) > 1e-7
+    @test abs(compensated_δp - δp) < 1e-2 * abs(δp)
+    @test rounded_δp == 0
+
+    double_δp = pressure_difference_below_salinity_spacing(arch, Float64, template(Val(name), Compensated()))
+    @test abs(double_δp - δp) < 1e-12 * abs(δp)
 end
 
 @testset "SSPRungeKutta3TimeStepper rejects a rounding treatment in HydrostaticFreeSurfaceModel" begin
