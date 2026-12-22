@@ -356,7 +356,7 @@ end
 end
 
 # Where a top cell faces a bottom cell their wet intervals are staggered, and the face is only as deep as their overlap
-@inline function staggered_overlap(i⁻, j⁻, i, j, k, ib)
+@inline function staggered_overlap(i, j, k, ib, i⁻, j⁻)
     l⁻, u⁻ = wet_interval(i⁻, j⁻, k, ib)
     l,  u  = wet_interval(i,  j,  k, ib)
     staggered = ((l⁻ < l) & (u⁻ < u)) | ((l < l⁻) & (u < u⁻))
@@ -365,18 +365,18 @@ end
 end
 
 # Otherwise a face is a cell with the higher bottom and the lower top of its two columns
-@inline function face_spacing(i⁻, j⁻, i, j, k, ibg)
-    open, overlap = staggered_overlap(i⁻, j⁻, i, j, k, ibg.immersed_boundary)
+@inline function face_spacing(i, j, k, ibg, i⁻, j⁻)
+    open, overlap = staggered_overlap(i, j, k, ibg.immersed_boundary, i⁻, j⁻)
     return ifelse(open, overlap * Δrᶜᶜᶜ(i, j, k, ibg.underlying_grid), min(Δrᶜᶜᶜ(i⁻, j⁻, k, ibg), Δrᶜᶜᶜ(i, j, k, ibg)))
 end
 
-@inline function face_reciprocal_spacing(i⁻, j⁻, i, j, k, ibg)
-    open, overlap = staggered_overlap(i⁻, j⁻, i, j, k, ibg.immersed_boundary)
+@inline function face_reciprocal_spacing(i, j, k, ibg, i⁻, j⁻)
+    open, overlap = staggered_overlap(i, j, k, ibg.immersed_boundary, i⁻, j⁻)
     return ifelse(open, Δr⁻¹ᶜᶜᶜ(i, j, k, ibg.underlying_grid) / overlap, max(Δr⁻¹ᶜᶜᶜ(i⁻, j⁻, k, ibg), Δr⁻¹ᶜᶜᶜ(i, j, k, ibg)))
 end
 
 # Like cells, faces shallower than the minimum fractional cell height are walls
-@inline function face_column_depth(i, j, i⁻, j⁻, ibg::PCBIBG)
+@inline function face_column_depth(i, j, ibg::PCBIBG, i⁻, j⁻)
     ib = ibg.immersed_boundary
     zᵇ⁻ = bottom_height(i⁻, j⁻, ibg)
     zᵇ = bottom_height(i, j, ibg)
@@ -387,8 +387,8 @@ end
     return ifelse(shallow, zero(h), h)
 end
 
-@inline Operators.Δrᶠᶜᶜ(i, j, k, ibg::PCBIBG) = face_spacing(i-1, j, i, j, k, ibg)
-@inline Operators.Δrᶜᶠᶜ(i, j, k, ibg::PCBIBG) = face_spacing(i, j-1, i, j, k, ibg)
+@inline Operators.Δrᶠᶜᶜ(i, j, k, ibg::PCBIBG) = face_spacing(i, j, k, ibg, i-1, j)
+@inline Operators.Δrᶜᶠᶜ(i, j, k, ibg::PCBIBG) = face_spacing(i, j, k, ibg, i, j-1)
 
 @inline Operators.Δrᶠᶠᶜ(i, j, k, ibg::PCBIBG) = min(Δrᶠᶜᶜ(i, j-1, k, ibg), Δrᶠᶜᶜ(i, j, k, ibg))
 
@@ -451,8 +451,8 @@ end
 end
 
 # The reciprocal of the smallest spacing is the largest reciprocal
-@inline Operators.Δr⁻¹ᶠᶜᶜ(i, j, k, ibg::PCBIBG) = face_reciprocal_spacing(i-1, j, i, j, k, ibg)
-@inline Operators.Δr⁻¹ᶜᶠᶜ(i, j, k, ibg::PCBIBG) = face_reciprocal_spacing(i, j-1, i, j, k, ibg)
+@inline Operators.Δr⁻¹ᶠᶜᶜ(i, j, k, ibg::PCBIBG) = face_reciprocal_spacing(i, j, k, ibg, i-1, j)
+@inline Operators.Δr⁻¹ᶜᶠᶜ(i, j, k, ibg::PCBIBG) = face_reciprocal_spacing(i, j, k, ibg, i, j-1)
 @inline Operators.Δr⁻¹ᶠᶠᶜ(i, j, k, ibg::PCBIBG) = max(Δr⁻¹ᶠᶜᶜ(i, j-1, k, ibg), Δr⁻¹ᶠᶜᶜ(i, j, k, ibg))
 
 @inline Operators.Δr⁻¹ᶠᶜᶠ(i, j, k, ibg::PCBIBG) = max(Δr⁻¹ᶜᶜᶠ(i-1, j, k, ibg), Δr⁻¹ᶜᶜᶠ(i, j, k, ibg))

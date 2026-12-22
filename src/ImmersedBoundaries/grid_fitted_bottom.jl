@@ -368,13 +368,13 @@ end
 #####
 
 @inline Grids.static_column_depthᶜᶜᵃ(i, j, ibg::AGFBIBG) = top_height(i, j, ibg) - bottom_height(i, j, ibg)
-@inline Grids.static_column_depthᶜᶠᵃ(i, j, ibg::AGFBIBG) = face_column_depth(i, j, i, j-1, ibg)
-@inline Grids.static_column_depthᶠᶜᵃ(i, j, ibg::AGFBIBG) = face_column_depth(i, j, i-1, j, ibg)
+@inline Grids.static_column_depthᶜᶠᵃ(i, j, ibg::AGFBIBG) = face_column_depth(i, j, ibg, i, j-1)
+@inline Grids.static_column_depthᶠᶜᵃ(i, j, ibg::AGFBIBG) = face_column_depth(i, j, ibg, i-1, j)
 @inline Grids.static_column_depthᶠᶠᵃ(i, j, ibg::AGFBIBG) = min(static_column_depthᶠᶜᵃ(i, j-1, ibg), static_column_depthᶠᶜᵃ(i, j, ibg))
 
 # A face is open over the overlap of its two columns' tops and bottoms; without a top,
 # every column shares the same top, so this reduces to the shallower of the two depths
-@inline function face_column_depth(i, j, i⁻, j⁻, ibg)
+@inline function face_column_depth(i, j, ibg, i⁻, j⁻)
     zᵇ = max(bottom_height(i⁻, j⁻, ibg), bottom_height(i, j, ibg))
     zᵗ = min(top_height(i⁻, j⁻, ibg), top_height(i, j, ibg))
     return max(zᵗ - zᵇ, zero(ibg))
