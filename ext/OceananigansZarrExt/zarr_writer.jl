@@ -358,6 +358,11 @@ Base.@nospecializeinfer function initialize_zarr_store!(@nospecialize(writer::Za
 end
 
 
+# NoCompressor's multidimensional single-chunk fastpath can't write to `Vector{UInt8}`-backed stores (`DictStore`, S3); compress there.
+zarr_compressor(compressor, store) = compressor
+zarr_compressor(::Nothing, store) = Zarr.BloscCompressor()
+zarr_compressor(::Nothing, ::Zarr.DirectoryStore) = Zarr.NoCompressor()
+
 """
     define_zarr_output_variable!(g, writer, output, name, model)
 
@@ -370,12 +375,6 @@ Dispatched on output type:
   - Anything else (functions, custom callables): requires `writer.dimensions[name]` to
     supply a tuple of dimension names.
 """
-
-# NoCompressor's multidimensional single-chunk fastpath can't write to `Vector{UInt8}`-backed stores (`DictStore`, S3); compress there.
-zarr_compressor(compressor, store) = compressor
-zarr_compressor(::Nothing, store) = Zarr.BloscCompressor()
-zarr_compressor(::Nothing, ::Zarr.DirectoryStore) = Zarr.NoCompressor()
-
 Base.@nospecializeinfer function define_zarr_output_variable!(g, @nospecialize(writer::ZarrWriter), @nospecialize(output::AbstractField), name, @nospecialize(model))
     arch = architecture(output.grid)
     distributed = arch isa Distributed
