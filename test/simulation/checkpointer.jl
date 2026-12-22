@@ -1435,6 +1435,61 @@ function test_changed_specified_times_pickup(arch)
     return nothing
 end
 
+function adaptive_simulation(arch, dir)
+    grid = RectilinearGrid(arch, size=(8, 8), x=(0, 1), z=(0, 1), topology=(Periodic, Flat, Bounded))
+    model = NonhydrostaticModel(grid; advection=WENO(order=3))
+    set!(model, u=(x, z) -> sin(2π * x) * z)
+    simulation = Simulation(model; Δt=0.01, stop_time=1, verbose=false)
+    conjure_time_step_wizard!(simulation, IterationInterval(1); cfl=0.5)
+    simulation.output_writers[:checkpointer] = Checkpointer(model; schedule=TimeInterval(0.5), dir, prefix="checkpoint")
+    return simulation
+end
+
+function test_adaptive_time_step_pickup(arch)
+    dir = mktempdir()
+
+    simulation = adaptive_simulation(arch, dir)
+    time_steps = Dict{Int, Float64}()
+    add_callback!(simulation, sim -> time_steps[iteration(sim)] = sim.Δt)
+    run!(simulation)
+
+    checkpoint_iteration = minimum(n for n in keys(time_steps) if n > 0 && isfile(joinpath(dir, "checkpoint_iteration$n.jld2")))
+    @test checkpoint_iteration < iteration(simulation)
+
+    restored_simulation = adaptive_simulation(arch, dir)
+    @test_logs pickup_log set!(restored_simulation; iteration=checkpoint_iteration)
+    @test restored_simulation.Δt == time_steps[checkpoint_iteration]
+    @test restored_simulation.Δt > restored_simulation.model.clock.last_Δt # the step to the checkpoint was shortened
+
+    run!(restored_simulation)
+    @test iteration(restored_simulation) == iteration(simulation)
+    @test restored_simulation.Δt == simulation.Δt
+    test_model_equality(restored_simulation.model, simulation.model)
+
+    rm(dir; recursive=true)
+    return nothing
+end
+
+function test_changed_fixed_time_step_pickup(arch)
+    dir = mktempdir()
+
+    function fixed_time_step_simulation(Δt, stop_iteration)
+        grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
+        simulation = Simulation(NonhydrostaticModel(grid); Δt, stop_iteration, verbose=false)
+        simulation.output_writers[:checkpointer] = Checkpointer(simulation.model; schedule=IterationInterval(2), dir, prefix="checkpoint")
+        return simulation
+    end
+
+    run!(fixed_time_step_simulation(0.5, 2))
+
+    restored_simulation = fixed_time_step_simulation(0.25, 4)
+    @test_logs pickup_log run!(restored_simulation; pickup=2)
+    @test time(restored_simulation) == 2 * 0.5 + 2 * 0.25
+
+    rm(dir; recursive=true)
+    return nothing
+end
+
 mutable struct ActuationCounter <: Function
     actuations :: Int
 end
@@ -2593,6 +2648,14 @@ for arch in archs
 
     @testset "SpecifiedTimes changed between runs [$(typeof(arch))]" begin
         test_changed_specified_times_pickup(arch)
+    end
+
+    @testset "Adaptive time step pickup [$(typeof(arch))]" begin
+        test_adaptive_time_step_pickup(arch)
+    end
+
+    @testset "Fixed time step changed between runs [$(typeof(arch))]" begin
+        test_changed_fixed_time_step_pickup(arch)
     end
 
     @testset "Stateful callback checkpointing [$(typeof(arch))]" begin
