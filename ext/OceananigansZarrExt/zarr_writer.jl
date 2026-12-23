@@ -17,7 +17,6 @@ function OutputWriters.ZarrWriter(model::AbstractModel, outputs;
                                   part = 1,
                                   store = nothing,
                                   chunks = nothing,
-                                  time_chunk = 1,
                                   compressor = nothing,
                                   dimensions = Dict{String, Any}(),
                                   include_grid_metrics = true,
@@ -99,6 +98,8 @@ function OutputWriters.ZarrWriter(model::AbstractModel, outputs;
                               default_output_attributes(model),
                               output_attributes)
 
+    zarr_time_chunk(chunks, d_outputs, dimensions) # validates `chunks` against the outputs
+
     return ZarrWriter(filepath,
                       store,
                       unique_grids,
@@ -118,12 +119,30 @@ function OutputWriters.ZarrWriter(model::AbstractModel, outputs;
                       file_splitting,
                       compressor,
                       chunks,
-                      time_chunk,
                       dimension_name_generator,
                       dimension_type,
                       false,
                       asynchronous,
                       nothing)
+end
+
+zarr_output_rank(output::AbstractField, dimensions) = length(drop_reduced_dimensions(output, size(output)))
+zarr_output_rank(output::Union{WindowedTimeAverage{<:AbstractField}, TimeDerivative, TimeFilteredOutput}, dimensions) = zarr_output_rank(output.operand, dimensions)
+zarr_output_rank(output, dimensions) = length(dimensions)
+
+zarr_time_chunk(writer::ZarrWriter) = zarr_time_chunk(writer.chunks, writer.outputs, writer.dimensions)
+
+function zarr_time_chunk(chunks, outputs, dimensions)
+    isnothing(chunks) && return 1
+    all(c -> c isa Integer && c ≥ 1, chunks) || throw(ArgumentError("`chunks` entries must be positive integers, got $chunks"))
+    if chunks isa NamedTuple
+        issubset(keys(chunks), (:x, :y, :z, :time)) || throw(ArgumentError("`chunks` keys must be among x, y, z, time, got $(keys(chunks))"))
+        return get(chunks, :time, 1)
+    end
+    output_ranks = [zarr_output_rank(output, get(dimensions, string(name), ())) for (name, output) in pairs(outputs)]
+    all(==(length(chunks)), output_ranks) && return 1
+    all(==(length(chunks) - 1), output_ranks) && return last(chunks)
+    throw(ArgumentError("`chunks` length $(length(chunks)) must equal the rank of every output, or the rank plus one for time; output ranks are $(Tuple(output_ranks))"))
 end
 
 zarr_attribute_dict(attributes) =
@@ -321,7 +340,7 @@ Base.@nospecializeinfer function initialize_zarr_store!(@nospecialize(writer::Za
             "standard_name"     => "time",
             "axis"              => "T",
         )
-        Zarr.zcreate(writer.dimension_type, g, "time", 0; chunks=(writer.time_chunk,), attrs=time_attrs)
+        Zarr.zcreate(writer.dimension_type, g, "time", 0; chunks=(zarr_time_chunk(writer),), attrs=time_attrs)
 
         grid_groups = write_zarr_grid_reconstruction!(g, serialize_grids)
 
@@ -367,7 +386,7 @@ zarr_compressor(::Nothing, ::Zarr.DirectoryStore) = Zarr.NoCompressor()
     define_zarr_output_variable!(g, writer, output, name, model)
 
 Create a Zarr array for `output` under group `g`, with shape `(spatial_dims..., 0)` and
-chunk `(spatial_chunks..., writer.time_chunk)`. Time grows along the last axis.
+chunk `(spatial_chunks..., time_chunk)`. Time grows along the last axis.
 
 Dispatched on output type:
   - `AbstractField`: uses field location + grid to name dims via `trilocation_dim_name`.
@@ -394,10 +413,10 @@ Base.@nospecializeinfer function define_zarr_output_variable!(g, @nospecialize(w
     # Chunk shape: user override > distributed-GCD default > full extent.
     spatial_chunks = if isnothing(writer.chunks)
         gcd_chunks
+    elseif writer.chunks isa NamedTuple
+        map((axis, default) -> get(writer.chunks, axis, default), drop_reduced_dimensions(output, (:x, :y, :z)), gcd_chunks)
     else
-        length(writer.chunks) == length(spatial_size) ? writer.chunks :
-        length(writer.chunks) == length(spatial_size) + 1 ? writer.chunks[1:end-1] :
-        throw(ArgumentError("`chunks` length $(length(writer.chunks)) doesn't match field rank $(length(spatial_size))"))
+        writer.chunks[1:length(spatial_size)]
     end
 
     # Warn (root only) if the GCD-derived chunk gives a pathologically small chunk
@@ -418,7 +437,7 @@ Base.@nospecializeinfer function define_zarr_output_variable!(g, @nospecialize(w
     end
 
     shape  = (spatial_size...,    0)
-    chunks = (spatial_chunks..., writer.time_chunk)
+    chunks = (spatial_chunks..., zarr_time_chunk(writer))
 
     # _ARRAY_DIMENSIONS in C order (reverse of Julia order, then `time` last in Julia
     # but first in C order — i.e., the reversed sequence ends in the slowest-varying axis).
@@ -496,18 +515,10 @@ function define_zarr_output_variable!(g, writer::ZarrWriter, output, name, model
             "$(length(spatial_size)) dimensions"))
     end
 
-    spatial_chunks = if isnothing(writer.chunks)
-        spatial_size
-    elseif length(writer.chunks) == length(spatial_size)
-        writer.chunks
-    elseif length(writer.chunks) == length(spatial_size) + 1
-        writer.chunks[1:end-1]
-    else
-        throw(ArgumentError("`chunks` length doesn't match output `$name` rank"))
-    end
+    spatial_chunks = writer.chunks isa Tuple ? writer.chunks[1:length(spatial_size)] : spatial_size
 
     shape  = (spatial_size...,    0)
-    chunks = (spatial_chunks..., writer.time_chunk)
+    chunks = (spatial_chunks..., zarr_time_chunk(writer))
     array_dimensions = reverse(String[user_dims..., "time"])
 
     attrs = zarr_attribute_dict(get(writer.output_attributes, name, Dict()))
@@ -707,7 +718,7 @@ function Base.show(io::IO, ow::ZarrWriter)
               "├── store: ", store_str, "\n",
               "├── $Noutputs outputs: ", prettykeys(ow.outputs), show_averaging_schedule(averaging_schedule), "\n",
               "├── array_type: ", show_array_type(ow.array_type), "\n",
-              "├── chunks: ", chunks_str, ", time_chunk: ", ow.time_chunk, "\n",
+              "├── chunks (new stores): ", chunks_str, "\n",
               "├── compressor: ", compressor_str, "\n",
               "└── file_splitting: ", summary(ow.file_splitting))
 end

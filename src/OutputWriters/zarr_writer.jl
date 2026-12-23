@@ -25,7 +25,6 @@ mutable struct ZarrWriter{O, T, S, A, FS, C, CH, G, DN, DT} <: AbstractOutputWri
     file_splitting :: FS
     compressor :: C
     chunks :: CH
-    time_chunk :: Int
     dimension_name_generator :: DN
     dimension_type :: DT
     initialized :: Bool
@@ -52,7 +51,6 @@ end
                part = 1,
                store = nothing,
                chunks = nothing,
-               time_chunk = 1,
                compressor = nothing,
                asynchronous = false)
 
@@ -111,17 +109,21 @@ Keyword arguments
 
 ## Chunking and compression
 
-- `chunks`: Tuple specifying the chunk shape, excluding the time axis (see `time_chunk`).
-            Default `nothing` chooses a sensible per-axis default: the full local extent
-            on each axis for serial runs; GCD of local extents across ranks for
-            distributed runs. Each component must divide every rank's local extent along
-            its axis.
-
-- `time_chunk`: Number of output times per chunk along the time axis, for every output and for
-                `time`. Default: `1`. A larger value means fewer, larger objects (for example,
-                an hour of samples per object), at the cost of rewriting the open chunk at
-                every write. Applies to new stores only; appending to an existing store keeps
-                its chunks.
+- `chunks`: Chunk shape of every output array, whose time axis is last. Default `nothing`
+            chooses the full local extent on each spatial axis for serial runs, the GCD of
+            local extents across ranks for distributed runs, and one output time per chunk.
+            Each spatial component must divide every rank's local extent along its axis.
+            Accepted forms:
+              - a `NamedTuple` keyed by any of `x`, `y`, `z`, `time`, e.g. `(; time = 60)` or
+                `(; x = 4, y = 4, time = 60)`. Axes not given take the default; spatial keys
+                for axes an output lacks (reduced dimensions) are ignored, as are all spatial
+                keys for non-field outputs.
+              - a positional tuple whose length is the rank of every output (spatial chunks,
+                one output time per chunk), or the rank plus one for every output (the last
+                entry is the time chunk).
+            The time chunk also applies to the `time` array. A time chunk larger than one
+            means fewer, larger objects, at the cost of rewriting the open chunk at every
+            write. Applies to new stores only; appending to an existing store keeps its chunks.
 
 - `compressor`: A Zarr compressor (e.g. `Zarr.BloscCompressor()`, `Zarr.ZlibCompressor()`)
                 or `nothing` for no compression. Default: `nothing`.
