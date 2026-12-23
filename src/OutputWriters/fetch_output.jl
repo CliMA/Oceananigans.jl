@@ -50,20 +50,20 @@ function copy_to_host!(host_array, gpu_array)
     return host_array
 end
 
-convert_output(fetched, writer, output) = convert_output(fetched, writer)
+convert_output(output, fetched, writer) = convert_output(fetched, writer)
 
-convert_output(fetched::AbstractArray, writer::AbstractOutputWriter, output) =
-    convert_output(architecture(fetched), fetched, writer, output)
+convert_output(output, fetched::AbstractArray, writer::AbstractOutputWriter) =
+    convert_output(architecture(fetched), output, fetched, writer)
 
-convert_output(arch, fetched, writer, output) = convert_output(fetched, writer)
+convert_output(arch, output, fetched, writer) = convert_output(fetched, writer)
 
 # Refilling the buffer is safe because `write_output!` first waits for the previous write to finish
-function convert_output(::GPU, fetched, writer, output)
-    buffer = get(writer.buffers, output, nothing)
+function convert_output(::GPU, output, fetched, writer)
+    buffer = get(writer.host_buffers, output, nothing)
 
     if isnothing(buffer) || size(buffer) != size(fetched)
         buffer = writer.array_type(undef, size(fetched)...)
-        writer.buffers[output] = buffer
+        writer.host_buffers[output] = buffer
     end
 
     return copy_to_host!(buffer, fetched)
@@ -71,7 +71,7 @@ end
 
 function fetch_and_convert_output(output, model, writer)
     fetched = fetch_output(output, model)
-    return convert_output(fetched, writer, output)
+    return convert_output(output, fetched, writer)
 end
 
 fetch_and_convert_output(output::ConstantFields, model, writer) = output[1, 1, 1]

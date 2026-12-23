@@ -23,7 +23,7 @@ mutable struct JLD2Writer{O, T, D, IF, IN, FS, KW} <: AbstractOutputWriter
     initialized :: Bool
     asynchronous :: Bool
     task :: Union{Nothing, Task}
-    buffers :: IdDict{Any, Any}
+    host_buffers :: IdDict{Any, Any}
 end
 
 noinit(args...) = nothing
