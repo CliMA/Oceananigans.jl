@@ -12,7 +12,7 @@ using Oceananigans.Operators: δxᶜᶜᶜ, δyᶜᶜᶜ, δxᶠᶠᶜ, δyᶠ�
 using Oceananigans.Units: day
 using Oceananigans.Utils: launch!, TimeInterval, time_difference_in_seconds
 
-struct OrientedPotential{P, S, O, W, C, T, F, A}
+struct OrientedPotential{P, S, O, W, C, T, F, A, M}
     pressure :: P
     streamfunction :: S
     orientation :: O
@@ -21,10 +21,11 @@ struct OrientedPotential{P, S, O, W, C, T, F, A}
     schedule :: T
     filter_width :: F
     adjustment_time :: A
+    formulation :: M
 end
 
 """
-    OrientedPotential(grid; schedule = TimeInterval(1day), filter_width = 6, adjustment_time = 5day)
+    OrientedPotential(grid; formulation = :simplified, schedule = TimeInterval(1day), filter_width = 6, adjustment_time = 5day)
 
 Coriolis scheme for the C grid that conserves energy, is consistent with the potential vorticity, and rotates the grid-scale
 velocities that the four-point average of `EnergyConserving` does not see. The Coriolis term is the four-point average `𝒞ᴱ` plus
@@ -43,6 +44,8 @@ with `p, q ∈ {-2, -1, 0, 1}`.
 Keyword arguments
 =================
 
+- `formulation`: `:simplified`, with the profiles `A₄` across the lines and no even part (`tˣ = tʸ = 0` below), or
+  `:complete_weights`. Default: `:simplified`.
 - `schedule`: when the signs towards which the orientation `(ςˣ, ςʸ)` of every column moves are computed from the
   buoyancy. Default: `TimeInterval(1day)`. A clock in dates needs a `TimeInterval` of a `Dates.Period`. With
   `schedule = nothing` the orientation is not updated.
@@ -97,8 +100,9 @@ orientation therefore moves to the signs `ς★` of the last update over many in
 from its value at the time `tᵤ` of the update, and the weights are linear in `ςˣ` and `ςʸ`. The modulus of the response is
 bilinear in `(ςˣ, ςʸ)`, hence largest at the four orientations `(±1, ±1)`: no wave rotates faster than `f` for `|ςˣ|, |ςʸ| ≤ 1`.
 """
-function OrientedPotential(grid; schedule = TimeInterval(1day), filter_width = 6, adjustment_time = 5day)
+function OrientedPotential(grid; formulation = :simplified, schedule = TimeInterval(1day), filter_width = 6, adjustment_time = 5day)
     validate_oriented_potential_grid(grid)
+    formulation ∈ (:simplified, :complete_weights) || throw(ArgumentError("formulation must be :simplified or :complete_weights, not :$formulation."))
 
     pressure       = Field{Center, Center, Center}(grid)
     streamfunction = Field{Face, Face, Center}(grid)
@@ -125,7 +129,7 @@ function OrientedPotential(grid; schedule = TimeInterval(1day), filter_width = 6
                                          y = Field{Center, Center, Nothing}(grid)),
                  update_time = Ref{Any}(nothing))
 
-    scheme = OrientedPotential(pressure, streamfunction, orientation, weights, workspace, schedule, filter_width, adjustment_time)
+    scheme = OrientedPotential(pressure, streamfunction, orientation, weights, workspace, schedule, filter_width, adjustment_time, formulation)
 
     set!(orientation.x, 1)
     set!(orientation.y, 1)
@@ -149,7 +153,7 @@ Base.show(io::IO, scheme::OrientedPotential) = print(io, summary(scheme))
 Adapt.adapt_structure(to, scheme::OrientedPotential) =
     OrientedPotential(Adapt.adapt(to, scheme.pressure),
                       Adapt.adapt(to, scheme.streamfunction),
-                      nothing, nothing, nothing, nothing, nothing, nothing)
+                      nothing, nothing, nothing, nothing, nothing, nothing, nothing)
 
 const OrientedPotentialRotation = AbstractRotation{<:OrientedPotential}
 
@@ -273,7 +277,7 @@ const e★ = let c² = (sqrt(41) - 3) / 16; 1 / (1 - c²)^3 - (1 - c²) / c² en
 @inline anisotropic_amplification(ρ²) = ifelse(ρ² <= 3/2, one(ρ²), (3/5)^(3/2) * (ρ² + 1)^2 * sqrt(ρ² + 1) / (5/2 * ρ² * sqrt(ρ²)))
 
 # The spacings can vanish at the poles of the grid, which are on land
-@kernel function _compute_weights!(weights, grid, orientation)
+@kernel function _compute_weights!(weights, grid, orientation, complete_weights)
     i, j = @index(Global, NTuple)
     Δx   = Δxᶜᶜᶜ(i, j, 1, grid)
     Δy   = Δyᶜᶜᶜ(i, j, 1, grid)
@@ -283,8 +287,8 @@ const e★ = let c² = (sqrt(41) - 3) / 16; 1 / (1 - c²)^3 - (1 - c²) / c² en
     ρ = max(Δx, Δy) * max(Δx⁻¹, Δy⁻¹)
     g = anisotropic_amplification(ρ^2)
     λ = ρ^2 / g
-    tˣ = min((Δx * Δy⁻¹)^2 - 3 * one(ρ) / 2, zero(ρ))
-    tʸ = min((Δy * Δx⁻¹)^2 - 3 * one(ρ) / 2, zero(ρ))
+    tˣ = ifelse(complete_weights, min((Δx * Δy⁻¹)^2 - 3 * one(ρ) / 2, zero(ρ)), zero(ρ))
+    tʸ = ifelse(complete_weights, min((Δy * Δx⁻¹)^2 - 3 * one(ρ) / 2, zero(ρ)), zero(ρ))
     inactive = inactive_node(i, j, size(grid, 3), grid, center, center, center)
 
     @inbounds ςˣ = orientation.x[i, j, 1]
@@ -308,7 +312,8 @@ end
 function compute_weights!(scheme)
     grid = scheme.pressure.grid
     fill_halo_regions!(scheme.orientation)
-    launch!(architecture(grid), grid, surface_kernel_parameters(grid), _compute_weights!, scheme.weights, grid, scheme.orientation)
+    complete_weights = scheme.formulation == :complete_weights
+    launch!(architecture(grid), grid, surface_kernel_parameters(grid), _compute_weights!, scheme.weights, grid, scheme.orientation, complete_weights)
     return nothing
 end
 
