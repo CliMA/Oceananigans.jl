@@ -16,22 +16,27 @@ $(TYPEDSIGNATURES)
 
 Return the grid property `ξ`, either `with_halos` or without,
 for (instantiated) location `ℓ`, topology `T`, dimension length `N` and halo size `H`.
+
+The interior is sliced past the halo entries `ξ` holds, which can exceed `H`: the distributed
+`LatitudeLongitudeGrid` builds its latitude with one more halo than the grid records.
 """
 @inline function _property(ξ, ℓ, T, N, H, with_halos)
     if with_halos
         return ξ
     else
-        i = interior_parent_indices(ℓ, T(), N, H)
+        i = interior_parent_indices(ℓ, T(), N, parent_halo(ξ, 1))
         return view(parent(ξ), i)
     end
 end
+
+@inline parent_halo(ξ, dim) = 1 - first(axes(ξ, dim))
 
 @inline function _property(ξ, ℓx, ℓy, Tx, Ty, Nx, Ny, Hx, Hy, with_halos)
     if with_halos
         return ξ
     else
-        i = interior_parent_indices(ℓx, Tx(), Nx, Hx)
-        j = interior_parent_indices(ℓy, Ty(), Ny, Hy)
+        i = interior_parent_indices(ℓx, Tx(), Nx, parent_halo(ξ, 1))
+        j = interior_parent_indices(ℓy, Ty(), Ny, parent_halo(ξ, 2))
         return view(parent(ξ), i, j)
     end
 end
