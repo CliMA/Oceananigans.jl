@@ -723,7 +723,7 @@ end
                 @test model_acm isa HydrostaticFreeSurfaceModel
             end
 
-            @testset "CATKE surface buoyancy fluxes on land without active_cells_map [$(typeof(arch))]" begin
+            @testset "CATKE surface buoyancy fluxes in inactive columns without active_cells_map [$(typeof(arch))]" begin
                 underlying_grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 2, 3))
                 bottom(x, y) = ifelse(x < 1/2, 1, -3)
                 grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(bottom), active_cells_map=false)
