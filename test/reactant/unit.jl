@@ -745,3 +745,93 @@ end
     @jit compile_options=reactant_compile_options(raise=false, raise_first=false) store_adaptive_Δt!(c, td, Reactant.ConcreteRNumber(3.0))
     @test all(Array(interior(c)) .== 3)
 end
+
+@testset "Sharded grid stride-alignment validation" begin
+    aligned = OceananigansReactantExt.Grids.aligned_sharded_axis_size
+    warn_straddling = OceananigansReactantExt.Grids.warn_straddling_sharded_size
+
+    function mock_sharded_arch(Rx, Ry; local_rank = 0)
+        mesh = Reactant.Sharding.Mesh(reshape(collect(0:(Rx * Ry - 1)), Rx, Ry), (:x, :y))
+        return Distributed{nothing}(ReactantState(), Partition(Rx, Ry), (Rx, Ry, 1),
+                                    local_rank, (1, 1, 1), mesh, nothing,
+                                    Threads.Atomic{UInt64}(0), Int[])
+    end
+
+    # Regular 8,192-chip (128x128) TPU grid (R=128, H=4): 145408 -> 145400 (128 * 1136 - 8)
+    @test aligned(145408, 4, 8, 128) == 145400
+    @test cld(145400, 128) == cld(145408, 128) == 1136
+
+    # Stretched axis / FaceFolded y-axis (extra = 2H + 1 = 9): 145408 -> 145399
+    @test aligned(145408, 4, 9, 128) == 145399
+    @test cld(145399, 128) == cld(145408, 128) == 1136
+
+    # Small N where R*S - extra < H bumps to the first stride with R*S - extra >= H
+    @test aligned(10, 4, 8, 10) == 12
+    @test cld(12, 10) == cld(20, 10) == 2
+
+    # Impossible alignment returns nothing
+    @test aligned(16, 4, 8, 8) === nothing
+    @test aligned(10, 4, 9, 10; require_even = true) === nothing
+
+    # Even-Nx preservation (TripolarGrid)
+    @test aligned(145408, 4, 8, 128; require_even = true) == 145400
+    @test aligned(13, 4, 8, 13; require_even = true) == 4
+    @test aligned(99, 4, 8, 9; require_even = true) == 100
+    @test aligned(12, 3, 9, 12; require_even = true) == 14
+    for (N, H, extra, R) in ((145408, 4, 8, 128), (13, 4, 8, 13), (99, 4, 8, 9), (12, 3, 9, 12))
+        Na = aligned(N, H, extra, R; require_even = true)
+        @test iseven(Na)
+        @test Na >= max(H, 1)
+        @test cld(Na, R) == cld(Na + extra, R)
+    end
+
+    arch128 = mock_sharded_arch(128, 1)
+    withenv("OCEANANIGANS_WARN_SHARD_STRIDE_DRIFT" => nothing) do
+        @test_logs (:warn, r"x-axis size N=145408.*max haloed size 145416.*up to 127 elements.*Consider N=145400.*stride 1136.*evenly divisible by 128.*OCEANANIGANS_WARN_SHARD_STRIDE_DRIFT=false") warn_straddling(arch128, 145408, 4, 8, 1, "x")
+        @test_logs (:warn, r"x-axis size N=145408.*max haloed size 145417.*Consider N=145399.*stride 1136.*evenly divisible by 128") warn_straddling(arch128, 145408, 4, 9, 1, "x")
+        @test_logs warn_straddling(arch128, 145400, 4, 8, 1, "x")
+        @test_logs warn_straddling(arch128, 145399, 4, 9, 1, "x")
+        @test_logs warn_straddling(arch128, 145408, 0, 0, 1, "x")
+        @test_logs warn_straddling(mock_sharded_arch(128, 1; local_rank = 1), 145408, 4, 8, 1, "x")
+
+        # Small meshes (R <= extra) and impossible require_even cases stay silent
+        @test_logs warn_straddling(mock_sharded_arch(4, 2), 4544, 4, 8, 1, "x")
+        @test_logs warn_straddling(mock_sharded_arch(8, 1), 16, 4, 8, 1, "x")
+        @test_logs warn_straddling(mock_sharded_arch(10, 1), 10, 4, 9, 1, "x"; require_even = true)
+
+        # When require_even decrements by 1, N_aligned + extra is not divisible by R
+        @test_logs (:warn, r"Consider N=4 so both interior and haloed arrays share shard stride 1\. Set ") warn_straddling(mock_sharded_arch(13, 1), 13, 4, 8, 1, "x"; require_even = true)
+
+        # Grid-level `extra` accounting: regular LLG (2H), stretched LLG (2H + 1), CenterFolded (2H), FaceFolded (2H + 1)
+        arch16 = mock_sharded_arch(16, 16)
+        regular_llg = LatitudeLongitudeGrid(CPU(); size = (16, 14, 2), halo = (1, 1, 1), longitude = (0, 360), latitude = (-60, 60), z = (0, 1))
+        @test_logs (:warn, r"x-axis size N=16.*Consider N=14") warn_straddling(arch16, regular_llg)
+
+        stretched_llg = LatitudeLongitudeGrid(CPU(); size = (14, 14, 2), halo = (1, 1, 1),
+                                              longitude = collect(range(0, 360, length = 15)),
+                                              latitude = collect(range(-60, 60, length = 15)),
+                                              z = (0, 1))
+        @test_logs (:warn, r"x-axis size N=14.*max haloed size 17.*Consider N=13") (:warn, r"y-axis size N=14.*max haloed size 17.*Consider N=13") warn_straddling(arch16, stretched_llg)
+
+        cf_tripolar = TripolarGrid(CPU(); size = (24, 24, 2), halo = (4, 4, 4))
+        @test_logs warn_straddling(arch16, cf_tripolar; require_even_x = true)
+
+        ff_tripolar = TripolarGrid(CPU(); size = (32, 24, 2), halo = (4, 4, 4), fold_topology = Oceananigans.Grids.FaceFolded)
+        @test_logs (:warn, r"x-axis size N=32.*Consider N=24") (:warn, r"y-axis size N=24.*max haloed size 33.*Consider N=23") warn_straddling(arch16, ff_tripolar; require_even_x = true)
+    end
+
+    for disabled in ("false", "0")
+        withenv("OCEANANIGANS_WARN_SHARD_STRIDE_DRIFT" => disabled) do
+            @test_logs warn_straddling(arch128, 145408, 4, 8, 1, "x")
+        end
+    end
+    withenv("OCEANANIGANS_WARN_SHARD_STRIDE_DRIFT" => "true") do
+        @test_logs (:warn, r"Consider N=145400") warn_straddling(arch128, 145408, 4, 8, 1, "x")
+    end
+
+    # Single-device ShardedDistributed constructors remain silent and execute cleanly
+    arch1 = Distributed(ReactantState(); devices = Reactant.devices()[1:1], partition = Partition(1, 1))
+    @test_logs LatitudeLongitudeGrid(arch1; size = (4, 4, 2), halo = (1, 1, 1), longitude = (0, 360), latitude = (-60, 60), z = (0, 1))
+    @test_logs RectilinearGrid(arch1; size = (4, 4, 2), halo = (1, 1, 1), extent = (1, 1, 1))
+    @test_logs TripolarGrid(arch1; size = (12, 12, 2), halo = (4, 4, 4))
+end
