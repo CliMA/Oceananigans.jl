@@ -722,6 +722,22 @@ end
                 time_step!(model_acm, 1)
                 @test model_acm isa HydrostaticFreeSurfaceModel
             end
+
+            @testset "CATKE surface buoyancy fluxes without an active cells map [$(typeof(arch))]" begin
+                underlying_grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 2, 3))
+                bottom(x, y) = ifelse(x < 1/2, 1, -3)
+                grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(bottom), active_cells_map=false)
+                b_bcs = FieldBoundaryConditions(top=FluxBoundaryCondition(1e-7))
+                model = HydrostaticFreeSurfaceModel(grid; closure=CATKEVerticalDiffusivity(), buoyancy=BuoyancyTracer(),
+                                                    tracers=:b, boundary_conditions=(; b=b_bcs))
+                time_step!(model, 1)
+
+                Jᵇ = on_architecture(CPU(), interior(model.closure_fields.Jᵇ))
+                Jʳ = on_architecture(CPU(), interior(model.closure_fields.Jʳ))
+                @test all(iszero, Jᵇ[1:2, :, 1])
+                @test all(>(0), Jᵇ[3:4, :, 1])
+                @test all(iszero, Jʳ)
+            end
         end
     end
 
