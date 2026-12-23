@@ -1,7 +1,7 @@
 using Oceananigans: prognostic_fields
 using Oceananigans.Grids: AbstractGrid
 using Oceananigans.TimeSteppers: cache_previous_tendencies!
-using Oceananigans.Utils: launch!
+using Oceananigans.Utils: KernelParameters, launch!
 
 """ Store source terms for `u`, `v`, and `w`. """
 @kernel function _cache_field_tendencies!(G⁻, G⁰)
@@ -19,7 +19,16 @@ preserving the tendencies needed for multi-step time-stepping schemes (:QuasiAda
 """
 function TimeSteppers.cache_previous_tendencies!(model::NonhydrostaticModel)
     cache_previous_tendencies!(model, Val(keys(prognostic_fields(model))))
-    cache_surface_w_tendency!(model)
+    cache_surface_w_tendency!(model, model.free_surface)
+    return nothing
+end
+
+cache_surface_w_tendency!(model, ::Nothing) = nothing
+
+function cache_surface_w_tendency!(model, free_surface)
+    Nx, Ny, Nz = size(model.grid)
+    launch!(model.architecture, model.grid, KernelParameters(1:Nx, 1:Ny, Nz+1:Nz+1), _cache_field_tendencies!,
+            model.timestepper.G⁻.w, model.timestepper.Gⁿ.w)
     return nothing
 end
 

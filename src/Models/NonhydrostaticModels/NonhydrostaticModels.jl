@@ -121,7 +121,6 @@ TimeSteppers.substep_lagrangian_particles!(model::NonhydrostaticModel, Δt, stag
 TimeSteppers.update_lagrangian_particle_state!(model::NonhydrostaticModel) = update_lagrangian_particle_state!(model.particles, model)
 
 include("cache_nonhydrostatic_tendencies.jl")
-include("surface_vertical_velocity.jl")
 include("nonhydrostatic_ab2_step.jl")
 include("nonhydrostatic_rk3_substep.jl")
 include("solve_for_pressure.jl")

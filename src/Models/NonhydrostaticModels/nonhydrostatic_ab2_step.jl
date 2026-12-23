@@ -1,5 +1,6 @@
 using Oceananigans.BoundaryConditions: step_boundary_conditions!
 using Oceananigans.TimeSteppers: _ab2_step_field!, implicit_step!
+using Oceananigans.Utils: KernelParameters
 
 """
 $(TYPEDSIGNATURES)
@@ -31,11 +32,12 @@ function pressure_correction_ab2_step!(model, Δt, callbacks)
 
     # Prognostic variables stepping
     χ = model.timestepper.χ
-    @inline substep_velocity!(u, Gⁿ, G⁻) = launch!(architecture(grid), grid, :xyz, _ab2_step_field!, u, Δt, χ, Gⁿ, G⁻; exclude_periphery=true)
+    @inline substep_velocity!(u, Gⁿ, G⁻, parameters=:xyz; exclude_periphery=true) =
+        launch!(architecture(grid), grid, parameters, _ab2_step_field!, u, Δt, χ, Gⁿ, G⁻; exclude_periphery)
+
     @inline substep_tracer!(c, Gⁿ, G⁻)   = launch!(architecture(grid), grid, :xyz, _ab2_step_field!, c, Δt, χ, Gⁿ, G⁻)
 
     step_prognostic_fields!(model, substep_velocity!, substep_tracer!, Δt)
-    step_surface_w!(model, _ab2_step_field!, Δt, χ)
 
     compute_pressure_correction!(model, Δt)
     make_pressure_correction!(model, Δt)
@@ -64,6 +66,17 @@ function step_velocities!(model, substep_velocity!::SV, implicit_Δt) where SV
     foreach_name(model.velocities) do _, val_name
         step_velocity!(model, substep_velocity!, implicit_Δt, val_name)
     end
+    step_surface_w!(model, model.free_surface, substep_velocity!)
+    return nothing
+end
+
+step_surface_w!(model, ::Nothing, substep_velocity!) = nothing
+
+# `w` is also prognostic at a free surface, which is on the periphery and outside `:xyz`
+function step_surface_w!(model, free_surface, substep_velocity!::SV) where SV
+    Nx, Ny, Nz = size(model.grid)
+    substep_velocity!(model.velocities.w, model.timestepper.Gⁿ.w, model.timestepper.G⁻.w,
+                      KernelParameters(1:Nx, 1:Ny, Nz+1:Nz+1); exclude_periphery=false)
     return nothing
 end
 
