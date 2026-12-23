@@ -4,7 +4,7 @@ using Oceananigans.BoundaryConditions: PBC, ZFBC, VBC, NFBC, Zipper, Impenetrabl
 using Oceananigans.BoundaryConditions: Mixed, MixedBoundaryCondition
 using Oceananigans.BoundaryConditions: Zipper, ContinuousBoundaryFunction, DiscreteBoundaryFunction, regularize_field_boundary_conditions
 using Oceananigans.BoundaryConditions: compute_x_bcs!, compute_y_bcs!, compute_z_bcs!
-using Oceananigans.Fields: Face, Center
+using Oceananigans.Fields: Face, Center, KernelField
 using Oceananigans.Grids: Pole, with_halo
 
 simple_bc(ξ, η, t) = exp(ξ) * cos(η) * sin(t)
@@ -574,7 +574,7 @@ end
         # other model fields, so that the tuple of model fields stays homogeneous)
         @test Adapt.adapt(Array, ∂z_cᵗ) isa StaticStridesOffsetArray
         adapted_top = Adapt.adapt(Array, bcs.top)
-        @test adapted_top.condition isa Field
+        @test adapted_top.condition isa KernelField
         @test adapted_top.condition.indices == ∂z_cᵗ.indices
         @test location(adapted_top.condition) == location(∂z_cᵗ)
 

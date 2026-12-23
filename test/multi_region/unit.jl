@@ -214,6 +214,15 @@ end
     @test sizeof(typeof(CenterField(mrg))) < sizeof(typeof(grid))
 end
 
+@testset "Fields on a region share its grid by reference" begin
+    mrg = MultiRegionGrid(RectilinearGrid(CPU(); size=(8, 8, 1), extent=(1, 1, 1)); partition=XPartition(2))
+    b, c = CenterField(mrg), XFaceField(mrg)
+    for r in 1:2
+        @test getfield(getregion(b, r), :grid) === getfield(getregion(c, r), :grid)
+        @test getregion(b, r).grid === getregion(mrg, r)
+    end
+end
+
 @testset "Inferred results of construct_regionally" begin
     a = MultiRegionObject((1, 2.0)) # regions whose results have different types
     b = MultiRegionObject((3, 4))

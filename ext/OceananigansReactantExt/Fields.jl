@@ -6,7 +6,7 @@ using Oceananigans: Oceananigans
 using Oceananigans.AbstractOperations: AbstractOperation
 using Oceananigans.Architectures: CPU, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: Field, ReducedAbstractField, copyable_fields, interior, interpolate!, set!
+using Oceananigans.Fields: Field, KernelField, ReducedAbstractField, copyable_fields, interior, interpolate!, set!
 using Reactant: Reactant
 
 const ReactantField{LX, LY, LZ, O} = Field{LX, LY, LZ, O, <:ReactantGrid}
@@ -34,7 +34,8 @@ for LX in (:Nothing, :Any), LY in (:Nothing, :Any), LZ in (:Nothing, :Any)
     X = LX === :Nothing ? :Nothing : :(<:Any)
     Y = LY === :Nothing ? :Nothing : :(<:Any)
     Z = LZ === :Nothing ? :Nothing : :(<:Any)
-    TracedField = :(Field{$X, $Y, $Z, <:Any, <:Any, <:Any, <:Any, <:Reactant.TracedRNumber})
+    TracedField = :(Union{Field{$X, $Y, $Z, <:Any, <:Any, <:Any, <:Any, <:Reactant.TracedRNumber},
+                          KernelField{$X, $Y, $Z, <:Any, <:Any, <:Reactant.TracedRNumber}})
 
     @eval begin
         @inline function Base.getindex(f::$TracedField, i::TracedIndex, j::TracedIndex, k::TracedIndex)
