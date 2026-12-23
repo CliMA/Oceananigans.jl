@@ -274,7 +274,8 @@ end
 ##### Orientation
 #####
 
-# The filtered shear is kept until the next update: its signs are those towards which the orientation moves
+# The signs of the filtered shear, filtered once more so that they change over three cells, are kept until the next update:
+# the orientation moves towards them
 function update_orientation!(coriolis, model)
     (; orientation, workspace, filter_width) = coriolis.scheme
     (; shear, starting_orientation, update_time) = workspace
@@ -288,13 +289,16 @@ function update_orientation!(coriolis, model)
     parent(starting_orientation.x) .= parent(orientation.x)
     parent(starting_orientation.y) .= parent(orientation.y)
 
-    # `orientation` holds the intermediate results of the filter
+    # `orientation` holds the intermediate results of the filters; one pass at the distances 1 and 2 adds a variance of 1/2 + 2 cells²
     launch!(arch, grid, :xy, _compute_thermal_wind_shear!, shear, grid, coriolis, model.buoyancy.formulation, model.tracers)
-    filter_shear!(shear, orientation, filter_width)
+    passes = ceil(Int, filter_width^2 / (5/2))
+    filter_shear!(shear, orientation, 1:2, passes)
+    launch!(arch, grid, :xy, _compute_signs!, shear, grid, coriolis)
+    filter_shear!(shear, orientation, 1:1, 1)
     update_time[] = clock.time
 
     # The signs are set at once only while the initial state is set
-    first_update && launch!(arch, grid, :xy, _adjust_orientation!, starting_orientation, starting_orientation, shear, grid, coriolis, zero(grid))
+    first_update && launch!(arch, grid, :xy, _adjust_orientation!, starting_orientation, starting_orientation, shear, zero(grid))
     adjust_orientation!(coriolis, clock)
 
     return nothing
@@ -308,7 +312,7 @@ function adjust_orientation!(coriolis, clock)
     grid = orientation.x.grid
     elapsed = max(0, time_difference_in_seconds(clock.time, update_time[]))
     persistence = convert(eltype(grid), exp(- elapsed / adjustment_time))
-    launch!(architecture(grid), grid, :xy, _adjust_orientation!, orientation, starting_orientation, shear, grid, coriolis, persistence)
+    launch!(architecture(grid), grid, :xy, _adjust_orientation!, orientation, starting_orientation, shear, persistence)
     compute_weights!(coriolis.scheme)
 
     return nothing
@@ -366,11 +370,10 @@ end
     end
 end
 
-# A filter at the distances 1 and 2 adds a variance of 1/2 + 2 cells²
-function filter_shear!(S, S′, filter_width)
+function filter_shear!(S, S′, distances, passes)
     grid = S.x.grid
     arch = architecture(grid)
-    for _ in 1:ceil(Int, filter_width^2 / (5/2)), s in 1:2
+    for _ in 1:passes, s in distances
         fill_halo_regions!(S)
         launch!(arch, grid, :xy, _filter_shear!, S′, S, grid, s, 0)
         fill_halo_regions!(S′)
@@ -379,12 +382,19 @@ function filter_shear!(S, S′, filter_width)
     return nothing
 end
 
-# ς(t) = ς★ + (ς(tᵤ) - ς★) exp(-(t - tᵤ) / τ); without a shear ς★ is the sign of (1, f), which a reflection about the equator preserves
-@kernel function _adjust_orientation!(orientation, ςᵘ, S, grid, coriolis, persistence)
+# Without a shear the signs are those of (1, f), which a reflection about the equator preserves
+@kernel function _compute_signs!(S, grid, coriolis)
     i, j = @index(Global, NTuple)
     sᶠ = copysign(one(grid), fᶜᶜᵃ(i, j, size(grid, 3), grid, coriolis))
-    @inbounds ς★ˣ = copysign(one(grid), S.x[i, j, 1])
-    @inbounds ς★ʸ = ifelse(S.y[i, j, 1] == 0, sᶠ, copysign(one(grid), S.y[i, j, 1]))
+    @inbounds S.x[i, j, 1] = copysign(one(grid), S.x[i, j, 1])
+    @inbounds S.y[i, j, 1] = ifelse(S.y[i, j, 1] == 0, sᶠ, copysign(one(grid), S.y[i, j, 1]))
+end
+
+# ς(t) = ς★ + (ς(tᵤ) - ς★) exp(-(t - tᵤ) / τ)
+@kernel function _adjust_orientation!(orientation, ςᵘ, S, persistence)
+    i, j = @index(Global, NTuple)
+    @inbounds ς★ˣ = S.x[i, j, 1]
+    @inbounds ς★ʸ = S.y[i, j, 1]
     @inbounds orientation.x[i, j, 1] = ς★ˣ + (ςᵘ.x[i, j, 1] - ς★ˣ) * persistence
     @inbounds orientation.y[i, j, 1] = ς★ʸ + (ςᵘ.y[i, j, 1] - ς★ʸ) * persistence
 end

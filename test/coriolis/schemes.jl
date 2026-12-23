@@ -630,7 +630,7 @@ function test_coriolis_pressure_energy_neutrality(FT, arch)
     model = HydrostaticFreeSurfaceModel(grid; coriolis = HydrostaticSphericalCoriolis(FT; scheme), buoyancy = BuoyancyTracer(),
                                         tracers = :b, vertical_coordinate = ZStarCoordinate(), momentum_advection = nothing,
                                         free_surface = ExplicitFreeSurface())
-    set!(model, u = (λ, φ, z) -> randn(), v = (λ, φ, z) -> randn(), b = (λ, φ, z) -> 1e-3 * (z + randn()),
+    set!(model, u = (λ, φ, z) -> randn(), v = (λ, φ, z) -> randn(), b = (λ, φ, z) -> 1e-3 * (z + randn()) + 1e-2 * cospi((φ - 10) / 24),
                 η = (λ, φ, z) -> randn())
     update_state!(model)
     Dx = interior(scheme.orientation.x)
