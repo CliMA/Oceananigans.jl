@@ -13,15 +13,15 @@ using Oceananigans.Units: day
 using Oceananigans.Utils: launch!, TimeInterval, time_difference_in_seconds
 
 struct OrientedPotential{P, S, O, W, C, T, F, A, M}
-    pressure :: P
-    streamfunction :: S
-    orientation :: O
-    weights :: W
-    workspace :: C
-    schedule :: T
-    filter_width :: F
+    pressure        :: P
+    streamfunction  :: S
+    orientation     :: O
+    weights         :: W
+    workspace       :: C
+    schedule        :: T
+    filter_width    :: F
     adjustment_time :: A
-    formulation :: M
+    formulation     :: M
 end
 
 # TODO: complete the reference (authors, volume, DOI) once the paper is submitted
