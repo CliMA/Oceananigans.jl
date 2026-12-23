@@ -38,8 +38,8 @@ Keyword arguments
 
 - `formulation`: weights of the potentials, `:simplified`, with the profile `(1, 3, 3, 1)` across the lines, or
   `:complete_weights`, with profiles that depend on the aspect ratio of the cell and an even part. Default: `:simplified`.
-- `schedule`: when the signs towards which the orientation `(ςˣ, ςʸ)` of every column moves are computed from the
-  buoyancy. Default: `TimeInterval(1day)`. A clock in dates needs a `TimeInterval` of a `Dates.Period`. With
+- `schedule`: at which the scheme computes the new signs `(ςˣ, ςʸ)` towards which the orientation relaxes.
+  Default: `TimeInterval(1day)`. A clock in dates needs a `TimeInterval` of a `Dates.Period`. With
   `schedule = nothing` the orientation is not updated.
 - `filter_width`: standard deviation, in cells, of the filter applied to the shear that sets the signs. Default: 6.
 - `adjustment_time`: e-folding time `τ`, in seconds, of the approach of the orientation to new signs. Default: `5day`.
