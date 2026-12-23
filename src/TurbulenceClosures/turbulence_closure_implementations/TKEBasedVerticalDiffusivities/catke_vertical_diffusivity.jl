@@ -325,11 +325,11 @@ end
     Jᵇᵢⱼ = @inbounds Jᵇ[i, j, 1]
     Jʳᵢⱼ = @inbounds Jʳ[i, j, 1]
     Jᵇ⁺ = max(Jᵇᵋ, Jᵇᵢⱼ - Jʳᵢⱼ, Jᵇ★ - Jʳ★) # selects fastest (dominant) time-scale
+    t★ = f32_safe_cbrt(ℓᴰ^2 / Jᵇ⁺)
 
-    # The averaged fluxes are not updated in land columns, where ℓᴰ = 0
-    land = immersed_inactive_node(i, j, k, grid, c, c, c)
-    t★ = f32_safe_cbrt(ifelse(land, one(ℓᴰ), ℓᴰ)^2 / Jᵇ⁺)
-    ϵ = ifelse(land, zero(Δt), Δt) / t★
+    # The averaged fluxes are not updated in inactive columns, where ℓᴰ = 0
+    inactive = immersed_inactive_node(i, j, k, grid, c, c, c)
+    ϵ = (Δt / t★) * !inactive
 
     @inbounds begin
         Jᵇ[i, j, 1] = (Jᵇᵢⱼ + ϵ * Jᵇ★) / (1 + ϵ)
