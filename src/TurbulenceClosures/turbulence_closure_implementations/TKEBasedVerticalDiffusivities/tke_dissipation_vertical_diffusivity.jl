@@ -225,8 +225,7 @@ function TurbulenceClosures.build_closure_fields(grid, clock, tracer_names, bcs,
     Le = CenterField(grid)
     Lϵ = CenterField(grid)
 
-    # Note: we may be able to avoid using the "previous velocities" in favor of a "fully implicit"
-    # discretization of shear production
+    # Horizontal velocities before the vertically-implicit solve
     u⁻ = XFaceField(grid)
     v⁻ = YFaceField(grid)
     previous_velocities = (; u=u⁻, v=v⁻)
@@ -265,14 +264,10 @@ function TimeSteppers.reset!(closure_fields, ::FlavorOfTD)
 end
 
 function TurbulenceClosures.step_closure_prognostics!(closure_fields, closure::FlavorOfTD, model, Δt)
+    store_current_velocities!(closure_fields.previous_velocities, closure, model.velocities)
+
     # Step TKE/dissipation equations with the provided timestep
     time_step_tke_dissipation_equations!(model, Δt)
-
-    # Update previous velocities
-    u, v, w = model.velocities
-    u⁻, v⁻ = closure_fields.previous_velocities
-    parent(u⁻) .= parent(u)
-    parent(v⁻) .= parent(v)
 
     return nothing
 end

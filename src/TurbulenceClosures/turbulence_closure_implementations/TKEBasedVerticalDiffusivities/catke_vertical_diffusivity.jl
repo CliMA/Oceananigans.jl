@@ -287,26 +287,6 @@ function TurbulenceClosures.step_closure_prognostics!(closure_fields, closure::F
     return nothing
 end
 
-store_current_velocities!(previous_velocities, ::FlavorOfCATKE{<:VITD}, velocities) = nothing
-
-function store_current_velocities!(previous_velocities, closure, velocities)
-    parent(previous_velocities.u) .= parent(velocities.u)
-    parent(previous_velocities.v) .= parent(velocities.v)
-    return nothing
-end
-
-const XFaceVelocity = Field{Face, Center, Center}
-const YFaceVelocity = Field{Center, Face, Center}
-
-function TurbulenceClosures.store_pre_solve_field!(u::XFaceVelocity, ::FlavorOfCATKE{<:VITD}, closure_fields, ::Nothing)
-    parent(closure_fields.previous_velocities.u) .= parent(u)
-    return nothing
-end
-
-function TurbulenceClosures.store_pre_solve_field!(v::YFaceVelocity, ::FlavorOfCATKE{<:VITD}, closure_fields, ::Nothing)
-    parent(closure_fields.previous_velocities.v) .= parent(v)
-    return nothing
-end
 
 function TurbulenceClosures.compute_closure_fields!(closure_fields, closure::FlavorOfCATKE, model; parameters = :xyz)
     arch = model.architecture

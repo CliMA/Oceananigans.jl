@@ -2,6 +2,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Enzyme
 using Oceananigans.TimeSteppers: reset!
+using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEMixingLength
 
 # Required presently
 Enzyme.API.looseTypeAnalysis!(true)
@@ -377,4 +378,46 @@ end
     tol = 1e-1
     rel_error = abs(dedν[1][1] - ΔeΔν) / abs(ΔeΔν)
     @test rel_error < tol
+end
+
+function catke_column_model(Jᵇ, Cᵉʰ)
+    grid = RectilinearGrid(size=16, z=(-64, 0), topology=(Flat, Flat, Bounded))
+    mixing_length = CATKEMixingLength(; Cᵉc=0.5, Cᵉʰ)
+    closure = CATKEVerticalDiffusivity(; mixing_length)
+    boundary_conditions = (u = FieldBoundaryConditions(top=FluxBoundaryCondition(-1e-4)),
+                           b = FieldBoundaryConditions(top=FluxBoundaryCondition(Jᵇ)))
+    return HydrostaticFreeSurfaceModel(grid; closure, boundary_conditions, coriolis=FPlane(f=1e-4),
+                                       buoyancy=BuoyancyTracer(), tracers=:b)
+end
+
+function catke_column_loss(N², model)
+    set!(model, b = z -> N² * z, u = z -> 1e-3 * z, v = 0, e = 1e-4)
+    model.clock.time = 0
+    model.clock.iteration = 0
+    for _ in 1:4
+        time_step!(model, 600)
+    end
+    b = interior(model.tracers.b)
+    u = interior(model.velocities.u)
+    return sum(b .^ 2) * 1e6 + sum(u .^ 2) * 1e3
+end
+
+@testset "Enzyme reverse-mode gradients through a CATKE column" begin
+    # Stable (Jᵇ < 0) and convecting (Jᵇ > 0) columns, with and without the bound on the penetration length.
+    # Unsheared or unstratified faces must not make Inf or NaN in any branch, or the gradient is NaN.
+    for Jᵇ in (-1e-8, 1e-7), Cᵉʰ in (0.0, 1.0)
+        N² = 1e-5
+        δ = 1e-9
+        L⁺ = catke_column_loss(N² + δ, catke_column_model(Jᵇ, Cᵉʰ))
+        L⁻ = catke_column_loss(N² - δ, catke_column_model(Jᵇ, Cᵉʰ))
+        ΔLΔN² = (L⁺ - L⁻) / 2δ
+
+        model = catke_column_model(Jᵇ, Cᵉʰ)
+        dmodel = Enzyme.make_zero(model)
+        dLdN² = autodiff(set_runtime_activity(Enzyme.Reverse), catke_column_loss, Active,
+                         Active(N²), Duplicated(model, dmodel))[1][1]
+
+        @test isfinite(dLdN²)
+        @test abs(dLdN² - ΔLΔN²) / abs(ΔLΔN²) < 1e-4
+    end
 end

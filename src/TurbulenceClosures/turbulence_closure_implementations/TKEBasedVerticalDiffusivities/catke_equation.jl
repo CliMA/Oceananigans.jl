@@ -64,7 +64,8 @@ end
     #   and thus    L = - Cᴰ √e / ℓ .
 
     ω_numerical = 1 / closure.negative_tke_damping_time_scale
-    ω_physical = sqrt(abs(eᵢ)) / ℓᴰ
+    e⁺ = ifelse(eᵢ > 0, eᵢ, one(eᵢ)) # finite gradient at e ≤ 0, where ω_physical is unused
+    ω_physical = sqrt(e⁺) / ℓᴰ
 
     return ifelse(eᵢ < 0, ω_numerical, ω_physical)
 end

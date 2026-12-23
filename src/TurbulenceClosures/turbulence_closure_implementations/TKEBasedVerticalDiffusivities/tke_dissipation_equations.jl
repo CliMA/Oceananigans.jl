@@ -157,14 +157,13 @@ end
     # Compute fast TKE and dissipation RHSs
     u⁺ = next_velocities.u
     v⁺ = next_velocities.v
-    uⁿ = previous_velocities.u
-    vⁿ = previous_velocities.v
+    u⁻ = previous_velocities.u
+    v⁻ = previous_velocities.v
     κu = closure_fields.κu
     Cᴾϵ = closure_ij.tke_dissipation_equations.Cᴾϵ
 
     # TODO: correctly handle closure / diffusivity tuples
-    # TODO: the shear_production is actually a slow term so we _could_ precompute.
-    P = shear_production(i, j, k, grid, κu, uⁿ, u⁺, vⁿ, v⁺)
+    P = shear_production(i, j, k, grid, κu, u⁻, u⁺, v⁻, v⁺)
 
     @inbounds begin
         fast_Gⁿe = P + wb⁺                  # - ϵ (no implicit time stepping for now)

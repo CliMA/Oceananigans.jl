@@ -53,7 +53,17 @@ end
     v = velocities.v
     S² = shearᶜᶜᶠ(i, j, k, grid, u, v)
     N² = ∂z_b(i, j, k, grid, buoyancy, tracers)
-    Ri = N² / S²
+
+    # Unsheared faces get Ri = ± floatmax rather than N² / 0 = ± Inf. The stability functions saturate
+    # either way, but Inf or NaN in any branch of an ifelse makes reverse-mode gradients NaN.
+    unsheared = S² == 0
+    S²⁺ = ifelse(unsheared, one(S²), S²)
+    Ri = N² / S²⁺
+
+    FT = eltype(grid)
+    Riᵐᵃˣ = ifelse(N² > 0, floatmax(FT), -floatmax(FT))
+    Ri = ifelse(unsheared & (N² != 0), Riᵐᵃˣ, Ri)
+
     return ifelse(N² == 0, zero(grid), Ri)
 end
 
@@ -76,13 +86,14 @@ end
     return (f⁺ + f⁻) / 2
 end
 
-# Average to centers with zero at peripheral faces, so that Σᶜ Δzᶜ ℑ⁰zᵃᵃᶜ(f) = Σᶠ Δzᶠ f over interior faces
-@inline function ℑ⁰zᵃᵃᶜ(i, j, k, grid, fᵃᵃᶠ, args...)
+# Average to centers with zero at peripheral faces, so that Σᶜ Δzᶜ ℑ⁰zᵃᵃᶜ(f) = Σᶠ Δzᶠ f over interior faces.
+# ℓx and ℓy are the horizontal location of fᵃᵃᶠ, so that peripheral faces are found at the location of f itself.
+@inline function ℑ⁰zᵃᵃᶜ(i, j, k, grid, ℓx, ℓy, fᵃᵃᶠ, args...)
     f⁺ = fᵃᵃᶠ(i, j, k + 1, grid, args...)
     f⁻ = fᵃᵃᶠ(i, j, k, grid, args...)
 
-    p⁺ = peripheral_node(i, j, k + 1, grid, c, c, f)
-    p⁻ = peripheral_node(i, j, k, grid, c, c, f)
+    p⁺ = peripheral_node(i, j, k + 1, grid, ℓx, ℓy, f)
+    p⁻ = peripheral_node(i, j, k, grid, ℓx, ℓy, f)
 
     f⁺ = ifelse(p⁺, zero(f⁺), f⁺)
     f⁻ = ifelse(p⁻, zero(f⁻), f⁻)
@@ -99,7 +110,7 @@ end
 end
 
 @inline explicit_buoyancy_flux(i, j, k, grid, closure, velocities, tracers, buoyancy, closure_fields) =
-    ℑ⁰zᵃᵃᶜ(i, j, k, grid, buoyancy_fluxᶜᶜᶠ, tracers, buoyancy, closure_fields)
+    ℑ⁰zᵃᵃᶜ(i, j, k, grid, c, c, buoyancy_fluxᶜᶜᶠ, tracers, buoyancy, closure_fields)
 
 # Note special attention paid to averaging the vertical grid spacing correctly
 @inline Δz_νₑ_az_bzᶠᶜᶠ(i, j, k, grid, νₑ, a, b) = ℑxᶠᵃᵃ(i, j, k, grid, νₑ) * ∂zᶠᶜᶠ(i, j, k, grid, a) *
@@ -109,14 +120,14 @@ end
                                                   Δzᶜᶠᶠ(i, j, k, grid)     * ∂zᶜᶠᶠ(i, j, k, grid, b)
 
 @inline function shear_production_xᶠᶜᶜ(i, j, k, grid, νₑ, u⁻, u⁺)
-    Δz_Px⁻ = ℑ⁰zᵃᵃᶜ(i, j, k, grid, Δz_νₑ_az_bzᶠᶜᶠ, νₑ, u⁻, u⁺)
-    Δz_Px⁺ = ℑ⁰zᵃᵃᶜ(i, j, k, grid, Δz_νₑ_az_bzᶠᶜᶠ, νₑ, u⁺, u⁺)
+    Δz_Px⁻ = ℑ⁰zᵃᵃᶜ(i, j, k, grid, f, c, Δz_νₑ_az_bzᶠᶜᶠ, νₑ, u⁻, u⁺)
+    Δz_Px⁺ = ℑ⁰zᵃᵃᶜ(i, j, k, grid, f, c, Δz_νₑ_az_bzᶠᶜᶠ, νₑ, u⁺, u⁺)
     return (Δz_Px⁻ + Δz_Px⁺) / 2 * Δz⁻¹ᶠᶜᶜ(i, j, k, grid)
 end
 
 @inline function shear_production_yᶜᶠᶜ(i, j, k, grid, νₑ, v⁻, v⁺)
-    Δz_Py⁻ = ℑ⁰zᵃᵃᶜ(i, j, k, grid, Δz_νₑ_az_bzᶜᶠᶠ, νₑ, v⁻, v⁺)
-    Δz_Py⁺ = ℑ⁰zᵃᵃᶜ(i, j, k, grid, Δz_νₑ_az_bzᶜᶠᶠ, νₑ, v⁺, v⁺)
+    Δz_Py⁻ = ℑ⁰zᵃᵃᶜ(i, j, k, grid, c, f, Δz_νₑ_az_bzᶜᶠᶠ, νₑ, v⁻, v⁺)
+    Δz_Py⁺ = ℑ⁰zᵃᵃᶜ(i, j, k, grid, c, f, Δz_νₑ_az_bzᶜᶠᶠ, νₑ, v⁺, v⁺)
     return (Δz_Py⁻ + Δz_Py⁺) / 2 * Δz⁻¹ᶜᶠᶜ(i, j, k, grid)
 end
 
@@ -166,6 +177,7 @@ include("time_step_catke_equation.jl")
 include("tke_dissipation_vertical_diffusivity.jl")
 include("tke_dissipation_stability_functions.jl")
 include("tke_dissipation_equations.jl")
+include("pre_solve_velocities.jl")
 
 for S in (:CATKEMixingLength,
           :CATKEEquation,

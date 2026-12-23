@@ -197,7 +197,7 @@ end
     Δz⁻¹ = Δz⁻¹ᶜᶜᶜ(i, j, k, grid)
     Cᵂϵ = closure_ij.turbulent_kinetic_energy_equation.Cᵂϵ
     e⁺ = clip(eⁱʲᵏ)
-    w★ = sqrt(e⁺)
+    w★ = ifelse(e⁺ > 0, sqrt(ifelse(e⁺ > 0, e⁺, one(e⁺))), zero(e⁺)) # finite gradient at e = 0
     div_Jᵉ_e = - on_bottom * Cᵂϵ * w★ * Δz⁻¹
 
     # Implicit TKE dissipation

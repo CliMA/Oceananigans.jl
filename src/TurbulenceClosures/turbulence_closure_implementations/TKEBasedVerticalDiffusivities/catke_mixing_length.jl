@@ -63,7 +63,9 @@ end
     N² = ∂z_b(i, j, k, grid, buoyancy, tracers)
     N²⁺ = clip(N²)
     w★ = ℑzᵃᵃᶠ(i, j, k, grid, turbulent_velocityᶜᶜᶜ, closure, e)
-    return ifelse(N²⁺ == 0, FT(Inf), w★ / sqrt(N²⁺))
+    unstratified = N²⁺ == 0
+    N²⁺ = ifelse(unstratified, one(N²⁺), N²⁺) # floatmax and the guard keep reverse-mode gradients finite
+    return ifelse(unstratified, floatmax(FT), w★ / sqrt(N²⁺))
 end
 
 @inline function stratification_mixing_lengthᶜᶜᶜ(i, j, k, grid, closure, e, tracers, buoyancy)
@@ -71,7 +73,9 @@ end
     N² = ℑbzᵃᵃᶜ(i, j, k, grid, ∂z_b, buoyancy, tracers)
     N²⁺ = clip(N²)
     w★ = turbulent_velocityᶜᶜᶜ(i, j, k, grid, closure, e)
-    return ifelse(N²⁺ == 0, FT(Inf), w★ / sqrt(N²⁺))
+    unstratified = N²⁺ == 0
+    N²⁺ = ifelse(unstratified, one(N²⁺), N²⁺) # floatmax and the guard keep reverse-mode gradients finite
+    return ifelse(unstratified, floatmax(FT), w★ / sqrt(N²⁺))
 end
 
 @inline function stable_length_scaleᶜᶜᶠ(i, j, k, grid, closure, e, velocities, tracers, buoyancy)
@@ -118,10 +122,14 @@ end
 #                          →  h / Cᵉʰ   for ℓᵉ ≫ h / Cᵉʰ.
 #
 # h = w★³ / Jᵇ is the local Deardorff depth already used by the convective length ℓᶜ = Cᶜ h.
-# Cᵉʰ = 0 leaves ℓᵉ unchanged.
+# Cᵉʰ = 0 leaves ℓᵉ unchanged, bitwise.
+#
+# The denominator is at least 1, and h ≤ 0 (no convection, where ℓᵉ is unused) is replaced by 1,
+# so the bound never makes NaN or Inf. That matters for reverse-mode gradients as well as values.
 @inline function bounded_penetration_length(ℓᵉ, h, Cᵉʰ)
-    ℓᵉ_bounded = ℓᵉ / (1 + Cᵉʰ * ℓᵉ / h)
-    return ifelse(Cᵉʰ == 0, ℓᵉ, ℓᵉ_bounded)
+    h⁺ = ifelse(h > 0, h, one(h))
+    ℓᵉ⁺ = max(zero(ℓᵉ), ℓᵉ)
+    return ℓᵉ / (1 + Cᵉʰ * ℓᵉ⁺ / h⁺)
 end
 
 @inline function convective_length_scaleᶜᶜᶠ(i, j, k, grid, closure, Cᶜ::Number, Cᵉ::Number, Cˢᵖ::Number,
