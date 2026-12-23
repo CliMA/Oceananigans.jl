@@ -1,5 +1,5 @@
 using Oceananigans.BuoyancyFormulations: z_dot_g_bᶜᶜᶜ, z_dot_g_bᶜᶜᶠ
-using Oceananigans.Grids: topology
+using Oceananigans.Grids: Bounded, topology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, PartialCellVerticalBoundaries
 using Oceananigans.Operators: Δzᶜᶜᶜ, Δzᶜᶜᶠ
 
@@ -28,14 +28,14 @@ at the top of the domain, so that kinetic, potential and free surface energy are
     fill_vertical_halos!(pHY′, i, j, grid)
 end
 
+@inline fill_vertical_halos!(pHY′, i, j, grid) = nothing
+
 # Local halo fills skip the corners of distributed grids, which the chain rule of z★ reads
-@inline function fill_vertical_halos!(pHY′, i, j, grid)
+@inline function fill_vertical_halos!(pHY′, i, j, grid::AbstractGrid{<:Any, <:Any, <:Any, <:Bounded})
     @inbounds pHY′[i, j, 0]           = pHY′[i, j, 1]
     @inbounds pHY′[i, j, grid.Nz + 1] = pHY′[i, j, grid.Nz]
     return nothing
 end
-
-@inline fill_vertical_halos!(pHY′, i, j, ::AbstractGrid{<:Any, <:Any, <:Any, <:Flat}) = nothing
 
 update_hydrostatic_pressure!(model; kwargs...) = update_hydrostatic_pressure!(model.grid, model; kwargs...)
 update_hydrostatic_pressure!(::AbstractGrid{<:Any, <:Any, <:Any, <:Flat}, model; kwargs...) = nothing
