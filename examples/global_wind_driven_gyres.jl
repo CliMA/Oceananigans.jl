@@ -85,7 +85,7 @@ z_faces = [-4000, -1500, -500, -100, 0]
 Nz = length(z_faces) - 1
 z = MutableVerticalDiscretization(z_faces)
 
-underlying_grid = TripolarGrid(arch; size=(Nx, Ny, Nz), z, halo=(8, 8, 5))
+underlying_grid = TripolarGrid(arch; size=(Nx, Ny, Nz), z, halo=(5, 5, 5))
 
 # ## Bathymetry from ETOPO1
 #
@@ -254,7 +254,7 @@ free_surface = SplitExplicitFreeSurface(grid; cfl=0.7, fixed_Δt=Δt)
 # swamp the wind-driven gyres and take years to adjust away, so the equator-to-pole
 # contrast enters only through the surface restoring.
 
-momentum_advection = WENOVectorInvariant()
+momentum_advection = WENOVectorInvariant(order=5)
 tracer_advection = WENO(order=7)
 buoyancy = SeawaterBuoyancy(equation_of_state=LinearEquationOfState(thermal_expansion=2e-4), constant_salinity=35)
 
