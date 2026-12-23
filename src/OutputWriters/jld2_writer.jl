@@ -21,25 +21,16 @@ mutable struct JLD2Writer{O, T, D, IF, IN, FS, KW} <: AbstractOutputWriter
     verbose :: Bool
     jld2_kw :: KW
     initialized :: Bool
+    asynchronous :: Bool
+    task :: Union{Nothing, Task}
+    written_iterations :: Set{String}
 end
 
 noinit(args...) = nothing
 ext(::Type{JLD2Writer}) = ".jld2"
 
 """
-    JLD2Writer(model, outputs; filename, schedule,
-               dir = ".",
-               indices = (:, :, :),
-               with_halos = true,
-               array_type = Array{Float32},
-               file_splitting = NoFileSplitting(),
-               overwrite_files = false,
-               init = noinit,
-               including = default_included_properties(model),
-               verbose = false,
-               part = 1,
-               compress = [Shuffle(), ZstdFilter(1)],
-               jld2_kw = Dict{Symbol, Any}())
+$(SIGNATURES)
 
 Construct a `JLD2Writer` for an Oceananigans `model` that writes `label, output` pairs
 in `outputs` to a JLD2 file.
@@ -118,6 +109,8 @@ Keyword arguments
 - `jld2_kw`: Dict of kwargs to be passed to `JLD2.jldopen` when data is written.
              A `:compress` entry here takes precedence over the `compress` keyword argument.
 
+- `asynchronous`: Write to disk on a background task while the simulation continues. Default: `false`.
+
 Example
 =======
 
@@ -188,7 +181,8 @@ function JLD2Writer(model, outputs; filename, schedule,
                     verbose = false,
                     part = 1,
                     compress = [Shuffle(), ZstdFilter(1)],
-                    jld2_kw = Dict{Symbol, Any}())
+                    jld2_kw = Dict{Symbol, Any}(),
+                    asynchronous = false)
 
     jld2_kw = Dict{Symbol, Any}(pairs(jld2_kw))
     get!(jld2_kw, :compress, compress)
@@ -212,7 +206,7 @@ function JLD2Writer(model, outputs; filename, schedule,
     # Note: file initialization is deferred until `initialize!(writer, model)` is called
     # (typically when `run!` is invoked on a Simulation containing this writer)
     return JLD2Writer(filepath, d_outputs, schedule, array_type, init,
-                      including, part, file_splitting, overwrite_files, verbose, jld2_kw, false)
+                      including, part, file_splitting, overwrite_files, verbose, jld2_kw, false, asynchronous, nothing, Set{String}())
 end
 
 # Inferring this for a concrete model type means inferring `serializeproperty!` for the
@@ -231,7 +225,7 @@ end
 # can be large immutable structs (for example, fields of a `KernelFunctionOperation` whose
 # kernel function holds many fields).
 Base.@nospecializeinfer function initialize_jld2_file!(filepath, init, jld2_kw, including,
-                                                      @nospecialize(outputs), @nospecialize(model))
+                                                       @nospecialize(outputs), @nospecialize(model))
     # Output is appended to an existing file, which already holds the metadata
     isfile(filepath) && return nothing
 
@@ -303,8 +297,11 @@ Base.@nospecializeinfer function initialize_jld2_file!(filepath, init, jld2_kw, 
     return nothing
 end
 
-initialize_jld2_file!(writer::JLD2Writer, model) =
+function initialize_jld2_file!(writer::JLD2Writer, model)
     initialize_jld2_file!(writer.filepath, writer.init, writer.jld2_kw, writer.including, writer.outputs, model)
+    find_written_iterations!(writer)
+    return nothing
+end
 
 # Measure the per-part metadata overhead by initializing a probe file in a scratch
 # directory, so the error can be thrown at construction time, before the actual
@@ -356,23 +353,22 @@ function Oceananigans.initialize!(writer::JLD2Writer, model)
     return nothing
 end
 
-function iteration_exists(filepath, iter=0)
-    file = jldopen(filepath, "r")
+# Opening a file costs more the more output it holds, so a writer reads this once per file
+function find_written_iterations!(writer::JLD2Writer)
+    empty!(writer.written_iterations)
+    isfile(writer.filepath) || return nothing
 
-    iter_exists = try
-        tᵢ = file["timeseries/t/$iter"]
-        true
-    catch # This can fail for various reasons:
-          #     the path does not exist, "t" does not exist...
-        false
-    finally
-        close(file)
+    jldopen(writer.filepath, "r") do file
+        haskey(file, "timeseries/t") && union!(writer.written_iterations, keys(file["timeseries/t"]))
     end
 
-    return iter_exists
+    return nothing
 end
 
+iteration_exists(writer::JLD2Writer, iteration) = string(iteration) in writer.written_iterations
+
 function Oceananigans.write_output!(writer::JLD2Writer, model)
+    wait(writer)
     model.clock.iteration == 0 && !has_initial_output(writer.schedule) && return nothing
 
     # Ensure the writer is initialized before writing
@@ -384,7 +380,7 @@ function Oceananigans.write_output!(writer::JLD2Writer, model)
     current_iteration = model.clock.iteration
 
     # Skip writes for iterations that are already present in the file.
-    if iteration_exists(writer.filepath, current_iteration)
+    if iteration_exists(writer, current_iteration)
         @warn "Iteration $current_iteration was found in $(writer.filepath). Skipping output writing."
     else # ok let's do this
 
@@ -404,7 +400,7 @@ function Oceananigans.write_output!(writer::JLD2Writer, model)
         # After a file split, the new file may already contain this iteration
         # (e.g., when picking up from a checkpoint that predates the latest output).
         # In that case, skip writing to avoid duplicate key errors.
-        if split_happened && iteration_exists(writer.filepath, current_iteration)
+        if split_happened && iteration_exists(writer, current_iteration)
             @warn "Iteration $current_iteration already exists in $(writer.filepath) after file split. Skipping."
             return nothing
         end
@@ -412,14 +408,19 @@ function Oceananigans.write_output!(writer::JLD2Writer, model)
         # Write output from `data`
         verbose && @info "Writing JLD2 output $(keys(writer.outputs)) to $(writer.filepath)..."
 
-        start_time, old_filesize = time_ns(), filesize(writer.filepath)
-        jld2output!(writer.filepath, model.clock.iteration, output_time(model.clock, writer.schedule), data, writer.jld2_kw)
-        end_time, new_filesize = time_ns(), filesize(writer.filepath)
+        t = output_time(model.clock, writer.schedule)
 
-        verbose && @info @sprintf("Writing done: time=%s, size=%s, Δsize=%s",
-                                  prettytime((end_time - start_time) / 1e9),
-                                  pretty_filesize(new_filesize),
-                                  pretty_filesize(new_filesize - old_filesize))
+        write_to_disk!(writer) do
+            start_time, old_filesize = time_ns(), filesize(writer.filepath)
+            jld2output!(writer.filepath, current_iteration, t, data, writer.jld2_kw)
+            push!(writer.written_iterations, string(current_iteration))
+            end_time, new_filesize = time_ns(), filesize(writer.filepath)
+
+            verbose && @info @sprintf("Writing done: time=%s, size=%s, Δsize=%s",
+                                      prettytime((end_time - start_time) / 1e9),
+                                      pretty_filesize(new_filesize),
+                                      pretty_filesize(new_filesize - old_filesize))
+        end
     end
 
     return nothing

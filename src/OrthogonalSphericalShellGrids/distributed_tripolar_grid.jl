@@ -2,6 +2,7 @@ using Oceananigans.BoundaryConditions: DCBC, DefaultBoundaryCondition, Distribut
 using Oceananigans.DistributedComputations:
     DistributedComputations,
     Distributed,
+    ReactantMPI,
     all_reduce,
     child_architecture,
     communication_buffers,
@@ -11,7 +12,6 @@ using Oceananigans.DistributedComputations:
     local_size,
     ranks
 using Oceananigans.Fields: Field, validate_boundary_conditions, validate_field_data, validate_indices
-
 using Oceananigans.Grids: Bounded, Connected, DistributedFoldedTopology, FaceFoldConnected, FaceFolded,
                           PencilFoldedTopology, RightFaceFolded, SlabFoldedTopology, TwoSided, topology
 using Oceananigans.Utils: Utils, StaticStridesOffsetArray
@@ -19,7 +19,8 @@ using Oceananigans.Utils: Utils, StaticStridesOffsetArray
 const DistributedTripolarGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} =
     OrthogonalSphericalShellGrid{FT, TX, TY, TZ, CZ, <:Tripolar, CC, FC, CF, FF, <:Distributed{<:Union{CPU, GPU}}}
 
-const MPITripolarGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} = OrthogonalSphericalShellGrid{FT, TX, TY, TZ, CZ, <:Tripolar, CC, FC, CF, FF, <:Distributed{<:Union{CPU, GPU}}}
+const MPITripolarGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} =
+    OrthogonalSphericalShellGrid{FT, TX, TY, TZ, CZ, <:Tripolar, CC, FC, CF, FF, <:Union{Distributed{<:Union{CPU, GPU}}, ReactantMPI}}
 const MPITripolarGridOfSomeKind{TY} = Union{MPITripolarGrid{<:Any, <:Any, TY},
     ImmersedBoundaryGrid{<:Any, <:Any, TY, <:Any, <:MPITripolarGrid}}
 
@@ -28,7 +29,7 @@ const PencilTRG = MPITripolarGridOfSomeKind{<:PencilFoldedTopology}
 const DistTRG   = MPITripolarGridOfSomeKind{<:DistributedFoldedTopology}
 
 """
-    TripolarGrid(arch::Distributed, FT::DataType = Float64; halo = (4, 4, 4), kwargs...)
+$(TYPEDSIGNATURES)
 
 Construct a tripolar grid on a distributed `arch`itecture.
 
@@ -43,7 +44,7 @@ Construct a tripolar grid on a distributed `arch`itecture.
     Note that partitioning only in `x`, e.g., `Distributed(CPU(), partition=Partition(4))`
     or `Distributed(CPU(), partition=Partition(4, 1))` is _not_ supported.
 """
-function TripolarGrid(arch::Distributed, FT::DataType=Float64;
+function TripolarGrid(arch::Distributed, FT::DataType = Oceananigans.defaults.FloatType;
                       halo=(4, 4, 4),
                       kwargs...)
 
@@ -53,7 +54,7 @@ function TripolarGrid(arch::Distributed, FT::DataType=Float64;
 end
 
 """
-    distribute_tripolar_grid(arch, global_grid)
+$(TYPEDSIGNATURES)
 
 Return the slice of the global tripolar `global_grid` owned by `arch`'s rank. The fold pairs points
 across the northern seam, so a tripolar grid is built globally and then partitioned. See

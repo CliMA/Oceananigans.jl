@@ -31,18 +31,19 @@ end
 update_hydrostatic_pressure!(model; kwargs...) = update_hydrostatic_pressure!(model.grid, model; kwargs...)
 update_hydrostatic_pressure!(::AbstractGrid{<:Any, <:Any, <:Any, <:Flat}, model; kwargs...) = nothing
 update_hydrostatic_pressure!(grid, model; kwargs...) =
-    update_hydrostatic_pressure!(model.pressures.pHY′, model.architecture, model.grid, model.buoyancy, model.tracers; kwargs...)
+    update_hydrostatic_pressure!(model.pressures.pHY′, model.architecture, model.grid, model.buoyancy, model.tracers, model.pressures.top_pressure; kwargs...)
 
 # Partial cell "algorithm"
 const PCB = PartialCellVerticalBoundaries
 const PCBIBG = ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:PCB}
 
-update_hydrostatic_pressure!(pHY′, arch, ibg::PCBIBG, buoyancy, tracers; parameters = surface_kernel_parameters(ibg.underlying_grid)) =
-    update_hydrostatic_pressure!(pHY′, arch, ibg.underlying_grid, buoyancy, tracers; parameters)
+update_hydrostatic_pressure!(pHY′, arch, ibg::PCBIBG, buoyancy, tracers, top_pressure; parameters = surface_kernel_parameters(ibg.underlying_grid)) =
+    update_hydrostatic_pressure!(pHY′, arch, ibg.underlying_grid, buoyancy, tracers, top_pressure; parameters)
 
+# Only a grid with an immersed top carries a `top_pressure`.
 # The vertical halos are filled over the same columns, which include the horizontal halos.
 # A periodic vertical direction is filled by the periodic halo fill.
-function update_hydrostatic_pressure!(pHY′, arch, grid, buoyancy, tracers; parameters = surface_kernel_parameters(grid))
+function update_hydrostatic_pressure!(pHY′, arch, grid, buoyancy, tracers, top_pressure; parameters = surface_kernel_parameters(grid))
     launch!(arch, grid, parameters, _update_hydrostatic_pressure!, pHY′, grid, buoyancy, tracers)
 
     if topology(grid, 3) !== Periodic
