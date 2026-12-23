@@ -680,6 +680,25 @@ bracket!(low, high, column, z) = _bracket!(get_backend(low), 16)(low, high, colu
     @test Array(high) == last.(expected)
 end
 
+@kernel function _double_shifted!(data, s)
+    i, j, k = @index(Global, NTuple)
+    data[i + s, j, k] = 2 * data[i + s, j, k]
+end
+
+# Without `@inbounds`, and with a traced offset, the bounds check of `StaticStridesOffsetArray` reaches Reactant's raising
+double_shifted!(c, s) = launch!(architecture(c.grid), c.grid, :xyz, _double_shifted!, c.data, s)
+
+@testset "Bounds-checked StaticStridesOffsetArray indexing inside a raised kernel" begin
+    grid = RectilinearGrid(ReactantState(); size = (4, 4, 2), extent = (1, 1, 1))
+    c = CenterField(grid)
+    set!(c, 1)
+    s = Reactant.ConcreteRNumber(0)
+    @test c.data isa StaticStridesOffsetArray
+    compiled_double! = @compile compile_options=reactant_compile_options() double_shifted!(c, s)
+    compiled_double!(c, s)
+    @test all(Array(interior(c)) .== 2)
+end
+
 @kernel function _store_adaptive_Δt!(c, td)
     i, j, k = @index(Global, NTuple)
     @inbounds c[i, j, k] = td.Δt

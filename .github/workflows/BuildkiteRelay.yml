@@ -15,7 +15,7 @@ permissions:
   statuses: write
 jobs:
   relay:
-    uses: JuliaCI/buildkite-pr-relay/.github/workflows/relay.yml@3540b0e1cb2b55836879ab251d02734167928838 # v2.1.1
+    uses: JuliaCI/buildkite-pr-relay/.github/workflows/relay.yml@ceaba4ff3070437f021471feb09331e25f9b6e01 # v2.1.2
     with:
       organization: clima
       pipeline: oceananigans
