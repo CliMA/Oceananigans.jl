@@ -200,7 +200,7 @@ end
 # Weight α^pq of the pair made of the center (i, j) and its corner (i + p + ½, j + q + ½)
 @inline α(i, j, w, p, q) =
     @inbounds  D₄(p) * (A₄(q) * w.αx[i, j, 1] + E₄(q) * w.tαx[i, j, 1]) +
-                       (A₄(p) * w.αy[i, j, 1] + E₄(p) * w.tαy[i, j, 1]) * D₄(q) -
+               D₄(q) * (A₄(p) * w.αy[i, j, 1] + E₄(p) * w.tαy[i, j, 1]) -
                D₄(p) * D₄(q) * w.αxy[i, j, 1] +
                E₄(p) * E₄(q) * w.αe[i, j, 1]
 
