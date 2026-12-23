@@ -477,3 +477,52 @@ run_active_cells_map_distributed_grid(fold_topology, pivot, Rx, Ry) = """
         @test all(ηs .≈ ηp)
     end
 end
+
+tripolar_coriolis_pressure_script(fold_topology, pivot) = """
+    using MPI
+    MPI.Init(threadlevel=:multiple)
+    using Test
+
+    include($(repr(distributed_tests_utils)))
+
+    using Oceananigans.Coriolis: OrientedPotential
+    using Oceananigans.TimeSteppers: update_state!, time_step!
+
+    buoyancy(λ, φ, z) = 1e-5 * z + 1e-2 * cosd(φ)^2 * exp(z / 500) + 2e-3 * sind(4λ) * cosd(φ) * exp(z / 300)
+
+    function coriolis_pressure_model(arch)
+        grid = TripolarGrid(arch; size = (40, 40, 2), z = (-1000, 0), halo = (4, 4, 4), fold_topology = $fold_topology, pivot = $pivot)
+        grid = analytical_immersed_tripolar_grid(grid)
+        scheme = OrientedPotential(grid)
+        model = HydrostaticFreeSurfaceModel(grid; coriolis = HydrostaticSphericalCoriolis(; scheme), tracers = :b, buoyancy = BuoyancyTracer(),
+                                            momentum_advection = nothing, free_surface = ExplicitFreeSurface())
+        set!(model, b = buoyancy, u = (λ, φ, z) -> sind(7λ) * cosd(φ), v = (λ, φ, z) -> cosd(5λ) * sind(2φ))
+        update_state!(model)
+        return model
+    end
+
+    serial_model = coriolis_pressure_model(CPU())
+    serial = deepcopy(serial_model.coriolis.scheme)
+    for _ in 1:10; time_step!(serial_model, 10); end
+    @test maximum(abs, interior(serial.pressure)) > 0
+
+    for partition in (Partition(1, 4), Partition(2, 2))
+        distributed_model = coriolis_pressure_model(Distributed(CPU(); partition))
+        distributed = distributed_model.coriolis.scheme
+        @test reconstruct_global_field(distributed.orientation.x) == serial.orientation.x
+        @test reconstruct_global_field(distributed.orientation.y) == serial.orientation.y
+        @test reconstruct_global_field(distributed.weights.x) == serial.weights.x
+        @test reconstruct_global_field(distributed.pressure) == serial.pressure
+        @test reconstruct_global_field(distributed.streamfunction) == serial.streamfunction
+
+        # the velocities also read the two fields across the edges of the subdomains
+        for _ in 1:10; time_step!(distributed_model, 10); end
+        @test maximum(abs, interior(serial_model.velocities.u)) < 10
+        @test interior(reconstruct_global_field(distributed_model.velocities.u)) ≈ interior(serial_model.velocities.u)
+        @test interior(reconstruct_global_field(distributed_model.velocities.v)) ≈ interior(serial_model.velocities.v)
+    end
+"""
+
+@testset "Test distributed TripolarGrid OrientedPotential $fold_topology..." for (fold_topology, pivot) in fold_topologies
+    run_mpi_script(tripolar_coriolis_pressure_script(fold_topology, pivot), 4)
+end

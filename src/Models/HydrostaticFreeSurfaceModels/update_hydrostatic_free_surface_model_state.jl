@@ -3,7 +3,7 @@ using Oceananigans.Advection: update_adaptive_timesteps!, update_bounds_preservi
 using Oceananigans.Biogeochemistry: update_biogeochemical_state!
 using Oceananigans.BoundaryConditions: fill_halo_regions!, update_boundary_conditions!
 using Oceananigans.BuoyancyFormulations: compute_buoyancy_gradients!
-using Oceananigans.Coriolis: compute_coriolis_prognostic_tendencies!, step_coriolis_prognostics!
+using Oceananigans.Coriolis: compute_coriolis_auxiliary_fields!, compute_coriolis_prognostic_tendencies!, step_coriolis_prognostics!
 using Oceananigans.Fields: compute!
 using Oceananigans.Forcings: compute_forcing!
 using Oceananigans.Grids: horizontally_extended_interior_kernel_parameters, surface_kernel_parameters,
@@ -81,6 +81,7 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
 
     @apply_regionally begin
         update_adaptive_timesteps!(model.advection, model)
+        compute_coriolis_auxiliary_fields!(model.coriolis, model)
         compute_momentum_tendencies!(model, callbacks)
         compute_coriolis_prognostic_tendencies!(model.coriolis, model)
 

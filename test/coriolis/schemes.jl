@@ -2,11 +2,15 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Oceananigans.Advection: EnergyConserving, EnstrophyConserving, horizontal_advection_U, horizontal_advection_V
 using Oceananigans.Coriolis: fᶜᶜᵃ, fᶠᶠᵃ, HydrostaticFormulation, TriadScheme, ActiveWeightedEnergyConserving, ActiveWeightedEnstrophyConserving, DualGridScheme
+using Oceananigans.Coriolis: OrientedPotential, compute_weights!, compute_coriolis_auxiliary_fields!,
+                             energy_conserving_f_flux_xᶠᶜᶜ, energy_conserving_f_flux_yᶜᶠᶜ
 using Oceananigans.Coriolis: 𝒯⁺⁺, 𝒯⁻⁺, 𝒯⁺⁻, 𝒯⁻⁻
 using Oceananigans.Operators: Ayᶜᶠᶜ, Ayᶠᶜᶜ, Axᶠᶜᶜ, Δxᶠᶜᶜ, Δyᶜᶠᶜ, Vᶠᶜᶜ, Vᶜᶠᶜ, Azᶜᶜᶜ
-using Oceananigans.Grids: peripheral_node
+using Oceananigans.Grids: peripheral_node, inactive_node
+using Oceananigans.BoundaryConditions: UPivot, TPivot, FPivot
 using Oceananigans.ImmersedBoundaries: PartialCellBottom
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: update_zstar_scaling!
+using Dates: Second
 using Random: Random
 
 #####
@@ -593,6 +597,326 @@ function energy_growth_with_partial_cells(scheme, timestepper; N=24, steps=500, 
     return total_energy(model) / E₀
 end
 
+
+#####
+##### OrientedPotential: energy-neutral increment, potential-vorticity consistency, no null modes
+#####
+
+@inline function coriolis_pressure_increment_work_u(i, j, k, grid, coriolis, U)
+    increment = - x_f_cross_U(i, j, k, grid, coriolis, U) - energy_conserving_f_flux_xᶠᶜᶜ(i, j, k, grid, coriolis, U[2])
+    return ifelse(peripheral_node(i, j, k, grid, Face(), Center(), Center()), zero(grid), Vᶠᶜᶜ(i, j, k, grid) * U[1][i, j, k] * increment)
+end
+
+@inline function coriolis_pressure_increment_work_v(i, j, k, grid, coriolis, U)
+    increment = - y_f_cross_U(i, j, k, grid, coriolis, U) + energy_conserving_f_flux_yᶜᶠᶜ(i, j, k, grid, coriolis, U[1])
+    return ifelse(peripheral_node(i, j, k, grid, Center(), Face(), Center()), zero(grid), Vᶜᶠᶜ(i, j, k, grid) * U[2][i, j, k] * increment)
+end
+
+function prescribe_orientation!(scheme, Dx, Dy)
+    set!(scheme.orientation.x, Dx)
+    set!(scheme.orientation.y, Dy)
+    compute_weights!(scheme)
+    return nothing
+end
+
+# The increment does no work on any velocity, with land, z⋆ thicknesses and a spatially varying orientation
+function test_coriolis_pressure_energy_neutrality(FT, arch)
+    Random.seed!(1)
+    underlying_grid = LatitudeLongitudeGrid(arch, FT; size = (16, 12, 3), longitude = (0, 64), latitude = (10, 58),
+                                            z = MutableVerticalDiscretization([-300, -200, -100, 0]))
+    bottom = Array(-300 .+ 250 .* (rand(16, 12) .< 0.2))
+    grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(on_architecture(arch, FT.(bottom))))
+    scheme = OrientedPotential(grid)
+    model = HydrostaticFreeSurfaceModel(grid; coriolis = HydrostaticSphericalCoriolis(FT; scheme), buoyancy = BuoyancyTracer(),
+                                        tracers = :b, vertical_coordinate = ZStarCoordinate(), momentum_advection = nothing,
+                                        free_surface = ExplicitFreeSurface())
+    set!(model, u = (λ, φ, z) -> randn(), v = (λ, φ, z) -> randn(), b = (λ, φ, z) -> 1e-3 * (z + randn()),
+                η = (λ, φ, z) -> randn())
+    update_state!(model)
+    Dx = interior(scheme.orientation.x)
+    @test minimum(Dx) < 0 < maximum(Dx)
+    Wu = Field(KernelFunctionOperation{Face, Center, Center}(coriolis_pressure_increment_work_u, grid, model.coriolis, model.velocities))
+    Wv = Field(KernelFunctionOperation{Center, Face, Center}(coriolis_pressure_increment_work_v, grid, model.coriolis, model.velocities))
+    compute!(Wu); compute!(Wv)
+    work = sum(Wu) + sum(Wv)
+    scale = sum(abs, Wu) + sum(abs, Wv)
+    @test scale > 0
+    @test abs(work) / scale < 100 * eps(FT)
+    return nothing
+end
+
+# The increment does no work across the fold of a tripolar grid, with open ocean on the fold. The points on the fold are stored twice.
+function test_coriolis_pressure_energy_neutrality_across_fold(FT, arch, fold_topology, pivot)
+    Random.seed!(5)
+    distance(λ, φ, λ₀) = max(abs(mod(λ - λ₀ + 180, 360) - 180) * cosd(φ), abs(φ - 55))
+    islands(λ, φ) = min(distance(λ, φ, 70), distance(λ, φ, 250)) < 8 || φ < -70 ? 100 : -1000 + 500 * sind(3λ) * cosd(φ)
+    grid = ImmersedBoundaryGrid(TripolarGrid(arch, FT; size = (40, 30, 2), z = (-1500, 0), halo = (4, 4, 4), fold_topology, pivot), GridFittedBottom(islands))
+    scheme = OrientedPotential(grid; schedule = nothing)
+    model = HydrostaticFreeSurfaceModel(grid; coriolis = HydrostaticSphericalCoriolis(FT; scheme), buoyancy = nothing, tracers = (),
+                                        momentum_advection = nothing, free_surface = ExplicitFreeSurface())
+    prescribe_orientation!(scheme, rand((-1, 1), 40, 30, 1), rand((-1, 1), 40, 30, 1))
+    set!(model, u = (λ, φ, z) -> randn(), v = (λ, φ, z) -> randn())
+    fill_halo_regions!(model.velocities)
+    compute_coriolis_auxiliary_fields!(model.coriolis, model)
+    Wu = Field(KernelFunctionOperation{Face, Center, Center}(coriolis_pressure_increment_work_u, grid, model.coriolis, model.velocities))
+    Wv = Field(KernelFunctionOperation{Center, Face, Center}(coriolis_pressure_increment_work_v, grid, model.coriolis, model.velocities))
+    compute!(Wu); compute!(Wv)
+    Wu, Wv = Array(interior(Wu)), Array(interior(Wv))
+    on_fold = fold_topology === CenterFolded ? Wu : Wv
+    on_fold[:, end, :] ./= 2
+    @test sum(abs, on_fold[:, end, :]) > 0
+    @test abs(sum(Wu) + sum(Wv)) < 100 * eps(FT) * (sum(abs, Wu) + sum(abs, Wv))
+    return nothing
+end
+
+# The pattern v = (-1)ⁱ, invisible to the four-point average, has a Coriolis tendency, and the Coriolis tendency of a
+# nondivergent flow has no circulation
+function test_coriolis_pressure_null_mode_and_circulation(FT, arch)
+    grid = RectilinearGrid(arch, FT; size = (8, 8, 1), x = (0, 8), y = (0, 8), z = (0, 1), topology = (Periodic, Periodic, Bounded))
+    oriented_scheme = OrientedPotential(grid)
+    prescribe_orientation!(oriented_scheme, 1, -1)
+    for (scheme, coupled) in ((EnergyConserving(), false), (oriented_scheme, true))
+        model = HydrostaticFreeSurfaceModel(grid; coriolis = FPlane(FT; f = 1, scheme), momentum_advection = nothing,
+                                            buoyancy = nothing, tracers = (), free_surface = ExplicitFreeSurface())
+        set!(model, v = (x, y, z) -> cospi(x - 1/2))
+        update_state!(model)
+        tendency = Field(KernelFunctionOperation{Face, Center, Center}(x_f_cross_U, grid, model.coriolis, model.velocities))
+        compute!(tendency)
+        @test (maximum(abs, tendency) > 0.5) == coupled
+
+        Random.seed!(2)
+        ψ = Field{Face, Face, Center}(grid)
+        set!(ψ, randn(8, 8, 1))
+        fill_halo_regions!(ψ)
+        set!(model, u = - ∂y(ψ), v = ∂x(ψ))
+        update_state!(model)
+        Gu = Field(KernelFunctionOperation{Face, Center, Center}(x_f_cross_U, grid, model.coriolis, model.velocities))
+        Gv = Field(KernelFunctionOperation{Center, Face, Center}(y_f_cross_U, grid, model.coriolis, model.velocities))
+        compute!(Gu); compute!(Gv)
+        circulation = Field(∂x(Gv) - ∂y(Gu))
+        vorticity = Field(∂x(model.velocities.v) - ∂y(model.velocities.u))
+        @test maximum(abs, circulation) < 100 * eps(FT) * maximum(abs, vorticity)
+    end
+    return nothing
+end
+
+# The grid-scale velocities rotate at f on square cells, and no velocity rotates faster than f, also while the orientation moves
+# between two signs: the operator is normal, so that the norm of its repeated application to a random velocity converges to the
+# fastest rotation from below
+function test_coriolis_pressure_rotation_rate(FT, arch)
+    grid = RectilinearGrid(arch, FT; size = (16, 16, 1), x = (0, 16), y = (0, 16), z = (0, 1), topology = (Periodic, Periodic, Bounded))
+    for Dx in (1, -1, 1/3), Dy in (1, -1, -2/3)
+        scheme = OrientedPotential(grid)
+        prescribe_orientation!(scheme, Dx, Dy)
+        model = HydrostaticFreeSurfaceModel(grid; coriolis = FPlane(FT; f = 1, scheme), momentum_advection = nothing,
+                                            buoyancy = nothing, tracers = (), free_surface = ExplicitFreeSurface())
+        Gu = Field(KernelFunctionOperation{Face, Center, Center}(x_f_cross_U, grid, model.coriolis, model.velocities))
+        Gv = Field(KernelFunctionOperation{Center, Face, Center}(y_f_cross_U, grid, model.coriolis, model.velocities))
+
+        function rotation_rate(u, v)
+            set!(model; u, v)
+            update_state!(model)
+            compute!(Gu); compute!(Gv)
+            u′, v′ = Array(interior(Gu)), Array(interior(Gv))
+            return u′, v′, sqrt((sum(abs2, u′) + sum(abs2, v′)) / (sum(abs2, u) + sum(abs2, v)))
+        end
+
+        stripes_x = FT[(-1)^i for i in 1:16, j in 1:16, k in 1:1]
+        stripes_y = FT[(-1)^j for i in 1:16, j in 1:16, k in 1:1]
+        for (u, v) in ((zero(stripes_x), stripes_x), (stripes_y, zero(stripes_y)), (stripes_x .* stripes_y, zero(stripes_x)))
+            abs(Dx) == abs(Dy) == 1 && @test rotation_rate(u, v)[3] ≈ 1
+        end
+
+        Random.seed!(3)
+        u, v = randn(FT, 16, 16, 1), randn(FT, 16, 16, 1)
+        for _ in 1:20
+            u, v, rate = rotation_rate(u, v)
+            @test rate < 1 + 100 * eps(FT)
+        end
+    end
+    return nothing
+end
+
+# The signs are those of the thermal-wind shear between the surface and the bottom
+function test_coriolis_pressure_orientation(FT, arch)
+    grid = RectilinearGrid(arch, FT; size = (8, 8, 4), x = (0, 8e5), y = (0, 8e5), z = (-1000, 0), topology = (Bounded, Bounded, Bounded))
+    for f in (1e-4, -1e-4), U in (1, -1), V in (1, -1)
+        model = HydrostaticFreeSurfaceModel(grid; coriolis = FPlane(FT; f, scheme = OrientedPotential(grid)), momentum_advection = nothing,
+                                            buoyancy = BuoyancyTracer(), tracers = :b, free_surface = ExplicitFreeSurface())
+        set!(model, b = (x, y, z) -> 1e-5 * z + 1e-4 * f * (V * x - U * y))
+        update_state!(model)
+        Dx, Dy = model.coriolis.scheme.orientation
+        @test all(Array(interior(Dx)) .== U)
+        @test all(Array(interior(Dy)) .== V)
+    end
+    return nothing
+end
+
+# The orientation moves to new signs as S + (D(tᵤ) - S) exp(-(t - tᵤ) / τ), without a jump at the updates, and the weights follow it
+function test_coriolis_pressure_orientation_adjustment(FT, arch)
+    grid = RectilinearGrid(arch, FT; size = (8, 8, 4), x = (0, 8e5), y = (0, 8e5), z = (-1000, 0), topology = (Periodic, Bounded, Bounded))
+    τ = 1000
+    scheme = OrientedPotential(grid; schedule = TimeInterval(500), adjustment_time = τ)
+    model = HydrostaticFreeSurfaceModel(grid; coriolis = FPlane(FT; f = 1e-4, scheme), momentum_advection = nothing, buoyancy = BuoyancyTracer(),
+                                        tracers = :b, free_surface = ExplicitFreeSurface(gravitational_acceleration = 1))
+    front(x, y, z) = 1e-9 * y * (1 + z / 1000)
+    set!(model, b = (x, y, z) -> 1e-5 * z + front(x, y, z))
+    @test all(Array(interior(scheme.orientation.x)) .== -1)
+
+    for _ in 1:2
+        time_step!(model, 100)
+    end
+    set!(model, b = (x, y, z) -> 1e-5 * z - front(x, y, z))
+
+    for _ in 3:10
+        time_step!(model, 100)
+        t = model.clock.time
+        expected = t < 500 ? -1 : 1 - 2 * exp(- (t - 500) / τ)
+        Dx = Array(interior(scheme.orientation.x))
+        @test all(isapprox.(Dx, expected, rtol = sqrt(eps(FT))))
+        @test all(Array(interior(scheme.orientation.y)) .== 1)
+        @test Array(interior(scheme.weights.x)) ≈ Dx ./ 256
+    end
+    return nothing
+end
+
+# A state saved without the time of an update keeps its orientation after the restore, also when the model was set with another
+# state, and the orientation moves from it to the new signs without a jump
+function test_coriolis_pressure_restore_without_update_time(FT, arch)
+    grid = RectilinearGrid(arch, FT; size = (8, 8, 4), x = (0, 8e5), y = (0, 8e5), z = (-1000, 0), topology = (Periodic, Bounded, Bounded))
+    τ = 1000
+    saved = OrientedPotential(grid; schedule = nothing)
+    prescribe_orientation!(saved, 1, 1)
+    scheme = OrientedPotential(grid; schedule = TimeInterval(500), adjustment_time = τ)
+    model = HydrostaticFreeSurfaceModel(grid; coriolis = FPlane(FT; f = 1e-4, scheme), momentum_advection = nothing, buoyancy = BuoyancyTracer(),
+                                        tracers = :b, free_surface = ExplicitFreeSurface(gravitational_acceleration = 1))
+    set!(model, b = (x, y, z) -> 1e-5 * z + 1e-9 * y * (1 + z / 1000))
+    @test all(Array(interior(scheme.orientation.x)) .== -1)
+
+    Oceananigans.restore_prognostic_state!(model.coriolis, (; orientation = Oceananigans.prognostic_state(saved.orientation)))
+    model.clock.iteration = 10
+    model.clock.time = 1000
+    update_state!(model)
+    @test all(Array(interior(scheme.orientation.x)) .== 1)
+
+    time_step!(model, 100)
+    @test all(isapprox.(Array(interior(scheme.orientation.x)), -1 + 2 * exp(- 100 / τ), rtol = sqrt(eps(FT))))
+    return nothing
+end
+
+# The Coriolis term of a velocity that is uniform in depth is uniform in depth, for every orientation: the vertical modes of a
+# flat ocean do not exchange energy
+function test_coriolis_pressure_vertical_modes(FT, arch)
+    Random.seed!(4)
+    grid = RectilinearGrid(arch, FT; size = (8, 8, 3), x = (0, 8e5), y = (0, 8e5), z = [-1000, -300, -100, 0], topology = (Periodic, Periodic, Bounded))
+    scheme = OrientedPotential(grid)
+    model = HydrostaticFreeSurfaceModel(grid; coriolis = FPlane(FT; f = 1e-4, scheme), momentum_advection = nothing,
+                                        buoyancy = nothing, tracers = (), free_surface = ExplicitFreeSurface())
+    prescribe_orientation!(scheme, rand((-1, 1), 8, 8, 1), rand((-1, 1), 8, 8, 1))
+    set!(model, u = repeat(randn(FT, 8, 8), 1, 1, 3), v = repeat(randn(FT, 8, 8), 1, 1, 3))
+    update_state!(model)
+    for (location, coriolis_term) in (((Face, Center, Center), x_f_cross_U), ((Center, Face, Center), y_f_cross_U))
+        tendency = Field(KernelFunctionOperation{location...}(coriolis_term, grid, model.coriolis, model.velocities))
+        compute!(tendency)
+        G = Array(interior(tendency))
+        @test maximum(abs, G .- G[:, :, 1:1]) < 100 * eps(FT) * maximum(abs, G)
+    end
+    return nothing
+end
+
+# The orientation follows the shear also over a sloping bottom, whatever the orientation stored before
+function test_coriolis_pressure_orientation_over_topography(FT, arch)
+    underlying_grid = RectilinearGrid(arch, FT; size = (8, 8, 4), x = (0, 8e3), y = (0, 8e3), z = (-1000, 0), topology = (Periodic, Bounded, Bounded))
+    grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom((x, y) -> -1000 + x / 10); active_cells_map = true)
+    for initial in (1, -1)
+        scheme = OrientedPotential(grid)
+        model = HydrostaticFreeSurfaceModel(grid; coriolis = FPlane(FT; f = 1e-4, scheme), momentum_advection = nothing,
+                                            buoyancy = BuoyancyTracer(), tracers = :b, free_surface = ExplicitFreeSurface())
+        prescribe_orientation!(scheme, initial, initial)
+        set!(model, b = (x, y, z) -> 1e-5 * (z + y / 1e3 * (1 + z / 1000)))
+        update_state!(model)
+        @test all(Array(interior(scheme.orientation.x)) .== -1)
+    end
+    return nothing
+end
+
+# The orientation of the reflection about the equator of a state is the reflection of its orientation: Dˣ is even, Dʸ is odd
+function test_coriolis_pressure_mirror_symmetry(FT, arch)
+    grid = LatitudeLongitudeGrid(arch, FT; size = (12, 16, 4), longitude = (0, 60), latitude = (-40, 40), z = (-1000, 0))
+    model = HydrostaticFreeSurfaceModel(grid; coriolis = HydrostaticSphericalCoriolis(FT; scheme = OrientedPotential(grid)), momentum_advection = nothing,
+                                        buoyancy = BuoyancyTracer(), tracers = :b, free_surface = ExplicitFreeSurface())
+    set!(model, b = (λ, φ, z) -> 1e-5 * (z + 100 * cosd(φ)^2 * (1 + z / 1000) + 10 * sind(6λ) * cosd(3φ)))
+    update_state!(model)
+    Dx = Array(interior(model.coriolis.scheme.orientation.x))
+    Dy = Array(interior(model.coriolis.scheme.orientation.y))
+    return Dx ≈ reverse(Dx, dims = 2) && Dy ≈ -reverse(Dy, dims = 2)
+end
+
+# The buoyancy gradient changes sign between the last update of the orientation and the first checkpoint, and the orientation
+# moves to the new signs at the second checkpoint
+function test_coriolis_pressure_checkpoint_restart(FT, arch)
+    grid = RectilinearGrid(arch, FT; size = (8, 8, 4), x = (0, 8e4), y = (0, 8e4), z = (-1000, 0), topology = (Periodic, Bounded, Bounded))
+    dir = mktempdir()
+    prefix = "coriolis_pressure_$FT"
+    front(x, y, z) = 1e-9 * y * (1 + z / 1000)
+
+    function front_simulation()
+        scheme = OrientedPotential(grid; schedule = TimeInterval(400), adjustment_time = 300)
+        model = HydrostaticFreeSurfaceModel(grid; coriolis = FPlane(FT; f = 1e-4, scheme), momentum_advection = nothing, tracers = :b,
+                                            buoyancy = BuoyancyTracer(), free_surface = ExplicitFreeSurface(gravitational_acceleration = 1),
+                                            forcing = (; b = (x, y, z, t) -> - front(x, y, z) / 450))
+        set!(model, b = (x, y, z) -> 1e-5 * z + front(x, y, z), v = (x, y, z) -> (-1)^round(Int, x / 1e4 - 1/2) * sinpi(y / 8e4) / 10)
+        simulation = Simulation(model; Δt = 100, stop_iteration = 15, verbose = false)
+        simulation.output_writers[:checkpointer] = Checkpointer(model; schedule = IterationInterval(5), dir, prefix, cleanup = false)
+        return simulation
+    end
+
+    uninterrupted = front_simulation()
+    run!(uninterrupted)
+    Dx = Array(interior(uninterrupted.model.coriolis.scheme.orientation.x))
+    @test any(D -> 0 < abs(D) < 1, Dx)
+
+    for pickup in (10, 5)
+        restarted = front_simulation()
+        run!(restarted; pickup)
+
+        schedules = map(simulation -> simulation.model.coriolis.scheme.schedule, (restarted, uninterrupted))
+        @test schedules[1].first_actuation_time == schedules[2].first_actuation_time
+        @test schedules[1].actuations == schedules[2].actuations > 0
+        @test Array(interior(restarted.model.coriolis.scheme.orientation.x)) == Dx
+        @test Array(interior(restarted.model.velocities.u)) == Array(interior(uninterrupted.model.velocities.u))
+        @test Array(interior(restarted.model.velocities.v)) == Array(interior(uninterrupted.model.velocities.v))
+    end
+
+    rm(dir; recursive = true)
+end
+
+function test_coriolis_pressure_grid_requirements(FT, arch)
+    extent = (x = (0, 1), y = (0, 1), z = (-1, 0))
+    @test_throws ArgumentError OrientedPotential(RectilinearGrid(arch, FT; size = (8, 8, 2), halo = (2, 3, 3), extent...))
+    @test_throws ArgumentError OrientedPotential(RectilinearGrid(arch, FT; size = (8, 8, 2), halo = (3, 2, 3), extent...))
+    @test_throws ArgumentError OrientedPotential(RectilinearGrid(arch, FT; size = (8, 2), x = (0, 1), z = (-1, 0), topology = (Periodic, Flat, Bounded)))
+    return nothing
+end
+
+# The orientation is updated at the same steps with a clock in dates and with a clock in seconds
+function test_coriolis_pressure_date_time_clock(FT, arch)
+    grid = RectilinearGrid(arch, FT; size = (8, 8, 4), x = (0, 8e4), y = (0, 8e4), z = (-1000, 0), topology = (Periodic, Bounded, Bounded))
+    updates = map(((0.0, 200), (DateTime(2000), Second(200)))) do (time, interval)
+        scheme = OrientedPotential(grid; schedule = TimeInterval(interval))
+        model = HydrostaticFreeSurfaceModel(grid; clock = Clock(; time), coriolis = FPlane(FT; f = 1e-4, scheme), momentum_advection = nothing,
+                                            buoyancy = BuoyancyTracer(), tracers = :b, free_surface = ExplicitFreeSurface(gravitational_acceleration = 1))
+        set!(model, b = (x, y, z) -> 1e-5 * z)
+        map(1:5) do _
+            time_step!(model, 100)
+            scheme.schedule.actuations
+        end
+    end
+    @test updates[1] == updates[2]
+    @test last(updates[1]) > 0
+    return nothing
+end
+
 #####
 ##### 1. Instantiation tests for new scheme types
 #####
@@ -698,6 +1022,62 @@ for arch in archs
                 @test energy_growth_with_partial_cells(EnergyConserving(), timestepper; momentum_advection,
                                                        gravitational_acceleration=9.81, amplitude=2, Δt=30, steps=4000) < 1
             end
+        end
+    end
+
+    for FT in float_types
+        @testset "OrientedPotential energy neutrality [$FT]" begin
+            test_coriolis_pressure_energy_neutrality(FT, arch)
+        end
+
+        for (fold_topology, pivot) in ((CenterFolded, UPivot), (CenterFolded, TPivot), (FaceFolded, FPivot))
+            @testset "OrientedPotential energy neutrality across the fold [$FT, $pivot]" begin
+                test_coriolis_pressure_energy_neutrality_across_fold(FT, arch, fold_topology, pivot)
+            end
+        end
+
+        @testset "OrientedPotential null mode and circulation [$FT]" begin
+            test_coriolis_pressure_null_mode_and_circulation(FT, arch)
+        end
+
+        @testset "OrientedPotential rotation rate [$FT]" begin
+            test_coriolis_pressure_rotation_rate(FT, arch)
+        end
+
+        @testset "OrientedPotential orientation [$FT]" begin
+            test_coriolis_pressure_orientation(FT, arch)
+        end
+
+        @testset "OrientedPotential orientation adjustment [$FT]" begin
+            test_coriolis_pressure_orientation_adjustment(FT, arch)
+        end
+
+        @testset "OrientedPotential restore without update time [$FT]" begin
+            test_coriolis_pressure_restore_without_update_time(FT, arch)
+        end
+
+        @testset "OrientedPotential vertical modes [$FT]" begin
+            test_coriolis_pressure_vertical_modes(FT, arch)
+        end
+
+        @testset "OrientedPotential orientation over topography [$FT]" begin
+            test_coriolis_pressure_orientation_over_topography(FT, arch)
+        end
+
+        @testset "OrientedPotential mirror symmetry [$FT]" begin
+            @test test_coriolis_pressure_mirror_symmetry(FT, arch)
+        end
+
+        @testset "OrientedPotential checkpoint restart [$FT]" begin
+            test_coriolis_pressure_checkpoint_restart(FT, arch)
+        end
+
+        @testset "OrientedPotential grid requirements [$FT]" begin
+            test_coriolis_pressure_grid_requirements(FT, arch)
+        end
+
+        @testset "OrientedPotential DateTime clock [$FT]" begin
+            test_coriolis_pressure_date_time_clock(FT, arch)
         end
     end
 
