@@ -37,7 +37,7 @@ Keyword arguments
 =================
 
 - `formulation`: weights of the potentials, `:simplified`, with the profile `(1, 3, 3, 1)` across the lines, or
-  `:complete_weights`, with profiles that depend on the aspect ratio of the cell and an even part. Default: `:simplified`.
+  `:complete_weights`, with profiles that depend on the aspect ratio of the cell and an even part. Default: `:complete_weights`.
 - `schedule`: at which the scheme computes the new signs `(ςˣ, ςʸ)` towards which the orientation relaxes.
   Default: `TimeInterval(1day)`. A clock in dates needs a `TimeInterval` of a `Dates.Period`. With
   `schedule = nothing` the orientation is not updated.
@@ -53,7 +53,7 @@ References
 Silvestri, S., et al. (2026). Oriented potentials: an energy-conserving C-grid Coriolis operator free of null modes. Submitted to the
 Journal of Advances in Modeling Earth Systems.
 """
-function OrientedPotential(grid; formulation = :simplified, schedule = TimeInterval(1day), filter_width = 6, adjustment_time = 5day)
+function OrientedPotential(grid; formulation = :complete_weights, schedule = TimeInterval(1day), filter_width = 6, adjustment_time = 5day)
     validate_oriented_potential_grid(grid)
     formulation ∈ (:simplified, :complete_weights) || throw(ArgumentError("formulation must be :simplified or :complete_weights, not :$formulation."))
 
