@@ -50,7 +50,7 @@ of at least three cells along them.
 References
 ==========
 
-Silvestri, S., et al. (2026). Oriented potentials: an energy-conserving C-grid Coriolis term free of null modes. Submitted to the
+Silvestri, S., et al. (2026). Oriented potentials: an energy-conserving C-grid Coriolis operator free of null modes. Submitted to the
 Journal of Advances in Modeling Earth Systems.
 """
 function OrientedPotential(grid; formulation = :simplified, schedule = TimeInterval(1day), filter_width = 6, adjustment_time = 5day)
