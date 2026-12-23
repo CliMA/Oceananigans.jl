@@ -35,12 +35,12 @@ end
 
 function plan_forward_transform(A::CuArray, ::Union{Bounded, Periodic}, dims, planner_flag)
     length(dims) == 0 && return nothing
-    return CUDA.CUFFT.plan_fft!(A, dims)
+    return cuFFT.plan_fft!(A, dims)
 end
 
 function plan_backward_transform(A::CuArray, ::Union{Bounded, Periodic}, dims, planner_flag)
     length(dims) == 0 && return nothing
-    return CUDA.CUFFT.plan_ifft!(A, dims)
+    return cuFFT.plan_ifft!(A, dims)
 end
 
 plan_backward_transform(A::Union{Array, CuArray}, ::Flat, args...) = nothing

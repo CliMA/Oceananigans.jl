@@ -81,7 +81,8 @@ VectorInvariant
 """
 function VectorInvariant(; vorticity_scheme = EnstrophyConserving(),
                            vorticity_stencil = VelocityStencil(),
-                           vertical_advection_scheme = EnergyConserving(),
+                           vertical_scheme = nothing,
+                           vertical_advection_scheme = isnothing(vertical_scheme) ? EnergyConserving() : vertical_scheme,
                            divergence_scheme = vertical_advection_scheme,
                            kinetic_energy_gradient_scheme = divergence_scheme,
                            upwinding = OnlySelfUpwinding(; cross_scheme = divergence_scheme),
@@ -126,7 +127,7 @@ const VectorInvariantKineticEnergyUpwinding     = VectorInvariant{<:Any, <:Any, 
 const VectorInvariantCrossVerticalUpwinding     = VectorInvariant{<:Any, <:Any, <:Any, <:Any, <:Any,  <:Any, <:Any, <:AbstractUpwindBiasedAdvectionScheme, <:CrossAndSelfUpwinding}
 const VectorInvariantSelfVerticalUpwinding      = VectorInvariant{<:Any, <:Any, <:Any, <:Any, <:Any,  <:Any, <:Any, <:AbstractUpwindBiasedAdvectionScheme, <:OnlySelfUpwinding}
 
-const WENOVectorInvariant{N} = VectorInvariant{<:Any, <:Any, <:Any, <:WENO{N}} where N
+const WENOVectorInvariant{N} = VectorInvariant{<:Any, <:Any, <:Any, <:WENO{N}, <:Any, <:WENO} where N
 
 Base.summary(a::VectorInvariant)                 = "VectorInvariant"
 Base.summary(a::MultiDimensionalVectorInvariant) = "VectorInvariant, multidimensional reconstruction"
