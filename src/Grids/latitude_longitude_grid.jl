@@ -491,7 +491,10 @@ function Architectures.on_architecture(arch::AbstractSerialArchitecture, grid::L
 
     args, kwargs = constructor_arguments(grid)
     FT = args[:number_type]
-    return LatitudeLongitudeGrid(arch, FT; kwargs...)
+    new_grid = LatitudeLongitudeGrid(arch, FT; kwargs...)
+    copy_vertical_state!(new_grid.z, grid.z)
+
+    return new_grid
 end
 
 function Adapt.adapt_structure(to, grid::LatitudeLongitudeGrid)
