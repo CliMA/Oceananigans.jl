@@ -191,8 +191,7 @@ end
 ##### Oriented potentials Π and Ψ, computed every timestep
 #####
 
-# D₄, A₄ and E₄ at p = -2, -1, 0, 1: sin³ θ = (3 sin θ - sin 3θ) / 4, cos³ θ = (3 cos θ + cos 3θ) / 4 and
-# - sin² θ cos θ = (cos 3θ - cos θ) / 4 at the offsets p + ½
+# D₄ (1, -3, 3, -1), A₄ (1, 3, 3, 1) and E₄ (1, -1, -1, 1) at p = -2, -1, 0, 1
 @inline D₄(p) = ifelse( p == -2, 1, ifelse(p == -1, -3, ifelse(p == 0, 3, -1)))
 @inline A₄(p) = ifelse((p == -1) | (p == 0), 3, 1)
 @inline E₄(p) = ifelse((p == -1) | (p == 0), -1, 1)
