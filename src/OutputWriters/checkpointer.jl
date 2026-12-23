@@ -327,6 +327,8 @@ output_lookup_key(::JLD2Writer, name::Symbol) = name
 output_lookup_key(::NetCDFWriter, name::Symbol) = string(name)
 output_lookup_key(::ZarrWriter, name::Symbol) = name
 
+find_written_iterations!(writer) = nothing
+
 function Oceananigans.prognostic_state(writer::NonCheckpointingOutputWriters)
     wta_outputs = NamedTuple(output_key_to_symbol(name) => prognostic_state(output)
                              for (name, output) in pairs(writer.outputs)
@@ -361,6 +363,7 @@ function Oceananigans.restore_prognostic_state!(restored::NonCheckpointingOutput
     # Update the filepath to match the restored part number so that
     # the writer appends to the correct part file after pickup.
     restored.filepath = filepath_for_part(restored.filepath, restored.part)
+    find_written_iterations!(restored)
 
     # Restore file_splitting schedule state (e.g., TimeInterval actuations)
     # so splitting doesn't re-trigger immediately after pickup.
