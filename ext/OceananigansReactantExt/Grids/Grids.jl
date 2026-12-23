@@ -10,7 +10,7 @@ using Oceananigans.Architectures: ReactantState, CPU
 using Oceananigans.DistributedComputations: Distributed
 using Oceananigans.Grids: AbstractGrid, AbstractUnderlyingGrid, StaticVerticalDiscretization, MutableVerticalDiscretization,
                           LatitudeLongitudeGrid, RectilinearGrid, OrthogonalSphericalShellGrid,
-                          Face, Periodic, TwoSided, Bounded, Closed, Connected, FaceExtendedTopology
+                          Face, Flat, Periodic, TwoSided, Bounded, Closed, Connected, FaceExtendedTopology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, GridFittedVerticalBoundaries
 using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids, TripolarGrid
 using Oceananigans.Utils: StaticStridesOffsetArray, unparameterized_type
