@@ -176,43 +176,14 @@ const AdaptiveWeightWENO = WENO{<:Any, <:Any, <:Any, <:Any, <:AdaptiveWeightBoun
     return Δt * V⁻¹ᶜᶜᶜ(i, j, k, grid) * outgoing
 end
 
-# Near the boundaries of a Bounded direction the faces are reconstructed by a lower-order buffer scheme
-# (see topologically_conditional_interpolation.jl), whose end weight 1 / (N (N + 1)) for WENO{N}, of order
-# 2N - 1, is larger, so in each direction the lower clamp is that of the scheme reconstructing both faces of
-# the cell there. The buffer schemes carry no bounds once materialized, so their weights come from their
-# order, capped at the upper clamp like the outer scheme's; the lowest-order fall-backs reconstruct at most
-# linearly, with end weight 1/2, and take the cap. Each direction may use its own weight: writing
-# cᵢ = Σ_d a_d [ω̂₁ᵈ c⁻ᵈ + ω̂₁ᵈ c⁺ᵈ + (1 - 2ω̂₁ᵈ) p̃ᵈ] with a_d = Λᵈ / Λᵢ, the coefficient of each face value in
-# the update is at least a_d (ω̂₁ᵈ - Λᵢ), so the update stays in [m, M] whenever every ω̂₁ᵈ ≥ Λᵢ.
-for (dir, d) in zip((:x, :y, :z), (1, 2, 3))
-    minimum_weight_ξ = Symbol(:minimum_weight_, dir)
-    buffer_minimum_weight_ξ = Symbol(:buffer_minimum_weight_, dir)
-    outside_buffer = Symbol(:outside_biased_halo_, dir, :ᶠ)
-    index = (:i, :j, :k)[d]
-    Nξ = (:Nx, :Ny, :Nz)[d]
-    AGξ = (:AGX, :AGY, :AGZ)[d]
-
-    @eval begin
-        # Not Bounded: the outer scheme reconstructs every face
-        @inline $minimum_weight_ξ(i, j, k, grid, scheme::AdaptiveWeightWENO) = scheme.bounds.minimum_weight
-
-        @inline function $minimum_weight_ξ(i, j, k, grid::$AGξ, scheme::AdaptiveWeightWENO)
-            bounds = scheme.bounds
-            outer = $outside_buffer($index, topology(grid, $d), grid.$Nξ, scheme) &
-                    $outside_buffer($index + 1, topology(grid, $d), grid.$Nξ, scheme)
-            return ifelse(outer, bounds.minimum_weight, $buffer_minimum_weight_ξ(i, j, k, grid, scheme.buffer_scheme, bounds.maximum_cfl))
-        end
-
-        @inline $buffer_minimum_weight_ξ(i, j, k, grid, scheme, maximum_cfl) = maximum_cfl
-
-        @inline function $buffer_minimum_weight_ξ(i, j, k, grid, scheme::WENO{N, FT}, maximum_cfl) where {N, FT}
-            outer = $outside_buffer($index, topology(grid, $d), grid.$Nξ, scheme) &
-                    $outside_buffer($index + 1, topology(grid, $d), grid.$Nξ, scheme)
-            weight = min(convert(FT, 1 // (N * (N + 1))), maximum_cfl)
-            return ifelse(outer, weight, $buffer_minimum_weight_ξ(i, j, k, grid, scheme.buffer_scheme, maximum_cfl))
-        end
-    end
-end
+# Every face is reconstructed at the order of the scheme (past a boundary the stencil continues by
+# `boundary_extrapolation`), so the lower clamp of the weight is the scheme's in every direction. Each direction
+# may use its own weight: writing cᵢ = Σ_d a_d [ω̂₁ᵈ c⁻ᵈ + ω̂₁ᵈ c⁺ᵈ + (1 - 2ω̂₁ᵈ) p̃ᵈ] with a_d = Λᵈ / Λᵢ, the
+# coefficient of each face value in the update is at least a_d (ω̂₁ᵈ - Λᵢ), so the update stays in [m, M] whenever
+# every ω̂₁ᵈ ≥ Λᵢ.
+@inline minimum_weight_x(i, j, k, grid, scheme::AdaptiveWeightWENO) = scheme.bounds.minimum_weight
+@inline minimum_weight_y(i, j, k, grid, scheme::AdaptiveWeightWENO) = scheme.bounds.minimum_weight
+@inline minimum_weight_z(i, j, k, grid, scheme::AdaptiveWeightWENO) = scheme.bounds.minimum_weight
 
 # The weights of the three directions. The fixed weight reads neither the velocities nor the time step.
 @inline function quadrature_weights(i, j, k, grid, scheme::FixedWeightWENO, U, Δt)
@@ -236,8 +207,8 @@ end
 #####
 
 @inline function reconstruction_extrema_x(i, j, k, grid, scheme, c, m, M, ω̂₁)
-    c⁻ = _biased_interpolate_xᶠᵃᵃ(i,   j, k, grid, scheme, RightBias, c)
-    c⁺ = _biased_interpolate_xᶠᵃᵃ(i+1, j, k, grid, scheme, LeftBias,  c)
+    c⁻ = biased_interpolate_xᶠᶜᶜ(i,   j, k, grid, scheme, RightBias, c)
+    c⁺ = biased_interpolate_xᶠᶜᶜ(i+1, j, k, grid, scheme, LeftBias,  c)
     cᵢ = @inbounds c[i, j, k]
     p̃  = (cᵢ - ω̂₁ * (c⁻ + c⁺)) / (1 - 2ω̂₁)
 
@@ -245,8 +216,8 @@ end
 end
 
 @inline function reconstruction_extrema_y(i, j, k, grid, scheme, c, m, M, ω̂₁)
-    c⁻ = _biased_interpolate_yᵃᶠᵃ(i, j,   k, grid, scheme, RightBias, c)
-    c⁺ = _biased_interpolate_yᵃᶠᵃ(i, j+1, k, grid, scheme, LeftBias,  c)
+    c⁻ = biased_interpolate_yᶜᶠᶜ(i, j,   k, grid, scheme, RightBias, c)
+    c⁺ = biased_interpolate_yᶜᶠᶜ(i, j+1, k, grid, scheme, LeftBias,  c)
     cᵢ = @inbounds c[i, j, k]
     p̃  = (cᵢ - ω̂₁ * (c⁻ + c⁺)) / (1 - 2ω̂₁)
 
@@ -254,8 +225,8 @@ end
 end
 
 @inline function reconstruction_extrema_z(i, j, k, grid, scheme, c, m, M, ω̂₁)
-    c⁻ = _biased_interpolate_zᵃᵃᶠ(i, j, k,   grid, scheme, RightBias, c)
-    c⁺ = _biased_interpolate_zᵃᵃᶠ(i, j, k+1, grid, scheme, LeftBias,  c)
+    c⁻ = biased_interpolate_zᶜᶜᶠ(i, j, k,   grid, scheme, RightBias, c)
+    c⁺ = biased_interpolate_zᶜᶜᶠ(i, j, k+1, grid, scheme, LeftBias,  c)
     cᵢ = @inbounds c[i, j, k]
     p̃  = (cᵢ - ω̂₁ * (c⁻ + c⁺)) / (1 - 2ω̂₁)
 
@@ -418,12 +389,6 @@ end
     return θᵢ * (ĉ - cᵢ) + cᵢ
 end
 
-@inline without_bounds_preservation(scheme) = scheme
-
-@inline function without_bounds_preservation(scheme::WENO{N, FT, WCT}) where {N, FT, WCT}
-    return WENO{N, FT, WCT}(nothing, scheme.buffer_scheme, scheme.advecting_velocity_scheme, scheme.time_discretization)
-end
-
 #####
 ##### Bounded face fluxes and their divergence
 #####
@@ -456,17 +421,17 @@ end
 # from the upwind reconstruction rescaled by θ of the upwind cell. In z the stored values are used only where the
 # boundary faces carry no flow (a Bounded z), because the θ kernel does not compute the cells below and above.
 @inline function upwind_face_value_x(i, j, k, grid, advection, ::Nothing, θ, ũ, c)
-    ĉ = _biased_interpolate_xᶠᵃᵃ(i, j, k, grid, advection, bias(ũ), c)
+    ĉ = biased_interpolate_xᶠᶜᶜ(i, j, k, grid, advection, bias(ũ), c)
     return ifelse(ũ > 0, rescaled_reconstruction(ĉ, i-1, j, k, grid, θ, c), rescaled_reconstruction(ĉ, i, j, k, grid, θ, c))
 end
 
 @inline function upwind_face_value_y(i, j, k, grid, advection, ::Nothing, θ, ṽ, c)
-    ĉ = _biased_interpolate_yᵃᶠᵃ(i, j, k, grid, advection, bias(ṽ), c)
+    ĉ = biased_interpolate_yᶜᶠᶜ(i, j, k, grid, advection, bias(ṽ), c)
     return ifelse(ṽ > 0, rescaled_reconstruction(ĉ, i, j-1, k, grid, θ, c), rescaled_reconstruction(ĉ, i, j, k, grid, θ, c))
 end
 
 @inline function upwind_face_value_z(i, j, k, grid, advection, cache, θ, w̃, c)
-    ĉ = _biased_interpolate_zᵃᵃᶠ(i, j, k, grid, advection, bias(w̃), c)
+    ĉ = biased_interpolate_zᶜᶜᶠ(i, j, k, grid, advection, bias(w̃), c)
     return ifelse(w̃ > 0, rescaled_reconstruction(ĉ, i, j, k-1, grid, θ, c), rescaled_reconstruction(ĉ, i, j, k, grid, θ, c))
 end
 
