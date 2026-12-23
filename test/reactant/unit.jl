@@ -767,37 +767,48 @@ end
     end
 
     arch128 = mock_sharded_arch(128, 1)
-    @test_logs (:warn, r"x-axis size N=145408.*max haloed size 145416.*up to 127 elements.*Consider N=145400.*stride 1136.*evenly divisible by 128") warn_straddling(arch128, 145408, 4, 8, 1, "x")
-    @test_logs (:warn, r"x-axis size N=145408.*max haloed size 145417.*Consider N=145399.*stride 1136.*evenly divisible by 128") warn_straddling(arch128, 145408, 4, 9, 1, "x")
-    @test_logs warn_straddling(arch128, 145400, 4, 8, 1, "x")
-    @test_logs warn_straddling(arch128, 145399, 4, 9, 1, "x")
-    @test_logs warn_straddling(arch128, 145408, 0, 0, 1, "x")
-    @test_logs warn_straddling(mock_sharded_arch(128, 1; local_rank = 1), 145408, 4, 8, 1, "x")
+    withenv("OCEANANIGANS_WARN_SHARD_STRIDE_DRIFT" => nothing) do
+        @test_logs (:warn, r"x-axis size N=145408.*max haloed size 145416.*up to 127 elements.*Consider N=145400.*stride 1136.*evenly divisible by 128.*OCEANANIGANS_WARN_SHARD_STRIDE_DRIFT=false") warn_straddling(arch128, 145408, 4, 8, 1, "x")
+        @test_logs (:warn, r"x-axis size N=145408.*max haloed size 145417.*Consider N=145399.*stride 1136.*evenly divisible by 128") warn_straddling(arch128, 145408, 4, 9, 1, "x")
+        @test_logs warn_straddling(arch128, 145400, 4, 8, 1, "x")
+        @test_logs warn_straddling(arch128, 145399, 4, 9, 1, "x")
+        @test_logs warn_straddling(arch128, 145408, 0, 0, 1, "x")
+        @test_logs warn_straddling(mock_sharded_arch(128, 1; local_rank = 1), 145408, 4, 8, 1, "x")
 
-    # Small meshes (R <= extra) and impossible require_even cases stay silent
-    @test_logs warn_straddling(mock_sharded_arch(4, 2), 4544, 4, 8, 1, "x")
-    @test_logs warn_straddling(mock_sharded_arch(8, 1), 16, 4, 8, 1, "x")
-    @test_logs warn_straddling(mock_sharded_arch(10, 1), 10, 4, 9, 1, "x"; require_even = true)
+        # Small meshes (R <= extra) and impossible require_even cases stay silent
+        @test_logs warn_straddling(mock_sharded_arch(4, 2), 4544, 4, 8, 1, "x")
+        @test_logs warn_straddling(mock_sharded_arch(8, 1), 16, 4, 8, 1, "x")
+        @test_logs warn_straddling(mock_sharded_arch(10, 1), 10, 4, 9, 1, "x"; require_even = true)
 
-    # When require_even decrements by 1, N_aligned + extra is not divisible by R
-    @test_logs (:warn, r"Consider N=4 so both interior and haloed arrays share shard stride 1\.") warn_straddling(mock_sharded_arch(13, 1), 13, 4, 8, 1, "x"; require_even = true)
+        # When require_even decrements by 1, N_aligned + extra is not divisible by R
+        @test_logs (:warn, r"Consider N=4 so both interior and haloed arrays share shard stride 1\. Set ") warn_straddling(mock_sharded_arch(13, 1), 13, 4, 8, 1, "x"; require_even = true)
 
-    # Grid-level `extra` accounting: regular LLG (2H), stretched LLG (2H + 1), CenterFolded (2H), FaceFolded (2H + 1)
-    arch16 = mock_sharded_arch(16, 16)
-    regular_llg = LatitudeLongitudeGrid(CPU(); size = (16, 14, 2), halo = (1, 1, 1), longitude = (0, 360), latitude = (-60, 60), z = (0, 1))
-    @test_logs (:warn, r"x-axis size N=16.*Consider N=14") warn_straddling(arch16, regular_llg)
+        # Grid-level `extra` accounting: regular LLG (2H), stretched LLG (2H + 1), CenterFolded (2H), FaceFolded (2H + 1)
+        arch16 = mock_sharded_arch(16, 16)
+        regular_llg = LatitudeLongitudeGrid(CPU(); size = (16, 14, 2), halo = (1, 1, 1), longitude = (0, 360), latitude = (-60, 60), z = (0, 1))
+        @test_logs (:warn, r"x-axis size N=16.*Consider N=14") warn_straddling(arch16, regular_llg)
 
-    stretched_llg = LatitudeLongitudeGrid(CPU(); size = (14, 14, 2), halo = (1, 1, 1),
-                                          longitude = collect(range(0, 360, length = 15)),
-                                          latitude = collect(range(-60, 60, length = 15)),
-                                          z = (0, 1))
-    @test_logs (:warn, r"x-axis size N=14.*max haloed size 17.*Consider N=13") (:warn, r"y-axis size N=14.*max haloed size 17.*Consider N=13") warn_straddling(arch16, stretched_llg)
+        stretched_llg = LatitudeLongitudeGrid(CPU(); size = (14, 14, 2), halo = (1, 1, 1),
+                                              longitude = collect(range(0, 360, length = 15)),
+                                              latitude = collect(range(-60, 60, length = 15)),
+                                              z = (0, 1))
+        @test_logs (:warn, r"x-axis size N=14.*max haloed size 17.*Consider N=13") (:warn, r"y-axis size N=14.*max haloed size 17.*Consider N=13") warn_straddling(arch16, stretched_llg)
 
-    cf_tripolar = TripolarGrid(CPU(); size = (24, 24, 2), halo = (4, 4, 4))
-    @test_logs warn_straddling(arch16, cf_tripolar; require_even_x = true)
+        cf_tripolar = TripolarGrid(CPU(); size = (24, 24, 2), halo = (4, 4, 4))
+        @test_logs warn_straddling(arch16, cf_tripolar; require_even_x = true)
 
-    ff_tripolar = TripolarGrid(CPU(); size = (32, 24, 2), halo = (4, 4, 4), fold_topology = Oceananigans.Grids.FaceFolded)
-    @test_logs (:warn, r"x-axis size N=32.*Consider N=24") (:warn, r"y-axis size N=24.*max haloed size 33.*Consider N=23") warn_straddling(arch16, ff_tripolar; require_even_x = true)
+        ff_tripolar = TripolarGrid(CPU(); size = (32, 24, 2), halo = (4, 4, 4), fold_topology = Oceananigans.Grids.FaceFolded)
+        @test_logs (:warn, r"x-axis size N=32.*Consider N=24") (:warn, r"y-axis size N=24.*max haloed size 33.*Consider N=23") warn_straddling(arch16, ff_tripolar; require_even_x = true)
+    end
+
+    for disabled in ("false", "0")
+        withenv("OCEANANIGANS_WARN_SHARD_STRIDE_DRIFT" => disabled) do
+            @test_logs warn_straddling(arch128, 145408, 4, 8, 1, "x")
+        end
+    end
+    withenv("OCEANANIGANS_WARN_SHARD_STRIDE_DRIFT" => "true") do
+        @test_logs (:warn, r"Consider N=145400") warn_straddling(arch128, 145408, 4, 8, 1, "x")
+    end
 
     # Single-device ShardedDistributed constructors remain silent and execute cleanly
     arch1 = Distributed(ReactantState(); devices = Reactant.devices()[1:1], partition = Partition(1, 1))

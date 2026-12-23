@@ -85,6 +85,7 @@ function warn_straddling_sharded_size(arch::ShardedDistributed,
                                       axis::Int, axis_name::AbstractString;
                                       require_even::Bool = false)
     arch.local_rank > 0 && return nothing
+    parse(Bool, get(ENV, "OCEANANIGANS_WARN_SHARD_STRIDE_DRIFT", "true")) || return nothing
 
     R = arch.ranks[axis]
     (extra <= 0 || R <= extra) && return nothing
@@ -109,7 +110,7 @@ function warn_straddling_sharded_size(arch::ShardedDistributed,
           "(up to $(R - 1) elements of cross-shard drift, which can cause large " *
           "collective-permute traffic and HBM OOM at scale). " *
           "Consider N=$N_aligned so both interior and haloed arrays share shard stride " *
-          "$S_aligned$even_note."
+          "$S_aligned$even_note. Set OCEANANIGANS_WARN_SHARD_STRIDE_DRIFT=false to disable this warning."
     return nothing
 end
 
