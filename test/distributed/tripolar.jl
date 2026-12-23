@@ -511,7 +511,7 @@ tripolar_coriolis_pressure_script(fold_topology, pivot) = """
         distributed = distributed_model.coriolis.scheme
         @test reconstruct_global_field(distributed.orientation.x) == serial.orientation.x
         @test reconstruct_global_field(distributed.orientation.y) == serial.orientation.y
-        @test reconstruct_global_field(distributed.weights.x) == serial.weights.x
+        @test reconstruct_global_field(distributed.weights.αx) == serial.weights.αx
         @test reconstruct_global_field(distributed.pressure) == serial.pressure
         @test reconstruct_global_field(distributed.streamfunction) == serial.streamfunction
 

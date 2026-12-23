@@ -85,7 +85,7 @@ z_faces = [-4000, -1500, -500, -100, 0]
 Nz = length(z_faces) - 1
 z = MutableVerticalDiscretization(z_faces)
 
-underlying_grid = TripolarGrid(arch; size=(Nx, Ny, Nz), z, halo=(5, 5, 5))
+underlying_grid = TripolarGrid(arch; size=(Nx, Ny, Nz), z, halo=(8, 8, 5))
 
 # ## Bathymetry from ETOPO1
 #
