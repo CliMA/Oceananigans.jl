@@ -26,6 +26,7 @@ function Oceananigans.TimeSteppers.compute_tendencies!(model::NonhydrostaticMode
     kernel_parameters = interior_tendency_kernel_parameters(arch, grid)
 
     compute_interior_tendency_contributions!(model, kernel_parameters)
+    compute_surface_w_tendency!(model)
     complete_communication_and_compute_buffer!(model, grid, arch)
     compute_biogeochemical_transitions!(model, :xyz)
 

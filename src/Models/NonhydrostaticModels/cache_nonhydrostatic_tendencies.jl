@@ -19,6 +19,7 @@ preserving the tendencies needed for multi-step time-stepping schemes (:QuasiAda
 """
 function TimeSteppers.cache_previous_tendencies!(model::NonhydrostaticModel)
     cache_previous_tendencies!(model, Val(keys(prognostic_fields(model))))
+    cache_surface_w_tendency!(model)
     return nothing
 end
 
