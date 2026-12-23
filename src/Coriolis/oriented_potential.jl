@@ -24,28 +24,20 @@ struct OrientedPotential{P, S, O, W, C, T, F, A, M}
     formulation :: M
 end
 
+# TODO: complete the reference (authors, volume, DOI) once the paper is submitted
 """
     OrientedPotential(grid; formulation = :simplified, schedule = TimeInterval(1day), filter_width = 6, adjustment_time = 5day)
 
 Coriolis scheme for the C grid that conserves energy, is consistent with the potential vorticity, and rotates the grid-scale
-velocities that the four-point average of `EnergyConserving` does not see. The Coriolis term is the four-point average `𝒞ᴱ` plus
-the gradient of a Coriolis pressure `Π` and the rotated gradient of a Coriolis streamfunction `Ψ`, the oriented potentials,
-
-    𝒞ᵤ = 𝒞ᴱᵤ + δᵢΠ / Δxᵤ - δⱼΨ / Δyᵤ,    𝒞ᵥ = - 𝒞ᴱᵥ + δⱼΠ / Δyᵥ + δᵢΨ / Δxᵥ,
-
-where, with the transports `Γ = δᵢ(Aₓ v) - δⱼ(A_y u)` at the corners and `𝒟 = δᵢ(Aₓ u) + δⱼ(A_y v)` at the centers,
-
-    Π[i, j] = 1 / √Δz[i, j] Σ_pq α^pq[i, j] (f Γ / √Δz)[i+p+½, j+q+½],
-    Ψ[i, j] = - (f / √Δz)[i, j] Σ_pq (α^pq 𝒟 / √Δz)[i-p-½, j-q-½],
-
-and `α^pq[i, j]` is the weight of the pair made of the center `(i, j)` and of the corner at the offset `(p + ½, q + ½)` from it,
-with `p, q ∈ {-2, -1, 0, 1}`.
+velocities that the four-point average of `EnergyConserving` does not see. The Coriolis term is the four-point average plus the
+gradient of a Coriolis pressure and the rotated gradient of a Coriolis streamfunction, the oriented potentials, computed from the
+circulation and the divergence with weights oriented by the thermal-wind shear of each column (Silvestri et al., 2026).
 
 Keyword arguments
 =================
 
-- `formulation`: `:simplified`, with the profiles `A₄` across the lines and no even part (`tˣ = tʸ = 0` below), or
-  `:complete_weights`. Default: `:simplified`.
+- `formulation`: weights of the potentials, `:simplified`, with the profile `(1, 3, 3, 1)` across the lines, or
+  `:complete_weights`, with profiles that depend on the aspect ratio of the cell and an even part. Default: `:simplified`.
 - `schedule`: when the signs towards which the orientation `(ςˣ, ςʸ)` of every column moves are computed from the
   buoyancy. Default: `TimeInterval(1day)`. A clock in dates needs a `TimeInterval` of a `Dates.Period`. With
   `schedule = nothing` the orientation is not updated.
@@ -55,50 +47,11 @@ Keyword arguments
 The oriented potentials are computed by a `HydrostaticFreeSurfaceModel`. The grid must have two horizontal directions and halos
 of at least three cells along them.
 
-Weights
-=======
+References
+==========
 
-The weights follow from six principles:
-
-1. The oriented potentials do no work, which holds for any `α`.
-2. The curl of the Coriolis term depends only on the divergence, as for the potential vorticity.
-3. The grid-scale velocities `(-1)ⁱ`, `(-1)ʲ` and `(-1)ⁱ⁺ʲ` rotate at `f`.
-4. No wave rotates faster than `f`.
-5. Resolved waves change as little as possible.
-6. The vertical modes do not exchange energy, which requires the same weights at every level, and the mean shear feeds the
-   grid scale as little as possible, which sets the orientation.
-
-With `D₄ = (1, -3, 3, -1)`, `A₄ = (1, 3, 3, 1)` and `E₄ = (1, -1, -1, 1)` at `p, q = (-2, -1, 0, 1)`, the weights on a cell with
-sides of ratio `ρ ≥ 1` are
-
-    α^pq = [(λˣ ςˣ D₄[p] Pˣ[q] + λʸ ςʸ Pʸ[p] D₄[q]) / 256 - 2ρ² / (1 + ρ²) ςˣ ςʸ D₄[p] D₄[q] / 512] / ρ - 2 max(tˣ, tʸ) e★ E₄[p] E₄[q] / 512,
-
-where `λ = ρ² / g(ρ)` along the long side and `1` along the short one. The velocity that alternates along the long side rotates at
-`f / g(ρ)`, the largest rotation for which no wave is faster than `f`. The profiles across the lines,
-
-    Pˣ = A₄ + tˣ E₄,    Pʸ = A₄ + tʸ E₄,    tˣ = min((Δx / Δy)² - 3/2, 0),    tʸ = min((Δy / Δx)² - 3/2, 0),
-
-keep the neighbours of the null modes at `f`, and are `(1, 7, 7, 1) / 2` on a square cell, where the even part has the amplitude
-`e★ = 1 / sin⁶θ★ - tan²θ★ ≈ -1.65`, with `cos²θ★ = (√41 - 3) / 16`. Pairs whose corner touches land or a wall are excluded.
-
-Orientation
-===========
-
-Waves whose amplitude decreases with depth lose energy to the mean flow if the signs are those of the thermal-wind shear
-between the surface and the bottom,
-
-    (ςˣ, ςʸ) = sign(- f ∫ ∂y b dz, f ∫ ∂x b dz),
-
-and those of `(1, f)` where there is no shear. One grid-scale velocity per cell is left without rotation along the lines where
-a sign changes. The shear is therefore filtered over scales larger than the grid.
-
-A sign that jumps breaks the balance between the Coriolis term and the pressure, which radiates inertia-gravity waves. The
-orientation therefore moves to the signs `ς★` of the last update over many inertial periods,
-
-    ς(t) = ς★ + (ς(tᵤ) - ς★) exp(-(t - tᵤ) / τ),
-
-from its value at the time `tᵤ` of the update, and the weights are linear in `ςˣ` and `ςʸ`. The modulus of the response is
-bilinear in `(ςˣ, ςʸ)`, hence largest at the four orientations `(±1, ±1)`: no wave rotates faster than `f` for `|ςˣ|, |ςʸ| ≤ 1`.
+Silvestri, S., et al. (2026). Oriented potentials: an energy-conserving C-grid Coriolis term free of null modes. Submitted to the
+Journal of Advances in Modeling Earth Systems.
 """
 function OrientedPotential(grid; formulation = :simplified, schedule = TimeInterval(1day), filter_width = 6, adjustment_time = 5day)
     validate_oriented_potential_grid(grid)
