@@ -775,7 +775,7 @@ function test_coriolis_pressure_orientation_adjustment(FT, arch)
         Dx = Array(interior(scheme.orientation.x))
         @test all(isapprox.(Dx, expected, rtol = sqrt(eps(FT))))
         @test all(Array(interior(scheme.orientation.y)) .== 1)
-        @test Array(interior(scheme.weights.x)) ≈ Dx ./ 256
+        @test Array(interior(scheme.weights.αx)) ≈ Dx ./ 256
     end
     return nothing
 end

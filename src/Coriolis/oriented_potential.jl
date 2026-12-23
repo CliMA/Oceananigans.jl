@@ -297,7 +297,7 @@ const e★ = let c² = (sqrt(41) - 3) / 16; 1 / (1 - c²)^3 - (1 - c²) / c² en
 
     @inbounds begin
         weights.αx[i, j, 1]  = ifelse(inactive, zero(grid), αˣ)
-        weights.tax[i, j, 1] = ifelse(inactive, zero(grid), αˣ * tˣ)
+        weights.tαx[i, j, 1] = ifelse(inactive, zero(grid), αˣ * tˣ)
         weights.αy[i, j, 1]  = ifelse(inactive, zero(grid), αʸ)
         weights.tαy[i, j, 1] = ifelse(inactive, zero(grid), αʸ * tʸ)
         weights.αxy[i, j, 1] = ifelse(inactive, zero(grid), αˣʸ)
