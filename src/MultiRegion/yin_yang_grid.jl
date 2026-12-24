@@ -39,7 +39,7 @@ const yin_yang_regional_connectivity = (; west = YinYangRegionalConnectivity(), 
 const YinYangGrid{FT, TX, TY, TZ, CZ} = MultiRegionGrid{FT, TX, TY, TZ, CZ, <:YinYangPartition}
 
 const ImmersedYinYangGrid{FT, TX, TY, TZ, CZ} =
-    ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:YinYangGrid{FT, TX, TY, TZ, CZ}, <:Any, <:Any, <:Any, <:AbstractSerialArchitecture}
+    ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:YinYangGrid{FT, TX, TY, TZ, CZ}, <:Any, <:Any, <:Any, <:MultiRegionArchitecture}
 
 const YinYangGridOfSomeKind{FT, TX, TY, TZ, CZ} =
     Union{YinYangGrid{FT, TX, TY, TZ, CZ}, ImmersedYinYangGrid{FT, TX, TY, TZ, CZ}}
