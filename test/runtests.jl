@@ -25,7 +25,6 @@ else
     for prefix in ("setup/", "manual/", "mpi/")
         filter!(((name, _),) -> !startswith(name, prefix), testsuite)
     end
-    delete!(testsuite, "sharding/tripolar") # TripolarGrid + ImmersedBoundaryGrid cause Reactant MLIR errors
 
     # Some tests don't run on GPU, always remove them.
     if on_gpu
