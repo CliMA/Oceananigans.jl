@@ -5,13 +5,13 @@
 # lists the collectives of the partitioned program and compares the values with `fill_halo_regions!`. The sizes are
 # those of the results of the collectives on one device, not the volume that crosses the network.
 #
-#     julia --project test/sharding/yin_yang_seam.jl <variant> <px> <py> [Nφ ...]
+#     julia --project test/manual/yin_yang_seam.jl <variant> <px> <py> [Nφ ...]
 #
 # - runtime:  gathers with the interpolation tables passed as replicated arrays
 # - constant: the same gathers with the tables as compile-time constants
 # - tiled:    each device interpolates from the donors it holds, then a sum over the devices completes the values
 #
-# Not part of the test suite.
+# Not part of the automated test suite.
 variant, px, py = ARGS[1], parse(Int, ARGS[2]), parse(Int, ARGS[3])
 sizes = length(ARGS) > 3 ? parse.(Int, ARGS[4:end]) : [32, 64, 128]
 ENV["XLA_FLAGS"] = "--xla_force_host_platform_device_count=$(px * py)"
