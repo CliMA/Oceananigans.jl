@@ -18,12 +18,11 @@ reshaped(a, dims...) = Ops.reshape(plain(a), collect(Int, dims))
 joined(arrays, dim) = Ops.concatenate([plain(a) for a in arrays], dim)
 pinned(a, mesh, spec) = Ops.sharding_constraint(plain(a), Sharding.NamedSharding(mesh, spec))
 
-# Arrays with one slab per device: of size (·, devices, ·), and of size (·, px, py, ·) as the mesh of devices
+# Arrays with one slab per device: of size (·, devices, ·), of size (·, px, py, ·) as the mesh of devices, and
+# stencils of size (·, S, S, devices, ·)
 per_device(a, mesh) = pinned(a, mesh, (nothing, (:y, :x), nothing))
 per_mesh_device(a, mesh) = pinned(a, mesh, (nothing, :x, :y, nothing))
-
-# An array of size (·, devices, ·) as a constant of size (·, px, py, ·)
-mesh_constant(a, tiling) = Ops.constant(reshape(a, size(a, 1), mesh_size(tiling)..., :))
+per_stencil_device(a, mesh) = pinned(a, mesh, (nothing, nothing, nothing, (:y, :x), nothing))
 
 # Arrays of size (nx, px, ny, py, levels) that hold the tile of each device, and the panel as its own tiles, of
 # size (nx, qx, ny, qy, levels). The two differ for a transposed tiling, by the order of the tiles only.
@@ -45,9 +44,9 @@ function panel(tiles, tiling, mesh)
     return reshaped(a, nx * qx, ny * qy, size(a, 5))
 end
 
-# The columns of each tile at its `nodes`, of size (nodes, devices, 2), as an array of size (nodes, px, py, levels)
-function tile_columns(tiles, nodes, tiling, mesh)
-    columns = Ops.gather(tiles, mesh_constant(nodes, tiling); offset_dims = [4], collapsed_slice_dims = [1, 3],
+# The columns of each tile at its `nodes`, of size (nodes, px, py, 2), as an array of size (nodes, px, py, levels)
+function tile_columns(tiles, nodes, mesh)
+    columns = Ops.gather(tiles, nodes; offset_dims = [4], collapsed_slice_dims = [1, 3],
                          operand_batching_dims = [2, 4], start_indices_batching_dims = [2, 3], start_index_map = [1, 3],
                          index_vector_dim = 4, slice_sizes = [1, 1, 1, 1, size(tiles, 5)])
     return per_mesh_device(columns, mesh)
@@ -61,8 +60,8 @@ end
 # `buffer_index` on each device. An array sharded over the devices that give the donors is resharded over the devices
 # that receive them, which is one all-to-all.
 function donor_columns(panels, donors, mesh)
-    P = size(first(donors).own, 2)
-    lengths = [size(d.sent, 1) * size(panel, 3) for (panel, d) in zip(panels, donors)]
+    P = devices(first(donors).tiling)
+    lengths = [sent_slots(d) * size(panel, 3) for (panel, d) in zip(panels, donors)]
     first_rows = cumsum(lengths) .- lengths .+ 1
     panel_tiles = [tiles(panel, d.tiling, mesh) for (panel, d) in zip(panels, donors)]
 
@@ -76,24 +75,24 @@ function donor_columns(panels, donors, mesh)
 end
 
 function packed_donors(tiles, donors, P, mesh)
-    slots, K = size(donors.sent, 1), size(tiles, 5)
-    columns = tile_columns(tiles, reshape(donors.sent, :, P, 2), donors.tiling, mesh)
+    slots, K = sent_slots(donors), size(tiles, 5)
+    columns = tile_columns(tiles, donors.sent, mesh)
     return reshaped(permutedims(reshaped(columns, slots, P, P, K), (1, 4, 2, 3)), slots * K, P, P)
 end
 
 function received_columns(tiles, donors, received, P, mesh)
-    slots, K = size(donors.sent, 1), size(tiles, 5)
-    own = tile_columns(tiles, donors.own, donors.tiling, mesh)
+    slots, K = sent_slots(donors), size(tiles, 5)
+    own = tile_columns(tiles, donors.own, mesh)
     sent = permutedims(reshaped(received, slots, K, P, P), (1, 4, 3, 2))
     columns = joined((reshaped(own, size(own, 1), P, K), reshaped(sent, slots * P, P, K)), 1)
     return per_device(columns, mesh)
 end
 
 # The donors of every receiver among the `columns`, as an array of size (receivers, S, S, devices, levels)
-function stencil_donors(columns, receivers::PanelReceivers)
-    N, S, _, P = size(receivers.stencil)
-    K = size(columns, 3)
-    donors = Ops.gather(columns, Ops.constant(reshape(receivers.stencil, :, P, 1)); offset_dims = [3],
+function stencil_donors(columns, receivers::PanelReceivers{S}, mesh) where S
+    N, P, K = size(receivers.receivers, 1), devices(receivers.tiling), size(columns, 3)
+    stencil = per_device(reshaped(receivers.stencil, N * S^2, P, 1), mesh)
+    donors = Ops.gather(columns, stencil; offset_dims = [3],
                         collapsed_slice_dims = [1], operand_batching_dims = [2], start_indices_batching_dims = [2],
                         start_index_map = [1], index_vector_dim = 3, slice_sizes = [1, 1, K])
     return reshaped(donors, N, S, S, P, K)
@@ -103,29 +102,30 @@ end
 ##### Interpolation, on each device from its own buffer
 #####
 
-function stencil_weights(table::PanelReceivers{S}) where S
-    N, P, _ = size(table.receivers)
-    return Ops.constant(reshape(table.weights.x, N, S, 1, P, 1)), Ops.constant(reshape(table.weights.y, N, 1, S, P, 1))
+function stencil_weights(table::PanelReceivers{S}, mesh) where S
+    N, P = size(table.receivers, 1), devices(table.tiling)
+    return per_stencil_device(reshaped(table.weights.x, N, S, 1, P, 1), mesh),
+           per_stencil_device(reshaped(table.weights.y, N, 1, S, P, 1), mesh)
 end
 
 # As `interpolate_donor`. The results have size (receivers, 1, 1, devices, levels).
-function interpolated(donors, table)
-    wx, wy = stencil_weights(table)
+function interpolated(donors, table, mesh)
+    wx, wy = stencil_weights(table, mesh)
     rows = sum(donors .* wx; dims = 2)
     return sum(rows .* wy; dims = 3)
 end
 
 # As `interpolate_donor` on an immersed grid, where `wet` is 1 at wet donors and 0 elsewhere. Also returns whether
 # each receiver has a wet donor of positive weight.
-function interpolated(donors, wet, table::PanelReceivers{S}) where S
+function interpolated(donors, wet, table::PanelReceivers{S}, mesh) where S
     FT = Reactant.unwrapped_eltype(donors)
-    wx, wy = stencil_weights(table)
+    wx, wy = stencil_weights(table, mesh)
     weight = ifelse.(wet .> 0, max.(wx .* wy, zero(FT)), zero(FT))
     wet_value = sum(weight .* ifelse.(wet .> 0, donors, zero(FT)); dims = (2, 3))
     wet_weight = sum(weight; dims = (2, 3))
     all_wet = sum(wet; dims = (2, 3)) .== S^2
     coastal_value = wet_value ./ ifelse.(wet_weight .> 0, wet_weight, one(FT))
-    return ifelse.(all_wet, interpolated(donors, table), coastal_value), wet_weight .> 0
+    return ifelse.(all_wet, interpolated(donors, table, mesh), coastal_value), wet_weight .> 0
 end
 
 # As `donor_bounds`, where `wet` is empty if every donor is wet
@@ -138,7 +138,7 @@ end
 
 # Values of size (receivers, 1, 1, devices, levels) with size (receivers, px, py, levels)
 function device_values(values, receivers, mesh)
-    N, P, _ = size(receivers.receivers)
+    N, P = size(receivers.receivers, 1), devices(receivers.tiling)
     px, py = mesh_size(receivers.tiling)
     values = per_device(reshaped(values, N, P, size(values, 5)), mesh)
     return per_mesh_device(reshaped(values, N, px, py, size(values, 3)), mesh)
@@ -159,14 +159,14 @@ function first_wet_above(values, found)
 end
 
 # The receivers of a panel in each of its `tiles`, of size (receivers, px, py, levels)
-receiver_columns(tiles, receivers, mesh) = tile_columns(tiles, receivers.receivers, receivers.tiling, mesh)
+receiver_columns(tiles, receivers, mesh) = tile_columns(tiles, receivers.receivers, mesh)
 
 # The panel `c` with `values` at its `receivers` where `write`
 function filled(c, values, write, receivers, mesh)
     tiling = receivers.tiling
     c_tiles = tiles(c, tiling, mesh)
     values = ifelse.(write, values, receiver_columns(c_tiles, receivers, mesh))
-    c_tiles = Ops.scatter((_, value) -> value, [c_tiles], mesh_constant(receivers.receivers, tiling), [plain(values)];
+    c_tiles = Ops.scatter((_, value) -> value, [c_tiles], receivers.receivers, [plain(values)];
                           update_window_dims = [4], inserted_window_dims = [1, 3], input_batching_dims = [2, 4],
                           scatter_indices_batching_dims = [2, 3], scatter_dims_to_operand_dims = [1, 3],
                           index_vector_dim = 4, unique_indices = true)[1]
@@ -356,8 +356,8 @@ function receive!(field, interpolation, field_levels, kernel!, buffers)
     for r in 1:2
         receivers = table.panels[r]
         panel = panel_levels(field, r, ks)
-        donors = stencil_donors(buffered_field(buffers, r, field, levels), receivers)
-        wet_donors = immersed ? stencil_donors(buffered_wet_nodes(buffers, r, field, levels), receivers) : ()
+        donors = stencil_donors(buffered_field(buffers, r, field, levels), receivers, mesh)
+        wet_donors = immersed ? stencil_donors(buffered_wet_nodes(buffers, r, field, levels), receivers, mesh) : ()
         write = received = receivers.received
 
         if kernel! === _bound_yin_yang_scalar!
@@ -366,9 +366,9 @@ function receive!(field, interpolation, field_levels, kernel!, buffers)
             values = min.(max.(values, lower), upper)
             write = received .& (lower .<= upper)
         elseif !immersed
-            values = device_values(interpolated(donors, receivers), receivers, mesh)
+            values = device_values(interpolated(donors, receivers, mesh), receivers, mesh)
         else
-            values, found = interpolated(donors, wet_donors, receivers)
+            values, found = interpolated(donors, wet_donors, receivers, mesh)
             values, found = device_values(values, receivers, mesh), device_values(found, receivers, mesh)
             if kernel! === _interpolate_unowned_scalar!
                 loc[3] isa Center && ((values, found) = first_wet_above(values, found))
@@ -398,13 +398,13 @@ function receive!((u, v)::Tuple, interpolation, field_levels, ::Nothing, buffers
 
     for r in 1:2
         u_donors, v_donors = buffered_field(buffers, r, u, levels), buffered_field(buffers, r, v, levels)
-        at(donors, table) = device_values(interpolated(stencil_donors(donors, table.panels[r]), table.panels[r]), table.panels[r], mesh)
+        at(donors, table) = device_values(interpolated(stencil_donors(donors, table.panels[r], mesh), table.panels[r], mesh), table.panels[r], mesh)
         u_at_u, v_at_u, u_at_v, v_at_v = at(u_donors, uu), at(v_donors, uv), at(u_donors, vu), at(v_donors, vv)
 
         u_receivers, v_receivers = uu.panels[r], vu.panels[r]
-        cosψ, sinψ = map(a -> mesh_constant(a, u_receivers.tiling), u_receivers.rotation)
+        cosψ, sinψ = u_receivers.rotation
         rotated_u = u_at_u .* cosψ .- v_at_u .* sinψ
-        cosψ, sinψ = map(a -> mesh_constant(a, v_receivers.tiling), v_receivers.rotation)
+        cosψ, sinψ = v_receivers.rotation
         rotated_v = u_at_v .* sinψ .+ v_at_v .* cosψ
 
         for (field, values, receivers) in ((u, rotated_u, u_receivers), (v, rotated_v, v_receivers))
