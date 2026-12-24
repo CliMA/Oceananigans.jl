@@ -2,6 +2,7 @@ using Oceananigans.Grids: interior_x_indices, interior_y_indices, interior_z_ind
 
 indices(obj, i=default_indices(3)) = i
 indices(f::Field, i=default_indices(3)) = f.indices
+indices(f::KernelField, i=default_indices(3)) = f.indices
 indices(a::SubArray, i=default_indices(ndims(a))) = a.indices
 indices(a::AbstractOffsetArray, i=default_indices(ndims(a))) = indices(parent(a), i)
 

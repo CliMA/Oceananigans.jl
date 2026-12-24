@@ -19,14 +19,15 @@ using Statistics: Statistics
 ##### The bees knees
 #####
 
-struct Field{LX, LY, LZ, O, G, I, D, T, B, S, F} <: AbstractField{LX, LY, LZ, G, T, 3}
-    grid :: G
-    data :: D
-    boundary_conditions :: B
-    indices :: I
-    operand :: O
-    status :: S
-    communication_buffers :: F
+# Mutable, so that a field is held and passed by reference. All of its properties are constant.
+mutable struct Field{LX, LY, LZ, O, G, I, D, T, B, S, F} <: AbstractField{LX, LY, LZ, G, T, 3}
+    const grid :: G
+    const data :: D
+    const boundary_conditions :: B
+    const indices :: I
+    const operand :: O
+    const status :: S
+    const communication_buffers :: F
 
     # Inner constructor that does not validate _anything_!
     Base.@constprop :aggressive function Field{LX, LY, LZ}(grid::G, data::D, bcs::B, indices::I, op::O, status::S, buffers::F) where {LX, LY, LZ, G, D, B, O, S, I, F}
@@ -35,6 +36,27 @@ struct Field{LX, LY, LZ, O, G, I, D, T, B, S, F} <: AbstractField{LX, LY, LZ, G,
         return new{LX, LY, LZ, O, G, I, D, T, typeof(local_bcs), S, F}(grid, data, local_bcs, indices, op, status, buffers)
     end
 end
+
+# What is left of a `Field` that reaches a kernel with its location, because it is reduced or because it is a
+# boundary condition windowed to a plane. It is immutable, as the arguments of a GPU kernel have to be.
+struct KernelField{LX, LY, LZ, I, D, T} <: AbstractField{LX, LY, LZ, Nothing, T, 3}
+    grid :: Nothing # as for any adapted field
+    data :: D
+    indices :: I
+
+    KernelField{LX, LY, LZ}(data::D, indices::I=nothing) where {LX, LY, LZ, D, I} =
+        new{LX, LY, LZ, I, D, eltype(data)}(nothing, data, indices)
+end
+
+Adapt.adapt_structure(to, f::KernelField{LX, LY, LZ}) where {LX, LY, LZ} =
+    KernelField{LX, LY, LZ}(adapt(to, f.data), f.indices)
+Adapt.parent_type(::Type{<:KernelField{LX, LY, LZ, I, D}}) where {LX, LY, LZ, I, D} = D
+
+@propagate_inbounds Base.getindex(f::KernelField, inds...) = getindex(f.data, inds...)
+@propagate_inbounds Base.setindex!(f::KernelField, val, i, j, k) = setindex!(f.data, val, i, j, k)
+@propagate_inbounds Base.lastindex(f::KernelField) = lastindex(f.data)
+@propagate_inbounds Base.lastindex(f::KernelField, dim) = lastindex(f.data, dim)
+@inline Base.parent(f::KernelField) = parent(f.data)
 
 #####
 ##### Constructor utilities
@@ -365,6 +387,7 @@ Oceananigans.boundary_conditions(not_field) = nothing
 
 immersed_boundary_condition(f::Field) = f.boundary_conditions.immersed
 data(field::Field) = field.data
+data(field::KernelField) = field.data
 
 instantiate(T::Type) = T()
 instantiate(t) = t
@@ -416,6 +439,7 @@ ReactantCore.materialize_traced_array(f::Field) =
 
 # Don't use axes(f) to checkbounds; use axes(f.data)
 Base.checkbounds(f::Field, I...) = Base.checkbounds(f.data, I...)
+Base.checkbounds(f::KernelField, I...) = Base.checkbounds(f.data, I...)
 
 @propagate_inbounds Base.getindex(f::Field, inds...) = getindex(f.data, inds...)
 @propagate_inbounds Base.getindex(f::Field, i::Int)  = parent(f)[i]
@@ -540,15 +564,17 @@ compute_at!(field::Field, ::Nothing) = compute!(field, nothing)
 ##### Fields that are reduced along one or more dimensions
 #####
 
-const XReducedField = Field{Nothing}
-const YReducedField = Field{<:Any, Nothing}
-const ZReducedField = Field{<:Any, <:Any, Nothing}
+const FieldOrKernelField{LX, LY, LZ} = Union{Field{LX, LY, LZ}, KernelField{LX, LY, LZ}}
 
-const YZReducedField = Field{<:Any, Nothing, Nothing}
-const XZReducedField = Field{Nothing, <:Any, Nothing}
-const XYReducedField = Field{Nothing, Nothing, <:Any}
+const XReducedField = FieldOrKernelField{Nothing}
+const YReducedField = FieldOrKernelField{<:Any, Nothing}
+const ZReducedField = FieldOrKernelField{<:Any, <:Any, Nothing}
 
-const XYZReducedField = Field{Nothing, Nothing, Nothing}
+const YZReducedField = FieldOrKernelField{<:Any, Nothing, Nothing}
+const XZReducedField = FieldOrKernelField{Nothing, <:Any, Nothing}
+const XYReducedField = FieldOrKernelField{Nothing, Nothing, <:Any}
+
+const XYZReducedField = FieldOrKernelField{Nothing, Nothing, Nothing}
 
 const ReducedField = Union{XReducedField,
                            YReducedField,
@@ -609,9 +635,11 @@ end
 # is the window's own slot rather than 1 (which is what reduced fields and plain 2D arrays use).
 # The locations are restricted to `Face`/`Center` so these do not overlap with the reduced fields above.
 const FaceOrCenter = Union{Face, Center}
-const XPlaneField = Field{<:FaceOrCenter, <:FaceOrCenter, <:FaceOrCenter, <:Any, <:Any, <:Tuple{<:AbstractRange, Colon, Colon}}
-const YPlaneField = Field{<:FaceOrCenter, <:FaceOrCenter, <:FaceOrCenter, <:Any, <:Any, <:Tuple{Colon, <:AbstractRange, Colon}}
-const ZPlaneField = Field{<:FaceOrCenter, <:FaceOrCenter, <:FaceOrCenter, <:Any, <:Any, <:Tuple{Colon, Colon, <:AbstractRange}}
+const PlaneFieldAlong{I} = Union{Field{<:FaceOrCenter, <:FaceOrCenter, <:FaceOrCenter, <:Any, <:Any, I},
+                                 KernelField{<:FaceOrCenter, <:FaceOrCenter, <:FaceOrCenter, I}}
+const XPlaneField = PlaneFieldAlong{<:Tuple{<:AbstractRange, Colon, Colon}}
+const YPlaneField = PlaneFieldAlong{<:Tuple{Colon, <:AbstractRange, Colon}}
+const ZPlaneField = PlaneFieldAlong{<:Tuple{Colon, Colon, <:AbstractRange}}
 
 const PlaneField = Union{XPlaneField, YPlaneField, ZPlaneField}
 
@@ -622,13 +650,7 @@ const PlaneField = Union{XPlaneField, YPlaneField, ZPlaneField}
 function Adapt.adapt_structure(to, bc::BoundaryCondition{<:AbstractBoundaryConditionClassification, <:PlaneField})
     plane_field = bc.condition
     LX, LY, LZ = location(plane_field)
-    condition = Field{LX, LY, LZ}(nothing,
-                                  adapt(to, plane_field.data),
-                                  nothing,
-                                  plane_field.indices,
-                                  nothing,
-                                  nothing,
-                                  nothing)
+    condition = KernelField{LX, LY, LZ}(adapt(to, plane_field.data), plane_field.indices)
     return BoundaryCondition(adapt(to, bc.classification), condition)
 end
 
@@ -675,13 +697,7 @@ end
 # Preserve location when adapting fields reduced on one or more dimensions
 function Adapt.adapt_structure(to, reduced_field::ReducedField)
     LX, LY, LZ = location(reduced_field)
-    return Field{LX, LY, LZ}(nothing,
-                             adapt(to, reduced_field.data),
-                             nothing,
-                             nothing,
-                             nothing,
-                             nothing,
-                             nothing)
+    return KernelField{LX, LY, LZ}(adapt(to, reduced_field.data))
 end
 
 #####

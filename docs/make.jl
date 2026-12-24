@@ -64,7 +64,7 @@ Distributed.addprocs(2)
         Example("Internal wave",                          "internal_wave",                      true),
     ]
 
-    build_all_examples = get(ENV, "OCEANANIGANS_BUILD_ALL_EXAMPLES", "false") == "true"
+    build_all_examples = true
     examples = filter(ex -> ex.build_always || build_all_examples, all_examples)
     example_scripts = [ex.basename * ".jl" for ex in examples]
 end
