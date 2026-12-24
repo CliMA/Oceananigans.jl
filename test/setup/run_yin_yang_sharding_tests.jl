@@ -23,8 +23,11 @@ horizontal_slices(array) = [slices[1:2] for slices in array.sharding.device_to_a
 transposed_yang(grid) = getregion(grid, 2).architecture.connectivity isa OceananigansReactantExt.Architectures.TransposedMesh
 
 # On a sharded grid the last face of a bounded direction is a halo node, so that a field at vertical faces
-# holds one level fewer than on a serial grid
-shared_levels(serial, sharded) = serial[:, :, 1:size(sharded, 3)]
+# holds one level fewer than on a serial grid: its uppermost halo level. The top face itself is shared.
+function shared_levels(serial, sharded)
+    @test size(serial, 3) - size(sharded, 3) in (0, 1)
+    return serial[:, :, 1:size(sharded, 3)]
+end
 
 # The same values on a serial and a sharded grid, halos and immersed nodes included
 function set_panels!(serial, sharded, values)
