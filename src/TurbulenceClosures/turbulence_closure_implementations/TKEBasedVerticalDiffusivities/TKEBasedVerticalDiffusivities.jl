@@ -4,7 +4,6 @@ export CATKEVerticalDiffusivity,
        TKEDissipationVerticalDiffusivity
 
 using Adapt: Adapt, adapt
-using DocStringExtensions: MethodSignatures, TYPEDSIGNATURES
 using GPUArraysCore: @allowscalar
 using KernelAbstractions: @index, @kernel
 
@@ -17,14 +16,16 @@ using Oceananigans.BuoyancyFormulations: BuoyancyForce, BuoyancyTracer, Salinity
 using Oceananigans.Fields: CenterField, XFaceField, YFaceField, ZFaceField, ZeroField
 using Oceananigans.Forcings: surface_radiative_buoyancy_flux, transmitted_fraction, transmitted_fraction_derivative,
                              transmitted_thickness
-using Oceananigans.Grids: Center, Face, inactive_cell, inactive_node, peripheral_node, static_column_depthᶜᶜᵃ
+using Oceananigans.Grids: Center, Face, immersed_inactive_node, inactive_cell, inactive_node, peripheral_node,
+                          static_column_depthᶜᶜᵃ
 using Oceananigans.Operators: Δzᶜᶜᶜ, Δzᶜᶠᶠ, Δzᶠᶜᶠ, Δz⁻¹ᶜᶜᶜ, Δz⁻¹ᶜᶠᶜ, Δz⁻¹ᶠᶜᶜ, ℑxᶜᵃᵃ, ℑxᶠᵃᵃ, ℑyᵃᶜᵃ, ℑyᵃᶠᵃ, ℑzᵃᵃᶜ, ℑzᵃᵃᶠ,
                               ∂zᶜᶠᶠ, ∂zᶠᶜᶠ
 using Oceananigans.TimeSteppers: TimeSteppers, time_discretization
 using Oceananigans.TurbulenceClosures: TurbulenceClosures, AbstractScalarDiffusivity, VerticalFormulation,
                                        VerticallyImplicitTimeDiscretization, buoyancy_force, buoyancy_tracers,
-                                       dissipation, getclosure, shear_production, with_penetrative_radiation
-using Oceananigans.Utils: Utils, f32_safe_cbrt, launch!, named_tuple, prettysummary
+                                       dissipation, getclosure, shear_production, tracer_advecting_velocities,
+                                       with_penetrative_radiation
+using Oceananigans.Utils: Utils, f32_safe_cbrt, launch!, named_tuple, prettysummary, SIGNATURES, TYPEDSIGNATURES
 
 const c = Center()
 const f = Face()

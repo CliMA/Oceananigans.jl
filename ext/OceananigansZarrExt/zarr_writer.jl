@@ -21,7 +21,8 @@ function OutputWriters.ZarrWriter(model::AbstractModel, outputs;
                                   dimensions = Dict{String, Any}(),
                                   include_grid_metrics = true,
                                   dimension_name_generator = trilocation_dim_name,
-                                  dimension_type = Float64)
+                                  dimension_type = Float64,
+                                  asynchronous = false)
 
     # Reject ZipStore explicitly — it's read-only in Zarr.jl by design.
     if store isa Zarr.ZipStore
@@ -36,6 +37,10 @@ function OutputWriters.ZarrWriter(model::AbstractModel, outputs;
                     Zarr.writezip(io, writer.store)
                 end
             """))
+    end
+
+    if asynchronous && is_distributed_arch(model)
+        throw(ArgumentError("ZarrWriter does not support asynchronous output on distributed architectures"))
     end
 
     # Resolve filepath + store.
@@ -114,7 +119,9 @@ function OutputWriters.ZarrWriter(model::AbstractModel, outputs;
                       chunks,
                       dimension_name_generator,
                       dimension_type,
-                      false)
+                      false,
+                      asynchronous,
+                      nothing)
 end
 
 zarr_attribute_dict(attributes) =
@@ -218,14 +225,24 @@ function global_field_size(field::AbstractField)
     return map(sum, per_axis_locals)
 end
 
-# GCD of per-rank local extents along each axis. Used as the default chunk shape
-# for distributed writers; ensures every rank's slab is chunk-aligned.
+# Default chunk shape for distributed writers. Along each axis, the chunk length is the GCD of
+# the global offsets at which ranks 2, 3, ... start their slabs. Every chunk boundary then falls
+# on a rank boundary, so no two ranks ever write into the same chunk.
+#
+# Using offsets rather than local extents matters when extents differ. For a Face field in a
+# Bounded (or tripolar-folded) direction, the last rank holds one extra point: for example 1081
+# vs 1080 rows. gcd(1080, 1081) = 1 gives one chunk per row, whereas the offset (1080) gives
+# 1080-long chunks, with the last rank also owning the final partial chunk. The offset GCD is
+# always a multiple of the extent GCD, so it never yields smaller chunks.
 function distributed_gcd_chunks(field::AbstractField)
     arch = architecture(field.grid)
     arch isa Distributed || return size(field)
     local_sz = size(field)
     per_axis_locals = concatenate_local_sizes(local_sz, arch)
-    return map(t -> Int(gcd(t...)), per_axis_locals)
+    return map(per_axis_locals) do local_sizes
+        offsets = cumsum(collect(local_sizes))[1:end-1]
+        isempty(offsets) ? Int(sum(local_sizes)) : Int(gcd(offsets...))
+    end
 end
 
 """
@@ -270,7 +287,7 @@ Base.@nospecializeinfer function initialize_zarr_store!(@nospecialize(writer::Za
 
     useful_attributes = Dict("Conventions" => "CF-1.13",
                              "date" => "This file was generated on $(now()) local time ($(now(UTC)) UTC).",
-                             "Julia" => "This file was generated using " * versioninfo_with_gpu(),
+                             "Julia" => "This file was generated using " * versioninfo_with_gpu(child_architecture(arch)),
                              "Oceananigans" => "This file was generated using " * oceananigans_versioninfo())
 
     if writer.with_halos
@@ -511,16 +528,17 @@ end
 #####
 
 function Oceananigans.write_output!(writer::ZarrWriter, model::AbstractModel)
+    wait(writer)
     model.clock.iteration == 0 && !has_initial_output(writer.schedule) && return nothing
 
     distributed = is_distributed_arch(model)
     is_root = !distributed || mpi_rank(global_communicator()) == 0
 
-    # File splitting (root-only when distributed; everyone else waits)
+    # File splitting. Every rank must call `start_next_file`: each rank keeps its own copy of the file path
+    # and store, and setting up the new file calls MPI collectives (`reconstruct_global_grid`). Only the
+    # root rank moves or deletes directories (see `start_next_file`).
     if writer.file_splitting(model)
-        if is_root
-            start_next_file(model, writer)
-        end
+        start_next_file(model, writer)
         zarr_barrier()
     end
     update_file_splitting_schedule!(writer.file_splitting, writer.filepath)
@@ -539,25 +557,28 @@ function Oceananigans.write_output!(writer::ZarrWriter, model::AbstractModel)
 end
 
 function write_output_serial!(writer::ZarrWriter, model)
-    g = Zarr.zopen(writer.store, "w")
-
     # Fetch every output before computing the output time: for a schedule like `FilteredTimeInterval`,
     # `output_time` advances internal state that fetching still depends on (which frame's
     # accumulated sum is "current").
     fetched = [(name, output, fetch_and_convert_output(output, model, writer)) for (name, output) in pairs(writer.outputs)]
 
     time = zarr_time_value(output_time(model.clock, writer.schedule), writer.dimension_type)
-    append!(g["time"], [time]; dims=1)
-    for (name, output, data) in fetched
-        data = squeeze_reduced_dimensions(output, data)
-        arr = g[string(name)]
-        data_arr = data isa AbstractArray ? data : fill(data)
-        if eltype(data_arr) === Bool
-            data_arr = Int8.(data_arr)
+
+    write_to_disk!(writer) do
+        g = Zarr.zopen(writer.store, "w")
+        append!(g["time"], [time]; dims=1)
+        for (name, output, data) in fetched
+            data = squeeze_reduced_dimensions(output, data)
+            arr = g[string(name)]
+            data_arr = data isa AbstractArray ? data : fill(data)
+            if eltype(data_arr) === Bool
+                data_arr = Int8.(data_arr)
+            end
+            append!(arr, data_arr; dims=ndims(arr))
         end
-        append!(arr, data_arr; dims=ndims(arr))
+        Zarr.consolidate_metadata(g)
     end
-    Zarr.consolidate_metadata(g)
+
     return nothing
 end
 
@@ -643,10 +664,14 @@ end
 function start_next_file(model, writer::ZarrWriter)
     writer.verbose && @info "Splitting Zarr output because $(summary(writer.file_splitting)) is activated."
 
+    # Called by every rank. Only the root rank touches the filesystem; the other ranks wait at the
+    # barriers so they never see a half-renamed directory.
+    is_root = !is_distributed_arch(model) || mpi_rank(global_communicator()) == 0
+
     if writer.part == 1
         part1_path = replace(writer.filepath, r".zarr$" => "_part1.zarr")
         writer.verbose && @info "Renaming first part: $(writer.filepath) -> $part1_path"
-        if isdir(writer.filepath)
+        if is_root && isdir(writer.filepath)
             mv(writer.filepath, part1_path; force=writer.overwrite_files)
         end
         writer.filepath = part1_path
@@ -654,9 +679,10 @@ function start_next_file(model, writer::ZarrWriter)
 
     writer.part += 1
     writer.filepath = replace(writer.filepath, r"part\d+.zarr$" => "part" * string(writer.part) * ".zarr")
-    if writer.overwrite_files && isdir(writer.filepath)
+    if is_root && writer.overwrite_files && isdir(writer.filepath)
         rm(writer.filepath; recursive=true, force=true)
     end
+    zarr_barrier()
     writer.store = Zarr.DirectoryStore(writer.filepath)
     writer.verbose && @info "Now writing to: $(writer.filepath)"
 

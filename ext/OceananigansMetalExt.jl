@@ -1,15 +1,15 @@
 module OceananigansMetalExt
 
 using AbstractFFTs: plan_fft!, plan_ifft!
+using Adapt: Adapt
 using Base: TwicePrecision
 using KernelAbstractions: KernelAbstractions, __dynamic_checkbounds, __iterspace
-using Metal: Metal, MtlArray, thread_position_in_threadgroup_1d, threadgroup_position_in_grid_1d, threadgroup_position_in_grid, thread_position_in_threadgroup
+using Metal: Metal, MtlArray, threadgroup_position_in_grid, thread_position_in_threadgroup
 using Oceananigans: Oceananigans, CPU, GPU
 using Oceananigans.Architectures: Architectures
 using Oceananigans.Grids: BoundaryTopology, Periodic
 using Oceananigans.Solvers: Solvers
-using Oceananigans.Utils: linear_expand, __linear_ndrange, MappedCompilerMetadata
-import Oceananigans.Utils as UT
+using Oceananigans.Utils: Utils as UT, linear_expand, __linear_ndrange, MappedCompilerMetadata
 
 const MetalGPU = GPU{<:Metal.MetalBackend}
 MetalGPU() = GPU(Metal.MetalBackend())
@@ -19,6 +19,9 @@ Architectures.architecture(::MtlArray) = MetalGPU()
 Architectures.architecture(::Type{MtlArray}) = MetalGPU()
 
 Architectures.array_type(::MetalGPU) = MtlArray
+
+# Metal has no Float64
+Architectures.convert_to_device(::MetalGPU, args) = Adapt.adapt(Architectures.Float32Adaptor(), args)
 
 Architectures.on_architecture(::MetalGPU, a::Number) = a
 Architectures.on_architecture(::MetalGPU, a::Array) = MtlArray(a)

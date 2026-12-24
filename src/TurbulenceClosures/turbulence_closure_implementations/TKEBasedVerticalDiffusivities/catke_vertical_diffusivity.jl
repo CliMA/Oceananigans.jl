@@ -62,7 +62,7 @@ const FlavorOfCATKE{TD} = Union{CATKEVD{TD}, CATKEVDArray{TD}} where TD
 TurbulenceClosures.with_penetrative_radiation(closures::CATKEVDArray, radiation) = map(closure -> with_penetrative_radiation(closure, radiation), closures)
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Return the `CATKEVerticalDiffusivity` turbulence closure for vertical mixing by
 small-scale ocean turbulence based on the prognostic evolution of subgrid
@@ -325,8 +325,13 @@ end
     Jᵇᵢⱼ = @inbounds Jᵇ[i, j, 1]
     Jʳᵢⱼ = @inbounds Jʳ[i, j, 1]
     Jᵇ⁺ = max(Jᵇᵋ, Jᵇᵢⱼ - Jʳᵢⱼ, Jᵇ★ - Jʳ★) # selects fastest (dominant) time-scale
-    t★ = f32_safe_cbrt(ℓᴰ^2 / Jᵇ⁺)
-    ϵ = Δt / t★
+
+    # The averaged fluxes are not updated in inactive columns, where ℓᴰ = 0.
+    # The `ifelse` avoids dividing by zero there, which gives NaN gradients.
+    inactive = immersed_inactive_node(i, j, k, grid, c, c, c)
+    ℓ★ = ifelse(inactive, one(ℓᴰ), ℓᴰ)
+    t★ = f32_safe_cbrt(ℓ★^2 / Jᵇ⁺)
+    ϵ = (Δt / t★) * !inactive
 
     @inbounds begin
         Jᵇ[i, j, 1] = (Jᵇᵢⱼ + ϵ * Jᵇ★) / (1 + ϵ)

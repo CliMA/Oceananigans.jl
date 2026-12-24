@@ -23,11 +23,11 @@ end
 # `cross_scheme` is used only for `_symmetric_interpolate`s (i.e., only where we do not allow upwinding of the tangetial term)
 # Therefore, for `@show` purposes it is better to convert an upwind scheme to it's centered counterpart
 # when it is passed as `cross_scheme`
-@inline extract_centered_scheme(scheme)       = scheme
-extract_centered_scheme(::AUAS{N, FT}) where {N, FT} = Centered(FT; order = max(2, 2N - 2))
+@inline extract_centered_scheme(scheme) = scheme
+extract_centered_scheme(scheme::AUAS{N, FT}) where {N, FT} = Centered(FT; order = max(2, 2N - 2), scheme.boundary_extrapolation)
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Upwinding treatment of Kinetic Energy Gradient and Divergence fluxes in the Vector Invariant formulation, whereas only
 the terms corresponding to the transporting velocity are upwinded. (i.e., terms in `u` in the zonal momentum equation and
@@ -56,7 +56,7 @@ OnlySelfUpwinding(; cross_scheme = Centered(),
                     ) = OnlySelfUpwinding(extract_centered_scheme(cross_scheme), δU_stencil, δV_stencil, δu²_stencil, δv²_stencil)
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Upwinding treatment of Divergence fluxes in the Vector Invariant formulation, whereas both terms corresponding to
 the transporting velocity (`u` in the zonal direction and terms in `v` in the meridional direction) and the
