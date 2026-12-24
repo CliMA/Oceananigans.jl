@@ -68,6 +68,7 @@ using Oceananigans.OutputWriters:
     time_average_outputs,
     has_initial_output,
     output_time,
+    write_to_disk!,
     fetch_output,
     convert_output,
     fetch_and_convert_output,
@@ -81,6 +82,7 @@ using Oceananigans.OutputWriters:
     squeeze_reduced_dimensions,
     inflate_reduced_dimensions,
     materialize_serialized_output,
+    materialize_grid_arguments,
     serialize_vertical_coordinate,
     construct_ossg_halo_padded_array,
     halo_fill_2d_metric

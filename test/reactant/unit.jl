@@ -44,7 +44,7 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
     times = Reactant.to_rarray(times, track_numbers=Number)
     @test times isa Reactant.TracedStepRangeLen
 
-    ñ, n₁, n₂ = @jit Oceananigans.OutputReaders.find_time_index(times, t)
+    ñ, n₁, n₂ = @jit compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.OutputReaders.find_time_index(times, t)
     @test ñ ≈ 0.1
     @test n₁ == 3 # eg times = [0 1 2 ⟨⟨2.1⟩⟩ 3]
     @test n₂ == 4
@@ -127,11 +127,11 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
                                     z = (0, 1))
 
         @info "  Testing RectilinearGrid eltype..."
-        RFT = @jit eltype(sgrid)
+        RFT = @jit compile_options=reactant_compile_options(raise=false, raise_first=false) eltype(sgrid)
         @test RFT == Reactant.TracedRNumber{FT}
 
         @info "  Testing LatitudeLongitudeGrid eltype..."
-        RFT = @jit eltype(llg)
+        RFT = @jit compile_options=reactant_compile_options(raise=false, raise_first=false) eltype(llg)
         @test RFT == Reactant.TracedRNumber{FT}
 
         @test architecture(llg) isa ReactantState
@@ -264,7 +264,7 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
         out = CenterField(grid)
         set!(c, 1)
 
-        @jit compute_doubled!(out, c)
+        @jit compile_options=reactant_compile_options(raise=false, raise_first=false) compute_doubled!(out, c)
         @test all(Array(interior(out)) .== 2)
     end
 
@@ -306,7 +306,7 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
         # Compiling the assignment exercises the Reactant grid `==` while materializing
         # into the preallocated `cd` (so we avoid the reduction allocation path).
         multiply!(cd, c, d) = (cd .= c * d; nothing)
-        compiled_multiply! = @compile sync=true multiply!(cd, c, d)
+        compiled_multiply! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) multiply!(cd, c, d)
         compiled_multiply!(cd, c, d)
         @test all(≈(value_c * value_d), Array(interior(cd)))
     end
@@ -330,7 +330,7 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
         set!(v, column)
 
         set_column!(u, v) = (set!(u, v); nothing)
-        compiled_set_column! = @compile sync=true set_column!(u, v)
+        compiled_set_column! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) set_column!(u, v)
         compiled_set_column!(u, v)
 
         @test Array(interior(u)) == repeat(column, outer=(4, 4, 1))
@@ -357,7 +357,7 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
             return nothing
         end
 
-        compiled_index_traced_fields! = @compile sync=true index_traced_fields!(u)
+        compiled_index_traced_fields! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) index_traced_fields!(u)
         compiled_index_traced_fields!(u)
 
         @test Array(interior(u))[1, 1, 1] ≈ values[2, 2, 1] + 6
@@ -468,7 +468,7 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
         for FieldType in (CenterField, XFaceField)
             u = FieldType(grid)
             set_from_function!(u) = (set!(u, profile); nothing)
-            compiled_set! = @compile sync=true set_from_function!(u)
+            compiled_set! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) set_from_function!(u)
             compiled_set!(u)
 
             # Eager `set!` takes the same path without tracing, so it is the reference.
@@ -499,7 +499,7 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
         # With Reactant on Julia 1.13, linear indexing into a traced view returns a one-element
         # array, so reductions to a number must extract their result with Cartesian indexing
         for reduction in (sum, maximum, minimum, mean)
-            compiled_reduction = @compile sync=true reduction(c)
+            compiled_reduction = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) reduction(c)
             @test compiled_reduction(c) isa Number
         end
     end
@@ -533,12 +533,12 @@ interpolate_in_time!(c, fts, t) = set!(c, fts[Time(t)])
         c = CenterField(grid)
         cpu_c = CenterField(cpu_grid)
 
-        r_select! = @compile select_snapshot!(c, fts, Reactant.ConcreteRNumber(1))
+        r_select! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) select_snapshot!(c, fts, Reactant.ConcreteRNumber(1))
         r_select!(c, fts, Reactant.ConcreteRNumber(2))
         select_snapshot!(cpu_c, cpu_fts, 2)
         @test Array(interior(c)) == Array(interior(cpu_c))
 
-        r_interpolate! = @compile interpolate_in_time!(c, fts, Reactant.ConcreteRNumber(0.0))
+        r_interpolate! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) interpolate_in_time!(c, fts, Reactant.ConcreteRNumber(0.0))
         for t in (-1800.0, 900.0, 3600.0, 5400.0, 9000.0)
             r_interpolate!(c, fts, Reactant.ConcreteRNumber(t))
             interpolate_in_time!(cpu_c, cpu_fts, t)
@@ -573,7 +573,7 @@ end
         c = CenterField(grid)
         set!(cpu_c, (λ, φ, z) -> λ)
         set!(c, (λ, φ, z) -> λ)
-        @test Array(@jit doubled(c)) ≈ Array(doubled(cpu_c))
+        @test Array(@jit compile_options=reactant_compile_options(raise=false, raise_first=false) doubled(c)) ≈ Array(doubled(cpu_c))
     end
 end
 
@@ -636,7 +636,7 @@ end
     refresh!(fts, t) = (update_field_time_series!(fts, Time(t)); nothing)
 
     t = Reactant.ConcreteRNumber(1.5)
-    @jit refresh!(fts, t)
+    @jit compile_options=reactant_compile_options(raise=false, raise_first=false) refresh!(fts, t)
     @test fts.backend.start == 1
     @test length(fts.backend) == length(times)
 end
@@ -650,7 +650,7 @@ end
     interpolated = Field(TimeSeriesInterpolation(fts, grid; clock))
 
     refresh!(field, clock, t) = (clock.time = t; compute!(field); nothing)
-    @jit raise = true refresh!(interpolated, clock, Reactant.ConcreteRNumber(5.0))
+    @jit compile_options=reactant_compile_options(raise_first=false) refresh!(interpolated, clock, Reactant.ConcreteRNumber(5.0))
     @test all(Array(interior(interpolated)) .≈ 2)
 end
 
@@ -672,12 +672,31 @@ bracket!(low, high, column, z) = _bracket!(get_backend(low), 16)(low, high, colu
     low = Reactant.to_rarray(zeros(Int, length(points)))
     high = Reactant.to_rarray(zeros(Int, length(points)))
     reactant_column, reactant_points = Reactant.to_rarray(column), Reactant.to_rarray(points)
-    raised_bracket! = @compile raise_first=true raise=true bracket!(low, high, reactant_column, reactant_points)
+    raised_bracket! = @compile compile_options=reactant_compile_options() bracket!(low, high, reactant_column, reactant_points)
     raised_bracket!(low, high, reactant_column, reactant_points)
 
     expected = [Oceananigans.Fields.index_binary_search(column, z, length(column)) for z in points]
     @test Array(low) == first.(expected)
     @test Array(high) == last.(expected)
+end
+
+@kernel function _double_shifted!(data, s)
+    i, j, k = @index(Global, NTuple)
+    data[i + s, j, k] = 2 * data[i + s, j, k]
+end
+
+# Without `@inbounds`, and with a traced offset, the bounds check of `StaticStridesOffsetArray` reaches Reactant's raising
+double_shifted!(c, s) = launch!(architecture(c.grid), c.grid, :xyz, _double_shifted!, c.data, s)
+
+@testset "Bounds-checked StaticStridesOffsetArray indexing inside a raised kernel" begin
+    grid = RectilinearGrid(ReactantState(); size = (4, 4, 2), extent = (1, 1, 1))
+    c = CenterField(grid)
+    set!(c, 1)
+    s = Reactant.ConcreteRNumber(0)
+    @test c.data isa StaticStridesOffsetArray
+    compiled_double! = @compile compile_options=reactant_compile_options() double_shifted!(c, s)
+    compiled_double!(c, s)
+    @test all(Array(interior(c)) .== 2)
 end
 
 @kernel function _store_adaptive_Δt!(c, td)
@@ -713,7 +732,7 @@ end
     grid = LatitudeLongitudeGrid(ReactantState(); size = (4, 4, 2), longitude = (0, 40), latitude = (20, 50), z = (0, 1000))
     c = CenterField(grid)
     set!(c, 2)
-    compiled_add! = @compile raise_first=true raise=true add_constant_fields!(c)
+    compiled_add! = @compile compile_options=reactant_compile_options() add_constant_fields!(c)
     compiled_add!(c)
     @test all(Array(interior(c)) .== 3)
 end
@@ -723,6 +742,96 @@ end
     grid = RectilinearGrid(ReactantState(); size = (2, 2, 2), extent = (1, 1, 1))
     c = CenterField(grid)
     td = Oceananigans.TimeSteppers.AdaptiveVerticallyImplicitDiscretization(0.5, Ref(Reactant.ConcreteRNumber(0.0)))
-    @jit store_adaptive_Δt!(c, td, Reactant.ConcreteRNumber(3.0))
+    @jit compile_options=reactant_compile_options(raise=false, raise_first=false) store_adaptive_Δt!(c, td, Reactant.ConcreteRNumber(3.0))
     @test all(Array(interior(c)) .== 3)
+end
+
+@testset "Sharded grid stride-alignment validation" begin
+    aligned = OceananigansReactantExt.Grids.aligned_sharded_axis_size
+    warn_straddling = OceananigansReactantExt.Grids.warn_straddling_sharded_size
+
+    function mock_sharded_arch(Rx, Ry; local_rank = 0)
+        mesh = Reactant.Sharding.Mesh(reshape(collect(0:(Rx * Ry - 1)), Rx, Ry), (:x, :y))
+        return Distributed{nothing}(ReactantState(), Partition(Rx, Ry), (Rx, Ry, 1),
+                                    local_rank, (1, 1, 1), mesh, nothing,
+                                    Threads.Atomic{UInt64}(0), Int[])
+    end
+
+    # Regular 8,192-chip (128x128) TPU grid (R=128, H=4): 145408 -> 145400 (128 * 1136 - 8)
+    @test aligned(145408, 4, 8, 128) == 145400
+    @test cld(145400, 128) == cld(145408, 128) == 1136
+
+    # Stretched axis / FaceFolded y-axis (extra = 2H + 1 = 9): 145408 -> 145399
+    @test aligned(145408, 4, 9, 128) == 145399
+    @test cld(145399, 128) == cld(145408, 128) == 1136
+
+    # Small N where R*S - extra < H bumps to the first stride with R*S - extra >= H
+    @test aligned(10, 4, 8, 10) == 12
+    @test cld(12, 10) == cld(20, 10) == 2
+
+    # Impossible alignment returns nothing
+    @test aligned(16, 4, 8, 8) === nothing
+    @test aligned(10, 4, 9, 10; require_even = true) === nothing
+
+    # Even-Nx preservation (TripolarGrid)
+    @test aligned(145408, 4, 8, 128; require_even = true) == 145400
+    @test aligned(13, 4, 8, 13; require_even = true) == 4
+    @test aligned(99, 4, 8, 9; require_even = true) == 100
+    @test aligned(12, 3, 9, 12; require_even = true) == 14
+    for (N, H, extra, R) in ((145408, 4, 8, 128), (13, 4, 8, 13), (99, 4, 8, 9), (12, 3, 9, 12))
+        Na = aligned(N, H, extra, R; require_even = true)
+        @test iseven(Na)
+        @test Na >= max(H, 1)
+        @test cld(Na, R) == cld(Na + extra, R)
+    end
+
+    arch128 = mock_sharded_arch(128, 1)
+    withenv("OCEANANIGANS_WARN_SHARD_STRIDE_DRIFT" => nothing) do
+        @test_logs (:warn, r"x-axis size N=145408.*max haloed size 145416.*up to 127 elements.*Consider N=145400.*stride 1136.*evenly divisible by 128.*OCEANANIGANS_WARN_SHARD_STRIDE_DRIFT=false") warn_straddling(arch128, 145408, 4, 8, 1, "x")
+        @test_logs (:warn, r"x-axis size N=145408.*max haloed size 145417.*Consider N=145399.*stride 1136.*evenly divisible by 128") warn_straddling(arch128, 145408, 4, 9, 1, "x")
+        @test_logs warn_straddling(arch128, 145400, 4, 8, 1, "x")
+        @test_logs warn_straddling(arch128, 145399, 4, 9, 1, "x")
+        @test_logs warn_straddling(arch128, 145408, 0, 0, 1, "x")
+        @test_logs warn_straddling(mock_sharded_arch(128, 1; local_rank = 1), 145408, 4, 8, 1, "x")
+
+        # Small meshes (R <= extra) and impossible require_even cases stay silent
+        @test_logs warn_straddling(mock_sharded_arch(4, 2), 4544, 4, 8, 1, "x")
+        @test_logs warn_straddling(mock_sharded_arch(8, 1), 16, 4, 8, 1, "x")
+        @test_logs warn_straddling(mock_sharded_arch(10, 1), 10, 4, 9, 1, "x"; require_even = true)
+
+        # When require_even decrements by 1, N_aligned + extra is not divisible by R
+        @test_logs (:warn, r"Consider N=4 so both interior and haloed arrays share shard stride 1\. Set ") warn_straddling(mock_sharded_arch(13, 1), 13, 4, 8, 1, "x"; require_even = true)
+
+        # Grid-level `extra` accounting: regular LLG (2H), stretched LLG (2H + 1), CenterFolded (2H), FaceFolded (2H + 1)
+        arch16 = mock_sharded_arch(16, 16)
+        regular_llg = LatitudeLongitudeGrid(CPU(); size = (16, 14, 2), halo = (1, 1, 1), longitude = (0, 360), latitude = (-60, 60), z = (0, 1))
+        @test_logs (:warn, r"x-axis size N=16.*Consider N=14") warn_straddling(arch16, regular_llg)
+
+        stretched_llg = LatitudeLongitudeGrid(CPU(); size = (14, 14, 2), halo = (1, 1, 1),
+                                              longitude = collect(range(0, 360, length = 15)),
+                                              latitude = collect(range(-60, 60, length = 15)),
+                                              z = (0, 1))
+        @test_logs (:warn, r"x-axis size N=14.*max haloed size 17.*Consider N=13") (:warn, r"y-axis size N=14.*max haloed size 17.*Consider N=13") warn_straddling(arch16, stretched_llg)
+
+        cf_tripolar = TripolarGrid(CPU(); size = (24, 24, 2), halo = (4, 4, 4))
+        @test_logs warn_straddling(arch16, cf_tripolar; require_even_x = true)
+
+        ff_tripolar = TripolarGrid(CPU(); size = (32, 24, 2), halo = (4, 4, 4), fold_topology = Oceananigans.Grids.FaceFolded)
+        @test_logs (:warn, r"x-axis size N=32.*Consider N=24") (:warn, r"y-axis size N=24.*max haloed size 33.*Consider N=23") warn_straddling(arch16, ff_tripolar; require_even_x = true)
+    end
+
+    for disabled in ("false", "0")
+        withenv("OCEANANIGANS_WARN_SHARD_STRIDE_DRIFT" => disabled) do
+            @test_logs warn_straddling(arch128, 145408, 4, 8, 1, "x")
+        end
+    end
+    withenv("OCEANANIGANS_WARN_SHARD_STRIDE_DRIFT" => "true") do
+        @test_logs (:warn, r"Consider N=145400") warn_straddling(arch128, 145408, 4, 8, 1, "x")
+    end
+
+    # Single-device ShardedDistributed constructors remain silent and execute cleanly
+    arch1 = Distributed(ReactantState(); devices = Reactant.devices()[1:1], partition = Partition(1, 1))
+    @test_logs LatitudeLongitudeGrid(arch1; size = (4, 4, 2), halo = (1, 1, 1), longitude = (0, 360), latitude = (-60, 60), z = (0, 1))
+    @test_logs RectilinearGrid(arch1; size = (4, 4, 2), halo = (1, 1, 1), extent = (1, 1, 1))
+    @test_logs TripolarGrid(arch1; size = (12, 12, 2), halo = (4, 4, 4))
 end

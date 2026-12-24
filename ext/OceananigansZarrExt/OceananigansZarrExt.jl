@@ -43,6 +43,7 @@ using Oceananigans.OutputWriters:
     time_average_outputs,
     has_initial_output,
     output_time,
+    write_to_disk!,
     output_averaging_schedule,
     show_averaging_schedule,
     show_array_type,
@@ -66,6 +67,7 @@ using Oceananigans.OutputWriters:
     construct_ossg_halo_padded_array,
     halo_fill_2d_metric,
     materialize_serialized_output,
+    materialize_grid_arguments,
     serialize_vertical_coordinate,
     ZarrWriter
 using Oceananigans.Utils:
