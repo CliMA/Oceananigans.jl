@@ -159,10 +159,29 @@ Base.nameof(::Type{SalinitySeawaterBuoyancy}) = "SalinitySeawaterBuoyancy"
 @inline get_temperature_and_salinity(b::TemperatureSeawaterBuoyancy, C) = C.T, b.constant_salinity
 @inline get_temperature_and_salinity(b::SalinitySeawaterBuoyancy, C) = b.constant_temperature, C.S
 
+@inline residual_value(i, j, k, grid, ::Nothing) = zero(grid)
+@inline residual_value(i, j, k, grid, r) = @inbounds r[i, j, k]
+
+# The buoyancy `bᵢ` of the stored temperature and salinity plus, to first order, what the residuals of their
+# `Compensated` sums add: the stored salinity alone leaves the buoyancy, and so the hydrostatic pressure, in steps
+# of g β times the spacing of the salinity.
+@inline with_residual_buoyancy(bᵢ, i, j, k, grid, b, C) =
+    with_residual_buoyancy(bᵢ, i, j, k, grid, b, b.tracer_residuals.T, b.tracer_residuals.S, C)
+
+@inline with_residual_buoyancy(bᵢ, i, j, k, grid, b, ::Nothing, ::Nothing, C) = bᵢ
+
+@inline function with_residual_buoyancy(bᵢ, i, j, k, grid, b, rT, rS, C)
+    T, S = get_temperature_and_salinity(b, C)
+    α = thermal_expansionᶜᶜᶜ(i, j, k, grid, b.equation_of_state, T, S)
+    β = haline_contractionᶜᶜᶜ(i, j, k, grid, b.equation_of_state, T, S)
+    return bᵢ + b.gravitational_acceleration * (α * residual_value(i, j, k, grid, rT) - β * residual_value(i, j, k, grid, rS))
+end
+
 @inline function buoyancy_perturbationᶜᶜᶜ(i, j, k, grid, b::SeawaterBuoyancy, C)
     T, S = get_temperature_and_salinity(b, C)
-    return - (b.gravitational_acceleration * ρ′(i, j, k, grid, b.equation_of_state, T, S)
-              / b.equation_of_state.reference_density)
+    bᵢ = - (b.gravitational_acceleration * ρ′(i, j, k, grid, b.equation_of_state, T, S)
+            / b.equation_of_state.reference_density)
+    return with_residual_buoyancy(bᵢ, i, j, k, grid, b, C)
 end
 
 #####

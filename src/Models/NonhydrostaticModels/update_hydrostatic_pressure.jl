@@ -13,17 +13,28 @@ The integral starts at the top of the domain, half a cell above the uppermost ce
 With the trapezoidal rule at interior faces, this is the only top-cell value for which
 the work done by the pressure gradient balances the work done by buoyancy when `w ≠ 0`
 at the top of the domain, so that kinetic, potential and free surface energy are conserved.
+
+The first halo point above and below each column takes the value of the adjacent cell, so that the
+pressure has no vertical gradient across the top and the bottom of the domain. The halo filling
+does the same, but not in the columns of the horizontal halos, which the pressure gradient reads
+on grids with a mutable vertical coordinate.
 """
 @kernel function _update_hydrostatic_pressure!(pHY′, grid, buoyancy, C)
     i, j = @index(Global, NTuple)
 
+    # No halo to write to when the vertical direction is `Flat`
+    Hz = min(1, grid.Hz)
+
     pᵏ = - z_dot_g_bᶜᶜᶜ(i, j, grid.Nz, grid, buoyancy, C) * Δzᶜᶜᶜ(i, j, grid.Nz, grid) / 2
+    @inbounds pHY′[i, j, grid.Nz+Hz] = pᵏ
     @inbounds pHY′[i, j, grid.Nz] = pᵏ
 
     for k in grid.Nz-1 : -1 : 1
         pᵏ -= z_dot_g_bᶜᶜᶠ(i, j, k+1, grid, buoyancy, C) * Δzᶜᶜᶠ(i, j, k+1, grid)
         @inbounds pHY′[i, j, k] = pᵏ
     end
+
+    @inbounds pHY′[i, j, 1-Hz] = pᵏ
 end
 
 update_hydrostatic_pressure!(model; kwargs...) = update_hydrostatic_pressure!(model.grid, model; kwargs...)
