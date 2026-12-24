@@ -32,7 +32,9 @@ lagrange_weight(x★, i₀, s, a) = prod((x★ - (i₀ + b - 1)) / (a - b) for b
 # The stencils hold only `allowed` donors, and are shifted by up to `max_shift` nodes from centered to find them.
 function YinYangInterpolationTable(arch, FT, s, receivers, fractional_indices, ψ, (Nx, Ny);
                                    allowed = (i, j) -> true, max_shift = 0)
-    starts = [interior_stencil_start(i★, j★, s, (Nx, Ny), allowed, max_shift) for (i★, j★) in fractional_indices]
+    # Where no stencil holds only allowed donors, any interior stencil is used
+    starts = [something(interior_stencil_start(i★, j★, s, (Nx, Ny), allowed, max_shift),
+                        interior_stencil_start(i★, j★, s, (Nx, Ny)), Some(nothing)) for (i★, j★) in fractional_indices]
     Nmissing = count(isnothing, starts)
     Nmissing == 0 || throw(ArgumentError("$Nmissing receivers have no $s×$s stencil of interior donors: " *
                                          "the YinYangGrid overlap is too small."))

@@ -58,25 +58,29 @@ fill_unowned_nodes!(field) = nothing
 
 function fill_unowned_nodes!(field::YinYangField)
     seam_halos(field) || return nothing
-    interpolate_from_other_panel!(field, unowned_node_interpolation(field.grid), interior_levels)
+    interpolate_from_other_panel!(field, unowned_node_interpolation(field.grid), interior_levels, _interpolate_unowned_scalar!)
     return nothing
 end
 
 # The vertical indices interpolated by a fill: those of the vertical halos too, or the interior only
 all_levels(data, field) = axes(data, 3)
-interior_levels(data, field) = 1:size(field, 3)
+function interior_levels(data, field)
+    window = getregion(field.indices, 1)[3]   # the free surface lives at the index Nz + 1 only
+    return window isa Colon ? (1:size(field, 3)) : window
+end
 
 # Interpolate the receivers of `interpolation` in each panel of `field`, at the vertical indices `levels(data, field)`,
 # from the interior of the other panel.
-function interpolate_from_other_panel!(field, interpolation, levels)
+function interpolate_from_other_panel!(field, interpolation, levels, kernel! = _interpolate_yin_yang_scalar!)
     grid = field.grid
     loc = instantiated_location(field)
     table = interpolation_table(interpolation, loc[1], loc[2])
     for r in 1:2
         donor = 3 - r
         data = getregion(field.data, r)
-        launch_yin_yang_interpolation!(getregion(grid, r), levels(data, field), table, _interpolate_yin_yang_scalar!,
-                                       data, getregion(field.data, donor), getregion(grid, donor), loc, table)
+        launch_yin_yang_interpolation!(getregion(grid, r), levels(data, field), table, kernel!,
+                                       data, getregion(field.data, donor), getregion(grid, donor), loc, table,
+                                       kernel_receiver_grid(kernel!, getregion(grid, r))...)
     end
     return nothing
 end
@@ -96,6 +100,36 @@ end
         j = table.receivers.j[n]
         c[i, j, k] = interpolate_donor(donor, donor_grid, loc, table, n, k)
     end
+end
+
+# As above, for interior nodes: a node keeps its value where it is immersed, or where all of its donors are,
+# since the panels resolve the same coast on different cells.
+@kernel function _interpolate_unowned_scalar!(c, donor, donor_grid, loc, table, grid)
+    n, k = @index(Global, NTuple)
+    @inbounds begin
+        i = table.receivers.i[n]
+        j = table.receivers.j[n]
+        keep = immersed_receiver(i, j, k, grid, loc) | all_donors_immersed(donor_grid, loc, table, n, k)
+        c[i, j, k] = ifelse(keep, c[i, j, k], interpolate_donor(donor, donor_grid, loc, table, n, k))
+    end
+end
+
+kernel_receiver_grid(kernel!, grid) = ()
+kernel_receiver_grid(::typeof(_interpolate_unowned_scalar!), grid) = (grid,)
+
+@inline immersed_receiver(i, j, k, grid, loc) = false
+@inline immersed_receiver(i, j, k, grid::ImmersedBoundaryGrid, loc) = immersed_scalar_donor(i, j, k, grid, loc...)
+
+@inline all_donors_immersed(grid, loc, table, n, k) = false
+@inline function all_donors_immersed(grid::ImmersedBoundaryGrid, loc, table::YinYangInterpolationTable{S}, n, k) where S
+    immersed = true
+    @inbounds i₀, j₀ = table.donors.i[n], table.donors.j[n]
+    @unroll for b in 1:S
+        @unroll for a in 1:S
+            immersed &= immersed_scalar_donor(i₀ + a - 1, j₀ + b - 1, k, grid, loc...)
+        end
+    end
+    return immersed
 end
 
 @inline function interpolate_donor(donor, table::YinYangInterpolationTable{S}, n, k) where S
