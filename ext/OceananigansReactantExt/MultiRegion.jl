@@ -1,7 +1,7 @@
 module MultiRegion
 
 using Oceananigans: Oceananigans, instantiated_location
-using Oceananigans.Architectures: CPU, architecture
+using Oceananigans.Architectures: CPU, architecture, on_architecture
 using Oceananigans.Grids: Center, Face, OrthogonalSphericalShellGrid, halo_size, immersed_peripheral_node, offset_data,
                            topology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
@@ -16,6 +16,7 @@ using Reactant: Reactant, Ops, Sharding, TracedUtils
 
 using ..Architectures: ShardedDistributed
 using ..Grids: sharded_z_direction
+using ..OceananigansReactantExt: reactant_compile_options
 
 #####
 ##### Tracing. The element type and the vertical coordinate type of a `MultiRegionGrid` are those of its regions,
@@ -42,12 +43,11 @@ Base.@nospecializeinfer function Reactant.traced_type_inner(
 end
 
 #####
-##### Sharded Yin-Yang grids: both panels are sharded over the same devices in x and y. The interpolation tables
-##### are replaced by the routes of the exchange between the devices.
+##### Sharded Yin-Yang grids: both panels are sharded over the same devices in x and y
 #####
 
-include("yin_yang_routes.jl")
-include("yin_yang_routed_exchange.jl")
+include("yin_yang_sharded_interpolation.jl")
+include("yin_yang_sharded_exchange.jl")
 
 horizontal_sharding(arch) = Sharding.DimsSharding(arch.connectivity, (1, 2), (:x, :y))
 
@@ -63,35 +63,35 @@ function shard_panel(arch, panel::OrthogonalSphericalShellGrid)
     return OrthogonalSphericalShellGrid{TX, TY, TZ}(arch, properties...)
 end
 
-# The routes of the tables of `interpolation` for panels like `panel`, whose arrays must split evenly over the devices
-function routed_interpolation(arch, interpolation, panel)
+# The arrays of `panel`, halos included, must split evenly over the devices
+function shard_interpolation(arch, interpolation, panel)
     Nx, Ny, _ = size(panel)
     Hx, Hy, _ = halo_size(panel)
     Mx, My = Nx + 2Hx, Ny + 2Hy
     px, py, pz = arch.ranks
 
     pz == 1 && Mx % px == 0 && My % py == 0 ||
-        throw(ArgumentError("A sharded YinYangGrid needs panels whose horizontal size with halos, $Mx × $My, " *
-                            "is a multiple of the partition in x and y, and no partition in z; " *
-                            "got a $px × $py × $pz partition."))
+        throw(ArgumentError("A $px × $py × $pz partition does not evenly divide the $Mx × $My columns, halos included, " *
+                            "of each YinYangGrid panel."))
 
-    routes = (YinYangRoute(getfield(interpolation, name), (Mx, My), (Hx, Hy), (px, py))
-              for name in fieldnames(YinYangInterpolation))
-
-    return YinYangInterpolation(routes...)
+    return YinYangInterpolation((ShardedInterpolationTable(getfield(interpolation, name), (Mx, My), (Hx, Hy), (px, py))
+                                 for name in fieldnames(YinYangInterpolation))...)
 end
 
-function Oceananigans.MultiRegion.YinYangGrid(arch::ShardedDistributed,
-                                              FT::DataType = Oceananigans.defaults.FloatType; kwargs...)
-    grid = YinYangGrid(CPU(), FT; kwargs...)
+Oceananigans.MultiRegion.YinYangGrid(arch::ShardedDistributed, FT::DataType = Oceananigans.defaults.FloatType; kwargs...) =
+    on_architecture(arch, YinYangGrid(CPU(), FT; kwargs...))
+
+const HostYinYangGrid = MultiRegionGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:YinYangPartition, <:Any, <:Any, CPU}
+
+function Oceananigans.Architectures.on_architecture(arch::ShardedDistributed, grid::HostYinYangGrid)
     c = grid.connectivity
     panel = getregion(grid, 1)
     masks = YinYangMasks(shard_property(arch, c.masks.cell_weights))
     connectivity = YinYangConnectivity(c.overlap, c.core_size, c.stencil_width, masks,
-                                       routed_interpolation(arch, c.interpolation, panel),
-                                       routed_interpolation(arch, c.unowned_interpolation, panel))
+                                       shard_interpolation(arch, c.interpolation, panel),
+                                       shard_interpolation(arch, c.unowned_interpolation, panel))
     panels = MultiRegionObject(Tuple(shard_panel(arch, getregion(grid, r)) for r in 1:2))
-    return MultiRegionGrid{FT, topology(grid)..., typeof(getregion(panels, 1).z)}(arch, YinYangPartition(), connectivity, panels)
+    return MultiRegionGrid{eltype(grid), topology(grid)..., typeof(getregion(panels, 1).z)}(arch, YinYangPartition(), connectivity, panels)
 end
 
 end # module

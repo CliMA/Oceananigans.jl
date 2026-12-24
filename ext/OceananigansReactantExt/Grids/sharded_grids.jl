@@ -267,8 +267,10 @@ function Oceananigans.Grids.RectilinearGrid(arch::ShardedDistributed,
     # (a NamedSharding of nothings represents a copy to all devices)
     replicated = Sharding.Replicated(arch.connectivity)
 
-    xsharding = parent(xᶠᵃᵃ) isa StepRangeLen ? Sharding.NoSharding() : replicated
-    ysharding = parent(yᵃᶠᵃ) isa StepRangeLen ? Sharding.NoSharding() : replicated
+    # Uniform coordinates are ranges, and `Flat` directions have none
+    coordinate_sharding(ξ) = isnothing(ξ) || parent(ξ) isa StepRangeLen ? Sharding.NoSharding() : replicated
+    xsharding = coordinate_sharding(xᶠᵃᵃ)
+    ysharding = coordinate_sharding(yᵃᶠᵃ)
 
     Δx⁻¹ᶠᵃᵃ = Reactant.to_rarray(reciprocal_metric(Δxᶠᵃᵃ), sharding=replicated)
     Δx⁻¹ᶜᵃᵃ = Reactant.to_rarray(reciprocal_metric(Δxᶜᵃᵃ), sharding=replicated)

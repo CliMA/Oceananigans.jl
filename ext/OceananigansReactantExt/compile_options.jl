@@ -8,8 +8,11 @@ const disabled_passes = ["remove_loop_carried_dependencies_from_while_load_opera
                          "greedy_while_loop_batch_fission",
                          "zero_extent_tensor_canon"]
 
+# Shardings are exported to MHLO because the default `shardy_passes` of Reactant 0.2.318 fail to compile an all-to-all
+# that comes from a sharding constraint. Programs without sharded arguments run no Shardy passes.
 reactant_compile_options(; kwargs...) = Reactant.CompileOptions(; raise = true,
                                                                   raise_first = true,
                                                                   sync = true,
+                                                                  shardy_passes = :to_mhlo_shardings,
                                                                   excluded_passes = disabled_passes,
                                                                   kwargs...)
