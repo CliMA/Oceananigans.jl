@@ -2,11 +2,12 @@ module MultiRegion
 
 using Oceananigans: Oceananigans, instantiated_location
 using Oceananigans.Architectures: CPU, architecture
-using Oceananigans.Grids: Center, OrthogonalSphericalShellGrid, halo_size, offset_data, topology
+using Oceananigans.Grids: Center, Face, OrthogonalSphericalShellGrid, halo_size, immersed_peripheral_node, offset_data,
+                           topology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
 using Oceananigans.MultiRegion: MultiRegionGrid, YinYangGrid, YinYangConnectivity, YinYangInterpolation,
                                 YinYangInterpolationTable, YinYangMasks, YinYangPartition, getregion,
-                                horizontal_location, immersed_scalar_donor, immersed_vector_receiver,
+                                column_immersed, horizontal_location, immersed_scalar_donor,
                                 interpolation_table, _interpolate_unowned_scalar!
 using Oceananigans.Utils: KernelParameters, MultiRegionObject, launch!
 
@@ -22,6 +23,7 @@ using ..Grids: sharded_z_direction
 #####
 
 Reactant.ancestor(T::Type{<:MultiRegionObject}) = T
+Reactant.ancestor(x::MultiRegionObject) = x
 
 Base.@nospecializeinfer function Reactant.traced_type_inner(
     @nospecialize(OA::Type{<:MultiRegionGrid}),

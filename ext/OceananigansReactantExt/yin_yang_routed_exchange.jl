@@ -137,9 +137,13 @@ end
     @inbounds wet[i, j, k] = !immersed_scalar_donor(i, j, k, grid, loc...)
 end
 
-@kernel function _mark_immersed_vector_receivers!(immersed, grid, loc)
+@inline immersed_periphery(i, j, k, grid, ℓx, ℓy, ℓz) = immersed_peripheral_node(i, j, k, grid, ℓx, ℓy, ℓz)
+@inline immersed_periphery(i, j, k, grid, ℓx, ℓy, ::Nothing) =
+    column_immersed(immersed_peripheral_node, i, j, grid, ℓx, ℓy)
+
+@kernel function _mark_immersed_periphery!(immersed, grid, loc)
     i, j, k = @index(Global, NTuple)
-    @inbounds immersed[i, j, k] = immersed_vector_receiver(i, j, k, grid, loc)
+    @inbounds immersed[i, j, k] = immersed_periphery(i, j, k, grid, loc...)
 end
 
 # The levels `ks` of panel `r` of an array like the data of `field`, which is 1 where `kernel!` marks the nodes of
@@ -162,12 +166,19 @@ function wet_nodes(field, grid::ImmersedBoundaryGrid, ks)
     return ntuple(r -> marked_panel(_mark_wet_nodes!, field, r, ks, 1:Nx, 1:Ny), 2)
 end
 
-# `values` with zeros at the immersed receivers of panel `r` of the vector component `field`
+# As `maskable_receiver_index`: the outermost lower halo face has no stored cell mask on its lower side
+maskable_indices(indices, ℓ) = first(indices):last(indices)
+maskable_indices(indices, ::Face) = first(indices) + 1:last(indices)
+
+# `values` with zeros at the immersed receivers of panel `r` of the vector component `field`,
+# as `immersed_vector_receiver`
 zero_immersed_receivers(values, field, grid, r, ks, route, mesh) = values
 
 function zero_immersed_receivers(values, field, grid::ImmersedBoundaryGrid, r, ks, route, mesh)
     data = getregion(field.data, r)
-    immersed = marked_panel(_mark_immersed_vector_receivers!, field, r, ks, axes(data, 1), axes(data, 2))
+    ℓx, ℓy = horizontal_location(field)
+    is, js = maskable_indices(axes(data, 1), ℓx), maskable_indices(axes(data, 2), ℓy)
+    immersed = marked_panel(_mark_immersed_periphery!, field, r, ks, is, js)
     immersed = tile_columns(tiles(immersed, route, mesh), route.receivers, route, mesh)
     return ifelse.(immersed .> 0, zero(eltype(grid)), values)
 end
