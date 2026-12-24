@@ -232,3 +232,42 @@ fields_at_every_location(grid) = (prognostic_fields(grid)..., velocities(grid, N
     @test_throws ArgumentError YinYangGrid(Distributed(ReactantState(); partition = Partition(4, 1));
                                            size = (96, 32, 6), z = (-1000, 0), halo = (5, 5, 4))
 end
+
+# Yin and a transposed Yang are split along different axes of the mesh. A write of part of an array into an array
+# with the other split must move the values between the devices. A copy of a whole array does not yet: the compiled
+# program returns nothing and the target is bound to the tiles of the source, each on the device of the other layout.
+function test_writes_between_layouts(arch)
+    transposed = OceananigansReactantExt.Architectures.transposed(arch)
+    on(layout, a) = Reactant.to_rarray(a; sharding = OceananigansReactantExt.Architectures.horizontal_sharding(layout))
+    N = 8
+
+    writes = (rows    = (t, s) -> (t[1:2, :, :] = s[1:2, :, :]; nothing),
+              columns = (t, s) -> (t[:, N-1:N, :] = s[:, N-1:N, :]; nothing),
+              turned  = (t, s) -> (t[:, 1:2, :] = permutedims(s[1:2, :, :], (2, 1, 3)); nothing),
+              block   = (t, s) -> (t[2:5, 3:8, :] = s[4:7, 1:6, :]; nothing),
+              levels  = (t, s) -> (t[:, :, 2:3] = s[:, :, 1:2]; nothing),
+              sum     = (t, s) -> (t .= t .+ 2 .* s; nothing),
+              whole   = (t, s) -> (t .= s; nothing))
+
+    for (name, write!) in pairs(writes), (target, source) in ((transposed, arch), (arch, transposed))
+        t₀, s₀ = rand(N, N, 3), rand(N, N, 3)
+        expected = copy(t₀)
+        write!(expected, s₀)
+        t, s = on(target, t₀), on(source, s₀)
+        @test horizontal_slices(t) != horizontal_slices(s)
+        compiled_write! = @compile compile_options = compile_options write!(t, s)
+        compiled_write!(t, s)
+        if name == :whole
+            @test_broken Array(t) ≈ expected
+        else
+            @test Array(t) ≈ expected
+        end
+        @test Array(s) == s₀
+    end
+
+    return nothing
+end
+
+@testset "Writes between arrays split along different axes of $px × $py devices" for (px, py) in ((2, 2), (4, 1))
+    test_writes_between_layouts(Distributed(ReactantState(); partition = Partition(px, py)))
+end
