@@ -348,6 +348,7 @@ Oceananigans.OutputWriters.write_output!(writer::ZarrWriter,   sim::Simulation) 
 
 function Oceananigans.prognostic_state(sim::Simulation)
     return (model = prognostic_state(sim.model),
+            Δt = sim.Δt,
             diagnostics = prognostic_state(sim.diagnostics),
             output_writers = prognostic_state(sim.output_writers),
             callbacks = prognostic_state(sim.callbacks),
@@ -367,6 +368,13 @@ function Oceananigans.restore_prognostic_state!(restored::Simulation, from)
     end
 
     restore_prognostic_state!(restored.callbacks, from.callbacks)
+
+    # Without a wizard, Δt is configuration and the new simulation's value is kept.
+    # Backward compatible: old checkpoints may not have Δt.
+    if hasproperty(from, :Δt) && any(callback.func isa TimeStepWizard for callback in values(restored.callbacks))
+        restored.Δt = from.Δt
+    end
+
     restored.run_wall_time = from.run_wall_time
     restored.align_time_step = from.align_time_step
     restored.verbose = from.verbose
