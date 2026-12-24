@@ -1,5 +1,4 @@
 using Oceananigans.Architectures: architecture
-using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: XFaceField, YFaceField, ZFaceField
 using Oceananigans.Grids: Flat, NegativeZDirection, topology, validate_unit_vector
 using Oceananigans.Utils: launch!
