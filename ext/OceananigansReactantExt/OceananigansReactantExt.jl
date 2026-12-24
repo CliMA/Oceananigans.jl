@@ -26,6 +26,9 @@ using .Grids
 include("MultiRegion.jl")
 using .MultiRegion
 
+include("ShardedFold.jl")
+using .ShardedFold
+
 include("Fields.jl")
 using .Fields
 

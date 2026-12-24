@@ -1,4 +1,4 @@
-using Oceananigans.Architectures: architecture, child_architecture
+using Oceananigans.Architectures: architecture, child_architecture, on_architecture
 using Oceananigans.Grids: AbstractGrid, reciprocal_metric,
                           validate_lat_lon_grid_args, generate_coordinate, with_precomputed_metrics, validate_rectilinear_grid_args,
                           default_indices, validate_indices, instantiate, halo_size, topology
@@ -32,28 +32,28 @@ construct_global_array(A::AbstractArray, ::ShardedDistributed, local_size) = A
 
 Oceananigans.DistributedComputations.reconstruct_global_topology(topo, R, r, r1, r2, ::ShardedDistributed) = topo
 
-sharded_z_direction(::Nothing) = nothing
-
 maybe_shard(::Nothing, sharding) = nothing
+maybe_shard(a::Number, sharding) = a
 maybe_shard(a, sharding) = if parent(a) isa StepRangeLen
     a
 else
     Reactant.to_rarray(a; sharding)
 end
 
-# A function to shard the z-direction (needs to be replicated around
-# TODO: add a method for `MutableVerticalDiscretization`
-function sharded_z_direction(z::StaticVerticalDiscretization; sharding = Sharding.NoSharding())
-    cᵃᵃᶠ = maybe_shard(z.cᵃᵃᶠ, sharding)
-    cᵃᵃᶜ = maybe_shard(z.cᵃᵃᶜ, sharding)
 
-    Δᵃᵃᶠ = Reactant.to_rarray(z.Δᵃᵃᶠ; sharding)
-    Δᵃᵃᶜ = Reactant.to_rarray(z.Δᵃᵃᶜ; sharding)
+# The arrays of a vertical coordinate, which are not split: every device holds a copy
+replicated_vertical_arrays(arch, z) =
+    map(a -> maybe_shard(a, replicated(arch)), (z.cᵃᵃᶠ, z.cᵃᵃᶜ, z.Δᵃᵃᶠ, z.Δᵃᵃᶜ, z.Δ⁻¹ᵃᵃᶠ, z.Δ⁻¹ᵃᵃᶜ))
 
-    Δ⁻¹ᵃᵃᶠ = Reactant.to_rarray(z.Δ⁻¹ᵃᵃᶠ; sharding)
-    Δ⁻¹ᵃᵃᶜ = Reactant.to_rarray(z.Δ⁻¹ᵃᵃᶜ; sharding)
+shard_vertical_discretization(arch, ::Nothing) = nothing
+shard_vertical_discretization(arch, z::StaticVerticalDiscretization) =
+    StaticVerticalDiscretization(replicated_vertical_arrays(arch, z)...)
 
-    return StaticVerticalDiscretization(cᵃᵃᶠ, cᵃᵃᶜ, Δᵃᵃᶠ, Δᵃᵃᶜ, Δ⁻¹ᵃᵃᶠ, Δ⁻¹ᵃᵃᶜ)
+# The free surface and the scaling factors of a mutable coordinate are split like horizontal fields
+function shard_vertical_discretization(arch, z::MutableVerticalDiscretization)
+    horizontal_names = fieldnames(MutableVerticalDiscretization)[7:end]
+    horizontal_arrays = (maybe_shard(getfield(z, name), horizontal_sharding(arch)) for name in horizontal_names)
+    return MutableVerticalDiscretization(replicated_vertical_arrays(arch, z)..., horizontal_arrays...)
 end
 
 # XLA's SpmdPartitioner sizes each sharded dimension independently to `cld(D, R)` per rank.
@@ -176,11 +176,6 @@ function Oceananigans.LatitudeLongitudeGrid(arch::ShardedDistributed,
     ysharding  = Sharding.DimsSharding(arch.connectivity, (1,  ), (:y,   )) # Y Stencil sharding
     xysharding = Sharding.DimsSharding(arch.connectivity, (1, 2), (:x, :y)) # XY Pencil sharding
 
-    # Copying the z coordinate to all the devices: we pass a NamedSharding of `nothing`s
-    # (a NamedSharding of nothings represents a copy to all devices)
-    # ``1'' here is the maximum number of dimensions of the fields of ``z''
-    replicate = Sharding.Replicated(arch.connectivity)
-
     λsharding = parent(λᶜᵃᵃ) isa StepRangeLen ? Sharding.NoSharding() : xsharding
     φsharding = parent(φᵃᶜᵃ) isa StepRangeLen ? Sharding.NoSharding() : ysharding
 
@@ -196,7 +191,7 @@ function Oceananigans.LatitudeLongitudeGrid(arch::ShardedDistributed,
     Δφᵃᶜᵃ = Reactant.to_rarray(grid.Δφᵃᶜᵃ; sharding=ysharding)
     φᵃᶠᵃ  = Reactant.to_rarray(grid.φᵃᶠᵃ ; sharding=φsharding)
     φᵃᶜᵃ  = Reactant.to_rarray(grid.φᵃᶜᵃ ; sharding=φsharding)
-    z     = sharded_z_direction(grid.z; sharding=replicate) # Intentionally not sharded
+    z     = shard_vertical_discretization(arch, grid.z) # Intentionally not sharded
 
     Δxᶜᶜᵃ = Reactant.to_rarray(grid.Δxᶜᶜᵃ; sharding=xzmetric_sharding)
     Δxᶠᶜᵃ = Reactant.to_rarray(grid.Δxᶠᶜᵃ; sharding=xzmetric_sharding)
@@ -287,7 +282,7 @@ function Oceananigans.Grids.RectilinearGrid(arch::ShardedDistributed,
     yᵃᶠᵃ = Reactant.to_rarray(yᵃᶠᵃ, sharding=ysharding)
     yᵃᶜᵃ = Reactant.to_rarray(yᵃᶜᵃ, sharding=ysharding)
 
-    z = sharded_z_direction(z; sharding=replicated) # Intentionally not sharded
+    z = shard_vertical_discretization(arch, z) # Intentionally not sharded
 
     return RectilinearGrid{TX, TY, TZ}(arch,
                                        Nx, Ny, Nz,
@@ -298,71 +293,32 @@ function Oceananigans.Grids.RectilinearGrid(arch::ShardedDistributed,
                                        z, Δx⁻¹ᶠᵃᵃ, Δx⁻¹ᶜᵃᵃ, Δy⁻¹ᵃᶠᵃ, Δy⁻¹ᵃᶜᵃ)
 end
 
-# This mostly exists for future where we will assemble data from multiple workers
-# to construct the grid
+# These grids are built on the CPU and keep their topology, fold included: each array is one global array, split over the devices
 function Oceananigans.OrthogonalSphericalShellGrids.TripolarGrid(arch::ShardedDistributed,
-                                                                 FT::DataType=Float64;
-                                                                 halo=(4, 4, 4), kwargs...)
+                                                                 FT::DataType = Oceananigans.defaults.FloatType;
+                                                                 kwargs...)
+    grid = TripolarGrid(CPU(), FT; kwargs...)
+    warn_straddling_sharded_size(arch, grid; require_even_x = true)
+    return on_architecture(arch, grid)
+end
 
-    # We build the global grid on a CPU architecture, in order to split it easily
-    global_grid = TripolarGrid(CPU(), FT; halo, kwargs...)
-    global_size = size(global_grid)
+function Oceananigans.OrthogonalSphericalShellGrids.RotatedLatitudeLongitudeGrid(arch::ShardedDistributed,
+                                                                                 FT::DataType = Oceananigans.defaults.FloatType;
+                                                                                 kwargs...)
+    grid = RotatedLatitudeLongitudeGrid(CPU(), FT; kwargs...)
+    warn_straddling_sharded_size(arch, grid)
+    return on_architecture(arch, grid)
+end
 
-    warn_straddling_sharded_size(arch, global_grid; require_even_x = true)
+shard_property(arch, a) = a
+shard_property(arch, a::AbstractArray) = Reactant.to_rarray(a; sharding = horizontal_sharding(arch))
+shard_property(arch, z::AbstractVerticalCoordinate) = shard_vertical_discretization(arch, z)
 
-    # Extracting the local range
-    sharding = Sharding.DimsSharding(arch.connectivity, (1, 2), (:x, :y))
-
-    # Needed for partitial array assembly
-    # device_to_array_slices = Reactant.sharding_to_array_slices(sharding, global_size)
-    FT = eltype(global_grid)
-
-    # Copying the z coordinate to all the devices: we pass a NamedSharding of `nothing`s
-    # (a NamedSharding of nothings represents a copy to all devices)
-    # ``1'' here is the maximum number of dimensions of the fields of ``z''
-    replicate = Sharding.Replicated(arch.connectivity)
-
-    grid = OrthogonalSphericalShellGrid{Periodic, TwoSided{Closed, Connected}, Bounded}(arch,
-        global_size...,
-        halo...,
-        convert(FT, global_grid.Lz),
-        Reactant.to_rarray(global_grid.λᶜᶜᵃ; sharding),
-        Reactant.to_rarray(global_grid.λᶠᶜᵃ; sharding),
-        Reactant.to_rarray(global_grid.λᶜᶠᵃ; sharding),
-        Reactant.to_rarray(global_grid.λᶠᶠᵃ; sharding),
-        Reactant.to_rarray(global_grid.φᶜᶜᵃ; sharding),
-        Reactant.to_rarray(global_grid.φᶠᶜᵃ; sharding),
-        Reactant.to_rarray(global_grid.φᶜᶠᵃ; sharding),
-        Reactant.to_rarray(global_grid.φᶠᶠᵃ; sharding),
-        sharded_z_direction(global_grid.z; sharding=replicate), # Replicating on all devices
-        Reactant.to_rarray(global_grid.Δxᶜᶜᵃ; sharding),
-        Reactant.to_rarray(global_grid.Δxᶠᶜᵃ; sharding),
-        Reactant.to_rarray(global_grid.Δxᶜᶠᵃ; sharding),
-        Reactant.to_rarray(global_grid.Δxᶠᶠᵃ; sharding),
-        Reactant.to_rarray(global_grid.Δyᶜᶜᵃ; sharding),
-        Reactant.to_rarray(global_grid.Δyᶠᶜᵃ; sharding),
-        Reactant.to_rarray(global_grid.Δyᶜᶠᵃ; sharding),
-        Reactant.to_rarray(global_grid.Δyᶠᶠᵃ; sharding),
-        Reactant.to_rarray(global_grid.Azᶜᶜᵃ; sharding),
-        Reactant.to_rarray(global_grid.Azᶠᶜᵃ; sharding),
-        Reactant.to_rarray(global_grid.Azᶜᶠᵃ; sharding),
-        Reactant.to_rarray(global_grid.Azᶠᶠᵃ; sharding),
-        Reactant.to_rarray(global_grid.Δx⁻¹ᶜᶜᵃ; sharding),
-        Reactant.to_rarray(global_grid.Δx⁻¹ᶠᶜᵃ; sharding),
-        Reactant.to_rarray(global_grid.Δx⁻¹ᶜᶠᵃ; sharding),
-        Reactant.to_rarray(global_grid.Δx⁻¹ᶠᶠᵃ; sharding),
-        Reactant.to_rarray(global_grid.Δy⁻¹ᶜᶜᵃ; sharding),
-        Reactant.to_rarray(global_grid.Δy⁻¹ᶠᶜᵃ; sharding),
-        Reactant.to_rarray(global_grid.Δy⁻¹ᶜᶠᵃ; sharding),
-        Reactant.to_rarray(global_grid.Δy⁻¹ᶠᶠᵃ; sharding),
-        Reactant.to_rarray(global_grid.Az⁻¹ᶜᶜᵃ; sharding),
-        Reactant.to_rarray(global_grid.Az⁻¹ᶠᶜᵃ; sharding),
-        Reactant.to_rarray(global_grid.Az⁻¹ᶜᶠᵃ; sharding),
-        Reactant.to_rarray(global_grid.Az⁻¹ᶠᶠᵃ; sharding),
-        convert(FT, global_grid.radius),
-        global_grid.conformal_mapping)
-
-    return grid
+function Oceananigans.Architectures.on_architecture(arch::ShardedDistributed, grid::OrthogonalSphericalShellGrid)
+    TX, TY, TZ = topology(grid)
+    properties = (shard_property(arch, getfield(grid, name))
+                  for name in fieldnames(OrthogonalSphericalShellGrid) if name !== :architecture)
+    return OrthogonalSphericalShellGrid{TX, TY, TZ}(arch, properties...)
 end
 
 function Base.zeros(arch::ShardedDistributed, FT, global_sz...)

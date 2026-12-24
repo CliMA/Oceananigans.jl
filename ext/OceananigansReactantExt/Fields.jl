@@ -1,13 +1,14 @@
 module Fields
 
 using ..Grids: ReactantGrid, ShardedGrid
-using ..OceananigansReactantExt: OceananigansReactantExt, deconcretize
-using Oceananigans: Oceananigans
+using ..OceananigansReactantExt: OceananigansReactantExt, deconcretize, reactant_compile_options
+using Oceananigans: Oceananigans, instantiated_location
 using Oceananigans.AbstractOperations: AbstractOperation
-using Oceananigans.Architectures: CPU, on_architecture
-using Oceananigans.BoundaryConditions: fill_halo_regions!
+using Oceananigans.Architectures: CPU, architecture, on_architecture
+using Oceananigans.BoundaryConditions: BoundaryConditions, fill_halo_regions!
+using Oceananigans.DistributedComputations: DistributedComputations, distributed_fill_halo_regions!
 using Oceananigans.Fields: Field, KernelField, ReducedAbstractField, copyable_fields, interior, interpolate!, set!
-using Reactant: Reactant
+using Reactant: Reactant, Sharding
 
 const ReactantField{LX, LY, LZ, O} = Field{LX, LY, LZ, O, <:ReactantGrid}
 const ShardedDistributedField{LX, LY, LZ, O} = Field{LX, LY, LZ, O, <:ShardedGrid}
@@ -124,5 +125,26 @@ end
 
 # No need to synchronize -> it should be implicit
 Oceananigans.DistributedComputations.synchronize_communication!(::ShardedDistributedField) = nothing
+
+function fill_sharded_halo_regions!(field, args, options)
+    distributed_fill_halo_regions!(architecture(field.grid), field.data, field.boundary_conditions, field.indices,
+                                   instantiated_location(field), field.grid, field.communication_buffers, args; options...)
+    return nothing
+end
+
+# The global arrays of a sharded grid have no neighbors: filling the sides in turn also fills the corners
+DistributedComputations.fill_corners!(c, ::Sharding.Mesh, arch, grid, buffers; kwargs...) = nothing
+
+# Outside compiled code, a fill is compiled as a whole. Kernels that are compiled one by one use the default
+# `shardy_passes`, which fail on the messages of the north fold of a `TripolarGrid`.
+function BoundaryConditions.fill_halo_regions!(field::ShardedDistributedField, args::Vararg{Any, N}; kwargs...) where N
+    options = NamedTuple(kwargs)
+    if Reactant.within_compile()
+        fill_sharded_halo_regions!(field, args, options)
+    else
+        Reactant.@jit compile_options = reactant_compile_options() fill_sharded_halo_regions!(field, args, options)
+    end
+    return nothing
+end
 
 end

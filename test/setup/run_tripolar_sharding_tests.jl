@@ -1,0 +1,96 @@
+# Virtual CPU devices, one process. The device count must be set before Reactant starts.
+ENV["XLA_FLAGS"] = "--xla_force_host_platform_device_count=4"
+
+using Reactant, CUDA, Oceananigans, Test
+using Oceananigans.Architectures: ReactantState
+using Oceananigans.Grids: MutableVerticalDiscretization, topology
+using Oceananigans.TimeSteppers: time_step!, first_time_step!
+
+Reactant.set_default_backend("cpu")
+
+const compile_options = Base.get_extension(Oceananigans, :OceananigansReactantExt).reactant_compile_options()
+
+distinct_shards(array) = length(unique(array.sharding.device_to_array_slices))
+
+# Land around the two poles of the grid and in the southernmost rows, and a ridge that crosses the fold
+near(λ, φ, λ₀, φ₀) = sind(φ) * sind(φ₀) + cosd(φ) * cosd(φ₀) * cosd(λ - λ₀) > cosd(8)
+bottom_height(λ, φ) = φ < -72 || near(λ, φ, 70, 55) || near(λ, φ, 250, 55) ? 100 : -1000 + 500 * exp(-(φ - 85)^2 / 50)
+
+function tripolar_model(arch, z)
+    grid = TripolarGrid(arch; size = (40, 40, 4), halo = (4, 4, 4), z)
+    grid = ImmersedBoundaryGrid(grid, GridFittedBottom(bottom_height))
+    return HydrostaticFreeSurfaceModel(grid;
+                                       free_surface = SplitExplicitFreeSurface(grid; substeps = 10),
+                                       tracers = (:b, :c), buoyancy = BuoyancyTracer(),
+                                       momentum_advection = VectorInvariant(), tracer_advection = Centered(),
+                                       coriolis = HydrostaticSphericalCoriolis())
+end
+
+prognostic_fields(model) = (; model.velocities.u, model.velocities.v, model.tracers.b, model.tracers.c,
+                              η = model.free_surface.displacement,
+                              U = model.free_surface.barotropic_velocities.U,
+                              V = model.free_surface.barotropic_velocities.V)
+
+relative_error(a, b) = maximum(abs, a .- b) / maximum(abs, b)
+
+# Setting the free surface stretches a mutable vertical coordinate, whose arrays are then part of the state
+copy_scaling!(target, source) = nothing
+
+function copy_scaling!(target::MutableVerticalDiscretization, source)
+    for name in fieldnames(MutableVerticalDiscretization)[7:end]
+        copyto!(parent(getfield(target, name)), Array(parent(getfield(source, name))))
+    end
+    return nothing
+end
+
+function test_sharded_tripolar(partition, z)
+    serial = tripolar_model(CPU(), z)
+    sharded = tripolar_model(Distributed(ReactantState(); partition), z)
+    @test topology(sharded.grid) == topology(serial.grid)
+
+    set!(serial, u = (λ, φ, z) -> sind(2λ) * cosd(φ) / 10, v = (λ, φ, z) -> cosd(λ) * cosd(φ) / 10,
+         b = (λ, φ, z) -> 1e-5 * z + 1e-3 * sind(φ)^2, c = (λ, φ, z) -> sind(λ) * cosd(φ), η = (λ, φ, z) -> cosd(λ) * cosd(φ) / 10)
+    initial = map(field -> Array(parent(field)), prognostic_fields(serial))
+    foreach((a, b) -> copyto!(parent(b), a), initial, prognostic_fields(sharded))
+    copy_scaling!(sharded.grid.z, serial.grid.z)
+
+    Δt = 300
+    compiled_first_time_step! = @compile compile_options = compile_options first_time_step!(sharded, Δt)
+    compiled_step! = @compile compile_options = compile_options time_step!(sharded, Δt)
+    first_time_step!(serial, Δt)
+    compiled_first_time_step!(sharded, Δt)
+    for _ in 1:3
+        time_step!(serial, Δt)
+        compiled_step!(sharded, Δt)
+    end
+
+    Ny = size(serial.grid, 2)
+    for (name, a, b, a₀) in zip(keys(initial), prognostic_fields(serial), prognostic_fields(sharded), initial)
+        @test distinct_shards(parent(b)) == 4
+        serial_values, sharded_values = interior(a), Array(interior(b))
+        @test all(isfinite, serial_values)
+        @test maximum(abs, Array(parent(a)) .- a₀) > 1e-6 * maximum(abs, a₀)   # far more than the tolerance below
+        error = relative_error(sharded_values, serial_values)
+        fold_error = relative_error(sharded_values[:, Ny-1:end, :], serial_values[:, Ny-1:end, :])
+        @info "Relative error of the sharded model" name error fold_error
+        @test error < 1e-10
+        @test fold_error < 1e-9
+    end
+
+    hlo = string(first(Reactant.XLA.get_hlo_modules(compiled_step!.exec)))
+    @test !occursin(r" all-gather(-start)?\(", hlo)
+
+    return nothing
+end
+
+@testset "Time steps on a sharded TripolarGrid" begin
+    static_z = (-1000, 0)
+    mutable_z = MutableVerticalDiscretization(collect(range(-1000, 0, length = 5)))
+    # TODO: add Partition(4, 1), which needs a Reactant that lowers every `enzymexla.rotate`
+    for (partition, z) in ((Partition(2, 2), mutable_z), (Partition(1, 4), static_z))
+        @info "Testing the sharded TripolarGrid" partition
+        @testset "$partition" begin
+            test_sharded_tripolar(partition, z)
+        end
+    end
+end
