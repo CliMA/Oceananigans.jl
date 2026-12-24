@@ -91,6 +91,24 @@ end
             p = uniform_buoyancy_hydrostatic_pressure(model, grid, b₀)
             @test p[1, 1, grid.Nz] ≈ b₀ * znodes(grid, Center())[grid.Nz]
         end
+
+        @testset "No vertical gradient across the top and bottom in the fold halo [$FT, $(typeof(arch))]" begin
+            # On a face-folded grid the v-points of the fold line take the pressure gradient from the columns
+            # of the halo across the fold, which with a mutable vertical coordinate reads their vertical halos
+            z = MutableVerticalDiscretization(FT[-1000, -600, -300, -100, 0])
+            grid = TripolarGrid(arch, FT; size=(20, 16, 4), halo=(4, 4, 4), z, fold_topology=FaceFolded)
+            model = HydrostaticFreeSurfaceModel(grid; buoyancy=BuoyancyTracer(), tracers=:b)
+            set!(model, b = (λ, φ, z) -> cosd(φ) * (1 + z / 2000))
+
+            Hx, Hy, Hz = halo_size(grid)
+            Ny, Nz = grid.Ny, grid.Nz
+            p = Array(parent(model.pressure.pHY′))
+            fold_halo(k) = p[Hx+1:end-Hx, Hy+Ny+1, Hz+k]
+
+            @test !any(iszero, fold_halo(Nz))
+            @test fold_halo(Nz+1) == fold_halo(Nz)
+            @test fold_halo(0) == fold_halo(1)
+        end
     end
 
     @testset "Pressure work closes the energy budget with a free surface" begin
