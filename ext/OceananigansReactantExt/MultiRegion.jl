@@ -56,8 +56,25 @@ const ShardedYinYangGrid = Union{ShardedYinYangPanels,
 include("yin_yang_sharded_interpolation.jl")
 include("yin_yang_sharded_exchange.jl")
 
+"""
+    SameLayout()
+
+Both panels of a sharded `YinYangGrid` split their arrays over the devices in the same way.
+"""
+struct SameLayout end
+
+"""
+    CheapestLayout()
+
+The Yang panel of a sharded `YinYangGrid` splits its arrays along the other axes of the device mesh when the exchange
+between the panels then sends fewer donors between devices.
+"""
+struct CheapestLayout end
+
 # The architecture of each panel
-function panel_architectures(arch, connectivity, panel)
+panel_architectures(::SameLayout, arch, connectivity, panel) = (arch, arch)
+
+function panel_architectures(::CheapestLayout, arch, connectivity, panel)
     halo = halo_size(panel)[1:2]
     sent(archs) = sum(donors_on_other_devices(table, map(a -> PanelTiling(a, panel), archs), halo)
                       for interpolation in (connectivity.interpolation, connectivity.unowned_interpolation)
@@ -69,16 +86,17 @@ function panel_architectures(arch, connectivity, panel)
     return transposable && sent((arch, transposed(arch))) < sent((arch, arch)) ? (arch, transposed(arch)) : (arch, arch)
 end
 
-Oceananigans.MultiRegion.YinYangGrid(arch::ShardedDistributed, FT::DataType = Oceananigans.defaults.FloatType; kwargs...) =
-    on_architecture(arch, YinYangGrid(CPU(), FT; kwargs...))
+Oceananigans.MultiRegion.YinYangGrid(arch::ShardedDistributed, FT::DataType = Oceananigans.defaults.FloatType;
+                                     layout = CheapestLayout(), kwargs...) =
+    on_architecture(arch, YinYangGrid(CPU(), FT; kwargs...); layout)
 
 const HostYinYangGrid = MultiRegionGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:YinYangPartition, <:Any, <:Any, CPU}
 
-function Oceananigans.Architectures.on_architecture(arch::ShardedDistributed, grid::HostYinYangGrid)
+function Oceananigans.Architectures.on_architecture(arch::ShardedDistributed, grid::HostYinYangGrid; layout = CheapestLayout())
     c = grid.connectivity
     panel = getregion(grid, 1)
     halo = halo_size(panel)[1:2]
-    archs = panel_architectures(arch, c, panel)
+    archs = panel_architectures(layout, arch, c, panel)
     tilings = map(a -> PanelTiling(a, panel), archs)
 
     # Each panel has the weights of its cells on its own devices
