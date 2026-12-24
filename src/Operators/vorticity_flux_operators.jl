@@ -5,8 +5,7 @@
 @inline active_Ax_qᶠᶜᶜ(i, j, k, grid, u) = ifelse(immersed_peripheral_node(i, j, k, grid, Face(), Center(), Center()), zero(grid), Ax_qᶠᶜᶜ(i, j, k, grid, u))
 @inline active_Ay_qᶜᶠᶜ(i, j, k, grid, v) = ifelse(immersed_peripheral_node(i, j, k, grid, Center(), Face(), Center()), zero(grid), Ay_qᶜᶠᶜ(i, j, k, grid, v))
 
-# Mean thickness of the active velocity faces meeting at the corner (i, j): u-faces at (i, j) and (i, j-1),
-# v-faces at (i, j) and (i-1, j). Zero if none is active, in which case all four transports vanish too.
+# Mean Δz of the active velocity faces at corner (i, j), else of the active cells around it (used by TriadScheme)
 @inline function corner_thicknessᶠᶠᶜ(i, j, k, grid)
     a₁ = !peripheral_node(i, j,   k, grid, Face(), Center(), Center())
     a₂ = !peripheral_node(i, j-1, k, grid, Face(), Center(), Center())
@@ -16,7 +15,16 @@
     Σh = a₁ * Δzᶠᶜᶜ(i, j,   k, grid) + a₂ * Δzᶠᶜᶜ(i, j-1, k, grid) +
          a₃ * Δzᶜᶠᶜ(i,   j, k, grid) + a₄ * Δzᶜᶠᶜ(i-1, j, k, grid)
 
-    return Σh / max(1, a₁ + a₂ + a₃ + a₄)
+    c₁ = !inactive_node(i,   j,   k, grid, Center(), Center(), Center())
+    c₂ = !inactive_node(i-1, j,   k, grid, Center(), Center(), Center())
+    c₃ = !inactive_node(i,   j-1, k, grid, Center(), Center(), Center())
+    c₄ = !inactive_node(i-1, j-1, k, grid, Center(), Center(), Center())
+
+    Σhᶜ = c₁ * Δzᶜᶜᶜ(i,   j,   k, grid) + c₂ * Δzᶜᶜᶜ(i-1, j,   k, grid) +
+          c₃ * Δzᶜᶜᶜ(i,   j-1, k, grid) + c₄ * Δzᶜᶜᶜ(i-1, j-1, k, grid)
+
+    Nᵃ = a₁ + a₂ + a₃ + a₄
+    return ifelse(Nᵃ > 0, Σh / max(1, Nᵃ), Σhᶜ / max(1, c₁ + c₂ + c₃ + c₄))
 end
 
 # Potential vorticity q = ω / h at the corner, where ω(i, j, k, grid, args...) is the relative vorticity ζ or the planetary vorticity f
