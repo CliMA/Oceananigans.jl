@@ -3,6 +3,7 @@ ENV["XLA_FLAGS"] = "--xla_force_host_platform_device_count=4"
 
 using Reactant, CUDA, Oceananigans, Test
 using Oceananigans.Architectures: ReactantState
+using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Grids: MutableVerticalDiscretization, topology
 using Oceananigans.TimeSteppers: time_step!, first_time_step!
 
@@ -81,6 +82,25 @@ function test_sharded_tripolar(partition, z)
     @test !occursin(r" all-gather(-start)?\(", hlo)
 
     return nothing
+end
+
+# Reductions with a condition count cells in integer fields
+function test_integer_fold(partition)
+    serial, sharded = map((CPU(), Distributed(ReactantState(); partition))) do arch
+        grid = TripolarGrid(arch; size = (40, 40, 4), halo = (4, 4, 4), z = (-1000, 0))
+        field = CenterField(grid, Int)
+        copyto!(parent(field), collect(reshape(1:length(parent(field)), size(parent(field)))))
+        fill_halo_regions!(field)
+        Array(parent(field))
+    end
+    interior_and_north = (5:44, 5:48, 5:8)
+    @test eltype(sharded) == Int
+    @test sharded[interior_and_north...] == serial[interior_and_north...]
+    return nothing
+end
+
+@testset "North fold of a sharded integer field" begin
+    test_integer_fold(Partition(2, 2))
 end
 
 @testset "Time steps on a sharded TripolarGrid" begin

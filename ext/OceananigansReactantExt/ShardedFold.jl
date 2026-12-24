@@ -55,7 +55,7 @@ function fill_fold!(c, sign, (ℓx, ℓy, _), (Nx, Hx, Hy), arch)
     south = first(rows) + ny - Hy - 1
     donor = first_donor(ℓy, ny, Hy)
     mirror = mirrored(tiles[:, :, donor:donor+length(rows)-1, :, :], ℓx, pivot, mesh)
-    north = ifelse.(write, sign .* mirror, tiles[:, :, south+1:ny, :, :])
+    north = ifelse.(write, convert(Reactant.unwrapped_eltype(parent(c)), sign) .* mirror, tiles[:, :, south+1:ny, :, :])
     tiles = pinned(joined((tiles[:, :, 1:south, :, :], north), 3), mesh, tile_spec(mesh))
     parent(c)[:, :, :] = reshaped(tiles, Mx, My, K)
     return nothing
