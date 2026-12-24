@@ -121,7 +121,8 @@ function OutputWriters.ZarrWriter(model::AbstractModel, outputs;
                       dimension_type,
                       false,
                       asynchronous,
-                      nothing)
+                      nothing,
+                      IdDict())
 end
 
 zarr_attribute_dict(attributes) =

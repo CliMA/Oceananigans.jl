@@ -166,7 +166,8 @@ function OutputWriters.NetCDFWriter(model::AbstractModel, outputs;
                         dimension_type,
                         false,
                         asynchronous,
-                        nothing)
+                        nothing,
+                        IdDict())
 end
 
 """

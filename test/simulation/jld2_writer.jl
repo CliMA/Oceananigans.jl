@@ -1,6 +1,7 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Oceananigans.Fields: FunctionField, ZeroField, OneField, ConstantField
+using Oceananigans.OutputWriters: NoFileSplitting
 
 #####
 ##### JLD2Writer tests
@@ -212,6 +213,38 @@ function test_jld2_time_file_splitting(arch)
     end
     rm("test_part4.jld2")
 
+    return nothing
+end
+
+function test_jld2_duplicate_iterations(arch; file_splitting, asynchronous, new_writer)
+    dir = mktempdir()
+    grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
+    model = NonhydrostaticModel(grid, tracers=:c)
+
+    function simulation_to(stop_iteration)
+        simulation = Simulation(model; Δt=1, stop_iteration, verbose=false)
+        simulation.output_writers[:jld2] = JLD2Writer(model, model.tracers; dir, filename="duplicates", asynchronous,
+                                                      file_splitting=deepcopy(file_splitting), schedule=IterationInterval(1))
+        simulation.output_writers[:checkpointer] = Checkpointer(model; dir, schedule=IterationInterval(5), prefix="checkpoint")
+        return simulation
+    end
+
+    simulation = simulation_to(12)
+    run!(simulation)
+
+    # Picking up from iteration 10 rewinds the clock behind the output of iterations 11 and 12.
+    # The tracer is 0 in the first run and -1 after the pickup.
+    new_writer && (simulation = simulation_to(16))
+    simulation.stop_iteration = 16
+    set!(simulation; checkpoint=joinpath(dir, "checkpoint_iteration10.jld2"))
+    set!(model, c=-1)
+    @test_logs (:warn, r"^Iteration 11 ") (:warn, r"^Iteration 12 ") min_level=Logging.Warn run!(simulation)
+
+    c = FieldTimeSeries(joinpath(dir, "duplicates.jld2"), "c")
+    @test c.times == 0:16
+    @test Array(interior(c))[1, 1, 1, :] == [zeros(13); fill(-1, 4)]
+
+    rm(dir; recursive=true)
     return nothing
 end
 
@@ -628,6 +661,10 @@ for arch in archs
         test_jld2_time_file_splitting(arch)
         test_jld2_file_splitting_overhead_error(arch)
 
+        for file_splitting in (NoFileSplitting(), TimeInterval(4)), asynchronous in (false, true), new_writer in (false, true)
+            test_jld2_duplicate_iterations(arch; file_splitting, asynchronous, new_writer)
+        end
+
         #####
         ##### Compression
         #####
@@ -637,6 +674,10 @@ for arch in archs
         test_jld2_size_file_splitting(arch, true)
 
         test_asynchronous_output(JLD2Writer, arch)
+
+        for FT in (Float32, Float64)
+            test_output_buffer_reuse(JLD2Writer, arch, FT)
+        end
 
         #####
         ##### Time-averaging

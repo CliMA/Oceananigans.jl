@@ -346,7 +346,7 @@ function Base.getindex(fts::FieldTimeSeries, time_index::Time)
 
     ψ₂ = fts[n₂]
     ψ₁ = fts[n₁]
-    ψ̃  = Field(ψ₂ * ñ + ψ₁ * (1 - ñ); status)
+    ψ̃  = Field(ψ₂ * ñ + ψ₁ * (1 - ñ); status, boundary_conditions = fts.boundary_conditions)
 
     # Compute the field and return it
     return compute!(ψ̃)
