@@ -114,6 +114,14 @@ function interpolated(donors, wet, table::ShardedInterpolationTable{S}) where S
     return ifelse.(all_wet, interpolated(donors, table), coastal_value), wet_weight .> 0
 end
 
+# As `donor_bounds`, where `wet` is empty if every donor is wet
+function donor_bounds(donors, wet)
+    FT = Reactant.unwrapped_eltype(donors)
+    lower = isempty(wet) ? donors : ifelse.(wet .> 0, donors, typemax(FT))
+    upper = isempty(wet) ? donors : ifelse.(wet .> 0, donors, typemin(FT))
+    return minimum(lower; dims = (2, 3)), maximum(upper; dims = (2, 3))
+end
+
 # Values of size (receivers, 1, 1, devices, levels) with size (receivers, px, py, levels)
 function tile_values(values, table, mesh)
     N, P = size(table.received)
@@ -222,8 +230,7 @@ macro compiled(call)
 end
 
 function Oceananigans.MultiRegion.interpolate_from_other_panel!(field, interpolation::ShardedInterpolation, levels, kernel!)
-    unowned = kernel! === _interpolate_unowned_scalar!
-    @compiled exchange_scalar!(field, interpolation, levels, unowned)
+    @compiled exchange_scalar!(field, interpolation, levels, kernel!)
     return nothing
 end
 
@@ -232,9 +239,9 @@ function Oceananigans.MultiRegion.interpolate_from_other_panel!(fields::Tuple, i
     return nothing
 end
 
-# With `unowned`, as `_interpolate_unowned_scalar!`: immersed receivers keep their value, and the others take the
-# value of the first level above that has a wet donor, if there is one
-function exchange_scalar!(field, interpolation, field_levels, unowned)
+# As `kernel!` over the receivers of both panels. The immersed receivers of `_interpolate_unowned_scalar!` keep their
+# value, and the others take the value of the first level above that has a wet donor, if there is one.
+function exchange_scalar!(field, interpolation, field_levels, kernel!)
     grid = field.grid
     loc = instantiated_location(field)
     table = interpolation_table(interpolation, loc[1], loc[2])
@@ -252,14 +259,20 @@ function exchange_scalar!(field, interpolation, field_levels, unowned)
 
     for r in 1:2
         panel_donors = level_block(donors, 3 - r, K)
+        wet_donors = isempty(wet) ? () : level_block(donors, 5 - r, K)
         write = received
 
-        if isempty(wet)
+        if kernel! === _bound_yin_yang_scalar!
+            lower, upper = map(a -> tile_values(a, table, mesh), donor_bounds(panel_donors, wet_donors))
+            values = tile_columns(tiles(panels[r], table, mesh), table.receivers, table, mesh)
+            values = min.(max.(values, lower), upper)
+            write = received .& (lower .<= upper)
+        elseif isempty(wet)
             values = tile_values(interpolated(panel_donors, table), table, mesh)
         else
-            values, found = interpolated(panel_donors, level_block(donors, 5 - r, K), table)
+            values, found = interpolated(panel_donors, wet_donors, table)
             values, found = tile_values(values, table, mesh), tile_values(found, table, mesh)
-            if unowned
+            if kernel! === _interpolate_unowned_scalar!
                 loc[3] isa Center && ((values, found) = first_wet_above(values, found))
                 wet_receivers = tile_columns(tiles(wet[r], table, mesh), table.receivers, table, mesh) .> 0
                 write = received .& found .& wet_receivers

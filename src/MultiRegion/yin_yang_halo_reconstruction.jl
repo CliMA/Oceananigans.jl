@@ -62,6 +62,18 @@ function fill_unowned_nodes!(field::YinYangField)
     return nothing
 end
 
+"""
+    bound_seam_halos!(field)
+
+Clamp the halo values of `field` that `fill_halo_regions!` interpolates from the other panel of a Yin-Yang grid to
+the range of their wet donors, which the interpolation overshoots next to sharp gradients.
+"""
+function bound_seam_halos!(field::YinYangField)
+    seam_halos(field) || return nothing
+    interpolate_from_other_panel!(field, yin_yang_interpolation(field.grid), all_levels, _bound_yin_yang_scalar!)
+    return nothing
+end
+
 # The vertical indices interpolated by a fill: those of the vertical halos too, or the interior only
 all_levels(data, field) = axes(data, 3)
 function interior_levels(data, field)
@@ -111,7 +123,7 @@ end
         i = table.receivers.i[n]
         j = table.receivers.j[n]
         k′ = donor_level(donor_grid, loc, table, n, k)
-        keep = immersed_receiver(i, j, k, grid, loc) | (k′ == 0)
+        keep = immersed_scalar_node(i, j, k, grid, loc) | (k′ == 0)
         donor_k = ifelse(k′ == 0, k, k′)   # read even where the node keeps its value, so it must be a level of `donor`
         c[i, j, k] = ifelse(keep, c[i, j, k], interpolate_donor(donor, donor_grid, loc, table, n, donor_k))
     end
@@ -120,8 +132,35 @@ end
 kernel_receiver_grid(kernel!, grid) = ()
 kernel_receiver_grid(::typeof(_interpolate_unowned_scalar!), grid) = (grid,)
 
-@inline immersed_receiver(i, j, k, grid, loc) = false
-@inline immersed_receiver(i, j, k, grid::ImmersedBoundaryGrid, loc) = immersed_scalar_donor(i, j, k, grid, loc...)
+@inline immersed_scalar_node(i, j, k, grid, loc) = false
+@inline immersed_scalar_node(i, j, k, grid::ImmersedBoundaryGrid, loc) = immersed_scalar_donor(i, j, k, grid, loc...)
+
+# The bounds of a receiver without a wet donor are empty, and it keeps its value
+@kernel function _bound_yin_yang_scalar!(c, donor, donor_grid, loc, table)
+    n, k = @index(Global, NTuple)
+    @inbounds begin
+        i = table.receivers.i[n]
+        j = table.receivers.j[n]
+        lower, upper = donor_bounds(donor, donor_grid, loc, table, n, k)
+        c[i, j, k] = ifelse(lower ≤ upper, clamp(c[i, j, k], lower, upper), c[i, j, k])
+    end
+end
+
+@inline function donor_bounds(donor, grid, loc, table::YinYangInterpolationTable{S}, n, k) where S
+    lower, upper = typemax(eltype(donor)), typemin(eltype(donor))
+    @inbounds begin
+        i₀, j₀ = table.donors.i[n], table.donors.j[n]
+        @unroll for b in 1:S
+            @unroll for a in 1:S
+                i, j = i₀ + a - 1, j₀ + b - 1
+                immersed = immersed_scalar_node(i, j, k, grid, loc)
+                lower = ifelse(immersed, lower, min(lower, donor[i, j, k]))
+                upper = ifelse(immersed, upper, max(upper, donor[i, j, k]))
+            end
+        end
+    end
+    return lower, upper
+end
 
 # The first level at or above `k` with a wet donor of positive weight, or 0
 @inline donor_level(grid, loc, table, n, k) = k
