@@ -1,5 +1,5 @@
 using Oceananigans.Advection: Advection, WENO, VectorInvariant, adapt_advection_order, cell_advection_timescale, materialize_advection,
-                              BoundsPreservation, OnlySelfUpwinding, CrossAndSelfUpwinding
+                              BoundsPreservation, FluxLimiter, OnlySelfUpwinding, CrossAndSelfUpwinding
 using Oceananigans.BuoyancyFormulations: BuoyancyFormulations, BuoyancyForce, NegativeZDirection, AbstractBuoyancyFormulation, validate_unit_vector
 using Oceananigans.Fields: XFaceField, YFaceField
 using Oceananigans.ImmersedBoundaries: GridFittedVerticalBoundaries, PartialCellVerticalBoundaries, GridFittedBoundary
@@ -33,7 +33,7 @@ end
 @regional HydrostaticFreeSurfaceModel, ImplicitFreeSurface, ExplicitFreeSurface, QuasiAdamsBashforth2TimeStepper,
           SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper, PrescribedVelocityFields, ConjugateGradientSolver,
           CrossAndSelfUpwinding, OnlySelfUpwinding, GridFittedBoundary, GridFittedVerticalBoundaries,
-          PartialCellVerticalBoundaries, BoundsPreservation, CATKEClosureFields, TKEDissipationClosureFields,
+          PartialCellVerticalBoundaries, BoundsPreservation, FluxLimiter, CATKEClosureFields, TKEDissipationClosureFields,
           SplitExplicitFreeSurface{E}
 
 @inline Utils.isregional(fs::SplitExplicitFreeSurface) = isregional(fs.displacement)
