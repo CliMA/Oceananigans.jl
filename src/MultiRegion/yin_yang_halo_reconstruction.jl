@@ -112,7 +112,8 @@ end
         j = table.receivers.j[n]
         k′ = donor_level(donor_grid, loc, table, n, k)
         keep = immersed_receiver(i, j, k, grid, loc) | (k′ == 0)
-        c[i, j, k] = ifelse(keep, c[i, j, k], interpolate_donor(donor, donor_grid, loc, table, n, max(k′, 1)))
+        donor_k = ifelse(k′ == 0, k, k′)   # read even where the node keeps its value, so it must be a level of `donor`
+        c[i, j, k] = ifelse(keep, c[i, j, k], interpolate_donor(donor, donor_grid, loc, table, n, donor_k))
     end
 end
 
