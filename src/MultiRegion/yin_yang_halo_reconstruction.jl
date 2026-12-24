@@ -102,15 +102,17 @@ end
     end
 end
 
-# As above, for interior nodes: a node keeps its value where it is immersed, or where all of its donors are,
-# since the panels resolve the same coast on different cells.
+# As above, for interior nodes. The panels resolve the same coast and bottom on different cells, so a wet node may
+# have no wet donor: it takes the value of the first level above it that has one. A node keeps its value where it is
+# immersed, or where no level above has a wet donor.
 @kernel function _interpolate_unowned_scalar!(c, donor, donor_grid, loc, table, grid)
     n, k = @index(Global, NTuple)
     @inbounds begin
         i = table.receivers.i[n]
         j = table.receivers.j[n]
-        keep = immersed_receiver(i, j, k, grid, loc) | all_donors_immersed(donor_grid, loc, table, n, k)
-        c[i, j, k] = ifelse(keep, c[i, j, k], interpolate_donor(donor, donor_grid, loc, table, n, k))
+        k′ = donor_level(donor_grid, loc, table, n, k)
+        keep = immersed_receiver(i, j, k, grid, loc) | (k′ == 0)
+        c[i, j, k] = ifelse(keep, c[i, j, k], interpolate_donor(donor, donor_grid, loc, table, n, max(k′, 1)))
     end
 end
 
@@ -120,16 +122,27 @@ kernel_receiver_grid(::typeof(_interpolate_unowned_scalar!), grid) = (grid,)
 @inline immersed_receiver(i, j, k, grid, loc) = false
 @inline immersed_receiver(i, j, k, grid::ImmersedBoundaryGrid, loc) = immersed_scalar_donor(i, j, k, grid, loc...)
 
-@inline all_donors_immersed(grid, loc, table, n, k) = false
-@inline function all_donors_immersed(grid::ImmersedBoundaryGrid, loc, table::YinYangInterpolationTable{S}, n, k) where S
-    immersed = true
+# The first level at or above `k` with a wet donor of positive weight, or 0
+@inline donor_level(grid, loc, table, n, k) = k
+@inline function donor_level(grid::ImmersedBoundaryGrid, loc, table, n, k)
+    wet_donor(k, grid, loc, table, n) && return k
+    loc[3] isa Center || return 0
+    for k′ in k+1:size(grid, 3)
+        wet_donor(k′, grid, loc, table, n) && return k′
+    end
+    return 0
+end
+
+@inline function wet_donor(k, grid, loc, table::YinYangInterpolationTable{S}, n) where S
+    wet = false
     @inbounds i₀, j₀ = table.donors.i[n], table.donors.j[n]
     @unroll for b in 1:S
         @unroll for a in 1:S
-            immersed &= immersed_scalar_donor(i₀ + a - 1, j₀ + b - 1, k, grid, loc...)
+            @inbounds weight = table.weights.x[n, a] * table.weights.y[n, b]
+            wet |= (weight > 0) & !immersed_scalar_donor(i₀ + a - 1, j₀ + b - 1, k, grid, loc...)
         end
     end
-    return immersed
+    return wet
 end
 
 @inline function interpolate_donor(donor, table::YinYangInterpolationTable{S}, n, k) where S
