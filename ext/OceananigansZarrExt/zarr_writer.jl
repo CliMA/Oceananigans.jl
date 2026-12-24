@@ -123,7 +123,8 @@ function OutputWriters.ZarrWriter(model::AbstractModel, outputs;
                       dimension_type,
                       false,
                       asynchronous,
-                      nothing)
+                      nothing,
+                      IdDict())
 end
 
 zarr_output_rank(output::AbstractField, dimensions) = length(drop_reduced_dimensions(output, size(output)))
