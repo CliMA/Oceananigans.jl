@@ -675,6 +675,10 @@ for arch in archs
 
         test_asynchronous_output(JLD2Writer, arch)
 
+        for FT in (Float32, Float64)
+            test_output_buffer_reuse(JLD2Writer, arch, FT)
+        end
+
         #####
         ##### Time-averaging
         #####
