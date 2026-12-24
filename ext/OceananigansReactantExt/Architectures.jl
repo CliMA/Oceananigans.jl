@@ -18,7 +18,31 @@ const ReactantBackend = ReactantKernelAbstractionsExt.ReactantBackend
 const AnyConcreteReactantArray = Union{Reactant.AnyConcretePJRTArray,
                                        Reactant.AnyConcreteIFRTArray}
 
-const ShardedDistributed = Distributed{<:ReactantState, <:Any, <:Any, <:Any, <:Any, <:Any, <:Sharding.Mesh}
+"""
+    TransposedMesh(mesh)
+
+The devices of `mesh` for arrays whose first dimension is split along the `:y` axis of `mesh` and whose second
+dimension is split along `:x`. The tile `(a, b)` of such an array is on the device that holds the tile `(b, a)` of an
+array split along `(:x, :y)`.
+"""
+struct TransposedMesh{M <: Sharding.Mesh}
+    mesh :: M
+end
+
+const ShardedDistributed = Distributed{<:ReactantState, <:Any, <:Any, <:Any, <:Any, <:Any, <:Union{Sharding.Mesh, TransposedMesh}}
+
+device_mesh(mesh::Sharding.Mesh) = mesh
+device_mesh(mesh::TransposedMesh) = mesh.mesh
+device_mesh(arch::ShardedDistributed) = device_mesh(arch.connectivity)
+
+# The axes of the mesh along which the two horizontal dimensions of arrays are split
+horizontal_axes(::Sharding.Mesh) = (:x, :y)
+horizontal_axes(::TransposedMesh) = (:y, :x)
+horizontal_axes(arch::ShardedDistributed) = horizontal_axes(arch.connectivity)
+
+horizontal_sharding(arch::ShardedDistributed) = Sharding.DimsSharding(device_mesh(arch), (1, 2), horizontal_axes(arch))
+
+replicated(arch::ShardedDistributed) = Sharding.Replicated(device_mesh(arch))
 
 Oceananigans.Architectures.device(::ReactantState) = ReactantBackend()
 
@@ -116,6 +140,20 @@ function Oceananigans.Distributed(arch::ReactantState; devices=nothing,
     # Syncronized communication does not mean anything in this case so we set it to nothing
     return Oceananigans.Distributed{nothing}(arch, partition, ranks, local_rank, local_index,
                                              mesh, nothing, Threads.Atomic{UInt64}(0), devices)
+end
+
+"""
+    transposed(arch)
+
+Return the sharded architecture `arch` with its devices as a [`TransposedMesh`](@ref): `Rx × Ry` devices that
+split arrays into `Ry × Rx` tiles.
+"""
+function transposed(arch::ShardedDistributed)
+    arch.connectivity isa TransposedMesh && return arch
+    Rx, Ry, Rz = arch.ranks
+    Rz == 1 || throw(ArgumentError("An architecture with $Rz ranks in z cannot be transposed."))
+    return Oceananigans.Distributed{nothing}(child_architecture(arch), Oceananigans.Partition(Ry, Rx), (Ry, Rx, Rz), arch.local_rank,
+                                             arch.local_index, TransposedMesh(arch.connectivity), nothing, arch.field_count, arch.devices)
 end
 
 #####

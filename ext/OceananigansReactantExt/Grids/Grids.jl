@@ -16,7 +16,7 @@ using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids,
 using Oceananigans.Utils: StaticStridesOffsetArray, unparameterized_type
 
 using ..OceananigansReactantExt: OceananigansReactantExt, deconcretize
-using ..Architectures: ShardedDistributed
+using ..Architectures: ShardedDistributed, TransposedMesh, horizontal_sharding
 
 const ReactantGrid{FT, TX, TY, TZ} = Union{
     AbstractGrid{FT, TX, TY, TZ, <:ReactantState},

@@ -1,6 +1,6 @@
 module TimeSteppers
 
-using ..Architectures: ReactantState, ShardedDistributed
+using ..Architectures: ReactantState, ShardedDistributed, replicated
 using ..Grids: ReactantGrid
 
 using Reactant: Reactant, ConcreteRNumber, Sharding
@@ -32,7 +32,7 @@ function Oceananigans.TimeSteppers.Clock(grid::ReactantGrid)
     arch = architecture(grid)
 
     sharding = if arch isa ShardedDistributed
-        Sharding.Replicated(arch.connectivity)
+        replicated(arch)
     else
         Sharding.NoSharding()
     end

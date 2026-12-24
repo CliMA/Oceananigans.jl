@@ -159,7 +159,7 @@ unowned_node_interpolation(grid::YinYangGridOfSomeKind) = yin_yang_connectivity(
 # The owned cells of the two panels tile the sphere: `Σ w Az` over both panels is `4πR²`.
 function owned_weights(grid::YinYangGridOfSomeKind)
     w = yin_yang_masks(grid).cell_weights
-    return Field((Center(), Center(), nothing), grid, MultiRegionObject((w, w)), nothing, (:, :, :))
+    return Field((Center(), Center(), nothing), grid, MultiRegionObject(ntuple(r -> getregion(w, r), 2)), nothing, (:, :, :))
 end
 
 # The angle (radians) from the basis of the panel in whose frame `(λ, φ)` (degrees) are given to the basis of

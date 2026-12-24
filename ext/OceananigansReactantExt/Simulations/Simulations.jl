@@ -24,7 +24,7 @@ using Oceananigans.Utils: prettytime
 
 using OrderedCollections: OrderedDict
 
-using ..Architectures: AnyConcreteReactantArray, ShardedDistributed
+using ..Architectures: AnyConcreteReactantArray, ShardedDistributed, replicated
 using ..TimeSteppers: ReactantModel
 
 include("simulation.jl")

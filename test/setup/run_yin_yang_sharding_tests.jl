@@ -4,7 +4,7 @@ ENV["XLA_FLAGS"] = "--xla_force_host_platform_device_count=4"
 using Reactant, CUDA, Enzyme, Oceananigans, Random, Test
 using Oceananigans.Architectures: ReactantState
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.MultiRegion: bound_seam_halos!, fill_unowned_nodes!
+using Oceananigans.MultiRegion: bound_seam_halos!, fill_unowned_nodes!, owned_weights
 using Oceananigans.Utils: getregion
 
 Reactant.set_default_backend("cpu")
@@ -17,6 +17,10 @@ panel_data(field, r) = parent(getregion(field.data, r))
 panels(fields) = [panel_data(field, r) for field in tupled(fields), r in 1:2]
 all_panels(cases) = reduce(vcat, vec.(panels.(cases)))
 distinct_shards(array) = length(unique(array.sharding.device_to_array_slices))
+horizontal_slices(array) = [slices[1:2] for slices in array.sharding.device_to_array_slices]
+
+# Whether Yang is split along the other axes of the mesh of devices than Yin
+transposed_yang(grid) = getregion(grid, 2).architecture.connectivity isa OceananigansReactantExt.Architectures.TransposedMesh
 
 # On a sharded grid the last face of a bounded direction is a halo node, so that a field at vertical faces
 # holds one level fewer than on a serial grid
@@ -138,8 +142,38 @@ fields_at_every_location(grid) = (prognostic_fields(grid)..., velocities(grid, N
         build(arch) = immersed ? ImmersedBoundaryGrid(YinYangGrid(arch, FT; kw...), GridFittedBottom(seabed)) : YinYangGrid(arch, FT; kw...)
         serial_grid, sharded_grid = build(CPU()), build(sharded_arch)
 
+        # Each device holds the tile (a, b) of Yin and the tile (b, a) of Yang
+        c = CenterField(sharded_grid)
+        @test horizontal_slices(panel_data(c, 2))[[1, 3, 2, 4]] == horizontal_slices(panel_data(c, 1))
+        @test distinct_shards(panel_data(c, 2)) == 4
+
+        for (w, sharded_w) in zip(panels(owned_weights(serial_grid)), panels(owned_weights(sharded_grid)))
+            @test Array(sharded_w) == w
+        end
+
         test_fills(make_cases, serial_grid, sharded_grid, immersed, FT == Float64 ? 1e-12 : 1f-4)
         FT == Float64 && test_transposed_fills(tracer_and_velocities, serial_grid, sharded_grid, immersed)
+    end
+
+    # Devices in a row: Yang is split in y where the devices divide its 48 rows, and as Yin where they do not divide 54
+    @testset "Yang $(transposed ? "split in y" : "split as Yin") over 4 × 1 devices" for (size, halo, transposed) in
+            (((96, 32, 6), (5, 5, 4), true), ((102, 34, 6), (5, 6, 4), false))
+        arch = Distributed(ReactantState(); partition = Partition(4, 1))
+        kw = (; size, z = (-1000, 0), halo, stencil_width = 2)
+        serial_grid, sharded_grid = YinYangGrid(CPU(); kw...), YinYangGrid(arch; kw...)
+        @test transposed_yang(sharded_grid) == transposed
+
+        serial, sharded = tracer_and_velocities(serial_grid), tracer_and_velocities(sharded_grid)
+        set_panels!(serial, sharded, smooth_values)
+        fill_all!(serial)
+        compiled_fill! = @compile compile_options = compile_options fill_all!(sharded)
+        test_messages(compiled_fill!, 2length(sharded), false)
+        compiled_fill!(sharded)
+
+        for (a, b) in zip(all_panels(serial), all_panels(sharded))
+            @test distinct_shards(b) == 4
+            @test Array(b) ≈ a rtol = 1e-12
+        end
     end
 
     # Outside compiled code, and on a single device

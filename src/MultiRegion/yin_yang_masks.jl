@@ -160,7 +160,7 @@ end
 #####
 
 struct YinYangMasks{W}
-    cell_weights :: W # owned area fractions of the (Center, Center) cells, zero in the halos
+    cell_weights :: W # owned area fractions of the (Center, Center) cells, zero in the halos: one array, or one for each panel
 end
 
 Grids.on_architecture(arch, masks::YinYangMasks) = YinYangMasks(on_architecture(arch, masks.cell_weights))

@@ -14,7 +14,7 @@ Oceananigans.DistributedComputations.assemble_coordinate(c::Tuple,          n, :
 Oceananigans.DistributedComputations.assemble_coordinate(c::AbstractVector, n, ::ShardedDistributed, dim) = c
 
 # Boundary conditions should not need to change
-Oceananigans.DistributedComputations.inject_halo_communication_boundary_conditions(field_bcs, loc, rank, ::Reactant.Sharding.Mesh, topology) = field_bcs
+Oceananigans.DistributedComputations.inject_halo_communication_boundary_conditions(field_bcs, loc, rank, ::Union{Reactant.Sharding.Mesh, TransposedMesh}, topology) = field_bcs
 
 # Local sizes are equal to global sizes for a sharded architecture
 Oceananigans.DistributedComputations.concatenate_local_sizes(local_size, ::ShardedDistributed) = local_size
@@ -368,6 +368,6 @@ end
 function Base.zeros(arch::ShardedDistributed, FT, global_sz...)
     return fill(
         Reactant.ConcreteRArray, FT(0), global_sz...;
-        sharding=Sharding.DimsSharding(arch.connectivity, (1, 2), (:x, :y))
+        sharding=horizontal_sharding(arch)
     )
 end
