@@ -1,10 +1,11 @@
 #####
 ##### The exchange between the panels of a sharded Yin-Yang grid, in two steps:
 #####
-##### 1. `fill_donor_buffers` gives each device the nodes of a panel that it interpolates the other panel from, as a
-#####    `DonorBuffer`. A device reads the nodes of its own tile itself, and the others are sent to it. This is the
-#####    only communication, one all-to-all for all the buffers filled together.
-##### 2. Each device interpolates its receivers from its own buffer.
+##### 1. `DonorBuffers` give each device the nodes of each panel that it interpolates the other panel from, for all
+#####    the fields of the exchange. A device reads the nodes of its own tile itself, and the others are sent to it.
+#####    This is the only communication, one all-to-all.
+##### 2. Each device interpolates its receivers from its own buffers: any number of fills of unowned nodes, of halos
+#####    and of bounds.
 #####
 ##### Arrays are viewed as one tile or one buffer per device, with gathers and scatters batched over the devices, so
 ##### that the work is local to each device.
@@ -53,23 +54,13 @@ function tile_columns(tiles, nodes, tiling, mesh)
 end
 
 #####
-##### The donor buffer
+##### The donors of the receivers of each device
 #####
 
-"""
-    DonorBuffer(columns)
-
-The part of a Yin-Yang panel that the other panel is interpolated from. The `columns`, of size
-`(nodes, devices, levels)`, are sharded over the devices, and each device holds every donor of its own receivers
-in the order of `buffer_index`.
-"""
-struct DonorBuffer{C}
-    columns :: C
-end
-
-# One buffer for each of the `donors`, filled from the corresponding one of the `panels`. An array sharded over the
-# devices that give the donors is resharded over the devices that receive them, which is one all-to-all.
-function fill_donor_buffers(panels, donors, mesh)
+# The columns of each of the `panels` at the corresponding `donors`, of size (nodes, devices, levels), in the order of
+# `buffer_index` on each device. An array sharded over the devices that give the donors is resharded over the devices
+# that receive them, which is one all-to-all.
+function donor_columns(panels, donors, mesh)
     P = size(first(donors).own, 2)
     lengths = [size(d.sent, 1) * size(panel, 3) for (panel, d) in zip(panels, donors)]
     first_rows = cumsum(lengths) .- lengths .+ 1
@@ -80,7 +71,7 @@ function fill_donor_buffers(panels, donors, mesh)
     given = pinned(joined(packed, 1), mesh, (nothing, nothing, (:y, :x)))
     received = pinned(given, mesh, (nothing, (:y, :x), nothing))
 
-    return [donor_buffer(tiles, d, received[row:row+n-1, :, :], P, mesh)
+    return [received_columns(tiles, d, received[row:row+n-1, :, :], P, mesh)
             for (tiles, d, row, n) in zip(panel_tiles, donors, first_rows, lengths)]
 end
 
@@ -90,16 +81,16 @@ function packed_donors(tiles, donors, P, mesh)
     return reshaped(permutedims(reshaped(columns, slots, P, P, K), (1, 4, 2, 3)), slots * K, P, P)
 end
 
-function donor_buffer(tiles, donors, received, P, mesh)
+function received_columns(tiles, donors, received, P, mesh)
     slots, K = size(donors.sent, 1), size(tiles, 5)
     own = tile_columns(tiles, donors.own, donors.tiling, mesh)
     sent = permutedims(reshaped(received, slots, K, P, P), (1, 4, 3, 2))
     columns = joined((reshaped(own, size(own, 1), P, K), reshaped(sent, slots * P, P, K)), 1)
-    return DonorBuffer(per_device(columns, mesh))
+    return per_device(columns, mesh)
 end
 
-# The donors of every receiver, as an array of size (receivers, S, S, devices, levels)
-function stencil_donors((; columns)::DonorBuffer, receivers::PanelReceivers)
+# The donors of every receiver among the `columns`, as an array of size (receivers, S, S, devices, levels)
+function stencil_donors(columns, receivers::PanelReceivers)
     N, S, _, P = size(receivers.stencil)
     K = size(columns, 3)
     donors = Ops.gather(columns, Ops.constant(reshape(receivers.stencil, :, P, 1)); offset_dims = [3],
@@ -113,7 +104,7 @@ end
 #####
 
 function stencil_weights(table::PanelReceivers{S}) where S
-    N, P = size(table.received)
+    N, P, _ = size(table.receivers)
     return Ops.constant(reshape(table.weights.x, N, S, 1, P, 1)), Ops.constant(reshape(table.weights.y, N, 1, S, P, 1))
 end
 
@@ -147,7 +138,7 @@ end
 
 # Values of size (receivers, 1, 1, devices, levels) with size (receivers, px, py, levels)
 function device_values(values, receivers, mesh)
-    N, P = size(receivers.received)
+    N, P, _ = size(receivers.receivers)
     px, py = mesh_size(receivers.tiling)
     values = per_device(reshaped(values, N, P, size(values, 5)), mesh)
     return per_mesh_device(reshaped(values, N, px, py, size(values, 3)), mesh)
@@ -183,7 +174,7 @@ function filled(c, values, write, receivers, mesh)
 end
 
 #####
-##### Fields. The buffers of both panels are filled together.
+##### Fields
 #####
 
 parent_levels(data, ks) = ks .- (first(axes(data, 3)) - 1)
@@ -225,12 +216,10 @@ function marked_panel(kernel!, field, r, ks, is, js)
     return parent(marks)[:, :, parent_levels(data, ks)]
 end
 
-# The wet interior nodes of each panel, or nothing at all on a grid whose nodes are all wet
-wet_nodes(field, grid, ks) = ()
-
-function wet_nodes(field, grid::ImmersedBoundaryGrid, ks)
-    Nx, Ny, _ = size(getregion(grid, 1))
-    return ntuple(r -> marked_panel(_mark_wet_nodes!, field, r, ks, 1:Nx, 1:Ny), 2)
+# The wet interior nodes of panel `r` at the levels `ks` of the scalar `field`
+function wet_panel(field, r, ks)
+    Nx, Ny, _ = size(getregion(field.grid, 1))
+    return marked_panel(_mark_wet_nodes!, field, r, ks, 1:Nx, 1:Ny)
 end
 
 # As `maskable_receiver_index`: the outermost lower halo face has no stored cell mask on its lower side
@@ -250,103 +239,220 @@ function zero_immersed_receivers(values, field, grid::ImmersedBoundaryGrid, r, k
     return ifelse.(immersed .> 0, zero(eltype(grid)), values)
 end
 
+#####
+##### An exchange is a tuple of operations `(fields, interpolation, levels, kernel!)`, each as a call of
+##### `interpolate_from_other_panel!`, that read the same donors: none of them writes a donor of another. The
+##### donors of all their fields move together.
+#####
+
+"""
+    DonorBuffers(columns, levels, channels, wet, wet_channels)
+
+The parts of the two panels of some fields that the other panel is interpolated from. `columns[r]`, of size
+`(nodes, devices, channels)`, is sharded over the devices, and each device holds in it every donor of its receivers
+in panel `r`, in the order of `buffer_index`. The parent levels `levels[field]` of a field are the channels after
+`channels[field]`. On an immersed grid `wet[field]` is 1 at the wet nodes of each panel of a scalar field and 0
+elsewhere, at the same levels, and its donors are the channels after `wet_channels[field]`.
+"""
+struct DonorBuffers{C}
+    columns :: C
+    levels :: IdDict{Any, UnitRange{Int}}
+    channels :: IdDict{Any, Int}
+    wet :: IdDict{Any, Any}
+    wet_channels :: IdDict{Any, Int}
+end
+
+# The parent levels of each field that the `operations` read: the range that spans those of all its operations
+function exchanged_levels(operations)
+    levels = IdDict{Any, UnitRange{Int}}()
+    for (fields, _, field_levels, _) in operations, field in seam_fields(fields)
+        data = getregion(field.data, 1)
+        ks = parent_levels(data, field_levels(data, field))
+        previous = get(levels, field, ks)
+        levels[field] = min(first(ks), first(previous)):max(last(ks), last(previous))
+    end
+    return levels
+end
+
+function DonorBuffers(operations, grid)
+    mesh = device_mesh(architecture(grid))
+    levels = exchanged_levels(operations)
+    channels, wet, wet_channels = IdDict{Any, Int}(), IdDict{Any, Any}(), IdDict{Any, Int}()
+    given = ([], []) # the arrays that each panel gives, whose levels are the channels
+    K = 0
+
+    for (fields, _, _, _) in operations, field in seam_fields(fields)
+        ks = levels[field] .+ (first(axes(getregion(field.data, 1), 3)) - 1)
+
+        if !haskey(channels, field)
+            channels[field] = K
+            for r in 1:2
+                push!(given[r], panel_levels(field, r, ks))
+            end
+            K += length(ks)
+        end
+
+        # Scalars are interpolated from their wet donors
+        if grid isa ImmersedBoundaryGrid && fields === field && !haskey(wet, field)
+            wet[field] = ntuple(r -> wet_panel(field, r, ks), 2)
+            wet_channels[field] = K
+            for r in 1:2
+                push!(given[r], wet[field][r])
+            end
+            K += length(ks)
+        end
+    end
+
+    # Panel `r` is filled from the other panel. Every table of a grid reads the same donors.
+    interpolation = operations[1][2]
+    donors = [interpolation.center_center.panels[r].donors for r in 1:2]
+    columns = donor_columns([joined(given[3 - r], 3) for r in 1:2], donors, mesh)
+    return DonorBuffers(columns, levels, channels, wet, wet_channels)
+end
+
+# The parent levels `levels` of the channels after `first_channel` of the donors of panel `r`
+buffered_levels(buffers, r, first_channel, field, levels) =
+    buffers.columns[r][:, :, first_channel .+ levels .- (first(buffers.levels[field]) - 1)]
+
+# The levels of `field`, and of its wet nodes, as `buffered_levels`
+buffered_field(buffers, r, field, levels) = buffered_levels(buffers, r, buffers.channels[field], field, levels)
+buffered_wet_nodes(buffers, r, field, levels) = buffered_levels(buffers, r, buffers.wet_channels[field], field, levels)
+
+function exchange!(operations, grid)
+    buffers = DonorBuffers(operations, grid)
+    foreach(operation -> receive!(operation..., buffers), operations)
+    return nothing
+end
+
 # Outside compiled code, the exchange is compiled where it is called, as kernels are
 macro compiled(call)
     return esc(:(Reactant.within_compile() ? $call : Reactant.@jit compile_options = reactant_compile_options() $call))
 end
 
 function Oceananigans.MultiRegion.interpolate_from_other_panel!(field, interpolation::ShardedInterpolation, levels, kernel!)
-    @compiled exchange_scalar!(field, interpolation, levels, kernel!)
+    @compiled exchange!(((field, interpolation, levels, kernel!),), field.grid)
     return nothing
 end
 
 function Oceananigans.MultiRegion.interpolate_from_other_panel!(fields::Tuple, interpolation::ShardedInterpolation, levels)
-    @compiled exchange_vector!(fields, interpolation, levels)
+    @compiled exchange!(((fields, interpolation, levels, nothing),), first(fields).grid)
     return nothing
 end
 
 # As `kernel!` over the receivers of both panels. The immersed receivers of `_interpolate_unowned_scalar!` keep their
 # value, and the others take the value of the first level above that has a wet donor, if there is one.
-function exchange_scalar!(field, interpolation, field_levels, kernel!)
+function receive!(field, interpolation, field_levels, kernel!, buffers)
     grid = field.grid
     loc = instantiated_location(field)
     table = interpolation_table(interpolation, loc[1], loc[2])
     isempty(table) && return nothing
 
     mesh = device_mesh(architecture(grid))
-    ks = field_levels(getregion(field.data, 1), field)
-    K = length(ks)
-    panels = ntuple(r -> panel_levels(field, r, ks), 2)
-    wet = wet_nodes(field, grid, ks)
-
-    # Each panel is filled from the levels of the other, and from its wet nodes on an immersed grid
-    given = ntuple(r -> isempty(wet) ? panels[3 - r] : joined((panels[3 - r], wet[3 - r]), 3), 2)
-    buffers = fill_donor_buffers(given, map(receivers -> receivers.donors, table.panels), mesh)
+    data = getregion(field.data, 1)
+    ks = field_levels(data, field)
+    levels = parent_levels(data, ks)
+    immersed = haskey(buffers.wet, field)
 
     for r in 1:2
         receivers = table.panels[r]
-        donors = stencil_donors(buffers[r], receivers)
-        panel_donors = level_block(donors, 1, K)
-        wet_donors = isempty(wet) ? () : level_block(donors, 2, K)
-        write = received = mesh_constant(receivers.received, receivers.tiling)
+        panel = panel_levels(field, r, ks)
+        donors = stencil_donors(buffered_field(buffers, r, field, levels), receivers)
+        wet_donors = immersed ? stencil_donors(buffered_wet_nodes(buffers, r, field, levels), receivers) : ()
+        write = received = receivers.received
 
         if kernel! === _bound_yin_yang_scalar!
-            lower, upper = map(a -> device_values(a, receivers, mesh), donor_bounds(panel_donors, wet_donors))
-            values = receiver_columns(tiles(panels[r], receivers.tiling, mesh), receivers, mesh)
+            lower, upper = map(a -> device_values(a, receivers, mesh), donor_bounds(donors, wet_donors))
+            values = receiver_columns(tiles(panel, receivers.tiling, mesh), receivers, mesh)
             values = min.(max.(values, lower), upper)
             write = received .& (lower .<= upper)
-        elseif isempty(wet)
-            values = device_values(interpolated(panel_donors, receivers), receivers, mesh)
+        elseif !immersed
+            values = device_values(interpolated(donors, receivers), receivers, mesh)
         else
-            values, found = interpolated(panel_donors, wet_donors, receivers)
+            values, found = interpolated(donors, wet_donors, receivers)
             values, found = device_values(values, receivers, mesh), device_values(found, receivers, mesh)
             if kernel! === _interpolate_unowned_scalar!
                 loc[3] isa Center && ((values, found) = first_wet_above(values, found))
-                wet_receivers = receiver_columns(tiles(wet[r], receivers.tiling, mesh), receivers, mesh) .> 0
+                wet = buffers.wet[field][r][:, :, levels .- (first(buffers.levels[field]) - 1)]
+                wet_receivers = receiver_columns(tiles(wet, receivers.tiling, mesh), receivers, mesh) .> 0
                 write = received .& found .& wet_receivers
             end
         end
 
-        set_panel_levels!(field, r, ks, filled(panels[r], values, write, receivers, mesh))
+        set_panel_levels!(field, r, ks, filled(panel, values, write, receivers, mesh))
     end
 
     return nothing
 end
 
 # As `_interpolate_yin_yang_vector_component!`
-function exchange_vector!((u, v), interpolation, field_levels)
+function receive!((u, v)::Tuple, interpolation, field_levels, ::Nothing, buffers)
     grid = u.grid
     ℓu, ℓv = horizontal_location(u), horizontal_location(v)
-    uu, uv, vu, vv = tables = map(((ℓ, ℓ′),) -> interpolation_table(interpolation, ℓ..., ℓ′...),
-                                  ((ℓu, ℓu), (ℓu, ℓv), (ℓv, ℓu), (ℓv, ℓv)))
+    uu, uv, vu, vv = map(((ℓ, ℓ′),) -> interpolation_table(interpolation, ℓ..., ℓ′...), ((ℓu, ℓu), (ℓu, ℓv), (ℓv, ℓu), (ℓv, ℓv)))
     isempty(uu) && isempty(vv) && return nothing
 
     mesh = device_mesh(architecture(grid))
-    ks = field_levels(getregion(u.data, 1), u)
-    u_panels, v_panels = map(field -> ntuple(r -> panel_levels(field, r, ks), 2), (u, v))
-
-    # Panel `r` is filled from the other panel: each component at the nodes of both components
-    receivers = [table.panels[r] for table in tables, r in 1:2]
-    given = [(u_panels, v_panels, u_panels, v_panels)[n][3 - r] for n in 1:4, r in 1:2]
-    buffers = fill_donor_buffers(vec(given), [receivers.donors for receivers in vec(receivers)], mesh)
-    values = [device_values(interpolated(stencil_donors(buffer, panel), panel), panel, mesh) for (buffer, panel) in zip(buffers, receivers)]
-    values = reshape(values, 4, 2)
+    data = getregion(u.data, 1)
+    ks = field_levels(data, u)
+    levels = parent_levels(data, ks)
 
     for r in 1:2
-        u_at_u, v_at_u, u_at_v, v_at_v = values[:, r]
-        u_receivers, v_receivers = receivers[1, r], receivers[3, r]
+        u_donors, v_donors = buffered_field(buffers, r, u, levels), buffered_field(buffers, r, v, levels)
+        at(donors, table) = device_values(interpolated(stencil_donors(donors, table.panels[r]), table.panels[r]), table.panels[r], mesh)
+        u_at_u, v_at_u, u_at_v, v_at_v = at(u_donors, uu), at(v_donors, uv), at(u_donors, vu), at(v_donors, vv)
 
+        u_receivers, v_receivers = uu.panels[r], vu.panels[r]
         cosψ, sinψ = map(a -> mesh_constant(a, u_receivers.tiling), u_receivers.rotation)
         rotated_u = u_at_u .* cosψ .- v_at_u .* sinψ
         cosψ, sinψ = map(a -> mesh_constant(a, v_receivers.tiling), v_receivers.rotation)
         rotated_v = u_at_v .* sinψ .+ v_at_v .* cosψ
 
-        for (field, panels, values, receivers) in ((u, u_panels, rotated_u, u_receivers), (v, v_panels, rotated_v, v_receivers))
+        for (field, values, receivers) in ((u, rotated_u, u_receivers), (v, rotated_v, v_receivers))
             values = zero_immersed_receivers(values, field, grid, r, ks, receivers, mesh)
-            received = mesh_constant(receivers.received, receivers.tiling)
-            set_panel_levels!(field, r, ks, filled(panels[r], values, received, receivers, mesh))
+            set_panel_levels!(field, r, ks, filled(panel_levels(field, r, ks), values, receivers.received, receivers, mesh))
         end
     end
 
+    return nothing
+end
+
+#####
+##### Several fields that are ready together
+#####
+
+operation(field, interpolation, levels, kernel!) = (field, interpolation, levels, kernel!)
+operation(fields::Tuple, interpolation, levels, kernel!) = (fields, interpolation, levels, nothing)
+
+function Oceananigans.MultiRegion.fill_grid_seams!(grid::ShardedYinYangGrid, fields, args, unowned_nodes, bounded)
+    @compiled fill_sharded_seams!(grid, fields, args, unowned_nodes, bounded)
+    return nothing
+end
+
+# As the fills of every entry one after the other, which read only the donors of their own fields: no donor of an
+# unowned node or of a halo node is itself filled, so one copy of the donors serves all the fills
+function fill_sharded_seams!(grid, fields, args, unowned_nodes, bounded)
+    fill_vertical_halos!(entries) =
+        foreach(entry -> foreach(field -> fill_yin_yang_vertical_halos!(field, args...), seam_fields(entry)), entries)
+    with_seams(entries) = filter(entry -> seam_halos(first(seam_fields(entry))), entries)
+
+    # As `fill_halo_regions!`, which leaves fields without boundary conditions alone
+    filled = filter(entry -> !without_boundary_conditions(first(seam_fields(entry)).boundary_conditions), fields)
+    fill_vertical_halos!(filled)
+
+    halo, unowned = yin_yang_interpolation(grid), unowned_node_interpolation(grid)
+    unowned_fills = unowned_nodes ? map(entry -> operation(entry, unowned, interior_levels, _interpolate_unowned_scalar!), with_seams(fields)) : ()
+    halo_fills = map(entry -> operation(entry, halo, all_levels, _interpolate_yin_yang_scalar!), with_seams(filled))
+    bounds = map(field -> operation(field, halo, all_levels, _bound_yin_yang_scalar!), with_seams(bounded))
+    operations = (unowned_fills..., halo_fills..., bounds...)
+    isempty(operations) && return nothing
+
+    buffers = DonorBuffers(operations, grid)
+    foreach(operation -> receive!(operation..., buffers), unowned_fills)
+
+    # The vertical halos of the columns that the unowned fill changed
+    isempty(unowned_fills) || fill_vertical_halos!(filled)
+
+    foreach(operation -> receive!(operation..., buffers), halo_fills)
+    foreach(operation -> receive!(operation..., buffers), bounds)
     return nothing
 end

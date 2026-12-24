@@ -61,12 +61,11 @@ function TimeSteppers.reconcile_state!(model::MultiRegionModel)
     u = model.velocities.u
     v = model.velocities.v
 
-    fill_halo_regions!((u, v), model.clock, Oceananigans.fields(model))
+    # Filled together, the fields share the message between the devices of a sharded Yin-Yang grid
     fields = Oceananigans.prognostic_fields(model)
-
-    for key in keys(fields)
-        !(key ∈ (:u, :v, :U, :V)) && fill_halo_regions!(fields[key], model.clock, Oceananigans.fields(model))
-    end
+    scalar_names = filter(key -> !(key ∈ (:u, :v, :U, :V)), keys(fields))
+    scalars = map(key -> fields[key], scalar_names)
+    fill_seams!(((u, v), scalars...), model.clock, Oceananigans.fields(model))
 
     Models.HydrostaticFreeSurfaceModels.reconcile_free_surface!(model.free_surface, model.grid, model.clock, model.velocities)
     @apply_regionally Models.HydrostaticFreeSurfaceModels.reconcile_vertical_coordinate!(model.vertical_coordinate, model, model.grid)

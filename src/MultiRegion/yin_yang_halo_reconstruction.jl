@@ -74,6 +74,40 @@ function bound_seam_halos!(field::YinYangField)
     return nothing
 end
 
+bound_seam_halos!(field) = nothing
+
+# The fields of an entry of `fill_seams!`: a field, or the components of a horizontal vector
+seam_fields(field) = (field,)
+seam_fields(fields::Tuple) = fields
+
+"""
+    fill_seams!(fields, args...; unowned_nodes = false, bounded = ())
+
+Fill the halos of every entry of the tuple `fields`, which is a field or a horizontal vector `(u, v)`, as
+`fill_halo_regions!(entry, args...)`. With `unowned_nodes = true` the unowned nodes of every entry are filled first,
+as by `fill_unowned_nodes!`, and the seam halos of the entries in `bounded` are clamped afterwards, as by
+`bound_seam_halos!`.
+
+Fields that are ready together are best filled together: on a sharded Yin-Yang grid one message between the devices
+then serves all of them, for the unowned nodes, the halos and the bounds.
+"""
+function fill_seams!(fields::Tuple, args...; unowned_nodes = false, bounded = ())
+    isempty(fields) && return nothing
+    grid = first(seam_fields(first(fields))).grid
+    fill_grid_seams!(grid, fields, args, unowned_nodes, bounded)
+    return nothing
+end
+
+# The fills of `fill_seams!` on `grid`, one entry after the other
+function fill_grid_seams!(grid, fields, args, unowned_nodes, bounded)
+    for entry in fields
+        unowned_nodes && fill_unowned_nodes!(entry)
+        fill_halo_regions!(entry, args...)
+    end
+    foreach(bound_seam_halos!, bounded)
+    return nothing
+end
+
 # The vertical indices interpolated by a fill: those of the vertical halos too, or the interior only
 all_levels(data, field) = axes(data, 3)
 function interior_levels(data, field)

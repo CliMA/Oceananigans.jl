@@ -7,8 +7,10 @@ using Oceananigans.Grids: Center, Face, OrthogonalSphericalShellGrid, halo_size,
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
 using Oceananigans.MultiRegion: MultiRegionGrid, YinYangGrid, YinYangConnectivity, YinYangInterpolation,
                                 YinYangInterpolationTable, YinYangMasks, YinYangPartition, getregion,
-                                column_immersed, horizontal_location, immersed_scalar_donor,
-                                interpolation_table, _bound_yin_yang_scalar!, _interpolate_unowned_scalar!
+                                all_levels, column_immersed, fill_yin_yang_vertical_halos!, horizontal_location,
+                                immersed_scalar_donor, interior_levels, interpolation_table, seam_fields, seam_halos,
+                                unowned_node_interpolation, without_boundary_conditions, yin_yang_interpolation,
+                                _bound_yin_yang_scalar!, _interpolate_unowned_scalar!, _interpolate_yin_yang_scalar!
 using Oceananigans.Utils: KernelParameters, MultiRegionObject, launch!
 
 using KernelAbstractions: @kernel, @index
@@ -47,6 +49,10 @@ end
 ##### `(:y, :x)` where that leaves fewer donors on other devices than their receivers, and as Yin otherwise.
 #####
 
+const ShardedYinYangPanels = MultiRegionGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:YinYangPartition, <:Any, <:Any, <:ShardedDistributed}
+const ShardedYinYangGrid = Union{ShardedYinYangPanels,
+                                 ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:ShardedYinYangPanels}}
+
 include("yin_yang_sharded_interpolation.jl")
 include("yin_yang_sharded_exchange.jl")
 
@@ -61,8 +67,6 @@ function shard_panel(arch, panel::OrthogonalSphericalShellGrid)
     return OrthogonalSphericalShellGrid{TX, TY, TZ}(arch, properties...)
 end
 
-tables(interpolation::YinYangInterpolation) = (getfield(interpolation, name) for name in fieldnames(YinYangInterpolation))
-
 # The architecture of each panel
 function panel_architectures(arch, connectivity, panel)
     halo = halo_size(panel)[1:2]
@@ -75,9 +79,6 @@ function panel_architectures(arch, connectivity, panel)
     transposable = Mx % py == 0 && My % px == 0
     return transposable && sent((arch, transposed(arch))) < sent((arch, arch)) ? (arch, transposed(arch)) : (arch, arch)
 end
-
-shard_interpolation(interpolation, tilings, halo) =
-    YinYangInterpolation((ShardedInterpolationTable(table, tilings, halo) for table in tables(interpolation))...)
 
 Oceananigans.MultiRegion.YinYangGrid(arch::ShardedDistributed, FT::DataType = Oceananigans.defaults.FloatType; kwargs...) =
     on_architecture(arch, YinYangGrid(CPU(), FT; kwargs...))
@@ -93,9 +94,8 @@ function Oceananigans.Architectures.on_architecture(arch::ShardedDistributed, gr
 
     # Each panel has the weights of its cells on its own devices
     masks = YinYangMasks(MultiRegionObject(map(a -> shard_property(a, c.masks.cell_weights), archs)))
-    connectivity = YinYangConnectivity(c.overlap, c.core_size, c.stencil_width, masks,
-                                       shard_interpolation(c.interpolation, tilings, halo),
-                                       shard_interpolation(c.unowned_interpolation, tilings, halo))
+    interpolations = shard_interpolations((c.interpolation, c.unowned_interpolation), tilings, halo, device_mesh(arch))
+    connectivity = YinYangConnectivity(c.overlap, c.core_size, c.stencil_width, masks, interpolations...)
     panels = MultiRegionObject(Tuple(shard_panel(archs[r], getregion(grid, r)) for r in 1:2))
     return MultiRegionGrid{eltype(grid), topology(grid)..., typeof(getregion(panels, 1).z)}(arch, YinYangPartition(), connectivity, panels)
 end

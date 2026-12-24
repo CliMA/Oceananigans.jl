@@ -4,7 +4,7 @@ ENV["XLA_FLAGS"] = "--xla_force_host_platform_device_count=4"
 using Reactant, CUDA, Enzyme, Oceananigans, Random, Test
 using Oceananigans.Architectures: ReactantState
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.MultiRegion: bound_seam_halos!, fill_unowned_nodes!, owned_weights
+using Oceananigans.MultiRegion: bound_seam_halos!, fill_seams!, fill_unowned_nodes!, owned_weights, unowned_node_interpolation, yin_yang_interpolation
 using Oceananigans.Utils: getregion
 
 Reactant.set_default_backend("cpu")
@@ -76,6 +76,39 @@ function test_fills(make_cases, serial_grid, sharded_grid, immersed, rtol)
     end
 
     return nothing
+end
+
+# The fields of `cases` are filled together: their unowned nodes, their halos, and the bounds of the first
+fill_together!(cases) = fill_seams!(cases; unowned_nodes = true, bounded = (first(cases),))
+
+# One all-to-all serves all the fields of a call, with the values of the fills of one field after the other
+function test_seams(make_cases, serial_grid, sharded_grid, immersed, rtol)
+    serial, sharded, serial_together = make_cases(serial_grid), make_cases(sharded_grid), make_cases(serial_grid)
+    set_panels!(serial, sharded, smooth_values)
+    set_panels!(serial, serial_together, smooth_values)
+    fill_all!(serial)
+    bound_seam_halos!(first(serial))
+
+    # On a serial grid the fields are filled one after the other
+    fill_together!(serial_together)
+    @test all(a == b for (a, b) in zip(all_panels(serial), all_panels(serial_together)))
+
+    compiled_fill! = @compile compile_options = compile_options fill_together!(sharded)
+    test_messages(compiled_fill!, 1, immersed)
+    compiled_fill!(sharded)
+
+    for (a, b) in zip(all_panels(serial), all_panels(sharded))
+        @test Array(b) ≈ shared_levels(a, b) rtol = rtol
+    end
+
+    return nothing
+end
+
+# Every table of both interpolations reads the same donors of each panel
+function test_shared_donors(grid)
+    tables = [getfield(interpolation, name) for interpolation in (yin_yang_interpolation(grid), unowned_node_interpolation(grid))
+              for name in fieldnames(typeof(interpolation))]
+    @test all(table.panels[r].donors === first(tables).panels[r].donors for table in tables, r in 1:2)
 end
 
 weighted_sum(cases, weights) = sum(sum(a .* w) for (a, w) in zip(all_panels(cases), all_panels(weights)))
@@ -151,7 +184,9 @@ fields_at_every_location(grid) = (prognostic_fields(grid)..., velocities(grid, N
             @test Array(sharded_w) == w
         end
 
+        test_shared_donors(sharded_grid)
         test_fills(make_cases, serial_grid, sharded_grid, immersed, FT == Float64 ? 1e-12 : 1f-4)
+        test_seams(prognostic_fields, serial_grid, sharded_grid, immersed, FT == Float64 ? 1e-12 : 1f-4)
         FT == Float64 && test_transposed_fills(tracer_and_velocities, serial_grid, sharded_grid, immersed)
     end
 
