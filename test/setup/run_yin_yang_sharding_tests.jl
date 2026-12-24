@@ -4,7 +4,7 @@ ENV["XLA_FLAGS"] = "--xla_force_host_platform_device_count=4"
 using Reactant, CUDA, Enzyme, Oceananigans, Random, Test
 using Oceananigans.Architectures: ReactantState
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.MultiRegion: fill_unowned_nodes!
+using Oceananigans.MultiRegion: bound_seam_halos!, fill_unowned_nodes!
 using Oceananigans.Utils: getregion
 
 Reactant.set_default_backend("cpu")
@@ -46,21 +46,27 @@ function test_messages(compiled, all_to_alls, immersed)
     return nothing
 end
 
-function test_fills(serial, sharded, immersed, rtol)
-    set_panels!(serial, sharded, smooth_values)
+# The seam halos of `bounded` are clamped as they are, rather than filled first, so that the bounds bind
+fill_and_bound!(cases, bounded) = (fill_all!(cases); foreach(bound_seam_halos!, bounded); nothing)
+
+function test_fills(make_cases, serial_grid, sharded_grid, immersed, rtol)
+    cases(grid) = (make_cases(grid), (CenterField(grid), ZFaceField(grid)))
+    serial, serial_bounded = cases(serial_grid)
+    sharded, sharded_bounded = cases(sharded_grid)
+    set_panels!((serial..., serial_bounded...), (sharded..., sharded_bounded...), smooth_values)
 
     # A fill that does nothing cannot pass
-    for fill! in (fill_unowned_nodes!, fill_halo_regions!)
-        before = copy.(all_panels(serial))
-        foreach(fill!, serial)
-        @test all(maximum(abs, a .- b) > 0.1 for (a, b) in zip(before, all_panels(serial)))
+    for (fill!, fields) in ((fill_unowned_nodes!, serial), (fill_halo_regions!, serial), (bound_seam_halos!, serial_bounded))
+        before = copy.(all_panels(fields))
+        foreach(fill!, fields)
+        @test all(maximum(abs, a .- b) > 0.1 for (a, b) in zip(before, all_panels(fields)))
     end
 
-    compiled_fill! = @compile compile_options = compile_options fill_all!(sharded)
-    test_messages(compiled_fill!, 2length(sharded), immersed)
-    compiled_fill!(sharded)
+    compiled_fill! = @compile compile_options = compile_options fill_and_bound!(sharded, sharded_bounded)
+    test_messages(compiled_fill!, 2length(sharded) + length(sharded_bounded), immersed)
+    compiled_fill!(sharded, sharded_bounded)
 
-    for (a, b) in zip(all_panels(serial), all_panels(sharded))
+    for (a, b) in zip(all_panels((serial..., serial_bounded...)), all_panels((sharded..., sharded_bounded...)))
         @test distinct_shards(b) == 4
         @test Array(b) ≈ shared_levels(a, b) rtol = rtol
     end
@@ -132,7 +138,7 @@ fields_at_every_location(grid) = (prognostic_fields(grid)..., velocities(grid, N
         build(arch) = immersed ? ImmersedBoundaryGrid(YinYangGrid(arch, FT; kw...), GridFittedBottom(seabed)) : YinYangGrid(arch, FT; kw...)
         serial_grid, sharded_grid = build(CPU()), build(sharded_arch)
 
-        test_fills(make_cases(serial_grid), make_cases(sharded_grid), immersed, FT == Float64 ? 1e-12 : 1f-4)
+        test_fills(make_cases, serial_grid, sharded_grid, immersed, FT == Float64 ? 1e-12 : 1f-4)
         FT == Float64 && test_transposed_fills(tracer_and_velocities, serial_grid, sharded_grid, immersed)
     end
 

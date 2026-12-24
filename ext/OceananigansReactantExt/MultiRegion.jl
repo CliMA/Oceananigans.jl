@@ -8,7 +8,7 @@ using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
 using Oceananigans.MultiRegion: MultiRegionGrid, YinYangGrid, YinYangConnectivity, YinYangInterpolation,
                                 YinYangInterpolationTable, YinYangMasks, YinYangPartition, getregion,
                                 column_immersed, horizontal_location, immersed_scalar_donor,
-                                interpolation_table, _interpolate_unowned_scalar!
+                                interpolation_table, _bound_yin_yang_scalar!, _interpolate_unowned_scalar!
 using Oceananigans.Utils: KernelParameters, MultiRegionObject, launch!
 
 using KernelAbstractions: @kernel, @index
