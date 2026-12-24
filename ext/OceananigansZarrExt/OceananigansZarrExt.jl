@@ -9,12 +9,12 @@ Extension that adds Zarr read/write support to Oceananigans.jl via [Zarr.jl](htt
 """
 module OceananigansZarrExt
 
-import Zarr
+using Zarr: Zarr
 using OrderedCollections: OrderedDict
 
 using Dates: Dates, AbstractTime, UTC, now, DateTime
 using Oceananigans: Oceananigans, AbstractModel, initialize!
-using Oceananigans.Architectures: Architectures, CPU, GPU, architecture
+using Oceananigans.Architectures: Architectures, CPU, GPU, architecture, child_architecture
 using Oceananigans.DistributedComputations:
     Distributed, DistributedGrid, global_barrier, mpi_rank, mpi_initialized,
     global_communicator, concatenate_local_sizes
@@ -43,6 +43,7 @@ using Oceananigans.OutputWriters:
     time_average_outputs,
     has_initial_output,
     output_time,
+    write_to_disk!,
     output_averaging_schedule,
     show_averaging_schedule,
     show_array_type,
@@ -66,6 +67,7 @@ using Oceananigans.OutputWriters:
     construct_ossg_halo_padded_array,
     halo_fill_2d_metric,
     materialize_serialized_output,
+    materialize_grid_arguments,
     serialize_vertical_coordinate,
     ZarrWriter
 using Oceananigans.Utils:

@@ -2,38 +2,35 @@ module Grids
 
 export constant_with_arch
 
-using Reactant
-using Reactant: TracedRArray
-using OffsetArrays
+using Reactant: Reactant, ConcreteRArray, Sharding, TracedRArray
+using OffsetArrays: OffsetArrays, OffsetArray
 
-using Oceananigans
-using Oceananigans: Distributed
+using Oceananigans: Oceananigans
 using Oceananigans.Architectures: ReactantState, CPU
-using Oceananigans.Fields: Field
-using Oceananigans.Grids: AbstractGrid, AbstractUnderlyingGrid, StaticVerticalDiscretization, MutableVerticalDiscretization
-using Oceananigans.Grids: LatitudeLongitudeGrid, RectilinearGrid, OrthogonalSphericalShellGrid,
-                          Center, Face, Periodic, TwoSided, Bounded, Closed, Connected, Flat, FaceExtendedTopology
-using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, GridFittedVerticalBoundaries, AbstractImmersedBoundary
-using Oceananigans.OrthogonalSphericalShellGrids: TripolarGrid
+using Oceananigans.DistributedComputations: Distributed
+using Oceananigans.Grids: AbstractGrid, AbstractUnderlyingGrid, StaticVerticalDiscretization, MutableVerticalDiscretization,
+                          LatitudeLongitudeGrid, RectilinearGrid, OrthogonalSphericalShellGrid,
+                          Face, Flat, Periodic, TwoSided, Bounded, Closed, Connected, FaceExtendedTopology
+using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, GridFittedVerticalBoundaries
+using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids, TripolarGrid
 using Oceananigans.Utils: StaticStridesOffsetArray, unparameterized_type
 
 using ..OceananigansReactantExt: OceananigansReactantExt, deconcretize
-
-const ShardedDistributed = Oceananigans.Distributed{<:ReactantState}
+using ..Architectures: ShardedDistributed
 
 const ReactantGrid{FT, TX, TY, TZ} = Union{
     AbstractGrid{FT, TX, TY, TZ, <:ReactantState},
-    AbstractGrid{FT, TX, TY, TZ, <:ShardedDistributed}
+    AbstractGrid{FT, TX, TY, TZ, <:Distributed{<:ReactantState}}
 }
 
 const ReactantImmersedBoundaryGrid{FT, TX, TY, TZ, G, I, M, S} = Union{
     ImmersedBoundaryGrid{FT, TX, TY, TZ, G, I, M, S, <:ReactantState},
-    ImmersedBoundaryGrid{FT, TX, TY, TZ, G, I, M, S, <:ShardedDistributed},
+    ImmersedBoundaryGrid{FT, TX, TY, TZ, G, I, M, S, <:Distributed{<:ReactantState}},
 }
 
 const ReactantUnderlyingGrid{FT, TX, TY, TZ, CZ} = Union{
     AbstractUnderlyingGrid{FT, TX, TY, TZ, CZ, <:ReactantState},
-    AbstractUnderlyingGrid{FT, TX, TY, TZ, CZ, <:ShardedDistributed},
+    AbstractUnderlyingGrid{FT, TX, TY, TZ, CZ, <:Distributed{<:ReactantState}},
 }
 
 const ShardedGrid{FT, TX, TY, TZ} = AbstractGrid{FT, TX, TY, TZ, <:ShardedDistributed}
@@ -94,7 +91,7 @@ reactant_offset_indices(ℓ,         topo, N, H, r::AbstractUnitRange) = r
 reactant_offset_indices(::Nothing, topo, N, H, ::AbstractUnitRange) = 1:1
 
 function Oceananigans.Grids.new_data(FT::DataType, arch::ShardedDistributed,
-        loc, topo, sz, halo_sz, indices=default_indices(length(loc)))
+                                     loc, topo, sz, halo_sz, indices=default_indices(length(loc)))
 
     Tsz = reactant_total_size(loc, topo, sz, halo_sz, indices)
     underlying_data = zeros(arch, FT, Tsz...)

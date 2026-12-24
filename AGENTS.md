@@ -13,6 +13,11 @@ on RectilinearGrid, LatitudeLongitudeGrid, ConformalCubedSphereGrid, TripolarGri
 - **Key packages**: KernelAbstractions.jl, CUDA.jl, Enzyme.jl, Reactant.jl
 - **Style**: ExplicitImports.jl for source code; `using Oceananigans` for examples/tests
 
+## Reactant compilation
+
+Use `julia -O0 --project=...` for Reactant workflows, including precompilation,
+native reference runs, gradient tests, and resume jobs.
+
 ## Critical Rules
 
 ### Kernel Functions (GPU compatibility)
@@ -35,6 +40,12 @@ on RectilinearGrid, LatitudeLongitudeGrid, ConformalCubedSphereGrid, TripolarGri
 ### Imports
 
 - Source code: explicit imports (checked by tests)
+- **Never write `import` in `src/` or `ext/`** — not to extend functions (`import Oceananigans.Fields: set!`),
+  not to bring in a module (`import Dates`), not to alias one (`import Oceananigans.Utils as UT`).
+  Bring names in with `using Module: Module, name` (or `using Module: Module as M`), and extend with the
+  qualified name: `Module.function_name(...) = ...` or `function Module.function_name() ... end`
+  (e.g. `Fields.set!(f::MyField, a) = ...`, `Base.:+(a::ZeroField, b::AbstractField) = b`,
+  `@binary Base.:*`, `CUDA.@device_override @inline function KernelAbstractions.__validindex(...)`)
 - Examples/docs: rely on `using Oceananigans`; never explicitly import exported names
 
 ### Docstrings
