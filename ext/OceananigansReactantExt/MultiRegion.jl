@@ -16,7 +16,9 @@ using ..Grids: sharded_z_direction
 ##### so they follow from the traced type of the regions.
 #####
 
+# The regions are separate arrays, so there is no single parent array
 Reactant.ancestor(T::Type{<:MultiRegionObject}) = T
+Reactant.ancestor(object::MultiRegionObject) = object
 
 Base.@nospecializeinfer function Reactant.traced_type_inner(
     @nospecialize(OA::Type{<:MultiRegionGrid}),
