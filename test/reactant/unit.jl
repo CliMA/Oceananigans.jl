@@ -746,6 +746,24 @@ end
     @test all(Array(interior(c)) .== 3)
 end
 
+# An eagerly computed average divides its sum over the whole array: a broadcast into the interior,
+# a `SubArray`, indexes a device array element by element. Over a stretched direction the volume
+# it divides by is a field.
+@testset "Eager averages of fields on ReactantState" begin
+    kw = (size = (4, 4, 4), x = (0, 4), y = (0, 4), z = [0, 0.5, 1.5, 3, 4], topology = (Periodic, Periodic, Bounded))
+    profile(x, y, z) = z + x / 10
+    averages = map((CPU(), ReactantState())) do arch
+        c = CenterField(RectilinearGrid(arch; kw...))
+        set!(c, profile)
+        (horizontal = Field(Average(c, dims = (1, 2))), vertical = Field(Average(c, dims = 3)), total = Field(Average(c)))
+    end
+    cpu, reactant = averages
+    @testset "$name" for name in keys(cpu)
+        @test Array(interior(reactant[name])) ≈ Array(interior(cpu[name]))
+        @test all(isfinite, Array(parent(reactant[name])))
+    end
+end
+
 @testset "Sharded grid stride-alignment validation" begin
     aligned = OceananigansReactantExt.Grids.aligned_sharded_axis_size
     warn_straddling = OceananigansReactantExt.Grids.warn_straddling_sharded_size
