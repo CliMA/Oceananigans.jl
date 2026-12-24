@@ -1,12 +1,17 @@
 module MultiRegion
 
-using Oceananigans: Oceananigans
-using Oceananigans.Architectures: CPU
-using Oceananigans.Grids: OrthogonalSphericalShellGrid, topology
+using Oceananigans: Oceananigans, instantiated_location
+using Oceananigans.Architectures: CPU, architecture
+using Oceananigans.Grids: Center, OrthogonalSphericalShellGrid, halo_size, offset_data, topology
+using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
 using Oceananigans.MultiRegion: MultiRegionGrid, YinYangGrid, YinYangConnectivity, YinYangInterpolation,
-                                YinYangInterpolationTable, YinYangMasks, YinYangPartition, getregion, map_table
-using Oceananigans.Utils: MultiRegionObject
-using Reactant: Reactant, Sharding
+                                YinYangInterpolationTable, YinYangMasks, YinYangPartition, getregion,
+                                horizontal_location, immersed_scalar_donor, immersed_vector_receiver,
+                                interpolation_table, _interpolate_unowned_scalar!
+using Oceananigans.Utils: KernelParameters, MultiRegionObject, launch!
+
+using KernelAbstractions: @kernel, @index
+using Reactant: Reactant, Ops, Sharding, TracedUtils
 
 using ..Architectures: ShardedDistributed
 using ..Grids: sharded_z_direction
@@ -36,14 +41,11 @@ end
 
 #####
 ##### Sharded Yin-Yang grids: both panels are sharded over the same devices in x and y. The interpolation tables
-##### are replicated.
+##### are replaced by the routes of the exchange between the devices.
 #####
 
-replicate(arch, a::NamedTuple) = map(x -> replicate(arch, x), a)
-replicate(arch, a::AbstractArray) = Reactant.to_rarray(a; sharding = Sharding.Replicated(arch.connectivity))
-replicate(arch, table::YinYangInterpolationTable) = map_table(x -> replicate(arch, x), table)
-replicate(arch, t::YinYangInterpolation) =
-    YinYangInterpolation((replicate(arch, getfield(t, name)) for name in fieldnames(YinYangInterpolation))...)
+include("yin_yang_routes.jl")
+include("yin_yang_routed_exchange.jl")
 
 horizontal_sharding(arch) = Sharding.DimsSharding(arch.connectivity, (1, 2), (:x, :y))
 
@@ -59,13 +61,33 @@ function shard_panel(arch, panel::OrthogonalSphericalShellGrid)
     return OrthogonalSphericalShellGrid{TX, TY, TZ}(arch, properties...)
 end
 
+# The routes of the tables of `interpolation` for panels like `panel`, whose arrays must split evenly over the devices
+function routed_interpolation(arch, interpolation, panel)
+    Nx, Ny, _ = size(panel)
+    Hx, Hy, _ = halo_size(panel)
+    Mx, My = Nx + 2Hx, Ny + 2Hy
+    px, py, pz = arch.ranks
+
+    pz == 1 && Mx % px == 0 && My % py == 0 ||
+        throw(ArgumentError("A sharded YinYangGrid needs panels whose horizontal size with halos, $Mx × $My, " *
+                            "is a multiple of the partition in x and y, and no partition in z; " *
+                            "got a $px × $py × $pz partition."))
+
+    routes = (YinYangRoute(getfield(interpolation, name), (Mx, My), (Hx, Hy), (px, py))
+              for name in fieldnames(YinYangInterpolation))
+
+    return YinYangInterpolation(routes...)
+end
+
 function Oceananigans.MultiRegion.YinYangGrid(arch::ShardedDistributed,
                                               FT::DataType = Oceananigans.defaults.FloatType; kwargs...)
     grid = YinYangGrid(CPU(), FT; kwargs...)
     c = grid.connectivity
+    panel = getregion(grid, 1)
     masks = YinYangMasks(shard_property(arch, c.masks.cell_weights))
-    connectivity = YinYangConnectivity(c.overlap, c.core_size, c.stencil_width, masks, replicate(arch, c.interpolation),
-                                       replicate(arch, c.unowned_interpolation))
+    connectivity = YinYangConnectivity(c.overlap, c.core_size, c.stencil_width, masks,
+                                       routed_interpolation(arch, c.interpolation, panel),
+                                       routed_interpolation(arch, c.unowned_interpolation, panel))
     panels = MultiRegionObject(Tuple(shard_panel(arch, getregion(grid, r)) for r in 1:2))
     return MultiRegionGrid{FT, topology(grid)..., typeof(getregion(panels, 1).z)}(arch, YinYangPartition(), connectivity, panels)
 end
