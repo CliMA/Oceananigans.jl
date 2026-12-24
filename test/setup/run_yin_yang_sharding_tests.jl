@@ -40,7 +40,8 @@ smooth_values(a) = [sinpi(3i / size(a, 1) + length(a)) * cospi(2j / size(a, 2)) 
 # Each of `cases` is a field or a pair of velocities. The two fills write different nodes.
 fill_all!(cases) = (foreach(fill_unowned_nodes!, cases); foreach(fill_halo_regions!, cases); nothing)
 
-# Both panels, and both components of velocity, share the all-to-all of a fill; its transpose has one for each panel.
+# Both panels, and both components of velocity, share the all-to-all of a fill. Reverse mode repeats the fill and adds its
+# transpose, one all-to-all each.
 # Finding the immersed receivers of velocities reads the neighbouring cells of the bottom, by collective permutes.
 function test_messages(compiled, all_to_alls, immersed)
     hlo = string(first(Reactant.XLA.get_hlo_modules(compiled.exec)))
