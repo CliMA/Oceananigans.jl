@@ -13,12 +13,13 @@ struct YinYangConnectivity{M, I} <: AbstractConnectivity
     core_size :: Tuple{Int, Int} # (Nλ, Nφ): cells in the core of each panel
     stencil_width :: Int         # width s of the s × s interpolation stencils
     masks :: M                   # `YinYangMasks` shared by both panels
-    interpolation :: I           # `YinYangInterpolation` shared by both panels
+    interpolation :: I           # `YinYangInterpolation` of the halo nodes, shared by both panels
+    unowned_interpolation :: I   # `YinYangInterpolation` of the interior nodes a panel does not own, shared by both
 end
 
 Grids.on_architecture(arch, c::YinYangConnectivity) =
-    YinYangConnectivity(c.overlap, c.core_size, c.stencil_width,
-                        on_architecture(arch, c.masks), on_architecture(arch, c.interpolation))
+    YinYangConnectivity(c.overlap, c.core_size, c.stencil_width, on_architecture(arch, c.masks),
+                        on_architecture(arch, c.interpolation), on_architecture(arch, c.unowned_interpolation))
 
 Base.summary(c::YinYangConnectivity) =
     string("YinYangConnectivity with ", c.core_size[1], "×", c.core_size[2], " core, ", c.overlap, "-cell overlap and ",
@@ -116,7 +117,8 @@ function YinYangGrid(arch::AbstractArchitecture = CPU(),
     panel_faces = yin_yang_panel_face_coordinates((Nλ, Nφ), overlap)
     masks = YinYangMasks(arch, FT, panel_faces, halo[1:2])
     interpolation = YinYangInterpolation(arch, FT, panel_faces, halo[1:2], stencil_width)
-    connectivity = YinYangConnectivity(overlap, (Nλ, Nφ), stencil_width, masks, interpolation)
+    unowned_interpolation = unowned_node_interpolation(arch, FT, panel_faces, stencil_width)
+    connectivity = YinYangConnectivity(overlap, (Nλ, Nφ), stencil_width, masks, interpolation, unowned_interpolation)
 
     λᶠ, φᶠ = panel_faces
     topology = (TwoSided{Connected, Connected}, TwoSided{Connected, Connected}, Bounded)
@@ -151,6 +153,7 @@ yin_yang_connectivity(grid::ImmersedYinYangGrid) = grid.underlying_grid.connecti
 
 yin_yang_masks(grid::YinYangGridOfSomeKind) = yin_yang_connectivity(grid).masks
 yin_yang_interpolation(grid::YinYangGridOfSomeKind) = yin_yang_connectivity(grid).interpolation
+unowned_node_interpolation(grid::YinYangGridOfSomeKind) = yin_yang_connectivity(grid).unowned_interpolation
 
 # The fractions `w ∈ [0, 1]` of the area of each cell that its panel owns, with `w = 0` in the halos.
 # The owned cells of the two panels tile the sphere: `Σ w Az` over both panels is `4πR²`.
