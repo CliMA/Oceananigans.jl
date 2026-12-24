@@ -947,3 +947,13 @@ guarding_scalar_indexing(f, arch) = f()
         end
     end
 end
+
+@testset "ZarrWriter [asynchronous output]" begin
+    for arch in archs
+        test_asynchronous_output(ZarrWriter, arch)
+
+        for FT in (Float32, Float64)
+            test_output_buffer_reuse(ZarrWriter, arch, FT)
+        end
+    end
+end
