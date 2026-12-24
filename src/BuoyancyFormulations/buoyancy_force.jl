@@ -1,7 +1,7 @@
 using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: XFaceField, YFaceField, ZFaceField
-using Oceananigans.Grids: NegativeZDirection, validate_unit_vector
+using Oceananigans.Grids: Flat, NegativeZDirection, topology, validate_unit_vector
 using Oceananigans.Utils: launch!
 
 using KernelAbstractions: @kernel, @index
@@ -128,9 +128,19 @@ end
 ##### Some performance optimizations for models that compute gradients over and over...
 #####
 
-@inline ∂xᵣ_b(i, j, k, grid, b::BuoyancyForce, C) = @inbounds b.gradients.∂xᵣ_b[i, j, k]
-@inline ∂yᵣ_b(i, j, k, grid, b::BuoyancyForce, C) = @inbounds b.gradients.∂yᵣ_b[i, j, k]
-@inline  ∂z_b(i, j, k, grid, b::BuoyancyForce, C) = @inbounds b.gradients.∂z_b[i, j, k]
+# Stored gradients have one point in a Flat direction, where neighbor indices like j+1 fall
+# outside the array. The gradient does not vary in a Flat direction, so read the single point.
+@inline flat_index(i, ::Type{Flat}) = 1
+@inline flat_index(i, T) = i
+
+@inline function stored_gradient(i, j, k, grid, ∇b)
+    TX, TY, TZ = topology(grid)
+    return @inbounds ∇b[flat_index(i, TX), flat_index(j, TY), flat_index(k, TZ)]
+end
+
+@inline ∂xᵣ_b(i, j, k, grid, b::BuoyancyForce, C) = stored_gradient(i, j, k, grid, b.gradients.∂xᵣ_b)
+@inline ∂yᵣ_b(i, j, k, grid, b::BuoyancyForce, C) = stored_gradient(i, j, k, grid, b.gradients.∂yᵣ_b)
+@inline  ∂z_b(i, j, k, grid, b::BuoyancyForce, C) = stored_gradient(i, j, k, grid, b.gradients.∂z_b)
 
 function compute_buoyancy_gradients!(buoyancy, grid, tracers; parameters=:xyz)
     gradients = buoyancy.gradients
