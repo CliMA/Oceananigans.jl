@@ -8,11 +8,11 @@ using OffsetArrays: OffsetArrays, OffsetArray
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: ReactantState, CPU
 using Oceananigans.DistributedComputations: Distributed
-using Oceananigans.Grids: AbstractGrid, AbstractUnderlyingGrid, StaticVerticalDiscretization, MutableVerticalDiscretization,
+using Oceananigans.Grids: AbstractGrid, AbstractUnderlyingGrid, AbstractVerticalCoordinate, StaticVerticalDiscretization, MutableVerticalDiscretization,
                           LatitudeLongitudeGrid, RectilinearGrid, OrthogonalSphericalShellGrid,
-                          Face, Flat, Periodic, TwoSided, Bounded, Closed, Connected, FaceExtendedTopology
+                          Face, Flat, Periodic, Bounded, FaceExtendedTopology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, GridFittedVerticalBoundaries
-using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids, TripolarGrid
+using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids, RotatedLatitudeLongitudeGrid, TripolarGrid
 using Oceananigans.Utils: StaticStridesOffsetArray, unparameterized_type
 
 using ..OceananigansReactantExt: OceananigansReactantExt, deconcretize

@@ -20,6 +20,8 @@ const AnyConcreteReactantArray = Union{Reactant.AnyConcretePJRTArray,
 
 const ShardedDistributed = Distributed{<:ReactantState, <:Any, <:Any, <:Any, <:Any, <:Any, <:Sharding.Mesh}
 
+Oceananigans.Utils.kernel_time_step(::ShardedDistributed, grid, Δt) = Δt   # as on ReactantState
+
 Oceananigans.Architectures.device(::ReactantState) = ReactantBackend()
 
 Oceananigans.Architectures.architecture(::AnyConcreteReactantArray) = ReactantState()
@@ -53,6 +55,9 @@ Oceananigans.Architectures.on_architecture(::ReactantState, a::Union{Array{Union
 # `Base.ReshapedArray` around one, which kernels cannot take (EnzymeAD/Reactant.jl#3204)
 Oceananigans.Architectures.on_architecture(arch::ReactantState, a::ReshapedHostArray{<:Union{Missing, Real}}) = on_architecture(arch, collect(a))
 Oceananigans.Architectures.cpu_architecture(arch::ShardedDistributed) = CPU()
+
+# A device array stays as it is, so that it keeps its split over the devices and is shared rather than copied
+Oceananigans.Architectures.on_architecture(::ShardedDistributed, a::ConcreteReactantOffsetArray) = a
 
 Oceananigans.Architectures.unified_array(::ReactantState, a) = a
 

@@ -2,7 +2,7 @@ module MultiRegion
 
 using Oceananigans: Oceananigans, instantiated_location
 using Oceananigans.Architectures: CPU, architecture, on_architecture
-using Oceananigans.Grids: Center, Face, OrthogonalSphericalShellGrid, halo_size, immersed_peripheral_node, offset_data,
+using Oceananigans.Grids: Center, Face, halo_size, immersed_peripheral_node, offset_data,
                            topology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
 using Oceananigans.MultiRegion: MultiRegionGrid, YinYangGrid, YinYangConnectivity, YinYangInterpolation,
@@ -15,7 +15,7 @@ using KernelAbstractions: @kernel, @index
 using Reactant: Reactant, Ops, Sharding, TracedUtils
 
 using ..Architectures: ShardedDistributed
-using ..Grids: sharded_z_direction
+using ..Grids: shard_property
 using ..OceananigansReactantExt: reactant_compile_options
 
 #####
@@ -49,20 +49,6 @@ end
 include("yin_yang_sharded_interpolation.jl")
 include("yin_yang_sharded_exchange.jl")
 
-horizontal_sharding(arch) = Sharding.DimsSharding(arch.connectivity, (1, 2), (:x, :y))
-
-shard_property(arch, a) = a
-shard_property(arch, a::AbstractArray) = Reactant.to_rarray(a; sharding = horizontal_sharding(arch))
-
-function shard_panel(arch, panel::OrthogonalSphericalShellGrid)
-    TX, TY, TZ = topology(panel)
-    replicated = Sharding.Replicated(arch.connectivity)
-    properties = (name === :z ? sharded_z_direction(panel.z; sharding = replicated) :
-                                shard_property(arch, getfield(panel, name))
-                  for name in fieldnames(OrthogonalSphericalShellGrid) if name !== :architecture)
-    return OrthogonalSphericalShellGrid{TX, TY, TZ}(arch, properties...)
-end
-
 # The arrays of `panel`, halos included, must split evenly over the devices
 function shard_interpolation(arch, interpolation, panel)
     Nx, Ny, _ = size(panel)
@@ -90,7 +76,7 @@ function Oceananigans.Architectures.on_architecture(arch::ShardedDistributed, gr
     connectivity = YinYangConnectivity(c.overlap, c.core_size, c.stencil_width, masks,
                                        shard_interpolation(arch, c.interpolation, panel),
                                        shard_interpolation(arch, c.unowned_interpolation, panel))
-    panels = MultiRegionObject(Tuple(shard_panel(arch, getregion(grid, r)) for r in 1:2))
+    panels = MultiRegionObject(Tuple(on_architecture(arch, getregion(grid, r)) for r in 1:2))
     return MultiRegionGrid{eltype(grid), topology(grid)..., typeof(getregion(panels, 1).z)}(arch, YinYangPartition(), connectivity, panels)
 end
 
