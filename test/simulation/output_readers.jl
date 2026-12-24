@@ -733,6 +733,22 @@ function test_interpolation_with_in_memory_backends(filepath_sine)
     return nothing
 end
 
+function test_time_interpolation_keeps_boundary_conditions(arch)
+    grid = RectilinearGrid(arch, size=(4, 1, 1), extent=(1, 1, 1), topology=(Bounded, Periodic, Bounded))
+    boundary_conditions = FieldBoundaryConditions(grid, (Center(), Center(), Center()); west = ValueBoundaryCondition(0))
+    fts = FieldTimeSeries{Center, Center, Center}(grid, [0.0, 1.0]; boundary_conditions)
+    set!(fts[1], 1)
+    set!(fts[2], 3)
+
+    interpolated = fts[Time(0.5)]
+    Hx, Hy, Hz = halo_size(grid)
+    west_halo = Array(parent(interpolated))[Hx, Hy + 1, Hz + 1]
+
+    @test west_halo == -2
+
+    return nothing
+end
+
 function test_field_time_series_with_subsetted_times(backend)
     grid = RectilinearGrid(size = (4, 4, 4), extent = (1, 1, 1))
     output_times = 0:0.1:1
@@ -1049,6 +1065,12 @@ end
 
     @testset "Type-stable time interpolation" begin
         test_type_stable_time_interpolation()
+    end
+
+    for arch in archs
+        @testset "Time interpolation keeps the series boundary conditions [$(typeof(arch))]" begin
+            test_time_interpolation_keeps_boundary_conditions(arch)
+        end
     end
 
     for arch in archs
