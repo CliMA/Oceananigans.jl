@@ -375,6 +375,18 @@ end
     return ifelse(open, Δr⁻¹ᶜᶜᶜ(i, j, k, ibg.underlying_grid) / overlap, max(Δr⁻¹ᶜᶜᶜ(i⁻, j⁻, k, ibg), Δr⁻¹ᶜᶜᶜ(i, j, k, ibg)))
 end
 
+# Like cells, faces shallower than the minimum fractional cell height are walls
+@inline function face_column_depth(i, j, i⁻, j⁻, ibg::PCBIBG)
+    ib = ibg.immersed_boundary
+    zᵇ⁻ = bottom_height(i⁻, j⁻, ibg)
+    zᵇ = bottom_height(i, j, ibg)
+    zᵗ = min(top_height(i⁻, j⁻, ibg), top_height(i, j, ibg))
+    kᵇ = ifelse(zᵇ⁻ > zᵇ, bottom_cell(i⁻, j⁻, ibg.underlying_grid, ib), bottom_cell(i, j, ibg.underlying_grid, ib))
+    h = zᵗ - max(zᵇ⁻, zᵇ)
+    shallow = h < ib.minimum_fractional_cell_height * Δrᶜᶜᶜ(i, j, kᵇ, ibg.underlying_grid)
+    return ifelse(shallow, zero(h), h)
+end
+
 @inline Operators.Δrᶠᶜᶜ(i, j, k, ibg::PCBIBG) = face_spacing(i-1, j, i, j, k, ibg)
 @inline Operators.Δrᶜᶠᶜ(i, j, k, ibg::PCBIBG) = face_spacing(i, j-1, i, j, k, ibg)
 

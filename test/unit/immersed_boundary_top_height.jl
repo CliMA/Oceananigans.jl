@@ -290,8 +290,9 @@ peripheralᶜᶠᶜ(i, j, k, grid) = peripheral_node(i, j, k, grid, Center(), Fa
 function test_partial_cell_top_staggered_faces(FT, arch)
     underlying_grid = RectilinearGrid(arch, FT, size=(2, 2, 3), x=(0, 2), y=(0, 2), z=(-3, 0))
 
-    # A floating column wet in [-3, -2.9] beside a column wet from `film_bottom` to -1.5, so that both cells 1 are partial
-    for (film_bottom, overlap) in ((-2.8, 0), (-2.95, 0.05))
+    # A floating column wet in [-3, -2.9] beside a column wet from `film_bottom` to -1.5, so that both cells 1 are partial;
+    # an overlap shallower than the minimum fractional cell height is a wall
+    for (film_bottom, overlap) in ((-2.8, 0), (-2.95, 0.05), (-2.905, 0))
         bottom(x, y) = ifelse(x < 1, -3, film_bottom)
         top(x, y) = ifelse(x < 1, -2.9, -1.5)
         ib = PartialCellVerticalBoundaries(bottom_height=bottom, top_height=top, minimum_fractional_cell_height=0.01)
