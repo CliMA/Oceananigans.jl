@@ -23,6 +23,9 @@ using .Architectures
 include("Grids/Grids.jl")
 using .Grids
 
+include("MultiRegion.jl")
+using .MultiRegion
+
 include("Fields.jl")
 using .Fields
 

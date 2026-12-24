@@ -2,7 +2,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 include(joinpath(@__DIR__, "..", "setup", "yin_yang_test_utils.jl"))
 
 using Oceananigans.MultiRegion: YinYangInterpolationTable, yin_yang_interpolation, interpolation_table,
-                                stencil_start, lagrange_weight
+                                stencil_start, lagrange_weight, fill_unowned_nodes!, unowned_node_interpolation, owned_weights
 
 # Geographic velocity of a wavenumber-4 Rossby-Haurwitz wave
 rossby_haurwitz_velocity(λ, φ; R = 4) = (cosd(φ) + cosd(φ)^(R-1) * (R * sind(φ)^2 - cosd(φ)^2) * cosd(R * λ),
@@ -20,6 +20,32 @@ function vector_halo_error(grid, velocity)
     set_panel_components!(u, v, velocity)
     fill_halo_regions!((u, v))
     return max(panel_error(u, panel_u(velocity, grid)), panel_error(v, panel_v(velocity, grid)))
+end
+
+# The receivers of the unowned-node table of `field`'s location, as a function of the grid for `panel_error`
+function unowned_receivers(field)
+    ℓx, ℓy, _ = instantiated_location(field)
+    table = on_architecture(CPU(), interpolation_table(unowned_node_interpolation(field.grid), ℓx, ℓy))
+    receivers = collect(zip(table.receivers.i, table.receivers.j))
+    return grid -> receivers
+end
+
+function corrupt_unowned_nodes!(field)
+    for r in 1:2
+        data = Array(interior(getregion(field, r)))
+        for (i, j) in unowned_receivers(field)(field.grid)
+            data[i, j, :] .= 1e3
+        end
+        set!(getregion(field, r), data)
+    end
+    return field
+end
+
+function scalar_unowned_error(grid, ℓx, ℓy, f = spherical_harmonics)
+    c = location_field(ℓx, ℓy, grid)
+    set!(c, (λ, φ, z) -> f(λ, φ))
+    fill_unowned_nodes!(corrupt_unowned_nodes!(c))
+    return panel_error(c, (λ, φ, r) -> f(λ, φ); nodes = unowned_receivers(c))
 end
 
 @testset "Yin-Yang halo filling [$(typeof(arch))]" for arch in archs
@@ -102,5 +128,52 @@ end
         # Fields without boundary conditions have no halos to fill
         u, v = XFaceField(grid; boundary_conditions=nothing), YFaceField(grid; boundary_conditions=nothing)
         @test fill_halo_regions!((u, v)) === nothing
+    end
+
+    @testset "Unowned node fills" begin
+        # The receivers are interior nodes whose cells the panel owns no part of, and the donors exclude
+        # the nodes that the other panel receives
+        interpolation = unowned_node_interpolation(grid)
+        weights = Array(interior(getregion(owned_weights(grid), 1)))[:, :, 1]
+        table = on_architecture(CPU(), interpolation.center_center)
+        receivers = collect(zip(table.receivers.i, table.receivers.j))
+        @test !isempty(receivers)
+        @test all(weights[i, j] == 0 for (i, j) in receivers)
+        @test all(weights[i, j] > 0 for j in 1:Ny, i in 1:Nx if !((i, j) in receivers))
+        received = Set(receivers)
+        @test !any((i₀ + a, j₀ + b) in received for (i₀, j₀) in zip(table.donors.i, table.donors.j), a in 0:3, b in 0:3)
+        @test all(1 .≤ table.donors.i .≤ Nx - 3) && all(1 .≤ table.donors.j .≤ Ny - 3)
+
+        # Corrupted unowned nodes are restored to the interpolation error, which converges at fourth order
+        errors = [scalar_unowned_error(YinYangGrid(arch; size=(3Nφ, Nφ, 1), z=(-1, 0)), Center(), Center())
+                  for Nφ in (16, 32)]
+        @test errors[1] < 1e-3
+        @test only(convergence_rates(errors)) > 3.5
+        @test all(scalar_unowned_error(grid, ℓx, ℓy) < 1e-3 for (ℓx, ℓy) in yin_yang_locations)
+
+        # Owned values, and the sums weighted by the owned area fractions, do not change
+        c = CenterField(grid)
+        set!(c, (λ, φ, z) -> spherical_harmonics(λ, φ))
+        before = map(r -> Array(interior(getregion(c, r))), (1, 2))
+        total = sum(c)
+        fill_unowned_nodes!(corrupt_unowned_nodes!(c))
+        unowned = Set(unowned_receivers(c)(grid))
+        @test all(Array(interior(getregion(c, r)))[i, j, k] == before[r][i, j, k]
+                  for r in 1:2, k in 1:size(grid, 3), j in 1:Ny, i in 1:Nx if !((i, j) in unowned))
+        @test sum(c) == total
+
+        # Both components of a vector are interpolated from both donor components and rotated
+        u, v = XFaceField(grid), YFaceField(grid)
+        set_panel_components!(u, v, solid_body_velocity)
+        fill_unowned_nodes!((corrupt_unowned_nodes!(u), corrupt_unowned_nodes!(v)))
+        @test panel_error(u, panel_u(solid_body_velocity, grid); nodes = unowned_receivers(u)) < 1e-5
+        @test panel_error(v, panel_v(solid_body_velocity, grid); nodes = unowned_receivers(v)) < 1e-5
+
+        # Fields on other grids, and fields windowed in x or y, are left alone
+        @test fill_unowned_nodes!(CenterField(RectilinearGrid(arch; size=(2, 2, 2), extent=(1, 1, 1)))) === nothing
+        d = CenterField(grid; indices=(1:10, :, :))
+        set!(d, 1)
+        fill_unowned_nodes!(d)
+        @test all(==(1), interior(getregion(d, 2)))
     end
 end

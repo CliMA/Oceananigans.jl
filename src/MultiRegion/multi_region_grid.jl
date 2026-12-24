@@ -13,18 +13,21 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
                                                                                   FixedTimeStepSize,
                                                                                   materialize_kernel_parameters
 
-struct MultiRegionGrid{FT, TX, TY, TZ, CZ, P, C, G, Arch <: AbstractSerialArchitecture} <: AbstractUnderlyingGrid{FT, TX, TY, TZ, CZ, Arch, Nothing}
-    architecture :: Arch
-    partition :: P
-    connectivity :: C
-    region_grids :: G
+# The regions live on one device, or, with Reactant, each region is sharded over the devices of the architecture
+const MultiRegionArchitecture = Union{AbstractSerialArchitecture, Distributed{<:ReactantState}}
 
-    function MultiRegionGrid{FT, TX, TY, TZ, CZ}(arch::A, partition::P, connectivity::C, region_grids::G) where {FT, TX, TY, TZ, CZ, P, C, G, A <: AbstractSerialArchitecture}
+mutable struct MultiRegionGrid{FT, TX, TY, TZ, CZ, P, C, G, Arch <: MultiRegionArchitecture} <: AbstractUnderlyingGrid{FT, TX, TY, TZ, CZ, Arch, Nothing}
+    const architecture :: Arch
+    const partition :: P
+    const connectivity :: C
+    const region_grids :: G
+
+    function MultiRegionGrid{FT, TX, TY, TZ, CZ}(arch::A, partition::P, connectivity::C, region_grids::G) where {FT, TX, TY, TZ, CZ, P, C, G, A <: MultiRegionArchitecture}
         return new{FT, TX, TY, TZ, CZ, P, C, G, A}(arch, partition, connectivity, region_grids)
     end
 end
 
-const ImmersedMultiRegionGrid{FT, TX, TY, TZ} = ImmersedBoundaryGrid{FT, TX, TY, TZ, <:MultiRegionGrid, <:Any, <:Any, <:Any, <:AbstractSerialArchitecture}
+const ImmersedMultiRegionGrid{FT, TX, TY, TZ} = ImmersedBoundaryGrid{FT, TX, TY, TZ, <:MultiRegionGrid, <:Any, <:Any, <:Any, <:MultiRegionArchitecture}
 
 const MultiRegionGrids{FT, TX, TY, TZ} = Union{MultiRegionGrid{FT, TX, TY, TZ}, ImmersedMultiRegionGrid{FT, TX, TY, TZ}}
 
@@ -257,6 +260,7 @@ function Grids.with_halo(new_halo, mrg::MultiRegionGrid)
 end
 
 function Grids.on_architecture(arch, mrg::MultiRegionGrid{FT, TX, TY, TZ, CZ}) where {FT, TX, TY, TZ, CZ}
+    arch == architecture(mrg) && return mrg
     new_grids = on_architecture(arch, mrg.region_grids)
     new_connectivity = on_architecture(arch, mrg.connectivity)
     return MultiRegionGrid{FT, TX, TY, TZ, CZ}(arch, mrg.partition, new_connectivity, new_grids)
