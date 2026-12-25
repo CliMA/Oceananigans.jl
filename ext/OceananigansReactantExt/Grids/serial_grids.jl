@@ -18,6 +18,39 @@ OceananigansReactantExt.deconcretize(gfb::GridFittedVerticalBoundaries) =
                                  deconcretize(gfb.bottom_cell_index),
                                  deconcretize(gfb.top_cell_index))
 
+const ReactantHeightBacking = Union{
+    Reactant.AnyTracedRArray,
+    AnyConcreteReactantArray,
+}
+const ReactantHeightArray = Union{
+    ReactantHeightBacking,
+    OffsetArray{<:Any, <:Any, <:ReactantHeightBacking},
+    StaticStridesOffsetArray{<:Any, <:Any, <:Any, <:Any, <:ReactantHeightBacking},
+}
+const ReactantGridFittedVerticalBoundaries = Union{
+    GridFittedVerticalBoundaries{<:ReactantHeightArray},
+    GridFittedVerticalBoundaries{<:Any, <:ReactantHeightArray},
+}
+
+# Preserve materialized heights when adapting for Reactant so `bottom_height` and
+# `top_height` read the 2D array directly instead of gathering `z.cᵃᵃᶠ[bottom_cell_index]`.
+function _adapt_grid_fitted_vertical_boundaries(to, ib::GridFittedVerticalBoundaries)
+    return GridFittedVerticalBoundaries(Adapt.adapt(to, ib.bottom_height),
+                                        Adapt.adapt(to, ib.top_height),
+                                        Adapt.adapt(to, ib.immersed_condition),
+                                        Adapt.adapt(to, ib.bottom_cell_index),
+                                        Adapt.adapt(to, ib.top_cell_index))
+end
+
+Adapt.adapt_structure(to, ib::ReactantGridFittedVerticalBoundaries) =
+    _adapt_grid_fitted_vertical_boundaries(to, ib)
+
+Adapt.adapt_structure(to::Reactant.ConcreteRArrayAdaptor, ib::GridFittedVerticalBoundaries) =
+    _adapt_grid_fitted_vertical_boundaries(to, ib)
+
+Adapt.adapt_structure(to::Reactant.ConcreteRArrayAdaptor, ib::ReactantGridFittedVerticalBoundaries) =
+    _adapt_grid_fitted_vertical_boundaries(to, ib)
+
 const CPUUnderlyingGrid{FT, TX, TY, TZ, CZ} = AbstractUnderlyingGrid{FT, TX, TY, TZ, CZ, <:CPU}
 const CPUImmersedBoundaryGrid{FT, TX, TY, TZ, G, I, M, S} =
     ImmersedBoundaryGrid{FT, TX, TY, TZ, G, I, M, S, <:CPU}
