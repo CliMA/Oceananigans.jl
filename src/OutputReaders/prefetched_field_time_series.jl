@@ -42,7 +42,7 @@ end
 Adapt.adapt_structure(to, p::Prefetched) = Adapt.adapt(to, p.base_backend)
 
 # Architecture transfer: cold-restart prefetch on the new architecture.
-function on_architecture(to, p::Prefetched)
+function Architectures.on_architecture(to, p::Prefetched)
     isnothing(p.pending) || try; wait(p.pending); catch; end
     new_base_backend = on_architecture(to, p.base_backend)
     new_buffer       = on_architecture(to, getfield(p, :buffer_fts))
@@ -56,11 +56,6 @@ const PrefetchingFTS = FlavorOfFTS{<:Any, <:Any, <:Any, <:Any, <:Prefetched}
 #####
 
 function build_runtime_backend(backend::AbstractInMemoryBackend{Int, true}, grid, loc, indices, times, path, name, time_idxs, bcs, reader_kw)
-    if Threads.nthreads() == 1
-        @warn "InMemory(N; prefetch=true) requires JULIA_NUM_THREADS ≥ 2 to overlap I/O with compute; " *
-              "disabling prefetch. Re-launch Julia with `-t 2` (or higher) to enable."
-        return backend
-    end
     LX, LY, LZ = typeof.(loc)
     buffer_data = new_data(eltype(grid), grid, loc, indices, length(backend))
     buffer_fts = FieldTimeSeries{LX, LY, LZ}(buffer_data, grid, backend, bcs, indices, times, path, name, time_idxs, reader_kw)
