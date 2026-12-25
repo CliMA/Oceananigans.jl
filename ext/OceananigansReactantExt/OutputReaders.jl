@@ -29,7 +29,7 @@ end
 
 function Oceananigans.OutputReaders.cpu_interpolating_time_indices(::ReactantState, times, time_indexing, t)
     cpu_times = on_architecture(CPU(), times)
-    return TimeInterpolator(time_indexing, cpu_times, t)
+    return @allowscalar TimeInterpolator(time_indexing, cpu_times, t)
 end
 
 # A dynamic slice along the time axis, so the index may be known only at run time

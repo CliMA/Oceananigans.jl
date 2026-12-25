@@ -11,6 +11,9 @@ setting.
 materialize_advection(advection, grid) = advection
 materialize_advection(::Nothing, grid) = nothing
 
+# These defer nothing but where their time discretization keeps its state
+materialize_advection(advection::Union{Centered, UpwindBiased}, grid) = on_architecture(architecture(grid), advection)
+
 materialize_advection(advection::FluxFormAdvection, grid) = FluxFormAdvection(
     materialize_advection(advection.x, grid),
     materialize_advection(advection.y, grid),
@@ -46,12 +49,12 @@ materialize_advection(weno::WENO{N, FT, WCT}, grid) where {N, FT, WCT} =
     WENO{N, FT, WCT}(materialize_bounds(weno.bounds, grid),
                      weno.boundary_extrapolation,
                      materialize_advection(weno.advecting_velocity_scheme, grid),
-                     weno.time_discretization)
+                     on_architecture(architecture(grid), weno.time_discretization))
 
 function materialize_advection(weno::WENO{N, FT, Nothing}, grid) where {N, FT}
     WTC = default_weno_weight_computation(architecture(grid))
     return WENO{N, FT, WTC}(materialize_bounds(weno.bounds, grid),
                             weno.boundary_extrapolation,
                             materialize_advection(weno.advecting_velocity_scheme, grid),
-                            weno.time_discretization)
+                            on_architecture(architecture(grid), weno.time_discretization))
 end

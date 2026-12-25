@@ -44,8 +44,6 @@ horizontal_sharding(arch::ShardedDistributed) = Sharding.DimsSharding(device_mes
 
 replicated(arch::ShardedDistributed) = Sharding.Replicated(device_mesh(arch))
 
-Oceananigans.Utils.kernel_time_step(::ShardedDistributed, grid, Δt) = Δt   # as on ReactantState
-
 Oceananigans.Architectures.device(::ReactantState) = ReactantBackend()
 
 Oceananigans.Architectures.architecture(::AnyConcreteReactantArray) = ReactantState()
