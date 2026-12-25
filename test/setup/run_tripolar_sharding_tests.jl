@@ -1,11 +1,12 @@
 # Virtual CPU devices, one process. The device count must be set before Reactant starts.
 ENV["XLA_FLAGS"] = "--xla_force_host_platform_device_count=4"
 
-using Reactant, CUDA, Oceananigans, Test
+using Reactant, CUDA, Enzyme, Oceananigans, Test
 using KernelAbstractions: @kernel, @index
 using Oceananigans.Architectures: ReactantState, architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Grids: MutableVerticalDiscretization, topology
+using Oceananigans.Grids: MutableVerticalDiscretization, ZDirection, topology
+using Oceananigans.Solvers: BatchedTridiagonalSolver, solve!
 using Oceananigans.TimeSteppers: time_step!, first_time_step!
 using Oceananigans.Utils: launch!
 using Reactant: @trace
@@ -146,6 +147,118 @@ end
                                                                                     (Partition(4, 1), (Periodic, Bounded, Bounded)),
                                                                                     (Partition(1, 4), (Periodic, Periodic, Bounded)))
     test_periodic_halos(partition, topology)
+end
+
+# The coefficients of a vertical system read a neighbor in both horizontal directions. The interior and the arrays with halos are split
+# at different columns in a direction with four devices, and a sweep must not exchange the columns in between once for each level.
+struct Lower end
+struct Upper end
+struct Main end
+@inline Oceananigans.Solvers.get_coefficient(i, j, k, grid, ::Lower, p, ::ZDirection, κ) = @inbounds - (κ[i, j, k] + κ[i-1, j, k])
+@inline Oceananigans.Solvers.get_coefficient(i, j, k, grid, ::Upper, p, ::ZDirection, κ) = @inbounds - (κ[i, j, k] + κ[i, j-1, k])
+@inline Oceananigans.Solvers.get_coefficient(i, j, k, grid, ::Main, p, ::ZDirection, κ) = @inbounds 5 + κ[i-1, j, k] + κ[i, j-1, k]
+
+function vertical_system(arch, Nz)
+    grid = RectilinearGrid(arch; size = (56, 56, Nz), halo = (4, 4, 4), extent = (1, 1, 1), topology = (Periodic, Periodic, Bounded))
+    solver = BatchedTridiagonalSolver(grid; lower_diagonal = Lower(), diagonal = Main(), upper_diagonal = Upper())
+    return solver, CenterField(grid), CenterField(grid)
+end
+
+# The coefficients of the second system read the solution of the first, as the drag on `v` reads `u`
+solve_in_place!(solver, ϕ, κ) = (solve!(ϕ, solver, ϕ, κ); nothing)
+solve_in_place!(solver, ϕ, κ, ψ) = (solve_in_place!(solver, ψ, κ); solve_in_place!(solver, ϕ, ψ))
+
+function test_vertical_solve(partition, Nz, solves)
+    serial, sharded = map((CPU(), Distributed(ReactantState(); partition))) do arch
+        solver, ϕ, κ = vertical_system(arch, Nz)
+        solves == 1 ? (solver, ϕ, κ) : (solver, ϕ, κ, CenterField(solver.grid))
+    end
+    random(scale) = [scale * abs(sin(i + 7j + 31k)) for i in 1:64, j in 1:64, k in 1:Nz+8]
+    values = (random(3), random(1), random(2))
+    for system in (serial, sharded), (field, a) in zip(system[2:end], values)
+        copyto!(parent(field), a)
+    end
+
+    compiled_solve! = @compile compile_options = compile_options solve_in_place!(sharded...)
+    hlo = string(first(Reactant.XLA.get_hlo_modules(compiled_solve!.exec)))
+    @test !occursin(r" (all-gather|all-to-all|all-reduce)(-start)?\(", hlo)
+
+    solve_in_place!(serial...)
+    compiled_solve!(sharded...)
+    ϕ = Array(parent(sharded[2]))
+    @test distinct_shards(parent(sharded[2])) == 4
+    @test parent(serial[2]) != values[1]
+    @test relative_error(ϕ, parent(serial[2])) < 1e-14   # the halos included, which the solve leaves as they are
+    return count(r" collective-permute(-start)?\(", hlo)
+end
+
+# The sum of the solution times `w`, for the right-hand side `r` and the coefficients of `κ`
+function weighted_solution(ϕ, solver, κ, r, w)
+    copyto!(parent(ϕ), parent(r))
+    solve!(ϕ, solver, ϕ, κ)
+    return sum(parent(ϕ) .* parent(w))
+end
+
+function gradient_of_solution!(dκ, dr, ϕ, dϕ, solver, κ, r, w)
+    Enzyme.autodiff(Enzyme.set_strong_zero(Enzyme.Reverse), weighted_solution, Enzyme.Active, Enzyme.Duplicated(ϕ, dϕ),
+                    Enzyme.Const(solver), Enzyme.Duplicated(κ, dκ), Enzyme.Duplicated(r, dr), Enzyme.Const(w))
+    return nothing
+end
+
+# Reverse mode against centered differences of the serial solve, along one direction in `κ` and one in `r`
+function test_vertical_solve_gradient(partition, Nz)
+    serial_solver, serial_ϕ, serial_κ = vertical_system(CPU(), Nz)
+    solver, ϕ, κ = vertical_system(Distributed(ReactantState(); partition), Nz)
+    pattern(a, b, c) = [sin(a * i + b * j + c * k) for i in 1:64, j in 1:64, k in 1:Nz+8]
+    κ₀, r₀, w₀, δκ, δr = abs.(pattern(1, 7, 31)), pattern(3, 5, 11), pattern(2, 13, 17), pattern(5, 3, 19), pattern(7, 2, 23)
+    r, w, dκ, dr, dϕ = (CenterField(solver.grid) for _ in 1:5)
+    foreach((field, a) -> copyto!(parent(field), a), (κ, r, w), (κ₀, r₀, w₀))
+
+    compiled_gradient! = @compile compile_options = compile_options gradient_of_solution!(dκ, dr, ϕ, dϕ, solver, κ, r, w)
+    hlo = string(first(Reactant.XLA.get_hlo_modules(compiled_gradient!.exec)))
+    @test !occursin(r" (all-gather|all-to-all)(-start)?\(", hlo)
+    compiled_gradient!(dκ, dr, ϕ, dϕ, solver, κ, r, w)
+
+    serial_r, serial_w = CenterField(serial_solver.grid), CenterField(serial_solver.grid)
+    copyto!(parent(serial_w), w₀)
+    function serial_weighted_solution(ε_κ, ε_r)
+        copyto!(parent(serial_κ), κ₀ .+ ε_κ .* δκ)
+        copyto!(parent(serial_r), r₀ .+ ε_r .* δr)
+        return weighted_solution(serial_ϕ, serial_solver, serial_κ, serial_r, serial_w)
+    end
+    ε = 1e-5
+    κ_difference = (serial_weighted_solution(ε, 0) - serial_weighted_solution(-ε, 0)) / 2ε
+    r_difference = (serial_weighted_solution(0, ε) - serial_weighted_solution(0, -ε)) / 2ε
+    κ_slope, r_slope = sum(Array(parent(dκ)) .* δκ), sum(Array(parent(dr)) .* δr)
+    @info "Slopes of a vertical solve: reverse mode, centered differences" partition κ_slope κ_difference r_slope r_difference
+    @test abs(κ_difference) > 1e-3
+    @test abs(r_difference) > 1e-3
+    @test κ_slope ≈ κ_difference rtol = 1e-6
+    @test r_slope ≈ r_difference rtol = 1e-6
+    return count(r" collective-permute(-start)?\(", hlo)
+end
+
+@testset "Vertical solves of a grid split by $partition" for partition in (Partition(2, 2), Partition(4, 1), Partition(1, 4))
+    for solves in (1, 2)
+        permutes = [test_vertical_solve(partition, Nz, solves) for Nz in (8, 24)]
+        @info "Collective permutes of vertical solves with 8 and 24 levels" partition solves permutes
+        @test permutes[1] == permutes[2]
+    end
+end
+
+@testset "Reverse mode of vertical solves of a grid split by $partition" for partition in (Partition(2, 2), Partition(1, 4))
+    permutes = [test_vertical_solve_gradient(partition, Nz) for Nz in (8, 24)]
+    @info "Collective permutes of the gradient of a vertical solve with 8 and 24 levels" partition permutes
+    @test permutes[1] == permutes[2]
+end
+
+# Only compiled solves of fields that are split between devices take the path above
+@testset "Which vertical solves are replaced" begin
+    extension = Base.get_extension(Oceananigans, :OceananigansReactantExt)
+    sharded(arch) = first(vertical_system(arch, 8)) isa extension.Solvers.ShardedColumnSolver
+    @test !sharded(CPU())
+    @test !sharded(ReactantState())
+    @test sharded(Distributed(ReactantState(); partition = Partition(2, 2)))
 end
 
 # The substeps of a sea ice model fill halos inside a traced loop. Every array that the compiler moves out of the loop
