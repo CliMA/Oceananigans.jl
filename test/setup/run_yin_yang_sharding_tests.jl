@@ -11,6 +11,7 @@ using Oceananigans.Utils: getregion
 Reactant.set_default_backend("cpu")
 
 const OceananigansReactantExt = Base.get_extension(Oceananigans, :OceananigansReactantExt)
+using .OceananigansReactantExt.MultiRegion: AllToAll, CheapestLayout, PointToPoint, SameLayout
 const compile_options = OceananigansReactantExt.reactant_compile_options()
 
 tupled(fields) = fields isa Tuple ? fields : (fields,)
@@ -213,6 +214,31 @@ fields_at_every_location(grid) = (prognostic_fields(grid)..., velocities(grid, N
         for (a, b) in zip(all_panels(serial), all_panels(sharded))
             @test distinct_shards(b) == 4
             @test Array(b) ≈ a rtol = 1e-12
+        end
+    end
+
+    # Rounds of permutes between the devices that share a part of a panel edge, in place of the all-to-all
+    @testset "Point-to-point communication, $layout, on $px × $py devices" for layout in (SameLayout(), CheapestLayout()), (px, py) in ((2, 2), (4, 1))
+        arch = Distributed(ReactantState(); partition = Partition(px, py))
+        kw = (size = (96, 32, 6), z = (-1000, 0), halo = (5, 5, 4), stencil_width = 2)
+        serial_grid, sharded_grid = YinYangGrid(CPU(); kw...), YinYangGrid(arch; kw..., layout, communication = PointToPoint())
+        (; rounds) = yin_yang_interpolation(sharded_grid).center_center.panels[1].donors.route
+
+        # A device sends to and receives from at most one other in a round
+        @test all(round -> allunique(first.(round.pairs)) && allunique(last.(round.pairs)), rounds)
+
+        serial, sharded = fields_at_every_location(serial_grid), fields_at_every_location(sharded_grid)
+        set_panels!(serial, sharded, smooth_values)
+        fill_all!(serial)
+        bound_seam_halos!(first(serial))
+        compiled_fill! = @compile compile_options = compile_options fill_together!(sharded)
+        hlo = string(first(Reactant.XLA.get_hlo_modules(compiled_fill!.exec)))
+        @test count(r" collective-permute(-start)?\(", hlo) == length(rounds)
+        @test !occursin(r" (all-to-all|all-gather|all-reduce|collective-broadcast|reduce-scatter)(-start)?\(", hlo)
+        compiled_fill!(sharded)
+
+        for (a, b) in zip(all_panels(serial), all_panels(sharded))
+            @test Array(b) ≈ shared_levels(a, b) rtol = 1e-12
         end
     end
 
