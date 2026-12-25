@@ -8,9 +8,10 @@ export
     architecture, child_architecture, on_architecture
 
 using Adapt: Adapt
-using DocStringExtensions: TYPEDSIGNATURES
+using Base: TwicePrecision
+using DocStringExtensions: TYPEDSIGNATURES # Architectures loads before Oceananigans.Utils.TYPEDSIGNATURES
 using KernelAbstractions: KernelAbstractions as KA
-using OffsetArrays: OffsetArrays, OffsetArray
+using OffsetArrays: OffsetArrays, AbstractOffsetArray
 using SparseArrays: SparseArrays, SparseMatrixCSC
 
 """
@@ -70,7 +71,7 @@ architecture() = nothing
 architecture(::Number) = nothing
 architecture(::Array) = CPU()
 architecture(a::SubArray) = architecture(parent(a))
-architecture(a::OffsetArray) = architecture(parent(a))
+architecture(a::AbstractOffsetArray) = architecture(parent(a))
 architecture(::SparseMatrixCSC) = CPU()
 # Strip the type parameters, e.g. `Array{Float64, 3}` -> `Array`, so that the methods on
 # `Type{Array}`, `Type{CuArray}`, etc., defined here and in the extensions, can match
@@ -106,8 +107,7 @@ on_architecture(::CPU, a::BitArray) = a
 on_architecture(::CPU, a::StepRangeLen) = a
 on_architecture(::CPU, A::SparseMatrixCSC) = A
 
-on_architecture(arch::AbstractSerialArchitecture, a::OffsetArray) =
-    OffsetArray(on_architecture(arch, a.parent), a.offsets...)
+on_architecture(arch::AbstractSerialArchitecture, a::AbstractOffsetArray) = OffsetArrays.parent_call(p -> on_architecture(arch, p), a)
 
 function on_architecture(arch::AbstractArchitecture, a::SubArray)
     p = on_architecture(arch, parent(a))
@@ -144,6 +144,21 @@ unified_array(::GPU, a) = a
 #   * user functions: Adapt recurses into the captured variables of closures, which never terminates
 #     for closures that are self-referential through a `Core.Box`.
 @inline Adapt.adapt(::CPU, f::Function) = f
+
+"""
+    Float32Adaptor
+
+`Adapt` adaptor that converts `Float64` numbers and ranges to `Float32`.
+"""
+struct Float32Adaptor end
+
+Adapt.adapt_storage(::Float32Adaptor, x::Float64) = Float32(x)
+
+function Adapt.adapt_structure(::Float32Adaptor, r::StepRangeLen{Float64})
+    ref  = convert(TwicePrecision{Float32}, r.ref)
+    step = convert(TwicePrecision{Float32}, r.step)
+    return StepRangeLen{Float32}(ref, step, r.len, r.offset)
+end
 
 # Convert arguments to device-compatible types
 @inline convert_to_device(arch, args)  = args

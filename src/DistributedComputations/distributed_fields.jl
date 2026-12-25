@@ -24,6 +24,7 @@ function Fields.Field(loc::Tuple{<:LX, <:LY, <:LZ}, grid::DistributedGrid, data,
     arch = architecture(grid)
     rank = arch.local_rank
     local_bcs = inject_halo_communication_boundary_conditions(global_bcs, loc, rank, arch.connectivity, topology(grid))
+    local_bcs = FieldBoundaryConditions(indices, local_bcs) # window bcs if necessary
     buffers = communication_buffers(grid, data, local_bcs)
 
     return Field{LX, LY, LZ}(grid, data, local_bcs, indices, op, status, buffers)
@@ -32,7 +33,7 @@ end
 global_size(f::DistributedField) = global_size(architecture(f), size(f))
 
 # Automatically partition under the hood if sizes are compatible
-Fields.set!(u::DistributedField, V::Union{Array, OffsetArray}) = _set!(u, V)
+Fields.set!(u::DistributedField, V::Union{Array, AbstractOffsetArray}) = _set!(u, V)
 
 function _set!(u::DistributedField, V::VT) where {VT}
     NV = size(V)
@@ -139,14 +140,34 @@ partition_dimensions(f::DistributedField) = partition_dimensions(architecture(f)
 function maybe_all_reduce!(op, f::ReducedAbstractField)
     reduced_dims   = reduced_dimensions(f)
     partition_dims = partition_dimensions(f)
+    arch = architecture(f)
 
-    sync_device!(architecture(f))
+    sync_device!(arch)
 
     if any([dim ∈ partition_dims for dim in reduced_dims])
-        all_reduce!(op, parent(f), architecture(f))
+        all_reduce_along!(op, parent(f), arch, reduced_dims)
     end
 
     return f
+end
+
+# Reduce `data` with `op` only across ranks that share the same position along the
+# partitioned dimensions that are not reduced.
+function all_reduce_along!(op, data, arch, reduced_dims)
+    R = ranks(arch)
+    unreduced_partition_dims = filter(d -> R[d] > 1 && d ∉ reduced_dims, (1, 2, 3))
+
+    if isempty(unreduced_partition_dims)
+        all_reduce!(op, data, arch)
+    else
+        index = ntuple(d -> d ∈ unreduced_partition_dims ? arch.local_index[d] : 1, 3)
+        color = LinearIndices(R)[index...]
+        communicator = MPI.Comm_split(arch.communicator, color, arch.local_rank)
+        MPI.Allreduce!(data, op, communicator)
+        MPI.free(communicator)
+    end
+
+    return data
 end
 
 # Allocating and in-place reductions
@@ -219,11 +240,29 @@ end
 # divides by the global count instead of the local one.
 @inline Fields.conditional_length(c::DistributedField) = all_reduce(+, length(c), architecture(c))
 
+@inline Fields.conditional_length(c::DistributedField, dims::Int) = conditional_length(c, tuple(dims))
+
+@inline function Fields.conditional_length(c::DistributedField, dims::Tuple)
+    arch = architecture(c)
+    R = ranks(arch)
+    local_length = prod(Base.Fix1(size, c), dims)
+    unreduced_ranks = prod(R[d] for d in 1:3 if d ∉ dims; init=1)
+    return all_reduce(+, local_length, arch) ÷ unreduced_ranks
+end
+
 # A field on a distributed immersed grid matches both `DistributedField` and the immersed
-# `AbstractField{…, <:ImmersedBoundaryGrid}` method; defer to the immersed definition, which
-# excludes inactive cells and is already globally reduced through the distributed `sum`.
-@inline Fields.conditional_length(c::Field{<:Any, <:Any, <:Any, <:Any, <:DistributedImmersedBoundaryGrid}) =
+# `AbstractField{…, <:ImmersedBoundaryGrid}` methods; defer to the immersed definitions, which
+# exclude inactive cells and are already globally reduced through the distributed `sum`.
+const DistributedImmersedField = Field{<:Any, <:Any, <:Any, <:Any, <:DistributedImmersedBoundaryGrid}
+
+@inline Fields.conditional_length(c::DistributedImmersedField) =
     conditional_length(condition_operand(identity, c, NotImmersed(), 0))
+
+@inline Fields.conditional_length(c::DistributedImmersedField, dims::Int) =
+    conditional_length(condition_operand(identity, c, NotImmersed(), 0), dims)
+
+@inline Fields.conditional_length(c::DistributedImmersedField, dims::Tuple) =
+    conditional_length(condition_operand(identity, c, NotImmersed(), 0), dims)
 
 # Distributed norm
 @inline function LinearAlgebra.norm(u::DistributedAbstractField; condition=nothing)
@@ -231,22 +270,23 @@ end
     return sqrt(n²)
 end
 
-# The column sums of the fused conjugate-gradient iteration: each rank reduces
-# its own, then the ranks' sums are added on the host and copied back into `sums`
+# The column sums of the fused conjugate-gradient iteration: each rank reduces its own,
+# then the ranks' sums are added in place
 function Solvers.reduce_partial_sums!(sums, partial_sums, arch::Distributed)
     reduce_partial_sums!(sums, partial_sums, child_architecture(arch))
-    host_sums = Array(sums)
-    all_reduce!(+, host_sums, arch)
-    return copyto!(sums, host_sums)
+    synchronize_before_reduction!(arch)
+    all_reduce!(+, sums, arch)
+    return sums
 end
 
-# Distributed dot product: the local dot products are summed across ranks on the host,
-# so the result is copied back into `r`. `LinearAlgebra.dot` is built on `dot!`.
+# Distributed dot product: the local dot products are summed across ranks in place, so with
+# NCCL the result stays on the device. `LinearAlgebra.dot` is built on `dot!`.
 function Fields.dot!(r, u::DistributedAbstractField, v::DistributedAbstractField; condition=nothing)
-    local_dot!(r, u, v; condition)
-    dot_local = @allowscalar r[1]
     arch = architecture(u)
-    return fill!(r, all_reduce(+, dot_local, arch))
+    local_dot!(r, u, v; condition)
+    synchronize_before_reduction!(arch)
+    all_reduce!(+, r, arch)
+    return r
 end
 
 @inline function _mean(f, c::DistributedAbstractField, ::Colon; condition=nothing, mask=0)

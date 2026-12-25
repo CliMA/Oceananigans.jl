@@ -185,6 +185,7 @@ end
         grid = RectilinearGrid(arch; size=(1, 1, 1), extent=(1, 1, 1))
         clock = Clock(time=DateTime(2021, 1, 1))
         model = NonhydrostaticModel(grid; clock, timestepper=:QuasiAdamsBashforth2, tracers=:c)
+        set!(model, c=2)
 
         filepath = abspath("test_zarr_datetime.zarr")
         isdir(filepath) && rm(filepath; recursive=true, force=true)
@@ -204,6 +205,11 @@ end
         expected_initial_time = value(DateTime(2021, 1, 1) - epoch) / 1000
         @test group["time"].attrs["units"] == "seconds since 2000-01-01 00:00:00"
         @test group["time"][1] == expected_initial_time
+
+        # The reader decodes the CF axis back to the clock's instants and matches them to load data.
+        fts = FieldTimeSeries(filepath, "c"; architecture=arch)
+        @test fts.times == [DateTime(2021, 1, 1), DateTime(2021, 1, 1, 0, 0, 1)]
+        @test CUDA.@allowscalar fts[2][1, 1, 1] == 2
 
         rm(filepath; recursive=true, force=true)
     end
@@ -387,6 +393,12 @@ using Oceananigans.Fields: Field
         @test size(reconstructed) == size(grid)
         @test topology(reconstructed) == topology(grid)
 
+        # A store written on a GPU reads back where there is none
+        for pair in g.groups["grid"].attrs["underlying_grid_reconstruction_args"]
+            pair[1] == "architecture" && (pair[2] = "GPU()")
+        end
+        @test reconstruct_zarr_grid(g; architecture=CPU()) isa RectilinearGrid
+
         rm(zarrpath; recursive=true, force=true)
 
         # --- Multi-grid: outputs on two grids end up under grid_1/, grid_2/ ---
@@ -522,6 +534,14 @@ end
         @test location(c_fts) == (Center, Center, Center)
         c0 = Array(interior(c_fts[1]))
         @test all(c0 .≈ Float32(3.7))
+
+        # A group nested inside a store reads back as a store of its own
+        mktempdir() do storepath
+            Zarr.zgroup(storepath)
+            grouppath = joinpath(storepath, "nest")
+            cp(zarrpath, grouppath)
+            @test all(Array(interior(FieldTimeSeries(grouppath, "u")[1])) .≈ Float32(1.5))
+        end
 
         # Pass explicit architecture
         u_fts_arch = FieldTimeSeries(zarrpath, "u"; architecture=arch)
@@ -924,6 +944,16 @@ guarding_scalar_indexing(f, arch) = f()
             time_series = FieldTimeSeries(filepath, "T"; architecture=arch)
             @test length(time_series.times) == 2
             @test size(time_series.grid) == size(grid)
+        end
+    end
+end
+
+@testset "ZarrWriter [asynchronous output]" begin
+    for arch in archs
+        test_asynchronous_output(ZarrWriter, arch)
+
+        for FT in (Float32, Float64)
+            test_output_buffer_reuse(ZarrWriter, arch, FT)
         end
     end
 end

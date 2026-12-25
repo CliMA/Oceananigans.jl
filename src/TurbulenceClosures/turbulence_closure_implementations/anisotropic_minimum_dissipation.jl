@@ -38,8 +38,7 @@ function Base.show(io::IO, closure::AMD{TD}) where TD
 end
 
 """
-    AnisotropicMinimumDissipation([time_discretization = ExplicitTimeDiscretization, FT = Float64;]
-                                  C = 1/3, Cν = nothing, Cκ = nothing, Cb = nothing)
+$(SIGNATURES)
 
 Return parameters of type `FT` for the `AnisotropicMinimumDissipation`
 turbulence closure.
@@ -124,6 +123,9 @@ References
 
 Abkar, M., Bae, H. J., & Moin, P. (2016). Minimum-dissipation scalar transport model for
     large-eddy simulation of turbulent flows. Physical Review Fluids, 1(4), 041701.
+
+Rozema, W., Bae, H. J., Moin, P., and Verstappen, R. (2015). Minimum-dissipation models for
+    large-eddy simulation. Physics of Fluids, 27(8), 085107.
 
 Verstappen, R., Rozema, W., and Bae, J. H. (2014), "Numerical scale separation in large-eddy
     simulation", Center for Turbulence ResearchProceedings of the Summer Program 2014.
@@ -335,10 +337,10 @@ end
     ijk = (i, j, k, grid)
 
     wx_bx = (ℑxzᶜᵃᶜ(ijk..., norm_∂x_w, w)
-             * Δᶠxᶜᶜᶜ(ijk...) * ℑxᶜᵃᵃ(ijk..., ∂xᵣᶠᶜᶜ, buoyancy_perturbationᶜᶜᶜ, buoyancy.formulation, tracers))
+             * Δᶠxᶜᶜᶜ(ijk...) * ℑxᶜᵃᵃ(ijk..., ∂xᶠᶜᶜ, buoyancy_perturbationᶜᶜᶜ, buoyancy.formulation, tracers))
 
     wy_by = (ℑyzᵃᶜᶜ(ijk..., norm_∂y_w, w)
-             * Δᶠyᶜᶜᶜ(ijk...) * ℑyᵃᶜᵃ(ijk..., ∂yᵣᶜᶠᶜ, buoyancy_perturbationᶜᶜᶜ, buoyancy.formulation, tracers))
+             * Δᶠyᶜᶜᶜ(ijk...) * ℑyᵃᶜᵃ(ijk..., ∂yᶜᶠᶜ, buoyancy_perturbationᶜᶜᶜ, buoyancy.formulation, tracers))
 
     wz_bz = (norm_∂z_w(ijk..., w)
              * Δᶠzᶜᶜᶜ(ijk...) * ℑzᵃᵃᶜ(ijk..., ∂zᶜᶜᶠ, buoyancy_perturbationᶜᶜᶜ, buoyancy.formulation, tracers))

@@ -9,16 +9,15 @@ export
     @root, @onrank, @distribute, @handshake,
     SimplifiedGeneralizedBlockDistribution, create_cost_map, create_balanced_partition
 
-using DocStringExtensions: TYPEDSIGNATURES
 using GPUArraysCore: GPUArraysCore
 using LinearAlgebra: LinearAlgebra
 using MPI: MPI
-using OffsetArrays: OffsetArrays, OffsetArray
+using OffsetArrays: AbstractOffsetArray
 using Statistics: Statistics
 
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: Architectures, AbstractArchitecture, AbstractSerialArchitecture, CPU,
-                                  GPU, ndevices
+                                  GPU, ReactantState, ndevices
 using Oceananigans.BoundaryConditions: BoundaryConditions, Bottom, BottomAndTop, East, North, South,
                                        SouthAndNorth, Top, West, WestAndEast
 using Oceananigans.Fields: Fields, AbstractField, CenterField, data, field
@@ -29,12 +28,13 @@ using Oceananigans.ImmersedBoundaries: ImmersedBoundaries, ImmersedBoundaryGrid,
                                        materialize_immersed_boundary
 using Oceananigans.Solvers: Solvers, GridWithFourierTridiagonalSolver, compute_preconditioner_rhs!,
                             fft_poisson_solver
-using Oceananigans.Utils: Utils
+using Oceananigans.Utils: Utils, StaticStridesOffsetArray, SIGNATURES, TYPEDSIGNATURES
 
 
 include("distributed_macros.jl")
 include("sanitize_environ.jl")
 include("distributed_architectures.jl")
+include("validate_distributed_configuration.jl")
 include("partition_assemble.jl")
 include("distributed_grids.jl")
 include("distributed_immersed_boundaries.jl")

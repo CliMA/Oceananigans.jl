@@ -56,6 +56,7 @@ function rotation_with_shear_test(grid, closure=nothing; timestepper=:QuasiAdams
     # too small for repetible testing. We cap it at 0.1
     cᵢ(λ, φ, z) = max(Gaussian(λ, φ - 5, 10), 0.1)
     vᵢ(λ, φ, z) = 0.1
+    bᵢ(λ, φ, z) = z + 0.1 * sind(λ)
 
     free_surface = SplitExplicitFreeSurface(grid; substeps = 8, gravitational_acceleration = g)
     coriolis     = HydrostaticSphericalCoriolis(rotation_rate = 1)
@@ -70,7 +71,7 @@ function rotation_with_shear_test(grid, closure=nothing; timestepper=:QuasiAdams
                                         tracer_advection = WENO(order=3),
                                         buoyancy = BuoyancyTracer())
 
-    set!(model, u=uᵢ, c=cᵢ, η=ηᵢ)
+    set!(model, u=uᵢ, v=vᵢ, c=cᵢ, η=ηᵢ, b=bᵢ)
 
     Δt_local = 0.1 * Δ_min(grid) / sqrt(g * grid.Lz)
     Δt = all_reduce(min, Δt_local, architecture(grid))
@@ -116,10 +117,7 @@ for arch in archs
 
             child_arch = child_architecture(arch)
 
-            # TODO: MutableVerticalDiscretization does not lead to exactly equal solutions.
-            # For the moment we remove the offending tests, but we need to investigate this...
-            # z_faces = [(-1, 0), MutableVerticalDiscretization((-1, 0))]
-            z_faces = [(-1, 0)]
+            z_faces = [(-1, 0), MutableVerticalDiscretization((-1, 0))]
 
             for z_face in z_faces
                 underlying_grid = LatitudeLongitudeGrid(arch,
@@ -221,17 +219,14 @@ for arch in archs
     end
 end
 
-# Convection under a surface buoyancy loss that varies along x, with CATKE
-function catke_convection_test(grid)
-    Jᵇ(x, y, t) = 1e-6 * (1 + sin(2π * x / 1e5))
-    b_bcs = FieldBoundaryConditions(top = FluxBoundaryCondition(Jᵇ))
+# A z-star grid with buoyancy varying in x and y, so that the hydrostatic pressure gradient includes the grid slope
+function zstar_hydrostatic_pressure_test(grid)
     free_surface = SplitExplicitFreeSurface(grid; substeps = 4)
-    model = HydrostaticFreeSurfaceModel(grid; free_surface, closure = CATKEVerticalDiffusivity(), buoyancy = BuoyancyTracer(),
-                                        tracers = :b, boundary_conditions = (; b = b_bcs))
+    model = HydrostaticFreeSurfaceModel(grid; free_surface, buoyancy = BuoyancyTracer(), tracers = :b)
 
-    set!(model, b = (x, y, z) -> 1e-6 * z)
+    set!(model, b = (x, y, z) -> 1e-5 * z + 1e-3 * sin(2π * x / 1e5) * sin(2π * y / 1e5))
 
-    for _ in 1:60
+    for _ in 1:10
         time_step!(model, 60)
     end
 
@@ -248,6 +243,62 @@ function bounded_tracer_advection_test(grid)
 
     for _ in 1:10
         time_step!(model, 600)
+    end
+
+    return model
+end
+
+@testset "Distributed z-star hydrostatic pressure" begin
+    for arch in archs
+        (arch.partition.x isa Fractional || arch.partition.y isa Fractional) && continue
+
+        zstar_grid(arch) = RectilinearGrid(arch, size = (32, 32, 8), x = (0, 1e5), y = (0, 1e5),
+                                           z = MutableVerticalDiscretization((-200, 0)),
+                                           halo = (3, 3, 3), topology = (Bounded, Bounded, Bounded))
+
+        ms = zstar_hydrostatic_pressure_test(zstar_grid(child_architecture(arch)))
+        mp = zstar_hydrostatic_pressure_test(zstar_grid(arch))
+
+        cpu_arch = cpu_architecture(arch)
+
+        for (fp, fs) in ((mp.velocities.u, ms.velocities.u), (mp.velocities.v, ms.velocities.v),
+                         (mp.tracers.b, ms.tracers.b), (mp.free_surface.displacement, ms.free_surface.displacement))
+            p = interior(on_architecture(cpu_arch, fp))
+            s = partition(interior(on_architecture(CPU(), fs)), cpu_arch, size(p))
+            @test all(isapprox(p, s; atol = eps(eltype(fp)), rtol = sqrt(eps(eltype(fp)))))
+        end
+    end
+end
+
+@testset "Distributed bounds-preserving tracer advection" begin
+    for arch in archs
+        (arch.partition.x isa Fractional || arch.partition.y isa Fractional) && continue
+
+        bounded_grid(arch) = RectilinearGrid(arch, size = (32, 32, 4), x = (0, 1e5), y = (0, 1e5), z = (-100, 0),
+                                             halo = (4, 4, 4), topology = (Periodic, Periodic, Bounded))
+
+        ms = bounded_tracer_advection_test(bounded_grid(child_architecture(arch)))
+        mp = bounded_tracer_advection_test(bounded_grid(arch))
+
+        cpu_arch = cpu_architecture(arch)
+        p = interior(on_architecture(cpu_arch, mp.tracers.c))
+        s = partition(interior(on_architecture(CPU(), ms.tracers.c)), cpu_arch, size(p))
+        @test all(isapprox(p, s; atol = eps(eltype(p)), rtol = sqrt(eps(eltype(p)))))
+    end
+end
+
+# Convection under a surface buoyancy loss that varies along x, with CATKE
+function catke_convection_test(grid)
+    Jᵇ(x, y, t) = 1e-6 * (1 + sin(2π * x / 1e5))
+    b_bcs = FieldBoundaryConditions(top = FluxBoundaryCondition(Jᵇ))
+    free_surface = SplitExplicitFreeSurface(grid; substeps = 4)
+    model = HydrostaticFreeSurfaceModel(grid; free_surface, closure = CATKEVerticalDiffusivity(), buoyancy = BuoyancyTracer(),
+                                        tracers = :b, boundary_conditions = (; b = b_bcs))
+
+    set!(model, b = (x, y, z) -> 1e-6 * z)
+
+    for _ in 1:60
+        time_step!(model, 60)
     end
 
     return model
@@ -270,22 +321,5 @@ end
             s = partition(interior(on_architecture(CPU(), ms.tracers[name])), cpu_arch, size(p))
             @test all(isapprox(p, s; atol = eps(eltype(grid)), rtol = sqrt(eps(eltype(grid)))))
         end
-    end
-end
-
-@testset "Distributed bounds-preserving tracer advection" begin
-    for arch in archs
-        (arch.partition.x isa Fractional || arch.partition.y isa Fractional) && continue
-
-        bounded_grid(arch) = RectilinearGrid(arch, size = (32, 32, 4), x = (0, 1e5), y = (0, 1e5), z = (-100, 0),
-                                             halo = (4, 4, 4), topology = (Periodic, Periodic, Bounded))
-
-        ms = bounded_tracer_advection_test(bounded_grid(child_architecture(arch)))
-        mp = bounded_tracer_advection_test(bounded_grid(arch))
-
-        cpu_arch = cpu_architecture(arch)
-        p = interior(on_architecture(cpu_arch, mp.tracers.c))
-        s = partition(interior(on_architecture(CPU(), ms.tracers.c)), cpu_arch, size(p))
-        @test all(isapprox(p, s; atol = eps(eltype(p)), rtol = sqrt(eps(eltype(p)))))
     end
 end

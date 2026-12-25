@@ -9,7 +9,7 @@ of each model's implementation.
 !!! note "Time stepper availability in Oceananigans models"
     - `NonhydrostaticModel`: `QuasiAdamsBashforth2`, `RungeKutta3TimeStepper` (default)
     - `ShallowWaterModel`: `QuasiAdamsBashforth2TimeStepper`, `RungeKutta3` (default)
-    - `HydrostaticFreeSurfaceModel`: `QuasiAdamsBashforth2TimeStepper` (default), `SplitRungeKuttaTimeStepper`
+    - `HydrostaticFreeSurfaceModel`: `QuasiAdamsBashforth2TimeStepper` (default), `SplitRungeKuttaTimeStepper`, `SSPRungeKutta3TimeStepper`
 
 ### Quasi-Adams-Bashforth second order
 
@@ -101,7 +101,7 @@ RungeKutta3TimeStepper{Float64}
 
 ### HydrostaticFreeSurfaceModel
 
-The `HydrostaticFreeSurfaceModel` supports `:QuasiAdamsBashforth2` (default) and `SplitRungeKuttaTimeStepper` variants.
+The `HydrostaticFreeSurfaceModel` supports `:QuasiAdamsBashforth2` (default), the `SplitRungeKuttaTimeStepper` variants and `:SSPRungeKutta3`.
 The QuasiAdamsBashforth2 timestepper can be constructed as for the above or by manually building the timestepper and
 passing it to the model:
 

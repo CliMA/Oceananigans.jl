@@ -53,13 +53,14 @@ function validate_field_data(loc, data, grid, indices)
     return nothing
 end
 
-validate_boundary_condition_location(bc, ::Center, side) = nothing          # anything goes for centers
-validate_boundary_condition_location(::Nothing, ::Nothing, side) = nothing  # its nothing or nothing
-
 const ValidFaceBCS = Union{NFBC, Nothing, Missing, MCBC}
-validate_boundary_condition_location(::ValidFaceBCS, ::Face, side) = nothing  # only open, connected or nothing on faces
-validate_boundary_condition_location(bc, loc, side) = # everything else is wrong!
-    throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc)!"))
+
+validate_boundary_condition_location(bc, ::Center, side)            = nothing  # anything goes for centers
+validate_boundary_condition_location(::Nothing, ::Nothing, side)    = nothing  # its nothing or nothing
+validate_boundary_condition_location(::ValidFaceBCS, ::Face, side)  = nothing  # only open, connected or nothing on faces
+validate_boundary_condition_location(bc, loc, side)                 =  throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc)!")) # everything else is wrong!
+validate_boundary_condition_location(bc::Zipper, loc::Center, side) = side == :north ? nothing : throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc) (north only)!"))
+validate_boundary_condition_location(bc::Zipper, loc::Face, side)   = side == :north ? nothing : throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc) (north only)!"))
 
 validate_boundary_conditions(loc, grid, ::Missing) = nothing
 validate_boundary_conditions(loc, grid, ::Nothing) = nothing
@@ -85,13 +86,6 @@ function validate_boundary_conditions(loc, grid, bcs)
 
     return nothing
 end
-
-# Some special validation for a zipper boundary condition
-validate_boundary_condition_location(bc::Zipper, loc::Center, side) =
-    side == :north ? nothing : throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc) (north only)!"))
-
-validate_boundary_condition_location(bc::Zipper, loc::Face, side) =
-    side == :north ? nothing : throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc) (north only)!"))
 
 
 #####
@@ -122,7 +116,7 @@ location in `(x, y, z)` respectively.
 Keyword arguments
 =================
 
-- `data :: OffsetArray`: An offset array with the fields data. If nothing is provided the
+- `data :: AbstractOffsetArray`: An offset array with the fields data. If nothing is provided the
   field is filled with zeros.
 - `boundary_conditions`: If nothing is provided, then field is created using the default
   boundary conditions via [`FieldBoundaryConditions`](@ref).
@@ -144,7 +138,7 @@ julia> ω = Field{Face, Face, Center}(grid)
 ├── grid: 2×3×4 RectilinearGrid{Float64, Periodic, Periodic, Bounded} on CPU with 2×3×3 halo
 ├── boundary conditions: FieldBoundaryConditions
 │   └── west: Periodic, east: Periodic, south: Periodic, north: Periodic, bottom: ZeroFlux, top: ZeroFlux, immersed: Nothing
-└── data: 6×9×10 OffsetArray(::Array{Float64, 3}, -1:4, -2:6, -2:7) with eltype Float64 with indices -1:4×-2:6×-2:7
+└── data: 6×9×10 StaticStridesOffsetArray(::Array{Float64, 3}, -1:4, -2:6, -2:7) with eltype Float64 with indices -1:4×-2:6×-2:7
     └── max=0.0, min=0.0, mean=0.0
 ```
 
@@ -165,7 +159,7 @@ julia> ωₛ = Field(∂x(v) - ∂y(u), indices=(:, :, grid.Nz))
 ├── indices: (:, :, 4:4)
 ├── operand: BinaryOperation at (Face, Face, Center)
 ├── status: time=0.0
-└── data: 6×9×1 OffsetArray(::Array{Float64, 3}, -1:4, -2:6, 4:4) with eltype Float64 with indices -1:4×-2:6×4:4
+└── data: 6×9×1 StaticStridesOffsetArray(::Array{Float64, 3}, -1:4, -2:6, 4:4) with eltype Float64 with indices -1:4×-2:6×4:4
     └── max=0.166667, min=-0.25, mean=-0.0208333
 ```
 """
@@ -192,7 +186,7 @@ Field(z::ZeroField; kw...) = z
 Field(f::Field; indices=f.indices) = view(f, indices...) # hmm...
 
 """
-    CenterField(grid, T=eltype(grid); kw...)
+$(SIGNATURES)
 
 Return a `Field{Center, Center, Center}` on `grid`.
 Additional keyword arguments are passed to the `Field` constructor.
@@ -200,7 +194,7 @@ Additional keyword arguments are passed to the `Field` constructor.
 CenterField(grid::AbstractGrid, ::Type{T}=eltype(grid); kw...) where T = Field((Center(), Center(), Center()), grid, T; kw...)
 
 """
-    XFaceField(grid, T=eltype(grid); kw...)
+$(SIGNATURES)
 
 Return a `Field{Face, Center, Center}` on `grid`.
 Additional keyword arguments are passed to the `Field` constructor.
@@ -208,7 +202,7 @@ Additional keyword arguments are passed to the `Field` constructor.
 XFaceField(grid::AbstractGrid, ::Type{T}=eltype(grid); kw...) where T = Field((Face(), Center(), Center()), grid, T; kw...)
 
 """
-    YFaceField(grid, T=eltype(grid); kw...)
+$(SIGNATURES)
 
 Return a `Field{Center, Face, Center}` on `grid`.
 Additional keyword arguments are passed to the `Field` constructor.
@@ -216,7 +210,7 @@ Additional keyword arguments are passed to the `Field` constructor.
 YFaceField(grid::AbstractGrid, ::Type{T}=eltype(grid); kw...) where T = Field((Center(), Face(), Center()), grid, T; kw...)
 
 """
-    ZFaceField(grid, T=eltype(grid); kw...)
+$(SIGNATURES)
 
 Return a `Field{Center, Center, Face}` on `grid`.
 Additional keyword arguments are passed to the `Field` constructor.
@@ -242,11 +236,11 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Return an `OffsetArray` of `parent(data)`.
+Return a `StaticStridesOffsetArray` of `parent(data)`.
 
 If `indices` is not (:, :, :), a `view` of `parent(data)` with `indices`.
 
-If `indices === (:, :, :)`, return an `OffsetArray` of `parent(data)`.
+If `indices === (:, :, :)`, return a `StaticStridesOffsetArray` of `parent(data)`.
 """
 function offset_windowed_data(data, data_indices, loc, grid, view_indices)
     halo = halo_size(grid)
@@ -293,7 +287,7 @@ julia> set!(c, rand(size(c)...))
 ├── grid: 2×3×4 RectilinearGrid{Float64, Periodic, Periodic, Bounded} on CPU with 2×3×3 halo
 ├── boundary conditions: FieldBoundaryConditions
 │   └── west: Periodic, east: Periodic, south: Periodic, north: Periodic, bottom: ZeroFlux, top: ZeroFlux, immersed: Nothing
-└── data: 6×9×10 OffsetArray(::Array{Float64, 3}, -1:4, -2:6, -2:7) with eltype Float64 with indices -1:4×-2:6×-2:7
+└── data: 6×9×10 StaticStridesOffsetArray(::Array{Float64, 3}, -1:4, -2:6, -2:7) with eltype Float64 with indices -1:4×-2:6×-2:7
     └── max=0.972136, min=0.0149088, mean=0.626341
 
 julia> v = view(c, :, 2:3, 1:2)
@@ -302,7 +296,7 @@ julia> v = view(c, :, 2:3, 1:2)
 ├── boundary conditions: FieldBoundaryConditions
 │   └── west: Periodic, east: Periodic, south: Nothing, north: Nothing, bottom: Nothing, top: Nothing, immersed: Nothing
 ├── indices: (:, 2:3, 1:2)
-└── data: 6×2×2 OffsetArray(view(::Array{Float64, 3}, :, 5:6, 4:5), -1:4, 2:3, 1:2) with eltype Float64 with indices -1:4×2:3×1:2
+└── data: 6×2×2 StaticStridesOffsetArray(view(::Array{Float64, 3}, :, 5:6, 4:5), -1:4, 2:3, 1:2) with eltype Float64 with indices -1:4×2:3×1:2
     └── max=0.972136, min=0.0149088, mean=0.59198
 
 julia> size(v)
@@ -332,12 +326,12 @@ function Base.view(f::Field, i, j, k)
     @apply_regionally begin
         view_indices = map(convert_colon_indices, view_indices, f.indices)
 
-        # Choice: OffsetArray of view of OffsetArray, or OffsetArray of view?
-        #     -> the first retains a reference to the original f.data (an OffsetArray)
+        # Choice: offset array of view of offset array, or offset array of view?
+        #     -> the first retains a reference to the original f.data (a StaticStridesOffsetArray)
         #     -> the second loses it, so we'd have to "re-offset" the underlying data to access.
         #     -> we choose the second here, opting to "reduce indirection" at the cost of "index recomputation".
         #
-        # OffsetArray around a view of parent with appropriate indices:
+        # StaticStridesOffsetArray around a view of parent with appropriate indices:
         windowed_data = offset_windowed_data(f.data, f.indices, loc, grid, view_indices)
 
         boundary_conditions = FieldBoundaryConditions(view_indices, f.boundary_conditions)
@@ -356,7 +350,7 @@ function Base.view(f::Field, i, j, k)
                  status)
 end
 
-const WindowedData = OffsetArray{<:Any, <:Any, <:SubArray}
+const WindowedData = StaticStridesOffsetArray{<:Any, <:Any, <:Any, <:Any, <:SubArray}
 const WindowedField = Field{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:WindowedData}
 
 # Conveniences
@@ -386,7 +380,7 @@ instantiate(T::NTuple{N, <:Type}) where N = map(instantiate, T)
 interior_view_indices(field_indices, interior_indices)   = Colon()
 interior_view_indices(::Colon,       interior_indices)   = interior_indices
 
-function interior(a::OffsetArray,
+function interior(a::AbstractOffsetArray,
                   Loc::Tuple,
                   Topo::Tuple,
                   sz::NTuple{N, Int},
@@ -414,7 +408,7 @@ $(TYPEDSIGNATURES)
 Return a view of `f` that excludes halo points.
 """
 interior(f::Field) = interior(f.data, location(f), f.grid, f.indices)
-interior(a::OffsetArray, loc, grid, indices) = interior(a, loc, topology(grid), size(grid), halo_size(grid), indices)
+interior(a::AbstractOffsetArray, loc, grid, indices) = interior(a, loc, topology(grid), size(grid), halo_size(grid), indices)
 interior(f::Field, I...) = view(interior(f), I...)
 
 ReactantCore.materialize_traced_array(f::Field) =
@@ -665,6 +659,8 @@ end
 xz_reduced_boundary_condition(condition, dim) = condition
 xz_reduced_boundary_condition(condition::XZReducedField, dim) = BoundaryConditions.xz_reduced_condition(condition, dim)
 
+xz_reduced_boundary_condition(condition::XYZReducedField, dim) = condition
+
 boundary_plane(::Type{LeftBoundary},  condition, dim) = 1
 boundary_plane(::Type{RightBoundary}, condition, dim) = size(condition, dim)
 
@@ -711,7 +707,7 @@ const ReducedAbstractField = Union{XReducedAbstractField,
                                    XYZReducedAbstractField}
 
 """
-    dot!(r, a::AbstractField, b::AbstractField; condition = nothing)
+$(SIGNATURES)
 
 Store the dot product of `a` and `b` in the one-element array `r`, which lives on the same
 architecture as `a` and `b`, and return `r`. Unlike `LinearAlgebra.dot`, `dot!` does not copy
@@ -722,15 +718,15 @@ dot!(r, a::AbstractField, b::AbstractField; condition = nothing) = local_dot!(r,
 # The dot product over the cells of `a` and `b` that live on this rank; distributed fields
 # extend `dot!` to reduce it across ranks
 function local_dot!(r, a::AbstractField, b::AbstractField; condition = nothing)
-    ca = condition_operand(a, condition, 0)
-    cb = condition_operand(b, condition, 0)
-
-    B = ca * cb # Binary operation
     fill!(r, 0)
-
-    Base.mapreducedim!(identity, +, r, reduction_operand(B))
+    Base.mapreducedim!(identity, +, r, reduction_operand(dot_operand(a, b, condition)))
     return r
 end
+
+# The lazy operand whose sum is the dot product of `a` and `b` under `condition`: the product of
+# `a` and `b`, each conditioned as by `condition_operand`. `AbstractOperations` extends it to
+# condition the product once for fields at the same location.
+dot_operand(a, b, condition) = condition_operand(a, condition, 0) * condition_operand(b, condition, 0)
 
 function LinearAlgebra.dot(a::AbstractField, b::AbstractField; condition = nothing)
     r = dot!(zeros(a.grid, 1), a, b; condition)
@@ -739,7 +735,7 @@ end
 
 function LinearAlgebra.norm(a::AbstractField; condition = nothing)
     r = zeros(a.grid, 1)
-    Base.mapreducedim!(x -> x * x, +, r, reduction_operand(condition_operand(a, condition, 0)))
+    Base.mapreducedim!(x -> x * x, +, r, reduction_operand(condition_operand(a, condition, zero(eltype(a)))))
     return @allowscalar sqrt(r[1])
 end
 

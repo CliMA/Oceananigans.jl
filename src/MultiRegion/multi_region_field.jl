@@ -2,8 +2,8 @@ using Oceananigans.AbstractOperations: AbstractOperation, compute_computed_field
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions, NoFluxBoundaryCondition, default_auxiliary_bc, regularize_field_boundary_conditions
 using Oceananigans.Diagnostics: Diagnostics, hasnan
 using Oceananigans.DistributedComputations: reconstruct_global_field, CommunicationBuffers
-using Oceananigans.Fields: FunctionField, AbstractField, ZeroField, Scan, compute!, compute_at!, data_summary
-using Oceananigans.Fields: Fields, indices, instantiated_location, interior, set!, validate_indices
+using Oceananigans.Fields: FunctionField, AbstractField, ZeroField, Scan, compute!, compute_at!, data_summary,
+                           Fields, indices, instantiated_location, interior, set!, validate_indices
 using Oceananigans.Grids: xnodes, ynodes
 using Oceananigans.Operators: assumed_field_location
 using Oceananigans.OutputWriters: output_indices
@@ -117,7 +117,7 @@ Fields.set!(mrf::MultiRegionField, a::Number)  = apply_regionally!(set!,  mrf, a
 Base.fill!(mrf::MultiRegionField, a::Number) = apply_regionally!(fill!, mrf, a)
 
 Fields.set!(mrf::MultiRegionField, f::Function, args...) = apply_regionally!(set!, mrf, f)
-Fields.set!(mrf::MultiRegionField, a::Union{Array, OffsetArray}) = apply_regionally!(set!, mrf, a)
+Fields.set!(mrf::MultiRegionField, a::Union{Array, AbstractOffsetArray}) = apply_regionally!(set!, mrf, a)
 Fields.set!(mrf::MultiRegionField, v::Field) = apply_regionally!(set!, mrf, v)
 Fields.set!(mrf::MultiRegionField, z::ZeroField) = apply_regionally!(set!, mrf, z)
 Fields.set!(::MultiRegionField, ::Nothing) = nothing
