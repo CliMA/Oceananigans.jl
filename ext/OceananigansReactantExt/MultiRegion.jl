@@ -10,6 +10,7 @@ using Oceananigans.MultiRegion: MultiRegionGrid, YinYangGrid, YinYangConnectivit
                                 all_levels, column_immersed, fill_yin_yang_vertical_halos!, horizontal_location,
                                 immersed_scalar_donor, interior_levels, interpolation_table, seam_fields, seam_halos,
                                 unowned_node_interpolation, without_boundary_conditions, yin_yang_interpolation,
+                                yin_yang_panel_face_coordinates,
                                 _bound_yin_yang_scalar!, _interpolate_unowned_scalar!, _interpolate_yin_yang_scalar!
 using Oceananigans.Utils: KernelParameters, MultiRegionObject, launch!
 
@@ -105,6 +106,22 @@ function Oceananigans.Architectures.on_architecture(arch::ShardedDistributed, gr
     connectivity = YinYangConnectivity(c.overlap, c.core_size, c.stencil_width, masks, interpolations...)
     panels = MultiRegionObject(Tuple(on_architecture(archs[r], getregion(grid, r)) for r in 1:2))
     return MultiRegionGrid{eltype(grid), topology(grid)..., typeof(getregion(panels, 1).z)}(arch, YinYangPartition(), connectivity, panels)
+end
+
+const ShardedYinYangGrid = MultiRegionGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:YinYangPartition, <:Any, <:Any, <:ShardedDistributed}
+
+# The interpolation tables of a sharded grid are divided over its devices: the host grid computes its own
+function Oceananigans.Architectures.on_architecture(arch::CPU, grid::ShardedYinYangGrid)
+    c = grid.connectivity
+    FT = eltype(grid)
+    panels = on_architecture(arch, grid.region_grids)
+    panel = getregion(panels, 1)
+    faces = yin_yang_panel_face_coordinates(c.core_size, c.overlap)
+    interpolation = YinYangInterpolation(arch, FT, faces, halo_size(panel)[1:2], c.stencil_width)
+    unowned_interpolation = unowned_node_interpolation(arch, FT, faces, c.stencil_width)
+    connectivity = YinYangConnectivity(c.overlap, c.core_size, c.stencil_width, on_architecture(arch, c.masks),
+                                       interpolation, unowned_interpolation)
+    return MultiRegionGrid{FT, topology(grid)..., typeof(panel.z)}(arch, YinYangPartition(), connectivity, panels)
 end
 
 end # module
