@@ -911,3 +911,73 @@ end
         end
     end
 end
+
+const traced_time_step_type = Ref{Any}()
+
+# The type of the step the time steppers hand to their kernels, as seen while a step is traced
+function record_time_step_type(grid, Δt)
+    traced_time_step_type[] = typeof(Oceananigans.Utils.kernel_time_step(architecture(grid), grid, Δt))
+    return nothing
+end
+
+# Inside a compiled function `eltype(grid)` is plain on a regularly spaced RectilinearGrid and traced on a LatitudeLongitudeGrid
+@testset "kernel_time_step converts Δt to the float type of the grid" begin
+    for FT in (Float32, Float64)
+        grids = (RectilinearGrid(ReactantState(), FT; size = (2, 2, 2), extent = (1, 1, 1)),
+                 LatitudeLongitudeGrid(ReactantState(), FT; size = (4, 4, 2), longitude = (0, 40), latitude = (20, 50), z = (0, 1000)))
+
+        for grid in grids
+            @jit compile_options=reactant_compile_options(raise=false, raise_first=false) record_time_step_type(grid, 60.0)
+            @test traced_time_step_type[] == FT
+
+            @jit compile_options=reactant_compile_options(raise=false, raise_first=false) record_time_step_type(grid, Reactant.ConcreteRNumber(60.0))
+            @test traced_time_step_type[] == Reactant.TracedRNumber{FT}
+        end
+    end
+end
+
+# A compiled step assigns a traced Δt to the discretization, which a host number cannot hold
+@testset "materialize_advection puts the Δt of AdaptiveVerticallyImplicitDiscretization on the device" begin
+    for FT in (Float32, Float64)
+        grid = RectilinearGrid(ReactantState(), FT; size = (2, 2, 2), extent = (1, 1, 1))
+        grids = Any[grid]
+        if length(Reactant.devices()) >= 2
+            arch2 = Distributed(ReactantState(); devices = Reactant.devices()[1:2], partition = Partition(2, 1))
+            push!(grids, RectilinearGrid(arch2, FT; size = (4, 4, 2), halo = (1, 1, 1), extent = (1, 1, 1)))
+        end
+
+        for g in grids, scheme in (Centered, UpwindBiased, WENO)
+            advection = scheme(time_discretization = Oceananigans.TimeSteppers.AdaptiveVerticallyImplicitDiscretization(FT))
+            advection = Oceananigans.Advection.materialize_advection(advection, g)
+            td = Oceananigans.TimeSteppers.time_discretization(advection)
+            @test td.Δt[] isa Reactant.ConcreteRNumber{FT}
+            Oceananigans.Advection.set_adaptive_timestep!(td.Δt, 5.0)
+            @test Reactant.to_number(td.Δt[]) == FT(5.0)
+            clk = Clock(g)
+            clk.last_Δt = 12.5
+            Oceananigans.Advection.set_adaptive_timestep!(td.Δt, clk.last_Δt)
+            @test Reactant.to_number(td.Δt[]) == FT(12.5)
+        end
+    end
+end
+
+@testset "convert_time and ProgressiveSlowForcing with traced clock/Δτ" begin
+    for FT in (Float32, Float64)
+        for grid in (RectilinearGrid(ReactantState(), FT; size = (2, 2, 2), extent = (1, 1, 1)),
+                     LatitudeLongitudeGrid(ReactantState(), FT; size = (4, 4, 2), longitude = (0, 40), latitude = (20, 50), z = (0, 1000)))
+            clock = Clock(grid)
+            converted_time(g, c) = Oceananigans.TimeSteppers.convert_time(g, c).time
+            t = @jit compile_options=reactant_compile_options(raise=false, raise_first=false) converted_time(grid, clock)
+            @test t isa Reactant.ConcreteRNumber{FT}
+        end
+
+        grid = RectilinearGrid(ReactantState(), FT; size = (2, 2, 2), extent = (1, 1, 1))
+        ts = Oceananigans.TimeSteppers.SplitRungeKuttaTimeStepper(stages = 3)
+        SFS = Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
+        sf = SFS.materialize_slow_forcing(SFS.ProgressiveSlowForcing(ts), grid, nothing, nothing)
+        get_w(sf, ts, Δτ) = SFS.stage_reconstruction(sf, ts, 2, Δτ)[3]
+        w = @jit compile_options=reactant_compile_options(raise=false, raise_first=false) get_w(sf, ts, Reactant.ConcreteRNumber(60.0))
+        @test w[2][1] isa Reactant.ConcreteRNumber{FT}
+        @test w[3][1] isa Reactant.ConcreteRNumber{FT}
+    end
+end
