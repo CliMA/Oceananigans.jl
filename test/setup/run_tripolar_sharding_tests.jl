@@ -13,7 +13,8 @@ using Reactant: @trace
 
 Reactant.set_default_backend("cpu")
 
-const compile_options = Base.get_extension(Oceananigans, :OceananigansReactantExt).reactant_compile_options()
+const OceananigansReactantExt = Base.get_extension(Oceananigans, :OceananigansReactantExt)
+const compile_options = OceananigansReactantExt.reactant_compile_options(Distributed(ReactantState(); partition = Partition(2, 2)))
 
 distinct_shards(array) = length(unique(array.sharding.device_to_array_slices))
 
@@ -83,7 +84,7 @@ function test_sharded_tripolar(partition, z)
     end
 
     hlo = string(first(Reactant.XLA.get_hlo_modules(compiled_step!.exec)))
-    @test !occursin(r" all-gather(-start)?\(", hlo)
+    @test !occursin(r" (all-gather|all-to-all|all-reduce)(-start)?\(", hlo)
 
     return nothing
 end

@@ -306,18 +306,18 @@ function exchange!(operations, grid)
     return nothing
 end
 
-# Outside compiled code, the exchange is compiled where it is called, as kernels are
-macro compiled(call)
-    return esc(:(Reactant.within_compile() ? $call : Reactant.@jit compile_options = reactant_compile_options() $call))
+# Outside compiled code, the exchange on the grid is compiled where it is called, as kernels are
+macro compiled(grid, call)
+    return esc(:(Reactant.within_compile() ? $call : Reactant.@jit compile_options = reactant_compile_options(architecture($grid)) $call))
 end
 
 function Oceananigans.MultiRegion.interpolate_from_other_panel!(field, interpolation::ShardedInterpolation, levels, kernel!)
-    @compiled exchange!(((field, interpolation, levels, kernel!),), field.grid)
+    @compiled field.grid exchange!(((field, interpolation, levels, kernel!),), field.grid)
     return nothing
 end
 
 function Oceananigans.MultiRegion.interpolate_from_other_panel!(fields::Tuple, interpolation::ShardedInterpolation, levels)
-    @compiled exchange!(((fields, interpolation, levels, nothing),), first(fields).grid)
+    @compiled first(fields).grid exchange!(((fields, interpolation, levels, nothing),), first(fields).grid)
     return nothing
 end
 
@@ -406,7 +406,7 @@ operation(field, interpolation, levels, kernel!) = (field, interpolation, levels
 operation(fields::Tuple, interpolation, levels, kernel!) = (fields, interpolation, levels, nothing)
 
 function Oceananigans.MultiRegion.fill_grid_seams!(grid::ShardedYinYangGrid, fields, args, unowned_nodes, bounded)
-    @compiled fill_sharded_seams!(grid, fields, args, unowned_nodes, bounded)
+    @compiled grid fill_sharded_seams!(grid, fields, args, unowned_nodes, bounded)
     return nothing
 end
 

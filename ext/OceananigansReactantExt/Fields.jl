@@ -151,7 +151,7 @@ function BoundaryConditions.fill_halo_regions!(field::ShardedDistributedField, a
     if Reactant.within_compile()
         fill_sharded_halo_regions!(field, args, options)
     else
-        Reactant.@jit compile_options = reactant_compile_options() fill_sharded_halo_regions!(field, args, options)
+        Reactant.@jit compile_options = reactant_compile_options(architecture(field.grid)) fill_sharded_halo_regions!(field, args, options)
     end
     return nothing
 end

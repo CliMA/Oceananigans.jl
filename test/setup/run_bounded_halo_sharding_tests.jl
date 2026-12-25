@@ -8,7 +8,8 @@ using Oceananigans.OrthogonalSphericalShellGrids: RotatedLatitudeLongitudeGrid
 
 Reactant.set_default_backend("cpu")
 
-const compile_options = Base.get_extension(Oceananigans, :OceananigansReactantExt).reactant_compile_options()
+const OceananigansReactantExt = Base.get_extension(Oceananigans, :OceananigansReactantExt)
+const compile_options = OceananigansReactantExt.reactant_compile_options(Distributed(ReactantState(); partition = Partition(2, 2)))
 
 bounded_grid(arch, Nx, H) = RotatedLatitudeLongitudeGrid(arch, Float64; size = (Nx, 22, 4), halo = (H, H, 2), z = (0, 1),
                                                          topology = (Bounded, Bounded, Bounded), latitude = (-50, 50),

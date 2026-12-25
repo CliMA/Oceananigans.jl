@@ -14,6 +14,7 @@ Reactant.set_default_backend("cpu")
 const OceananigansReactantExt = Base.get_extension(Oceananigans, :OceananigansReactantExt)
 using .OceananigansReactantExt.MultiRegion: AllToAll, CheapestLayout, PointToPoint, SameLayout
 const compile_options = OceananigansReactantExt.reactant_compile_options()
+const sharded_compile_options = OceananigansReactantExt.reactant_compile_options(Distributed(ReactantState(); partition = Partition(2, 2)))
 
 tupled(fields) = fields isa Tuple ? fields : (fields,)
 panel_data(field, r) = parent(getregion(field.data, r))
@@ -73,7 +74,7 @@ function test_fills(make_cases, serial_grid, sharded_grid, immersed, rtol)
         @test all(maximum(abs, a .- b) > 0.1 for (a, b) in zip(before, all_panels(fields)))
     end
 
-    compiled_fill! = @compile compile_options = compile_options fill_and_bound!(sharded, sharded_bounded)
+    compiled_fill! = @compile compile_options = sharded_compile_options fill_and_bound!(sharded, sharded_bounded)
     test_messages(compiled_fill!, 2length(sharded) + length(sharded_bounded), immersed)
     compiled_fill!(sharded, sharded_bounded)
 
@@ -100,7 +101,7 @@ function test_seams(make_cases, serial_grid, sharded_grid, immersed, rtol)
     fill_together!(serial_together)
     @test all(a == b for (a, b) in zip(all_panels(serial), all_panels(serial_together)))
 
-    compiled_fill! = @compile compile_options = compile_options fill_together!(sharded)
+    compiled_fill! = @compile compile_options = sharded_compile_options fill_together!(sharded)
     test_messages(compiled_fill!, 1, immersed)
     compiled_fill!(sharded)
 
@@ -155,7 +156,7 @@ function test_transposed_fills(test_reverse_messages, make_cases, serial_grid, s
     v₀ = map(case -> copy.(panels(case)), v)
     fill_all!(v)
 
-    compiled_transposed_fill! = @compile compile_options = compile_options transposed_fill!(sharded_v, transposed, sharded_w)
+    compiled_transposed_fill! = @compile compile_options = sharded_compile_options transposed_fill!(sharded_v, transposed, sharded_w)
     test_reverse_messages(compiled_transposed_fill!, 4length(sharded_v))
     compiled_transposed_fill!(sharded_v, transposed, sharded_w)
 
@@ -252,7 +253,7 @@ end
         serial, sharded = tracer_and_velocities(serial_grid), tracer_and_velocities(sharded_grid)
         set_panels!(serial, sharded, smooth_values)
         fill_all!(serial)
-        compiled_fill! = @compile compile_options = compile_options fill_all!(sharded)
+        compiled_fill! = @compile compile_options = sharded_compile_options fill_all!(sharded)
         test_messages(compiled_fill!, 2length(sharded), false)
         compiled_fill!(sharded)
 
@@ -281,7 +282,7 @@ end
         set_panels!(serial, sharded, smooth_values)
         fill_all!(serial)
         bound_seam_halos!(first(serial))
-        compiled_fill! = @compile compile_options = compile_options fill_together!(sharded)
+        compiled_fill! = @compile compile_options = sharded_compile_options fill_together!(sharded)
         test_permutes(compiled_fill!, length(rounds))
         compiled_fill!(sharded)
 
@@ -350,7 +351,7 @@ function test_writes_between_layouts(arch)
         write!(expected, s₀)
         t, s = on(target, t₀), on(source, s₀)
         @test horizontal_slices(t) != horizontal_slices(s)
-        compiled_write! = @compile compile_options = compile_options write!(t, s)
+        compiled_write! = @compile compile_options = sharded_compile_options write!(t, s)
         compiled_write!(t, s)
         if name == :whole
             @test_broken Array(t) ≈ expected

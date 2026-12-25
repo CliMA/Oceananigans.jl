@@ -141,7 +141,7 @@ end
 fills_halos(grid, interpolation) = interpolation === yin_yang_interpolation(grid)
 
 Oceananigans.MultiRegion.interpolate_from_other_panel!(field::TracedYinYangField, interpolation::TracedInterpolation, levels, kernel!) =
-    @compiled interpolate_scalar!(field, interpolation, levels, kernel!, fills_halos(field.grid, interpolation))
+    @compiled field.grid interpolate_scalar!(field, interpolation, levels, kernel!, fills_halos(field.grid, interpolation))
 
 Oceananigans.MultiRegion.interpolate_from_other_panel!(fields::Tuple{TracedYinYangField, TracedYinYangField}, interpolation::TracedInterpolation, levels) =
-    @compiled interpolate_vector!(fields, interpolation, levels, fills_halos(first(fields).grid, interpolation))
+    @compiled first(fields).grid interpolate_vector!(fields, interpolation, levels, fills_halos(first(fields).grid, interpolation))
