@@ -169,8 +169,11 @@ end
 solve_in_place!(solver, ϕ, κ) = (solve!(ϕ, solver, ϕ, κ); nothing)
 solve_in_place!(solver, ϕ, κ, ψ) = (solve_in_place!(solver, ψ, κ); solve_in_place!(solver, ϕ, ψ))
 
+reactant_architecture(::Nothing) = ReactantState()
+reactant_architecture(partition) = Distributed(ReactantState(); partition)
+
 function test_vertical_solve(partition, Nz, solves)
-    serial, sharded = map((CPU(), Distributed(ReactantState(); partition))) do arch
+    serial, sharded = map((CPU(), reactant_architecture(partition))) do arch
         solver, ϕ, κ = vertical_system(arch, Nz)
         solves == 1 ? (solver, ϕ, κ) : (solver, ϕ, κ, CenterField(solver.grid))
     end
@@ -187,7 +190,7 @@ function test_vertical_solve(partition, Nz, solves)
     solve_in_place!(serial...)
     compiled_solve!(sharded...)
     ϕ = Array(parent(sharded[2]))
-    @test distinct_shards(parent(sharded[2])) == 4
+    isnothing(partition) || @test distinct_shards(parent(sharded[2])) == 4
     @test parent(serial[2]) != values[1]
     @test relative_error(ϕ, parent(serial[2])) < 1e-14   # the halos included, which the solve leaves as they are
     return count(r" collective-permute(-start)?\(", hlo)
@@ -209,7 +212,7 @@ end
 # Reverse mode against centered differences of the serial solve, along one direction in `κ` and one in `r`
 function test_vertical_solve_gradient(partition, Nz)
     serial_solver, serial_ϕ, serial_κ = vertical_system(CPU(), Nz)
-    solver, ϕ, κ = vertical_system(Distributed(ReactantState(); partition), Nz)
+    solver, ϕ, κ = vertical_system(reactant_architecture(partition), Nz)
     pattern(a, b, c) = [sin(a * i + b * j + c * k) for i in 1:64, j in 1:64, k in 1:Nz+8]
     κ₀, r₀, w₀, δκ, δr = abs.(pattern(1, 7, 31)), pattern(3, 5, 11), pattern(2, 13, 17), pattern(5, 3, 19), pattern(7, 2, 23)
     r, w, dκ, dr, dϕ = (CenterField(solver.grid) for _ in 1:5)
@@ -239,7 +242,7 @@ function test_vertical_solve_gradient(partition, Nz)
     return count(r" collective-permute(-start)?\(", hlo)
 end
 
-@testset "Vertical solves of a grid split by $partition" for partition in (Partition(2, 2), Partition(4, 1), Partition(1, 4))
+@testset "Vertical solves of a grid split by $partition" for partition in (nothing, Partition(2, 2), Partition(4, 1), Partition(1, 4))
     for solves in (1, 2)
         permutes = [test_vertical_solve(partition, Nz, solves) for Nz in (8, 24)]
         @info "Collective permutes of vertical solves with 8 and 24 levels" partition solves permutes
@@ -247,19 +250,19 @@ end
     end
 end
 
-@testset "Reverse mode of vertical solves of a grid split by $partition" for partition in (Partition(2, 2), Partition(1, 4))
+@testset "Reverse mode of vertical solves of a grid split by $partition" for partition in (nothing, Partition(2, 2), Partition(1, 4))
     permutes = [test_vertical_solve_gradient(partition, Nz) for Nz in (8, 24)]
     @info "Collective permutes of the gradient of a vertical solve with 8 and 24 levels" partition permutes
     @test permutes[1] == permutes[2]
 end
 
-# Only compiled solves of fields that are split between devices take the path above
+# Compiled solves take the path above, on one device and on several
 @testset "Which vertical solves are replaced" begin
     extension = Base.get_extension(Oceananigans, :OceananigansReactantExt)
-    sharded(arch) = first(vertical_system(arch, 8)) isa extension.Solvers.ShardedColumnSolver
-    @test !sharded(CPU())
-    @test !sharded(ReactantState())
-    @test sharded(Distributed(ReactantState(); partition = Partition(2, 2)))
+    replaced(arch) = first(vertical_system(arch, 8)) isa extension.Solvers.ColumnSolver
+    @test !replaced(CPU())
+    @test replaced(ReactantState())
+    @test replaced(Distributed(ReactantState(); partition = Partition(2, 2)))
 end
 
 # The substeps of a sea ice model fill halos inside a traced loop. Every array that the compiler moves out of the loop

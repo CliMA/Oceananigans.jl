@@ -2,13 +2,13 @@ module Solvers
 
 using KernelAbstractions: @index, @kernel
 
-using ..Architectures: AnyConcreteReactantArray, device_mesh, horizontal_axes
+using ..Architectures: AnyConcreteReactantArray, ShardedDistributed, device_mesh, horizontal_axes
 using ..Grids: ShardedGrid
 using ..MultiRegion: joined, pinned, plain
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: ReactantState, architecture
 using Oceananigans.Fields: Field
-using Oceananigans.Grids: BoundaryTopology, Flat, Periodic, ZDirection, halo_size
+using Oceananigans.Grids: AbstractGrid, BoundaryTopology, Flat, Periodic, ZDirection, halo_size
 using Oceananigans.Solvers: BatchedTridiagonalSolver, get_coefficient, permute_index, unpermute_index
 using Oceananigans.Utils: launch!, rewrap
 using Reactant: Ops, Reactant, TracedRArray, TracedUtils, unwrapped_eltype
@@ -63,12 +63,13 @@ function Oceananigans.Solvers.spectral_poisson_solve!(ϕc, b, λx, λy, λz, m, 
 end
 
 #####
-##### Vertical tridiagonal systems of fields that are split between devices
+##### Vertical tridiagonal systems
 #####
-##### Arrays are split with their halos, but the interior columns are split without them, so with more than two devices in a
-##### direction the two splits differ by a few columns. A sweep over the interior, whose levels are unrolled, would send those
-##### columns, and the neighbors that its coefficients read, once for each level. We therefore evaluate the coefficients
-##### of all levels first, and sweep whole arrays, halos included, which reads and writes only the own column.
+##### Fields that are split between devices are split with their halos, but the interior columns are split without them, so with
+##### more than two devices in a direction the two splits differ by a few columns. A sweep over the interior, whose levels
+##### are unrolled, would send those columns, and the neighbors that its coefficients read, once for each level. We therefore
+##### evaluate the coefficients of all levels first, and sweep whole arrays, halos included, which reads and writes only the
+##### own column.
 ##### In the halos the systems are identities, which leave the field as it is.
 #####
 ##### The sweep takes horizontal slices, and is a loop over blocks of levels, so that the program does not grow with the number
@@ -78,7 +79,8 @@ end
 ##### the operands of a barrier in the order of their dimensions, and would otherwise transpose whole fields.
 #####
 
-const ShardedColumnSolver = BatchedTridiagonalSolver{<:Any, <:Any, <:Any, <:Any, <:ShardedGrid, <:Any, <:ZDirection, Nothing}
+const SerialReactantGrid = AbstractGrid{<:Any, <:Any, <:Any, <:Any, <:ReactantState}
+const ColumnSolver = BatchedTridiagonalSolver{<:Any, <:Any, <:Any, <:Any, <:Union{SerialReactantGrid, ShardedGrid}, <:Any, <:ZDirection, Nothing}
 
 # The levels that one pass of the loops takes. With fewer, GPUs spend more time on launches; with more, the program grows.
 const LEVELS_PER_PASS = 7
@@ -115,7 +117,9 @@ end
 vertical_first(a) = plain(permutedims(a, (3, 2, 1)))
 
 # Arrays with the vertical dimension first, split between the devices as fields are. The compiler does not move work across this point.
-function separated(arch, arrays...)
+separated(::ReactantState, arrays...) = Ops.optimization_barrier(arrays...)
+
+function separated(arch::ShardedDistributed, arrays...)
     x, y = horizontal_axes(arch)
     return Ops.optimization_barrier(map(a -> pinned(a, device_mesh(arch), (nothing, y, x)), arrays)...)
 end
@@ -218,7 +222,7 @@ function sweep(lower, diagonal, upper, right_hand_side, levels)
     return ϕ
 end
 
-function Oceananigans.Solvers.solve!(ϕ::Field, solver::ShardedColumnSolver, rhs, args...)
+function Oceananigans.Solvers.solve!(ϕ::Field, solver::ColumnSolver, rhs, args...)
     generic = Tuple{Any, BatchedTridiagonalSolver, Any, Vararg{Any}}
     parent(ϕ) isa TracedRArray || return invoke(Oceananigans.Solvers.solve!, generic, ϕ, solver, rhs, args...)
     grid = solver.grid
