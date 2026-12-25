@@ -70,6 +70,12 @@ function test_datetime_netcdf_output(arch)
     @test ds["time"][Nt] == DateTime(2021, 2, 1)
 
     close(ds)
+
+    fts = FieldTimeSeries(filepath, "T"; architecture=arch)
+    @test length(fts.times) == Nt
+    @test fts.times[1] == DateTime(2021, 1, 1)
+    @test fts.times[Nt] == DateTime(2021, 2, 1)
+
     rm(filepath)
 
     return nothing
@@ -3965,6 +3971,12 @@ function test_netcdf_tripolar_grid_reconstruction(arch)
     @test Array(reconstructed.λᶜᶜᵃ[1:Nx, 1:Ny]) ≈ Array(grid.λᶜᶜᵃ[1:Nx, 1:Ny]) atol=1e-10
     @test Array(reconstructed.φᶜᶜᵃ[1:Nx, 1:Ny]) ≈ Array(grid.φᶜᶜᵃ[1:Nx, 1:Ny]) atol=1e-10
 
+    # A file written on a GPU reads back where there is none
+    NCDataset(filepath, "a") do ds
+        ds.group["underlying_grid_reconstruction_args"].attrib["architecture"] = "GPU()"
+    end
+    @test reconstruct_grid(filepath; architecture=CPU()) isa TripolarGrid
+
     rm(filepath)
     return nothing
 end
@@ -4137,6 +4149,14 @@ end
         @testset "Non-static vertical coordinate output [$A]" begin
             test_netcdf_rectilinear_mvd_output(arch)
             test_netcdf_abstract_vertical_coordinate_name(arch)
+        end
+
+        @testset "Asynchronous output [$A]" begin
+            test_asynchronous_output(NetCDFWriter, arch)
+
+            for FT in (Float32, Float64)
+                test_output_buffer_reuse(NetCDFWriter, arch, FT)
+            end
         end
     end
 

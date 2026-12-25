@@ -1,15 +1,12 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
-using TimesDates: TimeDate
-using Oceananigans.Diagnostics: erroring_NaNChecker!
-
-import Oceananigans.Simulations: finalize!, initialize!
-
+using Dates: DateTime
+using Oceananigans.Advection: cell_advection_timescale
+using Oceananigans.Diagnostics: erroring_NaNChecker!, cell_diffusion_timescale
 using Oceananigans.Simulations:
     stop_iteration_exceeded, stop_time_exceeded, wall_time_limit_exceeded,
     TimeStepWizard, new_time_step, reset!
-
-using Dates: DateTime
+using TimesDates: TimeDate
 
 initialization_logs = ((:info, "Initializing simulation..."),
                        (:info, r"simulation initialization complete \("))
@@ -92,6 +89,12 @@ function run_basic_simulation_tests(arch)
 
     # Just make sure we can construct a simulation without any errors.
     @test simulation isa Simulation
+
+    for FT in (Float32, Float64)
+        FT_grid = RectilinearGrid(arch, FT, size=(1, 1, 1), extent=(1, 1, 1))
+        FT_simulation = Simulation(NonhydrostaticModel(FT_grid), Δt=3, stop_iteration=1)
+        @test eltype(FT_simulation) == FT
+    end
 
     simulation.running = true
     @test_logs stop_iteration_exceeded(simulation)
@@ -278,6 +281,17 @@ end
     end
 end
 
+@testset "Cell advection and diffusion time scales of a Simulation" begin
+    for arch in archs
+        grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
+        model = HydrostaticFreeSurfaceModel(grid; closure=ScalarDiffusivity(ν=1))
+        set!(model, u=1)
+        simulation = Simulation(model, Δt=1, stop_iteration=1)
+        @test cell_advection_timescale(simulation) == cell_advection_timescale(model)
+        @test cell_diffusion_timescale(simulation) == cell_diffusion_timescale(model)
+    end
+end
+
 mutable struct InitializedFinalized
     initialized :: Bool
     finalized :: Bool
@@ -285,12 +299,12 @@ end
 
 (::InitializedFinalized)(sim) = nothing
 
-function initialize!(infi::InitializedFinalized, sim)
+function Oceananigans.Simulations.initialize!(infi::InitializedFinalized, sim)
     infi.initialized = true
     return nothing
 end
 
-function finalize!(infi::InitializedFinalized, sim)
+function Oceananigans.Simulations.finalize!(infi::InitializedFinalized, sim)
     infi.finalized = true
     return nothing
 end

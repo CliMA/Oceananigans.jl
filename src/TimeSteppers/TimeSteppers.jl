@@ -4,30 +4,35 @@ export
     QuasiAdamsBashforth2TimeStepper,
     RungeKutta3TimeStepper,
     SplitRungeKuttaTimeStepper,
+    ModifiedRungeKutta4TimeStepper,
+    SSPRungeKutta3TimeStepper,
     time_step!,
     Clock,
     convert_time,
     AbstractTimeDiscretization,
     ExplicitTimeDiscretization,
+    IMEXTimeDiscretization,
     VerticallyImplicitTimeDiscretization,
     AdaptiveVerticallyImplicitDiscretization,
     time_discretization
 
 using Adapt: Adapt
-using DocStringExtensions: TYPEDSIGNATURES
 using KernelAbstractions: @index, @kernel
 
 using Oceananigans: Oceananigans, AbstractModel, fields, initialize!, prognostic_fields
 using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: BoundaryConditions, cache_boundary_conditions!, initialize_boundary_conditions!
 using Oceananigans.Fields: Fields
+using Oceananigans.Grids: Center
+using Oceananigans.Operators: σ⁻¹ⁿ
 using Oceananigans.Units: Units
 using Oceananigans.Utils: @apply_regionally,
                           AbstractTimeDiscretization,
                           AdaptiveVerticallyImplicitDiscretization,
                           ExplicitTimeDiscretization,
+                          IMEXTimeDiscretization,
                           VerticallyImplicitTimeDiscretization,
-                          kernel_time_step
+                          kernel_time_step, SIGNATURES, TYPEDSIGNATURES
 
 """
     abstract type AbstractTimeStepper
@@ -46,6 +51,9 @@ step_closure_prognostics!(model, Δt::Number) = nothing
 
 # Reconcile auxiliary state with prognostic fields (fallback is a no-op).
 reconcile_state!(model) = nothing
+
+# Update the auxiliary state of a model whose time-stepping state was restored or carried over from a previous run
+update_restored_state!(model) = update_state!(model)
 
 # The exterior states of open boundaries are prognostic, like the fields they belong to
 BoundaryConditions.cache_boundary_conditions!(model::AbstractModel{<:AbstractTimeStepper}) = @apply_regionally cache_boundary_conditions!(prognostic_fields(model), model.clock, fields(model))
@@ -92,6 +100,7 @@ include("clock.jl")
 include("quasi_adams_bashforth_2.jl")
 include("runge_kutta_3.jl")
 include("split_runge_kutta.jl")
+include("ssp_runge_kutta_3.jl")
 
 """
 $(TYPEDSIGNATURES)
@@ -123,15 +132,15 @@ const SplitRungeKuttaName = Union{Val{:SplitRungeKutta2}, Val{:SplitRungeKutta3}
 
 for stages in 2:5
     coefficients = Tuple(stages:-1:1)
-    @eval TimeStepper(::Val{Symbol(:SplitRungeKutta, $stages)}, args...; kwargs...) =
-              SplitRungeKuttaTimeStepper(args...; coefficients=$coefficients, kwargs...)
+    @eval TimeStepper(::Val{Symbol(:SplitRungeKutta, $stages)}, args...; kwargs...) = SplitRungeKuttaTimeStepper(args...; coefficients=$coefficients, kwargs...)
 end
 
-TimeStepper(ts::SplitRungeKuttaTimeStepper, grid, prognostic_fields; kw...) =
-    SplitRungeKuttaTimeStepper(grid, prognostic_fields; coefficients=ts.β, kw...)
+TimeStepper(::Val{:SSPRungeKutta3}, args...; kwargs...) = SSPRungeKutta3TimeStepper(args...; kwargs...)
 
-TimeStepper(ts::QuasiAdamsBashforth2TimeStepper, grid, prognostic_fields; kw...) =
-    QuasiAdamsBashforth2TimeStepper(grid, prognostic_fields; χ=ts.χ, kw...)
+# The four-stage composition damped for split-explicit use
+TimeStepper(::Val{:ModifiedRungeKutta4}, args...; kwargs...)                     = ModifiedRungeKutta4TimeStepper(args...; kwargs...)
+TimeStepper(ts::SplitRungeKuttaTimeStepper, grid, prognostic_fields; kw...)      = SplitRungeKuttaTimeStepper(grid, prognostic_fields; coefficients=ts.β, kw...)
+TimeStepper(ts::QuasiAdamsBashforth2TimeStepper, grid, prognostic_fields; kw...) = QuasiAdamsBashforth2TimeStepper(grid, prognostic_fields; χ=ts.χ, kw...)
 
 function first_time_step!(model::AbstractModel, Δt)
     initialize!(model)

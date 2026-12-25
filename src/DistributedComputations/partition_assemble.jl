@@ -1,6 +1,5 @@
-using Oceananigans.Fields: Field
-
 using Oceananigans.Architectures: on_architecture
+using Oceananigans.Fields: Field
 
 #####
 ##### Host-staged communication, for MPI libraries that are not GPU-aware
@@ -28,6 +27,9 @@ function all_reduce(op, val::GPUArraysCore.AbstractGPUArray, arch::Distributed)
     stages_communication_through_host(arch) || return MPI.Allreduce(val, op, arch.communicator)
     return on_architecture(child_architecture(arch), MPI.Allreduce(Array(val), op, arch.communicator))
 end
+
+# MPI reads device buffers outside the device's stream, so the device must finish first.
+synchronize_before_reduction!(arch::Distributed) = sync_device!(arch)
 
 all_reduce!(op, val, arch::Distributed) = MPI.Allreduce!(val, op, arch.communicator)
 all_reduce!(op, val, arch) = val
