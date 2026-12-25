@@ -106,6 +106,18 @@ end
     test_integer_fold(Partition(2, 2))
 end
 
+# An operation is stored in a field without boundary conditions before it is reduced
+@testset "Reductions of an operation on a sharded TripolarGrid" begin
+    serial, sharded = map((CPU(), Distributed(ReactantState(); partition = Partition(2, 2)))) do arch
+        grid = TripolarGrid(arch; size = (40, 40, 4), halo = (4, 4, 4), z = (-1000, 0))
+        field = CenterField(grid)
+        copyto!(parent(field), collect(reshape(1.0:length(parent(field)), size(parent(field)))))
+        operation = 2 * field
+        [maximum(identity, operation), minimum(identity, operation), sum(identity, operation)]
+    end
+    @test sharded ≈ serial
+end
+
 # The first and the last tile of a periodic direction exchange their halos by collective permutes, however many tiles
 # lie between them
 function test_periodic_halos(partition, topology)

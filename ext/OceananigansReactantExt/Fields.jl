@@ -145,6 +145,8 @@ DistributedComputations.fill_corners!(c, ::Sharding.Mesh, arch, grid, buffers; k
 # Outside compiled code, a fill is compiled as a whole. Kernels that are compiled one by one use the default
 # `shardy_passes`, which fail on the messages of the north fold of a `TripolarGrid`.
 function BoundaryConditions.fill_halo_regions!(field::ShardedDistributedField, args::Vararg{Any, N}; kwargs...) where N
+    # The operand of a reduction is stored in a field without boundary conditions, which has no halos to fill
+    isnothing(field.boundary_conditions) && return nothing
     options = NamedTuple(kwargs)
     if Reactant.within_compile()
         fill_sharded_halo_regions!(field, args, options)
