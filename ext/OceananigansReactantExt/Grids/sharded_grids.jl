@@ -56,6 +56,19 @@ function shard_vertical_discretization(arch, z::MutableVerticalDiscretization)
     return MutableVerticalDiscretization(replicated_vertical_arrays(arch, z)..., horizontal_arrays...)
 end
 
+# Any other vertical coordinate, through its `Adapt.adapt_structure`: columns are copied to every device, and arrays over
+# the horizontal grid, such as the height of the terrain, are split like horizontal fields
+struct VerticalCoordinateSharding{A}
+    arch :: A
+end
+
+is_column(a) = ndims(a) == 1 || (size(a, 1) == 1 && size(a, 2) == 1)
+
+Adapt.adapt_storage(to::VerticalCoordinateSharding, a::AbstractArray) =
+    maybe_shard(a, is_column(a) ? replicated(to.arch) : horizontal_sharding(to.arch))
+
+shard_vertical_discretization(arch, z::AbstractVerticalCoordinate) = Adapt.adapt(VerticalCoordinateSharding(arch), z)
+
 # XLA's SpmdPartitioner sizes each sharded dimension independently to `cld(D, R)` per rank.
 # When `R > extra` and `cld(N, R) != cld(N + extra, R)` (including every `N % R == 0`),
 # interior tensors of length `N` and haloed tensors of length `N + extra` get different

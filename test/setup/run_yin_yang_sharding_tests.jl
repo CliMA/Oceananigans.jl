@@ -2,12 +2,12 @@
 ENV["XLA_FLAGS"] = "--xla_force_host_platform_device_count=4"
 
 using Reactant, CUDA, Enzyme, Oceananigans, Random, Test
-using Oceananigans.Architectures: ReactantState, on_architecture
+using Oceananigans.Architectures: Adapt, ReactantState, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Grids: with_halo
+using Oceananigans.Grids: AbstractVerticalCoordinate, with_halo
 using Oceananigans.MultiRegion: all_levels, bound_seam_halos!, fill_seams!, fill_unowned_nodes!, interpolate_from_other_panel!,
                                 owned_weights, unowned_node_interpolation, yin_yang_interpolation, _bound_yin_yang_scalar!
-using Oceananigans.Utils: getregion
+using Oceananigans.Utils: StaticStridesOffsetArray, getregion
 
 Reactant.set_default_backend("cpu")
 
@@ -181,6 +181,34 @@ tracer_and_velocities(grid) = (CenterField(grid), velocities(grid, Center))
 
 fields_at_every_location(grid) = (prognostic_fields(grid)..., velocities(grid, Nothing), XFaceField(grid), YFaceField(grid),
                                   ZFaceField(grid), Field{Face, Face, Center}(grid))
+
+# A vertical coordinate that only the package defining it knows, with the height of the terrain
+struct TerrainCoordinate{F, C, H} <: AbstractVerticalCoordinate
+    faces :: F
+    decay :: C
+    height :: H
+end
+
+Adapt.adapt_structure(to, z::TerrainCoordinate) =
+    TerrainCoordinate(Adapt.adapt(to, z.faces), Adapt.adapt(to, z.decay), Adapt.adapt(to, z.height))
+
+@testset "Vertical coordinate of another package over $px × $py devices" for (px, py) in ((2, 2), (4, 1), (1, 4))
+    arch = Distributed(ReactantState(); partition = Partition(px, py))
+    nx, ny, Hx, Hy = 24, 32, 3, 4   # nx and ny include the halos
+    z = TerrainCoordinate(StaticStridesOffsetArray(collect(0.0:4.0), -1),
+                          StaticStridesOffsetArray(rand(1, 1, 5), 0, 0, -1),
+                          StaticStridesOffsetArray(rand(nx, ny, 1), -Hx, -Hy, 0))
+    sharded = OceananigansReactantExt.Grids.shard_vertical_discretization(arch, z)
+    @test sharded isa TerrainCoordinate
+
+    for name in fieldnames(TerrainCoordinate)
+        a, b = getfield(z, name), getfield(sharded, name)
+        @test axes(a) == axes(b)
+        @test Array(parent(b)) == parent(a)
+        @test distinct_shards(parent(b)) == (name === :height ? 4 : 1)
+    end
+    @test all(length.(slices) == (nx ÷ px, ny ÷ py) for slices in horizontal_slices(parent(sharded.height)))
+end
 
 @testset "Exchange between the panels of a sharded YinYangGrid" begin
     sharded_arch = Distributed(ReactantState(); partition = Partition(2, 2))
