@@ -854,6 +854,82 @@ end
     @test_logs TripolarGrid(arch1; size = (12, 12, 2), halo = (4, 4, 4))
 end
 
+@testset "MultiRegionField Adapt.parent_type and tracing on ReactantState" begin
+    grid = RectilinearGrid(ReactantState(); size = (8, 4, 2), extent = (1, 1, 1))
+    mrg = Oceananigans.MultiRegion.MultiRegionGrid(grid; partition = Oceananigans.MultiRegion.XPartition(2))
+    c = CenterField(mrg)
+    @test Adapt.parent_type(typeof(c)) === typeof(c)
+
+    set!(c, 1)
+    increment_regions!(f) = (for r in 1:length(f.grid); parent(Oceananigans.MultiRegion.getregion(f, r)) .+= 1; end; nothing)
+    compiled_inc! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) increment_regions!(c)
+    compiled_inc!(c)
+    for r in 1:length(mrg)
+        @test all(Array(interior(c[r])) .== 2)
+    end
+end
+
+@testset "Reductions of conditioned and multi-region operations on ReactantState" begin
+    llg_cpu = LatitudeLongitudeGrid(CPU(); size = (8, 6, 4), longitude = (0, 360), latitude = (-60, 60), z = (-1000, 0))
+    llg_r = LatitudeLongitudeGrid(ReactantState(); size = (8, 6, 4), longitude = (0, 360), latitude = (-60, 60), z = (-1000, 0))
+    bottom(λ, φ) = -500 + 200 * cosd(λ) * cosd(φ)
+    ibg_cpu = ImmersedBoundaryGrid(llg_cpu, GridFittedBottom(bottom))
+    ibg_r = ImmersedBoundaryGrid(llg_r, GridFittedBottom(bottom))
+
+    c_cpu = CenterField(ibg_cpu)
+    c_r = CenterField(ibg_r)
+    set!(c_cpu, (λ, φ, z) -> 1 + sind(λ) + z / 1000)
+    set!(c_r, (λ, φ, z) -> 1 + sind(λ) + z / 1000)
+
+    @test sum(c_r) ≈ sum(c_cpu)
+    @test maximum(c_r) ≈ maximum(c_cpu)
+    @test minimum(c_r) ≈ minimum(c_cpu)
+    @test mean(c_r) ≈ mean(c_cpu)
+
+    ∫c_cpu = Field(Integral(c_cpu))
+    ∫c_r = Field(Integral(c_r))
+    @test Array(interior(∫c_r)) ≈ Array(interior(∫c_cpu))
+
+    @test minimum_xspacing(ibg_r) ≈ minimum_xspacing(ibg_cpu)
+    @test minimum_yspacing(ibg_r) ≈ minimum_yspacing(ibg_cpu)
+    @test minimum_zspacing(ibg_r) ≈ minimum_zspacing(ibg_cpu)
+
+    # Single panel of a MultiRegionGrid has connected halos that cannot be filled standalone;
+    # non-uniform spacings produce a KernelFunctionOperation (`ReactantOperation`).
+    x = [0, 1, 3, 6, 10, 15, 21, 28, 36]
+    y = [0, 1, 3, 6, 10]
+    z = [0, 1, 3]
+    mrg_cpu = Oceananigans.MultiRegion.MultiRegionGrid(RectilinearGrid(CPU(); size = (8, 4, 2), x, y, z);
+                                                       partition = Oceananigans.MultiRegion.XPartition(2))
+    mrg_r = Oceananigans.MultiRegion.MultiRegionGrid(RectilinearGrid(ReactantState(); size = (8, 4, 2), x, y, z);
+                                                     partition = Oceananigans.MultiRegion.XPartition(2))
+    @test minimum_xspacing(mrg_r) ≈ minimum_xspacing(mrg_cpu)
+    @test minimum_yspacing(mrg_r) ≈ minimum_yspacing(mrg_cpu)
+    @test minimum_zspacing(mrg_r) ≈ minimum_zspacing(mrg_cpu)
+end
+
+@testset "cpu_interpolating_time_indices on ReactantState with traced vector times" begin
+    grid = RectilinearGrid(ReactantState(); size = (2, 2, 2), extent = (1, 1, 1))
+    cpu_grid = on_architecture(CPU(), grid)
+    times = [0.0, 1000.0, 7200.0]
+
+    time_indices(fts, t) = cpu_interpolating_time_indices(architecture(fts), fts.times, fts.time_indexing, t)
+
+    for time_indexing in (Clamp(), Cyclical())
+        fts = FieldTimeSeries{Center, Center, Center}(grid, times; time_indexing)
+        cpu_fts = FieldTimeSeries{Center, Center, Center}(cpu_grid, times; time_indexing)
+        compiled_indices = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) time_indices(fts, Reactant.ConcreteRNumber(0.0))
+
+        for t in (-100.0, 0.0, 500.0, 4100.0, 9000.0)
+            r_interp = compiled_indices(fts, Reactant.ConcreteRNumber(t))
+            cpu_interp = time_indices(cpu_fts, t)
+            @test Reactant.to_number(r_interp.fractional_index) ≈ cpu_interp.fractional_index
+            @test Reactant.to_number(r_interp.first_index) == cpu_interp.first_index
+            @test Reactant.to_number(r_interp.second_index) == cpu_interp.second_index
+        end
+    end
+end
+
 const traced_time_step_type = Ref{Any}()
 
 # The type of the step the time steppers hand to their kernels, as seen while a step is traced

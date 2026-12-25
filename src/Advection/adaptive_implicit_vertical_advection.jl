@@ -148,6 +148,7 @@ end
 @inline function update_advection!(scheme, model, tracer)
     update_adaptive_timestep!(scheme, model)
     update_bounds_preserving_limiter!(scheme, model, tracer)
+    update_flux_limiter!(scheme, model, tracer)
     return nothing
 end
 
