@@ -63,9 +63,10 @@ The `outputs` can be a `Dict` or `NamedTuple` where each `label` is a symbol or 
 - An `AbstractOperation` or `Reduction` (e.g., `Average(model.tracers.T, dims=(1, 2))`)
 - A `WindowedTimeAverage` or `TimeDerivative` of any of the above
 - `LagrangianParticles` for particle tracking data
+- [`StationColumns`](@ref) for columns at scattered horizontal indices
 - A function `f(model)` that returns data to be written to disk
 
-If any `outputs` are not `AbstractField`, `AbstractOperation`, `Reduction`, or `LagrangianParticles`,
+If any `outputs` are not `AbstractField`, `AbstractOperation`, `Reduction`, `LagrangianParticles`, or `StationColumns`,
 their spatial `dimensions` must be provided as a `Dict` or `NamedTuple` mapping output names to
 dimension name tuples.
 

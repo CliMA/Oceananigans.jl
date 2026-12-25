@@ -111,7 +111,7 @@ export
     CFL, AdvectiveCFL, DiffusiveCFL,
 
     # Output writers
-    NetCDFWriter, JLD2Writer, ZarrWriter, Checkpointer, TimeDerivative,
+    NetCDFWriter, JLD2Writer, ZarrWriter, Checkpointer, TimeDerivative, StationColumns,
     TimeInterval, IterationInterval, WallTimeInterval, AveragedTimeInterval, ConsecutiveIterations,
     PrecedingIterations, TimeOffset,
     SpecifiedTimes, FileSizeLimit, AndSchedule, OrSchedule, written_names,

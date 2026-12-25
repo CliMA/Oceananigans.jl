@@ -365,6 +365,7 @@ initialize_nc_file(ow::NetCDFWriter, model) = initialize_nc_file(model,
 materialize_output(func, model) = func(model)
 materialize_output(field::AbstractField, model) = field
 materialize_output(particles::LagrangianParticles, model) = particles
+materialize_output(output::StationColumns, model) = output
 materialize_output(output::WindowedTimeAverage{<:AbstractField}, model) = output
 materialize_output(output::TimeFilteredOutput, model) = output
 
@@ -427,6 +428,34 @@ function define_output_variable!(model, dataset, output::LagrangianParticles, ou
     return nothing
 end
 
+""" Defines the `station` dimension, the variables that describe the stations, and an empty variable for each field. """
+function define_output_variable!(model, dataset, output::StationColumns, output_name; array_type, deflatelevel, attrib,
+                                 dimension_name_generator, dimension_type, grid_index=nothing, kwargs...)
+
+    defDim(dataset, "station", length(output.i))
+
+    for (name, values) in pairs(output.stations)
+        defVar(dataset, "station_$name", collect(values), ("station",))
+    end
+
+    for (name, field) in pairs(output.fields)
+        dims = ("station",)
+
+        if ndims(output.columns[name]) == 2
+            k = output.vertical_indices[name]
+            z = rnodes(output.grid, instantiated_location(field)...; indices=k)
+            z_name = last(field_dimensions(field, dimension_name_generator; grid_index))
+            z_name = resolve_windowed_dim_name(dataset, z_name, k, z, dimension_type)
+            create_spatial_dimensions!(dataset, Dict(z_name => z), Dict(); dimension_type)
+            dims = ("station", z_name)
+        end
+
+        defVar(dataset, string(name), eltype(array_type), (dims..., "time"); deflatelevel, attrib=add_location_attribute!(attrib, field))
+    end
+
+    return nothing
+end
+
 #####
 ##### Write output
 #####
@@ -455,6 +484,15 @@ end
 function write_time_dependent_output!(ds, output::LagrangianParticles, data, time_index, name)
     for (particle_field, vals) in pairs(data)
         ds[string(particle_field)][:, time_index] = vals
+    end
+
+    return nothing
+end
+
+function write_time_dependent_output!(ds, ::StationColumns, data, time_index, output_name)
+    for (name, columns) in pairs(data)
+        colons = ntuple(_ -> :, ndims(columns))
+        ds[string(name)][colons..., time_index] = columns
     end
 
     return nothing
