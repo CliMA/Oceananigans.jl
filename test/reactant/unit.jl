@@ -850,3 +850,42 @@ end
         @test all(Array(interior(c[r])) .== 2)
     end
 end
+
+@testset "Reductions of conditioned and multi-region operations on ReactantState" begin
+    llg_cpu = LatitudeLongitudeGrid(CPU(); size = (8, 6, 4), longitude = (0, 360), latitude = (-60, 60), z = (-1000, 0))
+    llg_r = LatitudeLongitudeGrid(ReactantState(); size = (8, 6, 4), longitude = (0, 360), latitude = (-60, 60), z = (-1000, 0))
+    bottom(λ, φ) = -500 + 200 * cosd(λ) * cosd(φ)
+    ibg_cpu = ImmersedBoundaryGrid(llg_cpu, GridFittedBottom(bottom))
+    ibg_r = ImmersedBoundaryGrid(llg_r, GridFittedBottom(bottom))
+
+    c_cpu = CenterField(ibg_cpu)
+    c_r = CenterField(ibg_r)
+    set!(c_cpu, (λ, φ, z) -> 1 + sind(λ) + z / 1000)
+    set!(c_r, (λ, φ, z) -> 1 + sind(λ) + z / 1000)
+
+    @test sum(c_r) ≈ sum(c_cpu)
+    @test maximum(c_r) ≈ maximum(c_cpu)
+    @test minimum(c_r) ≈ minimum(c_cpu)
+    @test mean(c_r) ≈ mean(c_cpu)
+
+    ∫c_cpu = Field(Integral(c_cpu))
+    ∫c_r = Field(Integral(c_r))
+    @test Array(interior(∫c_r)) ≈ Array(interior(∫c_cpu))
+
+    @test minimum_xspacing(ibg_r) ≈ minimum_xspacing(ibg_cpu)
+    @test minimum_yspacing(ibg_r) ≈ minimum_yspacing(ibg_cpu)
+    @test minimum_zspacing(ibg_r) ≈ minimum_zspacing(ibg_cpu)
+
+    # Single panel of a MultiRegionGrid has connected halos that cannot be filled standalone;
+    # non-uniform spacings produce a KernelFunctionOperation (`ReactantOperation`).
+    x = [0, 1, 3, 6, 10, 15, 21, 28, 36]
+    y = [0, 1, 3, 6, 10]
+    z = [0, 1, 3]
+    mrg_cpu = Oceananigans.MultiRegion.MultiRegionGrid(RectilinearGrid(CPU(); size = (8, 4, 2), x, y, z);
+                                                       partition = Oceananigans.MultiRegion.XPartition(2))
+    mrg_r = Oceananigans.MultiRegion.MultiRegionGrid(RectilinearGrid(ReactantState(); size = (8, 4, 2), x, y, z);
+                                                     partition = Oceananigans.MultiRegion.XPartition(2))
+    @test minimum_xspacing(mrg_r) ≈ minimum_xspacing(mrg_cpu)
+    @test minimum_yspacing(mrg_r) ≈ minimum_yspacing(mrg_cpu)
+    @test minimum_zspacing(mrg_r) ≈ minimum_zspacing(mrg_cpu)
+end
