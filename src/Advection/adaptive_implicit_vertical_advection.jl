@@ -148,6 +148,7 @@ end
 @inline function update_advection!(scheme, model, tracer)
     update_adaptive_timestep!(scheme, model)
     update_bounds_preserving_limiter!(scheme, model, tracer)
+    update_flux_limiter!(scheme, model, tracer)
     return nothing
 end
 
@@ -157,9 +158,12 @@ update_adaptive_timestep!(scheme::FluxFormAdvection, model) = update_adaptive_ti
 
 @inline function update_adaptive_timestep!(scheme::AdaptiveImplicitVerticalAdvection, model)
     td = TimeSteppers.time_discretization(scheme)
-    td.Δt[] = adaptive_advection_timestep(model.timestepper, model.clock)
+    set_adaptive_timestep!(td.Δt, adaptive_advection_timestep(model.timestepper, model.clock))
     return nothing
 end
+
+# An architecture that keeps the step on a device decides how a new one replaces it
+@inline set_adaptive_timestep!(Δt, new_Δt) = Δt[] = new_Δt
 
 # Δτ of the *next* substep, so that wᵉ in Gⁿ matches the next wⁱ.
 @inline adaptive_advection_timestep(timestepper, clock) = clock.last_Δt

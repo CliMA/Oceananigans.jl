@@ -6,7 +6,8 @@ using Oceananigans: Oceananigans
 using Oceananigans.AbstractOperations: AbstractOperation, Average
 using Oceananigans.Architectures: CPU, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: Field, ReducedAbstractField, ScannedComputedField, compute!, copyable_fields, interior, interpolate!, set!
+using Oceananigans.Fields: Field, MaximumReduction, MinimumReduction, ReducedAbstractField, ScannedComputedField,
+                           compute!, copyable_fields, initialize_reduced_field!, interior, interpolate!, set!
 using Reactant: Reactant
 
 const ReactantField{LX, LY, LZ, O} = Field{LX, LY, LZ, O, <:ReactantGrid}
@@ -101,25 +102,31 @@ function Oceananigans.Fields.set_to_field!(u::ReactantField, v::ReactantField)
 end
 
 # Reactant reduces its own arrays natively, but has currently no path for a lazy `AbstractOperation`.
-# We materialize the Field here: this isn't ideal but works until we have a better solution in Reactant
+# We materialize the Field here: this isn't ideal but works until we have a better solution in Reactant.
+# A reduction reads only the interior, so the Field has no boundary conditions and fills no halos.
 for reduction in (:sum, :maximum, :minimum, :all, :any, :prod)
 
     reduction! = Symbol(reduction, '!')
 
     @eval begin
         Base.$(reduction!)(f::Function, r::ReducedAbstractField, a::ReactantOperation; kwargs...) =
-            Base.$(reduction!)(f, r, Field(a); kwargs...)
+            Base.$(reduction!)(f, r, Field(a; boundary_conditions = nothing); kwargs...)
 
         Base.$(reduction!)(r::ReducedAbstractField, a::ReactantOperation; kwargs...) =
-            Base.$(reduction!)(r, Field(a); kwargs...)
+            Base.$(reduction!)(r, Field(a; boundary_conditions = nothing); kwargs...)
 
-        Base.$(reduction!)(f, r::AbstractArray, a::ReactantOperation; kwargs...) =
-            Base.$(reduction!)(f, r, Field(a); kwargs...)
+        Base.$(reduction!)(f::Function, r::AbstractArray, a::ReactantOperation; kwargs...) =
+            Base.$(reduction!)(f, r, Field(a; boundary_conditions = nothing); kwargs...)
 
         Base.$(reduction)(f::Function, a::ReactantOperation; kwargs...) =
-            Base.$(reduction)(f, Field(a); kwargs...)
+            Base.$(reduction)(f, Field(a; boundary_conditions = nothing); kwargs...)
     end
 end
+
+# `maximum` and `minimum` start from a slice of their operand, which is materialized for that as well
+Oceananigans.Fields.initialize_reduced_field!(reduction::Union{MaximumReduction, MinimumReduction}, f,
+                                              r::ReducedAbstractField, a::ReactantOperation) =
+    initialize_reduced_field!(reduction, f, r, Field(a; boundary_conditions = nothing))
 
 # An average computed outside a compiled program divides its sum over the whole array, which Reactant
 # broadcasts: the interior is a `SubArray`, and a broadcast into it falls back to Base's, which
