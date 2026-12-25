@@ -8,9 +8,10 @@
     δU = zero(grid)
     δV = zero(grid)
 
+    # A mask that multiplies makes XLA compute the rows on walls apart, with messages between the devices of a sharded grid
     for k in 1:grid.Nz
-        @inbounds δU += Δzᶠᶜᶜ(i, j, k, grid) * (u[i, j, k] - u⁻[i, j, k]) * !peripheral_node(i, j, k, grid, locU...)
-        @inbounds δV += Δzᶜᶠᶜ(i, j, k, grid) * (v[i, j, k] - v⁻[i, j, k]) * !peripheral_node(i, j, k, grid, locV...)
+        @inbounds δU += Δzᶠᶜᶜ(i, j, k, grid) * ifelse(peripheral_node(i, j, k, grid, locU...), zero(grid), u[i, j, k] - u⁻[i, j, k])
+        @inbounds δV += Δzᶜᶠᶜ(i, j, k, grid) * ifelse(peripheral_node(i, j, k, grid, locV...), zero(grid), v[i, j, k] - v⁻[i, j, k])
     end
 
     @inbounds Gᵁ[i, j, 1] = δU / Δt
