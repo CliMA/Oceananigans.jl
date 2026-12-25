@@ -315,9 +315,9 @@ const MRG = MultiRegionGrid
 @inline multiregion_split_explicit_halos(old_halos, step_halo, ::XPartition) = (max(step_halo, old_halos[1]), old_halos[2], old_halos[3])
 @inline multiregion_split_explicit_halos(old_halos, step_halo, ::YPartition) = (old_halos[1], max(step_halo, old_halos[2]), old_halos[3])
 
-function SplitExplicitFreeSurfaces.maybe_extend_halos(TX, TY, grid::MultiRegionGrids, substepping::FixedSubstepNumber; stages = 1)
+function SplitExplicitFreeSurfaces.maybe_extend_halos(TX, TY, grid::MultiRegionGrids, substepping::FixedSubstepNumber; stages = 1, substeps_per_exchange = typemax(Int))
     old_halos = halo_size(grid)
-    step_halo = stages * length(substepping.averaging_weights) + 2
+    step_halo = SplitExplicitFreeSurfaces.substep_halo(substepping, stages, substeps_per_exchange)
 
     new_halos = multiregion_split_explicit_halos(old_halos, step_halo, grid.partition)
 

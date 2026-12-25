@@ -450,9 +450,9 @@ radius(mrg::ConformalCubedSphereGridOfSomeKind) = first(mrg).radius
 
 Grids.grid_name(mrg::ConformalCubedSphereGridOfSomeKind) = "ConformalCubedSphereGrid"
 
-function SplitExplicitFreeSurfaces.maybe_extend_halos(TX, TY, grid::ConformalCubedSphereGridOfSomeKind, substepping::FixedSubstepNumber; stages = 1)
+function SplitExplicitFreeSurfaces.maybe_extend_halos(TX, TY, grid::ConformalCubedSphereGridOfSomeKind, substepping::FixedSubstepNumber; stages = 1, substeps_per_exchange = typemax(Int))
     old_halos = halo_size(grid)
-    step_halo = stages * length(substepping.averaging_weights) + 2
+    step_halo = SplitExplicitFreeSurfaces.substep_halo(substepping, stages, substeps_per_exchange)
 
     Hx = TX() isa ConnectedTopology ? max(step_halo, old_halos[1]) : old_halos[1]
     Hy = TY() isa ConnectedTopology ? max(step_halo, old_halos[2]) : old_halos[2]
