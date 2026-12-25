@@ -854,6 +854,21 @@ end
     @test_logs TripolarGrid(arch1; size = (12, 12, 2), halo = (4, 4, 4))
 end
 
+@testset "MultiRegionField Adapt.parent_type and tracing on ReactantState" begin
+    grid = RectilinearGrid(ReactantState(); size = (8, 4, 2), extent = (1, 1, 1))
+    mrg = Oceananigans.MultiRegion.MultiRegionGrid(grid; partition = Oceananigans.MultiRegion.XPartition(2))
+    c = CenterField(mrg)
+    @test Adapt.parent_type(typeof(c)) === typeof(c)
+
+    set!(c, 1)
+    increment_regions!(f) = (for r in 1:length(f.grid); parent(Oceananigans.MultiRegion.getregion(f, r)) .+= 1; end; nothing)
+    compiled_inc! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) increment_regions!(c)
+    compiled_inc!(c)
+    for r in 1:length(mrg)
+        @test all(Array(interior(c[r])) .== 2)
+    end
+end
+
 @testset "Reductions of conditioned and multi-region operations on ReactantState" begin
     llg_cpu = LatitudeLongitudeGrid(CPU(); size = (8, 6, 4), longitude = (0, 360), latitude = (-60, 60), z = (-1000, 0))
     llg_r = LatitudeLongitudeGrid(ReactantState(); size = (8, 6, 4), longitude = (0, 360), latitude = (-60, 60), z = (-1000, 0))
