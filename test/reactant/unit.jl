@@ -907,3 +907,25 @@ end
     @test minimum_yspacing(mrg_r) ≈ minimum_yspacing(mrg_cpu)
     @test minimum_zspacing(mrg_r) ≈ minimum_zspacing(mrg_cpu)
 end
+
+@testset "cpu_interpolating_time_indices on ReactantState with traced vector times" begin
+    grid = RectilinearGrid(ReactantState(); size = (2, 2, 2), extent = (1, 1, 1))
+    cpu_grid = on_architecture(CPU(), grid)
+    times = [0.0, 1000.0, 7200.0]
+
+    time_indices(fts, t) = cpu_interpolating_time_indices(architecture(fts), fts.times, fts.time_indexing, t)
+
+    for time_indexing in (Clamp(), Cyclical())
+        fts = FieldTimeSeries{Center, Center, Center}(grid, times; time_indexing)
+        cpu_fts = FieldTimeSeries{Center, Center, Center}(cpu_grid, times; time_indexing)
+        compiled_indices = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) time_indices(fts, Reactant.ConcreteRNumber(0.0))
+
+        for t in (-100.0, 0.0, 500.0, 4100.0, 9000.0)
+            r_interp = compiled_indices(fts, Reactant.ConcreteRNumber(t))
+            cpu_interp = time_indices(cpu_fts, t)
+            @test Reactant.to_number(r_interp.fractional_index) ≈ cpu_interp.fractional_index
+            @test Reactant.to_number(r_interp.first_index) == cpu_interp.first_index
+            @test Reactant.to_number(r_interp.second_index) == cpu_interp.second_index
+        end
+    end
+end
