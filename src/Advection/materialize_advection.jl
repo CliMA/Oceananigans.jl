@@ -1,5 +1,5 @@
 """
-    materialize_advection(advection, grid)
+$(TYPEDSIGNATURES)
 
 Return a fully materialized advection scheme appropriate for `grid`.
 It exists to allow advection schemes to defer specialising settings until
@@ -10,6 +10,9 @@ setting.
 """
 materialize_advection(advection, grid) = advection
 materialize_advection(::Nothing, grid) = nothing
+
+# These defer nothing but where their time discretization keeps its state
+materialize_advection(advection::Union{Centered, UpwindBiased}, grid) = on_architecture(architecture(grid), advection)
 
 materialize_advection(advection::FluxFormAdvection, grid) = FluxFormAdvection(
     materialize_advection(advection.x, grid),
@@ -26,34 +29,45 @@ materialize_advection(u::CrossAndSelfUpwinding, grid) = CrossAndSelfUpwinding(ma
 
 materialize_advection(u::VelocityUpwinding, grid) = VelocityUpwinding(materialize_advection(u.cross_scheme, grid))
 
+materialize_advection(a::EnergyConservingUpwinding{N, FT, TD}, grid) where {N, FT, TD} =
+    EnergyConservingUpwinding{N, FT, TD}(materialize_advection(a.scheme, grid))
+
 # VectorInvariant wraps multiple sub-schemes; recurse into each
-function materialize_advection(vi::VectorInvariant{N, FT, TD, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, M}, grid) where {N, FT, TD, M}
-    return VectorInvariant{N, FT, TD, M}(materialize_advection(vi.vorticity_scheme, grid),
-                                         vi.vorticity_stencil,
-                                         materialize_advection(vi.vertical_advection_scheme, grid),
-                                         materialize_advection(vi.kinetic_energy_gradient_scheme, grid),
-                                         materialize_advection(vi.divergence_scheme, grid),
-                                         materialize_advection(vi.upwinding, grid))
+function materialize_advection(vi::VectorInvariant{N, FT, TD}, grid) where {N, FT, TD}
+    return VectorInvariant{N, FT, TD}(materialize_advection(vi.vorticity_scheme, grid),
+                                      vi.vorticity_stencil,
+                                      materialize_advection(vi.vertical_advection_scheme, grid),
+                                      materialize_advection(vi.kinetic_energy_gradient_scheme, grid),
+                                      materialize_advection(vi.divergence_scheme, grid),
+                                      materialize_advection(vi.upwinding, grid))
+end
+
+materialize_bounds(bounds, grid) = bounds
+materialize_bounds(bounds::BoundsPreservation, grid) =
+    BoundsPreservation(bounds.minimum_value, bounds.maximum_value, bounds.maximum_cfl, bounds.minimum_weight,
+                       CenterField(grid), materialize_flux_limiter(bounds.flux_limiter, grid))
+
+materialize_flux_limiter(::Nothing, grid) = nothing
+
+function materialize_flux_limiter(limiter::FluxLimiter, grid)
+    outgoing_fraction = CenterField(grid)
+    incoming_fraction = CenterField(grid)
+    fill!(outgoing_fraction, 1)
+    fill!(incoming_fraction, 1)
+    fluxes = (x = XFaceField(grid), y = YFaceField(grid), z = ZFaceField(grid))
+    return FluxLimiter(outgoing_fraction, incoming_fraction, fluxes)
 end
 
 materialize_advection(weno::WENO{N, FT, WCT}, grid) where {N, FT, WCT} =
-    WENO{N, FT, WCT}(weno.bounds,
-                     materialize_advection(weno.buffer_scheme, grid),
+    WENO{N, FT, WCT}(materialize_bounds(weno.bounds, grid),
+                     weno.boundary_extrapolation,
                      materialize_advection(weno.advecting_velocity_scheme, grid),
-                     weno.time_discretization)
+                     on_architecture(architecture(grid), weno.time_discretization))
 
 function materialize_advection(weno::WENO{N, FT, Nothing}, grid) where {N, FT}
     WTC = default_weno_weight_computation(architecture(grid))
-    return WENO{N, FT, WTC}(weno.bounds,
-                            materialize_advection(weno.buffer_scheme, grid),
+    return WENO{N, FT, WTC}(materialize_bounds(weno.bounds, grid),
+                            weno.boundary_extrapolation,
                             materialize_advection(weno.advecting_velocity_scheme, grid),
-                            weno.time_discretization)
+                            on_architecture(architecture(grid), weno.time_discretization))
 end
-
-materialize_advection(scheme::UpwindBiased{N, FT}, grid) where {N, FT} =
-    UpwindBiased{N, FT}(materialize_advection(scheme.buffer_scheme, grid),
-                        materialize_advection(scheme.advecting_velocity_scheme, grid),
-                        scheme.time_discretization)
-
-materialize_advection(scheme::Centered{N,FT}, grid) where {N,FT} =
-    Centered{N, FT}(materialize_advection(scheme.buffer_scheme, grid), scheme.time_discretization)

@@ -1,11 +1,11 @@
-using .SplitExplicitFreeSurfaces: barotropic_split_explicit_corrector!
+using .SplitExplicitFreeSurfaces: barotropic_split_explicit_corrector!, radiating_boundary_split_explicit_corrector!
 
 #####
 ##### Barotropic pressure correction for models with a free surface
 #####
 
 """
-    correct_barotropic_mode!(model::HydrostaticFreeSurfaceModel, Δt; kwargs...)
+$(TYPEDSIGNATURES)
 
 Correct baroclinic velocities to be consistent with the updated barotropic mode.
 
@@ -21,12 +21,16 @@ correct_barotropic_mode!(model::HydrostaticFreeSurfaceModel, Δt; kwargs...) =
 correct_barotropic_mode!(model, ::Nothing, Δt; kwargs...) = nothing
 correct_barotropic_mode!(model, ::ExplicitFreeSurface, Δt; kwargs...) = nothing
 
+# Only the split-explicit free surface steps radiating boundaries after its correction
+correct_radiating_boundary_columns!(model, free_surface) = nothing
+correct_radiating_boundary_columns!(model, free_surface::SplitExplicitFreeSurface) = radiating_boundary_split_explicit_corrector!(model.velocities.u, model.velocities.v, free_surface)
+
 #####
 ##### Barotropic pressure correction for models with an Implicit free surface
 #####
 
 """
-    correct_barotropic_mode!(model, ::ImplicitFreeSurface, Δt)
+$(TYPEDSIGNATURES)
 
 Apply barotropic pressure correction for implicit free surface.
 After solving the implicit free surface equation, velocities are corrected by
@@ -46,7 +50,7 @@ function correct_barotropic_mode!(model, ::ImplicitFreeSurface, Δt)
 end
 
 """
-    correct_barotropic_mode!(model, ::SplitExplicitFreeSurface, Δt)
+$(TYPEDSIGNATURES)
 
 Reconcile baroclinic and barotropic velocity modes for split-explicit free surface.
 The depth-averaged baroclinic velocity is corrected to match the barotropic velocity

@@ -2,24 +2,21 @@
 ##### Weighted Essentially Non-Oscillatory (WENO) advection scheme
 #####
 
-struct WENO{N, FT, WCT, TD, PP, CA, SI} <: AbstractUpwindBiasedAdvectionScheme{N, FT, TD}
+struct WENO{N, FT, WCT, TD, PP, EX, SI} <: AbstractUpwindBiasedAdvectionScheme{N, FT, TD}
     bounds :: PP
-    buffer_scheme :: CA
+    boundary_extrapolation :: EX
     advecting_velocity_scheme :: SI
     time_discretization :: TD
-    function WENO{N, FT, WCT}(bounds::PP, buffer_scheme::CA,
+    function WENO{N, FT, WCT}(bounds::PP, boundary_extrapolation::EX,
                               advecting_velocity_scheme :: SI,
-                              time_discretization :: TD) where {N, FT, WCT, PP, CA, SI, TD}
+                              time_discretization :: TD) where {N, FT, WCT, PP, EX, SI, TD}
 
-        return new{N, FT, WCT, TD, PP, CA, SI}(bounds, buffer_scheme, advecting_velocity_scheme, time_discretization)
+        return new{N, FT, WCT, TD, PP, EX, SI}(bounds, boundary_extrapolation, advecting_velocity_scheme, time_discretization)
     end
 end
 
 """
-    WENO([FT=Float64;]
-         order = 5,
-         bounds = nothing,
-         minimum_buffer_upwind_order = 3)
+$(SIGNATURES)
 
 Construct a weighted essentially non-oscillatory advection scheme of order `order` with precision `FT`.
 
@@ -34,13 +31,18 @@ Keyword arguments
                         Default: `Nothing` (deferred; a architecture-dependent default is assigned in
                         `materialize_advection`)
 - `order`: The order of the WENO advection scheme. Default: 5.
-- `bounds` (experimental): Whether to use bounds-preserving WENO, which produces a reconstruction
-                           that attempts to restrict a quantity to lie between a `bounds` tuple.
-                           Default: `nothing`, which does not use a boundary-preserving scheme.
-- `minimum_buffer_upwind_order`: The minimum upwind order for buffer schemes. When the buffer
-                                 scheme order reaches this value, subsequent buffers use
-                                 `Centered(order=2)` instead of continuing to decrease the
-                                 upwind order. Default: 3.
+- `boundary_extrapolation`: How the stencil continues past a boundary: `MinmodExtrapolation()` extrapolates the data with the
+                            minmod of its last two differences, `ContinuedExtrapolation()` with its last value,
+                            `BottomExtrapolation()` below an immersed bottom with the value of the column's bottom cell.
+                            Default: `MinmodExtrapolation()`.
+- `bounds` (experimental): A [`BoundsPreservation`](@ref), or a tuple `(cᵐⁱⁿ, cᵐᵃˣ)` as shorthand for
+                           `BoundsPreservation(cᵐⁱⁿ, cᵐᵃˣ)`, switching on the maximum-principle-satisfying limiter of
+                           [Zhang and Shu (2010)](@cite ZhangShu2010), which rescales the reconstruction of
+                           every cell towards the cell mean so that the advective update stays within `bounds`.
+                           One rescaling factor is shared by the three directions, so the bound is
+                           three-dimensional. The options `maximum_cfl`, `adaptive_weight` and `flux_limiter`
+                           are set in the [`BoundsPreservation`](@ref).
+                           Default: `nothing`, which does not use a bounds-preserving scheme.
 
 Examples
 ========
@@ -52,9 +54,8 @@ julia> using Oceananigans
 
 julia> WENO()
 WENO{3, Float64, Nothing}(order=5)
-├── buffer_scheme: WENO{2, Float64, Nothing}(order=3)
-│   └── buffer_scheme: Centered(order=2)
-└── advecting_velocity_scheme: Centered(order=4)
+├── boundary_extrapolation: MinmodExtrapolation()
+└── advecting_velocity_scheme: Centered(order=2)
 ```
 
 To build a 9th-order scheme (often a good choice for a stable
@@ -63,76 +64,81 @@ yet minimally-dissipative advection scheme):
 ```jldoctest weno
 julia> WENO(order=9)
 WENO{5, Float64, Nothing}(order=9)
-├── buffer_scheme: WENO{4, Float64, Nothing}(order=7)
-│   └── buffer_scheme: WENO{3, Float64, Nothing}(order=5)
-│       └── buffer_scheme: WENO{2, Float64, Nothing}(order=3)
-│           └── buffer_scheme: Centered(order=2)
-└── advecting_velocity_scheme: Centered(order=8)
+├── boundary_extrapolation: MinmodExtrapolation()
+└── advecting_velocity_scheme: Centered(order=2)
 ```
 
-To build a 9th-order scheme with `minimum_buffer_upwind_order=5`,
-which uses `Centered(order=2)` as the innermost buffer scheme:
+To continue the stencil past boundaries with the last value of the data:
 
 ```jldoctest weno
-julia> WENO(order=9, minimum_buffer_upwind_order=5)
-WENO{5, Float64, Nothing}(order=9)
-├── buffer_scheme: WENO{4, Float64, Nothing}(order=7)
-│   └── buffer_scheme: WENO{3, Float64, Nothing}(order=5)
-│       └── buffer_scheme: Centered(order=2)
-└── advecting_velocity_scheme: Centered(order=8)
+julia> WENO(order=7, boundary_extrapolation=ContinuedExtrapolation())
+WENO{4, Float64, Nothing}(order=7)
+├── boundary_extrapolation: ContinuedExtrapolation()
+└── advecting_velocity_scheme: Centered(order=2)
 ```
 
 ```jldoctest weno
 julia> WENO(order=9, bounds=(0, 1))
 WENO{5, Float64, Nothing}(order=9, bounds=(0.0, 1.0))
-├── buffer_scheme: WENO{4, Float64, Nothing}(order=7, bounds=(0.0, 1.0))
-│   └── buffer_scheme: WENO{3, Float64, Nothing}(order=5, bounds=(0.0, 1.0))
-│       └── buffer_scheme: WENO{2, Float64, Nothing}(order=3, bounds=(0.0, 1.0))
-│           └── buffer_scheme: Centered(order=2)
-└── advecting_velocity_scheme: Centered(order=8)
+├── boundary_extrapolation: MinmodExtrapolation()
+└── advecting_velocity_scheme: Centered(order=2)
+```
+
+To also limit the fluxes between cells, so that the tracer stays within `bounds` for any time step:
+
+```jldoctest weno
+julia> WENO(order=5, bounds=BoundsPreservation(0, 1; flux_limiter=true))
+WENO{3, Float64, Nothing}(order=5, bounds=(0.0, 1.0), flux_limiter=FluxLimiter())
+├── boundary_extrapolation: MinmodExtrapolation()
+└── advecting_velocity_scheme: Centered(order=2)
+```
+
+To let the quadrature weight of the rescaling adapt to each cell's Courant number, so that smooth extrema
+touching a bound are not clipped:
+
+```jldoctest weno
+julia> WENO(order=5, bounds=BoundsPreservation(0, 1; adaptive_weight=true))
+WENO{3, Float64, Nothing}(order=5, bounds=(0.0, 1.0), adaptive_weight=true)
+├── boundary_extrapolation: MinmodExtrapolation()
+└── advecting_velocity_scheme: Centered(order=2)
 ```
 
 To build a WENO scheme that uses approximate division on a GPU to execute faster:
 ```jldoctest weno
 julia> WENO(;weight_computation=Oceananigans.Utils.BackendOptimizedDivision)
 WENO{3, Float64, Oceananigans.Utils.BackendOptimizedDivision}(order=5)
-├── buffer_scheme: WENO{2, Float64, Oceananigans.Utils.BackendOptimizedDivision}(order=3)
-│   └── buffer_scheme: Centered(order=2)
-└── advecting_velocity_scheme: Centered(order=4)
+├── boundary_extrapolation: MinmodExtrapolation()
+└── advecting_velocity_scheme: Centered(order=2)
 ```
+
+References
+==========
+* Zhang, X., & Shu, C.-W. (2010). "On maximum-principle-satisfying high order schemes for scalar
+  conservation laws." Journal of Computational Physics, 229(9), 3091-3120.
 """
 function WENO(FT::DataType=Oceananigans.defaults.FloatType;
               weight_computation::DataType=Nothing,
               order = 5,
-              buffer_scheme = DecreasingOrderAdvectionScheme(),
+              boundary_extrapolation = MinmodExtrapolation(),
               time_discretization = ExplicitTimeDiscretization(),
-              bounds = nothing,
-              minimum_buffer_upwind_order = 3)
+              bounds = nothing)
 
     mod(order, 2) == 0 && throw(ArgumentError("WENO reconstruction scheme is defined only for odd orders"))
 
-    if !isnothing(bounds)
-        bounds isa NTuple{2} || throw(ArgumentError("bounds must be nothing or a tuple of two values"))
-        bounds = (convert(FT, bounds[1]), convert(FT, bounds[2]))
+    if bounds isa NTuple{2}
+        bounds = BoundsPreservation(bounds...)
     end
 
     if order < 3
         # WENO(order=1) is equivalent to UpwindBiased(order=1)
-        return UpwindBiased(FT; order=1)
+        return UpwindBiased(FT; order=1, boundary_extrapolation)
     else
-        advecting_velocity_scheme = Centered(FT; order=order-1)
-
-        if buffer_scheme isa DecreasingOrderAdvectionScheme
-            if order ≤ minimum_buffer_upwind_order
-                # At minimum order, switch to Centered scheme
-                buffer_scheme = Centered(FT; order=2)
-            else
-                buffer_scheme = WENO(FT; order=order-2, bounds, minimum_buffer_upwind_order, weight_computation)
-            end
-        end
+        advecting_velocity_scheme = Centered(FT; order=2)
 
         N = Int((order + 1) ÷ 2)
-        return WENO{N, FT, weight_computation}(bounds, buffer_scheme, advecting_velocity_scheme, time_discretization)
+        preserved_bounds = with_order_and_float_type(order, FT, bounds)
+
+        return WENO{N, FT, weight_computation}(preserved_bounds, boundary_extrapolation, advecting_velocity_scheme, time_discretization)
     end
 end
 
@@ -143,27 +149,19 @@ Base.summary(a::WENO{N, FT, WCT, TD, PP}) where {N, FT, WCT, TD, PP} = string("W
 
 function Base.show(io::IO, a::WENO)
     print(io, summary(a), '\n')
-
-    # Print buffer scheme tree recursively
-    if !isnothing(a.buffer_scheme)
-        print_buffer_scheme_tree(io, a.buffer_scheme, "", false)
-        println(io)
-    else
-        print(io, "├── buffer_scheme: ", summary(a.buffer_scheme), '\n')
-    end
-
+    print(io, "├── boundary_extrapolation: ", summary(a.boundary_extrapolation), '\n')
     print(io, "└── advecting_velocity_scheme: ", summary(a.advecting_velocity_scheme))
 end
 
 Adapt.adapt_structure(to, scheme::WENO{N, FT, WCT}) where {N, FT, WCT} =
      WENO{N, FT, WCT}(Adapt.adapt(to, scheme.bounds),
-                      Adapt.adapt(to, scheme.buffer_scheme),
+                      Adapt.adapt(to, scheme.boundary_extrapolation),
                       Adapt.adapt(to, scheme.advecting_velocity_scheme),
                       Adapt.adapt(to, scheme.time_discretization))
 
 Architectures.on_architecture(to, scheme::WENO{N, FT, WCT}) where {N, FT, WCT} =
     WENO{N, FT, WCT}(on_architecture(to, scheme.bounds),
-                     on_architecture(to, scheme.buffer_scheme),
+                     on_architecture(to, scheme.boundary_extrapolation),
                      on_architecture(to, scheme.advecting_velocity_scheme),
                      on_architecture(to, scheme.time_discretization))
 

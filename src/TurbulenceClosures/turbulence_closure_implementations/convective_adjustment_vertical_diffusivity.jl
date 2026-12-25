@@ -1,5 +1,5 @@
-using Oceananigans.Architectures: architecture
 using Oceananigans.AbstractOperations: KernelFunctionOperation
+using Oceananigans.Architectures: architecture
 using Oceananigans.BuoyancyFormulations: ∂z_b
 using Oceananigans.Operators: ℑzᵃᵃᶜ
 
@@ -19,11 +19,7 @@ struct ConvectiveAdjustmentVerticalDiffusivity{TD, CK, CN, BK, BN} <: AbstractSc
 end
 
 """
-    ConvectiveAdjustmentVerticalDiffusivity([time_discretization = VerticallyImplicitTimeDiscretization(), FT=Float64;]
-                                            convective_κz = 0,
-                                            convective_νz = 0,
-                                            background_κz = 0,
-                                            background_νz = 0)
+$(SIGNATURES)
 
 Return a convective adjustment vertical diffusivity closure that applies different values of diffusivity and/or viscosity depending
 whether the region is statically stable (positive or zero buoyancy gradient) or statically unstable (negative buoyancy gradient).
@@ -47,7 +43,7 @@ Keyword arguments
 * `convective_νz`: Vertical viscosity in regions with negative (unstable) buoyancy gradients. Either
                   a number, function, array, or field.
 
-* `background_κz`: Vertical viscosity in regions with zero or positive (stable) buoyancy gradients.
+* `background_νz`: Vertical viscosity in regions with zero or positive (stable) buoyancy gradients.
 
 Example
 =======

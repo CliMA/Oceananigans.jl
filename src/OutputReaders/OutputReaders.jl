@@ -1,13 +1,15 @@
 module OutputReaders
 
-export FieldDataset
-export FieldTimeSeries
-export TimeSeriesInterpolation
-export InMemory, OnDisk
-export Cyclical, Linear, Clamp
+export
+    FieldDataset,
+    FieldTimeSeries,
+    TimeSeriesInterpolation,
+    InMemory, OnDisk,
+    Cyclical, Linear, Clamp,
+    time_average
 
-using Oceananigans: boundary_conditions
-using Oceananigans.Utils: @apply_regionally
+using Oceananigans: Oceananigans, boundary_conditions
+using Oceananigans.Utils: @apply_regionally, SIGNATURES, TYPEDSIGNATURES
 
 struct JLD2Path
     path :: String
@@ -22,7 +24,7 @@ struct ZarrPath
 end
 
 """
-    auto_extension(filename, ext)
+$(TYPEDSIGNATURES)
 
 If `filename` ends in `ext`, return `filename`. Otherwise return `filename * ext`.
 """
@@ -39,6 +41,7 @@ include("field_time_series_indexing.jl")
 include("time_series_interpolated_field.jl")
 include("set_field_time_series.jl")
 include("field_time_series_reductions.jl")
+include("time_average.jl")
 include("show_field_time_series.jl")
 include("extract_field_time_series.jl")
 include("combining_field_time_series.jl")

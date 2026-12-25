@@ -1,9 +1,9 @@
+using Oceananigans: prognostic_state, restore_prognostic_state!
 using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: CenterField, Field, compute!, interpolate, xnode, ynode, znode
+using Oceananigans.Fields: CenterField, Field, XFaceField, YFaceField, ZFaceField, compute!, interpolate, xnode, ynode, znode
+using Oceananigans.Grids: volume_kernel_parameters
 using Statistics: mean
-
-import Oceananigans: prognostic_state, restore_prognostic_state!
 
 mutable struct DynamicCoefficient{A, FT, S}
     averaging :: A
@@ -21,11 +21,7 @@ const DynamicSmagorinsky = Union{
 }
 
 """
-    DynamicSmagorinsky([time_discretization=ExplicitTimeDiscretization(), FT=Float64;]
-                       averaging = LagrangianAveraging(),
-                       Pr = 1,
-                       schedule = IterationInterval(1),
-                       minimum_numerator = 1e-32)
+$(SIGNATURES)
 
 Returns a `Smagorinsky`-type closure with dynamic computation of the Smagorinsky coefficient
 according to the scale invariant procedure described by [Bou-Zeid et al. (2005)](@cite BouZeid05).
@@ -38,6 +34,15 @@ For example, `averaging = (1, 2)` invokes averaging in the ``x, y`` directions.
 The coefficient is updated according to `schedule`. Less frequent updates than `IterationInterval(1)`
 may be used as a performance optimization for cases where dynamic coefficient computation is relatively expensive.
 `minimum_numerator` defines the minimum value that is acceptable in the denominator of the final calculation.
+
+Test filter
+===========
+
+The test filter applies the weights (¼, ½, ¼) along each direction. Its width is that of the box filter with
+the same second moment (Lund, 1997), which is √6 times the grid spacing. It is not applied across the
+boundaries of the domain: next to a boundary the flow is filtered only along the directions parallel to it,
+and the ratio of the test filter width to the grid filter width is reduced accordingly, from √6 to 6^(1/3)
+next to one boundary of a three-dimensional domain.
 
 Multi-stage timestepper compatibility
 =====================================
@@ -102,6 +107,9 @@ References
 
 Bou-Zeid, Elie, Meneveau, Charles, and Parlange, Marc. (2005) A scale-dependent Lagrangian dynamic model for
 large eddy simulation of complex turbulent flows, Physics of Fluids, **17**, 025105.
+
+Lund, Thomas S. (1997) On the use of discrete filters for large eddy simulation, Annual Research Briefs,
+Center for Turbulence Research, 83–95.
 """
 function DynamicSmagorinsky(time_discretization = ExplicitTimeDiscretization(),
                             FT = Oceananigans.defaults.FloatType;
@@ -133,7 +141,7 @@ tupleit(a::Number) = tuple(a)
 tupleit(a::Tuple) = a
 
 """
-    DynamicCoefficient([FT=Float64;] averaging, schedule=IterationInterval(1), minimum_numerator=1e-32)
+$(SIGNATURES)
 
 When used with `Smagorinsky`, it calculates the Smagorinsky coefficient dynamically from the flow
 according to the scale invariant procedure described by [Bou-Zeid et al. (2005)](@cite BouZeid05).
@@ -203,6 +211,9 @@ See also [`DynamicSmagorinsky`](@ref).
 References
 ==========
 
+Bou-Zeid, Elie, Meneveau, Charles, and Parlange, Marc. (2005) A scale-dependent Lagrangian dynamic model for
+large eddy simulation of complex turbulent flows, Physics of Fluids, **17**, 025105.
+
 Chen, Bicheng, Yang, Di, Meneveau, Charles and Chamecki, Marcelo. (2016) Effects of swell on
 transport and dispersion of oil plumes within the ocean mixed layer, Journal of Geophysical
 Research: Oceans, 121(5), pp.3564-3578.
@@ -257,47 +268,67 @@ end
     return 𝒥ᴸᴹ_ijk / 𝒥ᴹᴹ_ijk * (𝒥ᴹᴹ_ijk > 0)
 end
 
+# Here Σ is the strain-rate magnitude √(2ΣᵢⱼΣᵢⱼ), and Σ̄ is its test-filtered counterpart
 @kernel function _compute_Σ!(Σ, grid, u, v, w)
     i, j, k = @index(Global, NTuple)
 
     @inbounds begin
         Σsq = ΣᵢⱼΣᵢⱼᶜᶜᶜ(i, j, k, grid, u, v, w)
-        Σ[i, j, k] = sqrt(Σsq)
+        Σ[i, j, k] = sqrt(2Σsq)
     end
 end
 
-@kernel function _compute_Σ̄!(Σ̄, grid, u, v, w)
+@kernel function _compute_Σ̄!(Σ̄, grid, ū, v̄, w̄)
     i, j, k = @index(Global, NTuple)
 
     @inbounds begin
-        Σ̄sq = Σ̄ᵢⱼΣ̄ᵢⱼᶜᶜᶜ(i, j, k, grid, u, v, w)
-        Σ̄[i, j, k] = sqrt(Σ̄sq)
+        Σ̄sq = Σ̄ᵢⱼΣ̄ᵢⱼᶜᶜᶜ(i, j, k, grid, ū, v̄, w̄)
+        Σ̄[i, j, k] = sqrt(2Σ̄sq)
     end
 end
 
-@kernel function _compute_LM_MM!(LM, MM, Σ, Σ̄, grid, u, v, w)
+@kernel function _compute_test_filtered!(f̄, grid, filter, f)
     i, j, k = @index(Global, NTuple)
-    LM_ijk, MM_ijk = LM_and_MM(i, j, k, grid, Σ, Σ̄, u, v, w)
+    @inbounds f̄[i, j, k] = filter(i, j, k, grid, f)
+end
+
+# Σ and the test-filtered velocities are read one point beyond the interior, which `volume_kernel_parameters` covers for halos of 2 or more
+function compute_test_filtered!(f̄, filter, f)
+    grid = f̄.grid
+    launch!(architecture(grid), grid, volume_kernel_parameters(grid), _compute_test_filtered!, f̄, grid, filter, f)
+    return nothing
+end
+
+function compute_test_filtered_velocities!(closure_fields, u, v, w)
+    compute_test_filtered!(closure_fields.ū, filterᶠᶜᶜ, u)
+    compute_test_filtered!(closure_fields.v̄, filterᶜᶠᶜ, v)
+    compute_test_filtered!(closure_fields.w̄, filterᶜᶜᶠ, w)
+    return nothing
+end
+
+@kernel function _compute_LM_MM!(LM, MM, Σ, Σ̄, grid, u, v, w, ū, v̄, w̄)
+    i, j, k = @index(Global, NTuple)
+    LM_ijk, MM_ijk = LM_and_MM(i, j, k, grid, Σ, Σ̄, u, v, w, ū, v̄, w̄)
     @inbounds begin
         LM[i, j, k] = LM_ijk
         MM[i, j, k] = MM_ijk
     end
 end
 
-@inline function LM_and_MM(i, j, k, grid, Σ, Σ̄, u, v, w)
-    L₁₁ = L₁₁ᶜᶜᶜ(i, j, k, grid, u, v, w)
-    L₂₂ = L₂₂ᶜᶜᶜ(i, j, k, grid, u, v, w)
-    L₃₃ = L₃₃ᶜᶜᶜ(i, j, k, grid, u, v, w)
-    L₁₂ = L₁₂ᶜᶜᶜ(i, j, k, grid, u, v, w)
-    L₁₃ = L₁₃ᶜᶜᶜ(i, j, k, grid, u, v, w)
-    L₂₃ = L₂₃ᶜᶜᶜ(i, j, k, grid, u, v, w)
+@inline function LM_and_MM(i, j, k, grid, Σ, Σ̄, u, v, w, ū, v̄, w̄)
+    L₁₁ = L₁₁ᶜᶜᶜ(i, j, k, grid, u, v, w, ū, v̄, w̄)
+    L₂₂ = L₂₂ᶜᶜᶜ(i, j, k, grid, u, v, w, ū, v̄, w̄)
+    L₃₃ = L₃₃ᶜᶜᶜ(i, j, k, grid, u, v, w, ū, v̄, w̄)
+    L₁₂ = L₁₂ᶜᶜᶜ(i, j, k, grid, u, v, w, ū, v̄, w̄)
+    L₁₃ = L₁₃ᶜᶜᶜ(i, j, k, grid, u, v, w, ū, v̄, w̄)
+    L₂₃ = L₂₃ᶜᶜᶜ(i, j, k, grid, u, v, w, ū, v̄, w̄)
 
-    M₁₁ = M₁₁ᶜᶜᶜ(i, j, k, grid, u, v, w, Σ, Σ̄)
-    M₂₂ = M₂₂ᶜᶜᶜ(i, j, k, grid, u, v, w, Σ, Σ̄)
-    M₃₃ = M₃₃ᶜᶜᶜ(i, j, k, grid, u, v, w, Σ, Σ̄)
-    M₁₂ = M₁₂ᶜᶜᶜ(i, j, k, grid, u, v, w, Σ, Σ̄)
-    M₁₃ = M₁₃ᶜᶜᶜ(i, j, k, grid, u, v, w, Σ, Σ̄)
-    M₂₃ = M₂₃ᶜᶜᶜ(i, j, k, grid, u, v, w, Σ, Σ̄)
+    M₁₁ = M₁₁ᶜᶜᶜ(i, j, k, grid, u, v, w, ū, v̄, w̄, Σ, Σ̄)
+    M₂₂ = M₂₂ᶜᶜᶜ(i, j, k, grid, u, v, w, ū, v̄, w̄, Σ, Σ̄)
+    M₃₃ = M₃₃ᶜᶜᶜ(i, j, k, grid, u, v, w, ū, v̄, w̄, Σ, Σ̄)
+    M₁₂ = M₁₂ᶜᶜᶜ(i, j, k, grid, u, v, w, ū, v̄, w̄, Σ, Σ̄)
+    M₁₃ = M₁₃ᶜᶜᶜ(i, j, k, grid, u, v, w, ū, v̄, w̄, Σ, Σ̄)
+    M₂₃ = M₂₃ᶜᶜᶜ(i, j, k, grid, u, v, w, ū, v̄, w̄, Σ, Σ̄)
 
     LM_ijk = L₁₁ * M₁₁ + L₂₂ * M₂₂ + L₃₃ * M₃₃ + 2L₁₂ * M₁₂ + 2L₁₃ * M₁₃ + 2L₂₃ * M₂₃
     MM_ijk = M₁₁ * M₁₁ + M₂₂ * M₂₂ + M₃₃ * M₃₃ + 2M₁₂ * M₁₂ + 2M₁₃ * M₁₃ + 2M₂₃ * M₂₃
@@ -318,17 +349,14 @@ function compute_coefficient_fields!(closure_fields, closure::DirectionallyAvera
     if cˢ.schedule(model)
         Σ = closure_fields.Σ
         Σ̄ = closure_fields.Σ̄
-        launch!(arch, grid, :xyz, _compute_Σ!, Σ, grid, velocities...)
-        launch!(arch, grid, :xyz, _compute_Σ̄!, Σ̄, grid, velocities...)
-
-        # Fill Σ, Σ̄ halos because the M tensor computation uses `filter`
-        # which reads from neighboring cells (including halo cells).
-        fill_halo_regions!(Σ; only_local_halos=true)
-        fill_halo_regions!(Σ̄; only_local_halos=true)
+        launch!(arch, grid, volume_kernel_parameters(grid), _compute_Σ!, Σ, grid, velocities...)
+        compute_test_filtered_velocities!(closure_fields, velocities...)
+        ū, v̄, w̄ = closure_fields.ū, closure_fields.v̄, closure_fields.w̄
+        launch!(arch, grid, :xyz, _compute_Σ̄!, Σ̄, grid, ū, v̄, w̄)
 
         LM = closure_fields.LM
         MM = closure_fields.MM
-        launch!(arch, grid, :xyz, _compute_LM_MM!, LM, MM, Σ, Σ̄, grid, velocities...)
+        launch!(arch, grid, :xyz, _compute_LM_MM!, LM, MM, Σ, Σ̄, grid, velocities..., ū, v̄, w̄)
 
         𝒥ᴸᴹ = closure_fields.𝒥ᴸᴹ
         𝒥ᴹᴹ = closure_fields.𝒥ᴹᴹ
@@ -346,10 +374,14 @@ function allocate_coefficient_fields(closure::DirectionallyAveragedDynamicSmagor
     Σ = CenterField(grid)
     Σ̄ = CenterField(grid)
 
+    ū = XFaceField(grid)
+    v̄ = YFaceField(grid)
+    w̄ = ZFaceField(grid)
+
     𝒥ᴸᴹ = Field(Average(LM, dims=closure.coefficient.averaging))
     𝒥ᴹᴹ = Field(Average(MM, dims=closure.coefficient.averaging))
 
-    return (; Σ, Σ̄, LM, MM, 𝒥ᴸᴹ, 𝒥ᴹᴹ)
+    return (; Σ, Σ̄, ū, v̄, w̄, LM, MM, 𝒥ᴸᴹ, 𝒥ᴹᴹ)
 end
 
 #####
@@ -361,9 +393,9 @@ const c = Center()
 @inline displace_node(node, δ) = node - δ
 @inline displace_node(::Nothing, δ) = zero(δ)
 
-@kernel function _lagrangian_average_LM_MM!(𝒥ᴸᴹ, 𝒥ᴹᴹ, 𝒥ᴸᴹ⁻, 𝒥ᴹᴹ⁻, 𝒥ᴸᴹ_min, Σ, Σ̄, grid, Δt, u, v, w)
+@kernel function _lagrangian_average_LM_MM!(𝒥ᴸᴹ, 𝒥ᴹᴹ, 𝒥ᴸᴹ⁻, 𝒥ᴹᴹ⁻, 𝒥ᴸᴹ_min, Σ, Σ̄, grid, Δt, u, v, w, ū, v̄, w̄)
     i, j, k = @index(Global, NTuple)
-    LM, MM = LM_and_MM(i, j, k, grid, Σ, Σ̄, u, v, w)
+    LM, MM = LM_and_MM(i, j, k, grid, Σ, Σ̄, u, v, w, ū, v̄, w̄)
     FT = eltype(grid)
 
     @inbounds begin
@@ -373,8 +405,7 @@ const c = Center()
         # Compute time scale
         𝒥ᴸᴹ𝒥ᴹᴹ = 𝒥ᴸᴹ⁻ᵢⱼₖ * 𝒥ᴹᴹ⁻ᵢⱼₖ
 
-        T⁻ = convert(FT, 1.5) * Δᶠ(i, j, k, grid) / √(∜(𝒥ᴸᴹ𝒥ᴹᴹ))
-        τ = Δt / T⁻
+        τ = Δt * √(∜(𝒥ᴸᴹ𝒥ᴹᴹ)) * Δᶠ⁻¹(i, j, k, grid) / convert(FT, 1.5)
         ϵ = τ / (1 + τ)
 
         # Compute interpolation
@@ -412,29 +443,29 @@ const c = Center()
     end
 end
 
-function initialize_closure_fields!(closure_fields, closure::LagrangianAveragedDynamicSmagorinsky, model)
+function TurbulenceClosures.initialize_closure_fields!(closure_fields, closure::LagrangianAveragedDynamicSmagorinsky, model)
     grid = model.grid
     arch = architecture(grid)
     clock = model.clock
     cˢ = closure.coefficient
     u, v, w = model.velocities
 
+    # `set!` calls this after the pressure correction, before `update_state!` refills the velocity halos.
+    fill_halo_regions!(model.velocities, clock, Oceananigans.fields(model))
+
     Σ = closure_fields.Σ
     Σ̄ = closure_fields.Σ̄
-    launch!(arch, grid, :xyz, _compute_Σ!, Σ, grid, u, v, w)
-    launch!(arch, grid, :xyz, _compute_Σ̄!, Σ̄, grid, u, v, w)
-
-    # Fill Σ, Σ̄ halos because the M tensor computation uses `filter`
-    # which reads from neighboring cells (including halo cells).
-    fill_halo_regions!(Σ; only_local_halos=true)
-    fill_halo_regions!(Σ̄; only_local_halos=true)
+    launch!(arch, grid, volume_kernel_parameters(grid), _compute_Σ!, Σ, grid, u, v, w)
+    compute_test_filtered_velocities!(closure_fields, u, v, w)
+    ū, v̄, w̄ = closure_fields.ū, closure_fields.v̄, closure_fields.w̄
+    launch!(arch, grid, :xyz, _compute_Σ̄!, Σ̄, grid, ū, v̄, w̄)
 
     𝒥ᴸᴹ  = closure_fields.𝒥ᴸᴹ
     𝒥ᴹᴹ  = closure_fields.𝒥ᴹᴹ
     𝒥ᴸᴹ_min = cˢ.minimum_numerator
 
     # Compute instantaneous LM, MM and spatially average for initialization
-    launch!(arch, grid, :xyz, _compute_LM_MM!, 𝒥ᴸᴹ, 𝒥ᴹᴹ, Σ, Σ̄, grid, u, v, w)
+    launch!(arch, grid, :xyz, _compute_LM_MM!, 𝒥ᴸᴹ, 𝒥ᴹᴹ, Σ, Σ̄, grid, u, v, w, ū, v̄, w̄)
     parent(𝒥ᴸᴹ) .= max(mean(𝒥ᴸᴹ), 𝒥ᴸᴹ_min)
     parent(𝒥ᴹᴹ) .= mean(𝒥ᴹᴹ)
 
@@ -444,7 +475,7 @@ function initialize_closure_fields!(closure_fields, closure::LagrangianAveragedD
     return nothing
 end
 
-function step_closure_prognostics!(closure_fields, closure::LagrangianAveragedDynamicSmagorinsky, model, Δt)
+function TurbulenceClosures.step_closure_prognostics!(closure_fields, closure::LagrangianAveragedDynamicSmagorinsky, model, Δt)
     grid = model.grid
     arch = architecture(grid)
     clock = model.clock
@@ -454,15 +485,16 @@ function step_closure_prognostics!(closure_fields, closure::LagrangianAveragedDy
     time_to_compute = isnothing(cˢ.schedule) || (cˢ.schedule(model) && clock.stage == 1)
 
     if time_to_compute
+        # This runs before `update_state!`, so that velocity halos may still hold
+        # the predictor velocity from before the pressure correction.
+        fill_halo_regions!(model.velocities, clock, Oceananigans.fields(model))
+
         Σ = closure_fields.Σ
         Σ̄ = closure_fields.Σ̄
-        launch!(arch, grid, :xyz, _compute_Σ!, Σ, grid, u, v, w)
-        launch!(arch, grid, :xyz, _compute_Σ̄!, Σ̄, grid, u, v, w)
-
-        # Fill Σ, Σ̄ halos because the M tensor computation uses `filter`
-        # which reads from neighboring cells (including halo cells).
-        fill_halo_regions!(Σ; only_local_halos=true)
-        fill_halo_regions!(Σ̄; only_local_halos=true)
+        launch!(arch, grid, volume_kernel_parameters(grid), _compute_Σ!, Σ, grid, u, v, w)
+        compute_test_filtered_velocities!(closure_fields, u, v, w)
+        ū, v̄, w̄ = closure_fields.ū, closure_fields.v̄, closure_fields.w̄
+        launch!(arch, grid, :xyz, _compute_Σ̄!, Σ̄, grid, ū, v̄, w̄)
 
         parent(closure_fields.𝒥ᴸᴹ⁻) .= parent(closure_fields.𝒥ᴸᴹ)
         parent(closure_fields.𝒥ᴹᴹ⁻) .= parent(closure_fields.𝒥ᴹᴹ)
@@ -478,7 +510,7 @@ function step_closure_prognostics!(closure_fields, closure::LagrangianAveragedDy
         closure_fields.previous_compute_time[] = clock.time
 
         launch!(arch, grid, :xyz,
-                _lagrangian_average_LM_MM!, 𝒥ᴸᴹ, 𝒥ᴹᴹ, 𝒥ᴸᴹ⁻, 𝒥ᴹᴹ⁻, 𝒥ᴸᴹ_min, Σ, Σ̄, grid, Δt_lagrangian, u, v, w)
+                _lagrangian_average_LM_MM!, 𝒥ᴸᴹ, 𝒥ᴹᴹ, 𝒥ᴸᴹ⁻, 𝒥ᴹᴹ⁻, 𝒥ᴸᴹ_min, Σ, Σ̄, grid, Δt_lagrangian, u, v, w, ū, v̄, w̄)
     end
 
     return nothing
@@ -497,31 +529,35 @@ function allocate_coefficient_fields(closure::LagrangianAveragedDynamicSmagorins
     Σ = CenterField(grid)
     Σ̄ = CenterField(grid)
 
+    ū = XFaceField(grid)
+    v̄ = YFaceField(grid)
+    w̄ = ZFaceField(grid)
+
     # Initialize to clock.time; will be properly set during initialize_closure_fields!
     previous_compute_time = Ref(clock.time)
 
-    return (; Σ, Σ̄, 𝒥ᴸᴹ, 𝒥ᴹᴹ, 𝒥ᴸᴹ⁻, 𝒥ᴹᴹ⁻, previous_compute_time)
+    return (; Σ, Σ̄, ū, v̄, w̄, 𝒥ᴸᴹ, 𝒥ᴹᴹ, 𝒥ᴸᴹ⁻, 𝒥ᴹᴹ⁻, previous_compute_time)
 end
 
 #####
 ##### Checkpointing
 #####
 
-const DirectionallyAveragedSmagorinskyFields = NamedTuple{(:νₑ, :Σ, :Σ̄, :LM, :MM, :𝒥ᴸᴹ, :𝒥ᴹᴹ)}
-const LagrangianAveragedSmagorinskyFields = NamedTuple{(:νₑ, :Σ, :Σ̄, :𝒥ᴸᴹ, :𝒥ᴹᴹ, :𝒥ᴸᴹ⁻, :𝒥ᴹᴹ⁻, :previous_compute_time)}
+const DirectionallyAveragedSmagorinskyFields = NamedTuple{(:νₑ, :Σ, :Σ̄, :ū, :v̄, :w̄, :LM, :MM, :𝒥ᴸᴹ, :𝒥ᴹᴹ)}
+const LagrangianAveragedSmagorinskyFields = NamedTuple{(:νₑ, :Σ, :Σ̄, :ū, :v̄, :w̄, :𝒥ᴸᴹ, :𝒥ᴹᴹ, :𝒥ᴸᴹ⁻, :𝒥ᴹᴹ⁻, :previous_compute_time)}
 
-function prognostic_state(cf::DirectionallyAveragedSmagorinskyFields)
+function Oceananigans.prognostic_state(cf::DirectionallyAveragedSmagorinskyFields)
     return (𝒥ᴸᴹ = prognostic_state(cf.𝒥ᴸᴹ),
             𝒥ᴹᴹ = prognostic_state(cf.𝒥ᴹᴹ))
 end
 
-function restore_prognostic_state!(restored::DirectionallyAveragedSmagorinskyFields, from)
+function Oceananigans.restore_prognostic_state!(restored::DirectionallyAveragedSmagorinskyFields, from)
     restore_prognostic_state!(restored.𝒥ᴸᴹ, from.𝒥ᴸᴹ)
     restore_prognostic_state!(restored.𝒥ᴹᴹ, from.𝒥ᴹᴹ)
     return restored
 end
 
-function prognostic_state(cf::LagrangianAveragedSmagorinskyFields)
+function Oceananigans.prognostic_state(cf::LagrangianAveragedSmagorinskyFields)
     return (𝒥ᴸᴹ = prognostic_state(cf.𝒥ᴸᴹ),
             𝒥ᴹᴹ = prognostic_state(cf.𝒥ᴹᴹ),
             𝒥ᴸᴹ⁻ = prognostic_state(cf.𝒥ᴸᴹ⁻),
@@ -529,7 +565,7 @@ function prognostic_state(cf::LagrangianAveragedSmagorinskyFields)
             previous_compute_time = cf.previous_compute_time[])
 end
 
-function restore_prognostic_state!(restored::LagrangianAveragedSmagorinskyFields, from)
+function Oceananigans.restore_prognostic_state!(restored::LagrangianAveragedSmagorinskyFields, from)
     restore_prognostic_state!(restored.𝒥ᴸᴹ, from.𝒥ᴸᴹ)
     restore_prognostic_state!(restored.𝒥ᴹᴹ, from.𝒥ᴹᴹ)
     restore_prognostic_state!(restored.𝒥ᴸᴹ⁻, from.𝒥ᴸᴹ⁻)
@@ -538,5 +574,5 @@ function restore_prognostic_state!(restored::LagrangianAveragedSmagorinskyFields
     return restored
 end
 
-restore_prognostic_state!(::DirectionallyAveragedSmagorinskyFields, ::Nothing) = nothing
-restore_prognostic_state!(::LagrangianAveragedSmagorinskyFields, ::Nothing) = nothing
+Oceananigans.restore_prognostic_state!(::DirectionallyAveragedSmagorinskyFields, ::Nothing) = nothing
+Oceananigans.restore_prognostic_state!(::LagrangianAveragedSmagorinskyFields, ::Nothing) = nothing

@@ -18,9 +18,7 @@ struct TwoDimensionalLeith{FT, CR, GM, M} <: AbstractScalarDiffusivity{ExplicitT
 end
 
 """
-    TwoDimensionalLeith(FT=Float64;
-                        C=0.3, C_Redi=1, C_GM=1,
-                        isopycnal_model=SmallSlopeIsopycnalTensor())
+$(SIGNATURES)
 
 Return a `TwoDimensionalLeith` type associated with the turbulence closure proposed by
 [Leith (1968)](@cite leith1968diffusion) and [Fox‐Kemper and Menemenlis (2008)](@cite Fox-Kemper2008)
@@ -61,7 +59,7 @@ Fox‐Kemper, B., & D. Menemenlis (2008). "Can large eddy simulation techniques 
 TwoDimensionalLeith(FT=Oceananigans.defaults.FloatType; C=0.3, C_Redi=1, C_GM=1, isopycnal_model=SmallSlopeIsopycnalTensor()) =
     TwoDimensionalLeith{FT}(C, C_Redi, C_GM, isopycnal_model)
 
-function Utils.with_tracers(tracers, closure::TwoDimensionalLeith{FT}) where FT
+Base.@constprop :aggressive function Utils.with_tracers(tracers, closure::TwoDimensionalLeith{FT}) where FT
     C_Redi = tracer_diffusivities(tracers, closure.C_Redi)
     C_GM = tracer_diffusivities(tracers, closure.C_GM)
 

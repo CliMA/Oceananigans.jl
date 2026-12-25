@@ -71,7 +71,7 @@ function SplitRungeKuttaTimeStepper(grid, prognostic_fields, args...;
 end
 
 """
-    SplitRungeKuttaTimeStepper(; coefficients=nothing, stages=3)
+$(SIGNATURES)
 
 Construct a `SplitRungeKuttaTimeStepper` by specifying either `coefficients` or number of `stages`.
 
@@ -117,7 +117,36 @@ function SplitRungeKuttaTimeStepper(; coefficients = nothing, stages = 3)
 end
 
 """
-    spectral_coefficients(c::AbstractVector)
+    ModifiedRungeKutta4TimeStepper(args...; a = 0.23, kwargs...)
+
+Return the modified four-stage Runge-Kutta scheme of [Silvestri et al. (2026)](@cite Silvestri2026RK3): the
+`:SplitRungeKutta4` scheme, `β = (4, 3, 2, 1)`, with two modifications.
+
+- The first stage advances by `a Δt` instead of `Δt/4`, so that `β = (1/a, 3, 2, 1)`. The scheme is third order for
+  every `a`, with stability function `R(z) = 1 + z + z²/2 + z³/6 + (a/6) z⁴`: `a = 1/4` recovers `:SplitRungeKutta4`,
+  and `a < 1/4` damps the perturbation that the barotropic sub-cycle injects into the first baroclinic mode.
+- The split-explicit free surface reconstructs the depth-integrated pressure gradient progressively across the stages,
+  with `slow_forcing = ProgressiveSlowForcing(ModifiedRungeKutta4TimeStepper())`.
+
+`args` and `kwargs` are passed to `SplitRungeKuttaTimeStepper`.
+
+Examples
+========
+
+```jldoctest
+julia> using Oceananigans.TimeSteppers
+
+julia> ModifiedRungeKutta4TimeStepper()
+SplitRungeKuttaTimeStepper
+├── stages: 4
+├── β: (4.3478260869565215, 3, 2, 1)
+└── implicit_solver: nothing
+```
+"""
+ModifiedRungeKutta4TimeStepper(args...; a = 0.23, kwargs...) = SplitRungeKuttaTimeStepper(args...; coefficients = (1/a, 3, 2, 1), kwargs...)
+
+"""
+$(TYPEDSIGNATURES)
 
 Convert spectral Runge-Kutta coefficients `c` to low-storage coefficients `β` for use
 with `SplitRungeKuttaTimeStepper`.
@@ -133,7 +162,8 @@ errors; see [Hu et al. (1996)](@cite Hu19996lowdissipation).
 
 A tuple of low-storage coefficients `(β₁, β₂, ..., βₙ)` where `βᵢ = cₙ₋ᵢ / cₙ₋ᵢ₊₁` for `i < n` and `βₙ = 1`.
 
-# References
+References
+==========
 * Hu, F. Q., Hussaini, M. Y., & Manthey, J. L. (1996). Low-dissipation and low-dispersion Runge–Kutta
     schemes for computational acoustics. Journal of Computational Physics, 124(1), 177-191.
 """
@@ -148,7 +178,7 @@ function spectral_coefficients(c::AbstractVector)
 end
 
 """
-    time_step!(model::AbstractModel{<:SplitRungeKuttaTimeStepper}, Δt; callbacks=[])
+$(SIGNATURES)
 
 Step forward `model` one time step `Δt` using the split Runge-Kutta method.
 
@@ -157,17 +187,32 @@ The split Runge-Kutta scheme advances the model state through `n` substeps, wher
 fields are cached. Then, for each stage `m`:
 
 1. Compute the `m`-th substep time increment: `Δτ = Δt / βᵐ` (where `β = model.timestepper.β`)
-2. Advance the state: `Uᵐ⁺¹ = U⁰ + Δτ * Gᵐ` (where `U⁰` is the cached initial state)
-3. Update the `model` state (fill halos, compute diagnostics, etc.)
+2. Advance Lagrangian particles to `Xᵐ⁺¹ = X⁰ + Δτ * Uᵐ`, where `Uᵐ` is the particle velocity
+   at the beginning of the stage (see `substep_lagrangian_particles!`)
+3. Advance the state: `Uᵐ⁺¹ = U⁰ + Δτ * Gᵐ` (where `U⁰` is the cached initial state)
+4. Advance the clock to the stage time `tⁿ + Δτ`, which is the time that `Uᵐ⁺¹` approximates
+   (the last stage, with `βⁿ = 1`, lands on `tⁿ + Δt`)
+5. Update the `model` state (fill halos, compute diagnostics, etc.)
 
-After all substeps, Lagrangian particles are stepped and the `model.clock`s is advanced.
+After all substeps, the `model.clock` iteration is incremented and the Lagrangian particle state
+(for example, tracked fields) is updated.
 """
 function time_step!(model::AbstractModel{<:SplitRungeKuttaTimeStepper}, Δt; callbacks=[])
+
+    kernel_Δt = kernel_time_step(architecture(model.grid), model.grid, Δt)
 
     maybe_prepare_first_time_step!(model, Δt, callbacks)
 
     cache_current_fields!(model)
+    cache_boundary_conditions!(model)
     grid = model.grid
+
+    # Every stage restarts from the state cached at tⁿ, so the state after stage m approximates
+    # the solution at the absolute time tⁿ + Δt / βᵐ. Compute these stage times now, before the clock moves.
+    stage_times = map(model.timestepper.β) do β
+        Δτ = Δt / β
+        return next_time(model.clock, Δτ)
+    end
 
     ####
     #### Loop over the stages
@@ -177,28 +222,34 @@ function time_step!(model::AbstractModel{<:SplitRungeKuttaTimeStepper}, Δt; cal
 
         # Update the clock stage
         Δτ = Δt / β
+        kernel_Δτ = kernel_Δt / convert(eltype(grid), β)
         model.clock.stage = stage
         model.clock.last_stage_Δt = Δτ
 
+        # Advance particles with the velocities at the beginning of the stage
+        substep_lagrangian_particles!(model, kernel_Δt, stage)
+
         # Perform the substep
-        rk_substep!(model, Δτ, callbacks)
+        rk_substep!(model, kernel_Δτ, callbacks)
 
         # Step closure prognostics
-        step_closure_prognostics!(model, Δτ)
+        step_closure_prognostics!(model, kernel_Δτ)
 
-        # Tick the clock if we ended the stages
+        # Advance the clock to the stage time before evaluating time-dependent terms
+        model.clock.time = stage_times[stage]
+
         if stage == model.timestepper.Nstages
-            tick_time!(model.clock, Δt)
+            model.clock.last_Δt = Δt
         end
 
         # Update the state
         update_state!(model, callbacks)
     end
 
-    # Step particles
-    step_lagrangian_particles!(model, Δt)
-
     model.clock.iteration += 1
+
+    # Once per time step: the particle state is not reset to tⁿ between stages, so per-stage updates would compound
+    update_lagrangian_particle_state!(model)
 
     return nothing
 end
@@ -208,7 +259,7 @@ end
 #####
 
 """
-    rk_substep!(model::AbstractModel, Δτ, callbacks)
+$(TYPEDSIGNATURES)
 
 Perform a single Runge-Kutta substep, advancing the model state by `Δτ`.
 
@@ -223,7 +274,7 @@ The implementation should:
 rk_substep!(model::AbstractModel, Δτ, callbacks) = error("rk_substep! not implemented for $(typeof(model))")
 
 """
-    cache_current_fields!(model::AbstractModel)
+$(TYPEDSIGNATURES)
 
 Cache the current prognostic fields at the beginning of a split Runge-Kutta time step.
 
@@ -239,6 +290,7 @@ function maybe_prepare_first_time_step!(model::AbstractModel{<:SplitRungeKuttaTi
         model.clock.last_Δt = Δt
         model.clock.last_stage_Δt = Δt / model.timestepper.β[1]
         reconcile_state!(model)
+        initialize_boundary_conditions!(model)
         update_state!(model, callbacks)
     end
     return nothing
@@ -249,12 +301,14 @@ end
 #####
 
 # SplitRungeKuttaTimeStepper is self-starting!
-prognostic_state(ts::SplitRungeKuttaTimeStepper) = nothing
-restore_prognostic_state!(restored::SplitRungeKuttaTimeStepper, ::Nothing) = restored
+Oceananigans.prognostic_state(ts::SplitRungeKuttaTimeStepper) = nothing
+Oceananigans.restore_prognostic_state!(restored::SplitRungeKuttaTimeStepper, ::Nothing) = restored
 
 #####
 ##### Show methods
 #####
+
+@inline number_of_stages(ts::SplitRungeKuttaTimeStepper) = ts.Nstages
 
 Base.summary(ts::SplitRungeKuttaTimeStepper) = string("SplitRungeKuttaTimeStepper(", ts.Nstages, ")")
 

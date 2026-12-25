@@ -1,8 +1,5 @@
-using Oceananigans.Architectures: Architectures, on_architecture, CPU
-
-import Oceananigans: prognostic_state, restore_prognostic_state!
-
-import KernelAbstractions as KA
+using Oceananigans: prognostic_state, restore_prognostic_state!
+using Oceananigans.Architectures: Architectures, CPU, ReactantState, on_architecture
 
 #####
 ##### Multi Region Object
@@ -58,16 +55,58 @@ end
 @inline getregion(nt::NamedTuple, i)  = NamedTuple{keys(nt)}(_getregion(Tuple(nt), i))
 @inline _getregion(nt::NamedTuple, i) = NamedTuple{keys(nt)}(getregion(Tuple(nt), i))
 
+"""
+    @regional T
+    @regional T{P₁, P₂, ...}
+    @regional T₁, T₂{P₁, P₂, ...}, ...
+
+Define `getregion` and `_getregion` for the container type `T`, so that a `T` holding multi-region
+objects can be passed to `@apply_regionally`. Both rebuild a `T` from the regions of its fields: each
+field, in the order of `fieldnames(T)`, goes through `getregion` (or `_getregion`) to the positional
+constructor of `T`. A field that is not regional is passed unchanged. `@apply_regionally` splits a `T`
+when the call is regional; for a `T` that should make the call regional by itself, also extend `isregional`.
+
+The second form is for a type whose constructor takes leading type parameters that its fields do not
+determine. `@regional XZReducedCondition{D}` defines the methods for `x::XZReducedCondition{D}` and
+rebuilds `x` with `XZReducedCondition{D}(...)`.
+
+The third form defines the methods for each of several comma-separated types, each in either of the first two forms.
+
+`T` must be defined where the macro is expanded.
+"""
+macro regional(types)
+    types = types isa Expr && types.head === :tuple ? types.args : [types]
+
+    definitions = map(types) do T
+        type, parameters = T isa Expr && T.head === :curly ? (T.args[1], T.args[2:end]) : (T, [])
+        names = fieldnames(Core.eval(__module__, type))
+
+        # `getregion` and `_getregion` alternate down nested containers, as for `Tuple` and `NamedTuple`,
+        # so that the compiler can infer through the recursion
+        outer_arguments = [:($_getregion(getfield(x, $(QuoteNode(name))), r)) for name in names]
+        inner_arguments = [:($getregion(getfield(x, $(QuoteNode(name))), r)) for name in names]
+
+        container = esc(T)
+        where_parameters = map(esc, parameters)
+        signature(f) = isempty(where_parameters) ? :($f(x::$container, r)) :
+                                                   Expr(:where, :($f(x::$container, r)), where_parameters...)
+        definition(f, arguments) = Expr(:(=), signature(f), Expr(:block, :($container($(arguments...)))))
+
+        return quote
+            @inline $(definition(:($Utils.getregion), outer_arguments))
+            @inline $(definition(:($Utils._getregion), inner_arguments))
+        end
+    end
+
+    return Expr(:block, definitions...)
+end
+
 @inline isregional(a)                   = false
 @inline isregional(::MultiRegionObject) = true
 
-@inline isregional(t::Tuple{}) = false
-@inline isregional(nt::NT) where NT<:NamedTuple{(), Tuple{}} = false
-
-@inline function isregional(t::Union{Tuple, NamedTuple})
-    idx = findfirst(isregional, t)
-    return !isnothing(idx)
-end
+@inline isregional(::Tuple{}) = false
+@inline isregional(t::Tuple) = isregional(first(t)) || isregional(Base.tail(t))
+@inline isregional(nt::NamedTuple) = isregional(values(nt))
 
 @inline regions(t::Union{Tuple, NamedTuple}) = regions(first(t))
 @inline regions(mo::MultiRegionObject) = 1:length(mo.regional_objects)
@@ -80,16 +119,24 @@ Base.parent(mo::MultiRegionObject) = construct_regionally(parent, mo)
 
 Architectures.on_architecture(arch, mo::MultiRegionObject) = MultiRegionObject(on_architecture(arch, mo.regional_objects))
 
-# For non-returning functions -> can we make it NON BLOCKING? This seems to be synchronous!
+# `isregional(args)` and `isregional(values(kwargs))` fold to compile-time constants for
+# non-regional arguments, so the multi-region branch is dead code (and is not inferred) for them.
 @inline function apply_regionally!(regional_func!, args...; kwargs...)
+    if isregional(args) || isregional(values(kwargs))
+        return multi_region_apply!(regional_func!, args...; kwargs...)
+    else
+        return regional_func!(args...; kwargs...)
+    end
+end
+
+@inline function multi_region_apply!(regional_func!, args...; kwargs...)
     multi_region_args   = isnothing(findfirst(isregional, args))   ? nothing : args[findfirst(isregional, args)]
     multi_region_kwargs = isnothing(findfirst(isregional, kwargs)) ? nothing : kwargs[findfirst(isregional, kwargs)]
-    isnothing(multi_region_args) && isnothing(multi_region_kwargs) && return regional_func!(args...; kwargs...)
 
     R = isnothing(multi_region_args) ? regions(multi_region_kwargs) : regions(multi_region_args)
 
     for r in R
-        regional_func!((getregion(arg, r) for arg in args)...; (getregion(kwarg, r) for kwarg in kwargs)...)
+        regional_func!(map(Base.Fix2(getregion, r), args)...; map(Base.Fix2(getregion, r), values(kwargs))...)
     end
 
     return nothing
@@ -101,7 +148,7 @@ end
 @inline function apply_regionally!(regional_func!::MultiRegionObject, args...; kwargs...)
     R = regions(regional_func!)
     for r in R
-        getregion(regional_func!, r)((getregion(arg, r) for arg in args)...; (getregion(kwarg, r) for kwarg in kwargs)...)
+        getregion(regional_func!, r)(map(Base.Fix2(getregion, r), args)...; map(Base.Fix2(getregion, r), values(kwargs))...)
     end
     return nothing
 end
@@ -111,31 +158,36 @@ end
 
 # For functions with return statements -> BLOCKING! (use as seldom as possible)
 @inline function construct_regionally(Nreturns::Int, regional_func::Base.Callable, args...; kwargs...)
-    # First, we deduce whether any of `args` or `kwargs` are multi-regional.
-    # If no regional objects are found, we call the function as usual
-    multi_region_args   = isnothing(findfirst(isregional, args))   ? nothing :   args[findfirst(isregional, args)]
-    multi_region_kwargs = isnothing(findfirst(isregional, kwargs)) ? nothing : kwargs[findfirst(isregional, kwargs)]
-    isnothing(multi_region_args) && isnothing(multi_region_kwargs) && return regional_func(args...; kwargs...)
-
-    R = isnothing(multi_region_args) ? regions(multi_region_kwargs) : regions(multi_region_args)
-
-    # Evaluate regional_func on the device of that region and collect
-    # return values
-    regional_return_values = Vector(undef, length(R))
-    for r in R
-        regional_return_values[r] = regional_func((getregion(arg, r) for arg in args)...;
-                                                  (getregion(kwarg, r) for kwarg in kwargs)...)
-    end
-
-    if Nreturns == 1
-        return MultiRegionObject(Tuple(regional_return_values))
+    if isregional(args) || isregional(values(kwargs))
+        return multi_region_construct(Nreturns, regional_func, args...; kwargs...)
     else
-        return Tuple(MultiRegionObject(Tuple(regional_return_values[r][i] for r in 1:length(R))) for i in 1:Nreturns)
+        return regional_func(args...; kwargs...)
     end
 end
 
-@inline sync_device!(::Nothing)  = nothing
-@inline sync_device!(::CPU)      = nothing
+# The first regional argument. The recursion lets the compiler infer its type.
+@inline first_regional(t::Tuple{}) = nothing
+@inline first_regional(t::Tuple) = isregional(first(t)) ? first(t) : first_regional(Base.tail(t))
+
+@inline function multi_region_construct(Nreturns::Int, regional_func::Base.Callable, args...; kwargs...)
+    regional_arg = first_regional((args..., values(values(kwargs))...))
+
+    # Regions are numbered from 1. A tuple with one element per region, unlike a `Vector`,
+    # lets the compiler infer the types of the regional results.
+    regional_return_values = ntuple(Val(length(regions(regional_arg)))) do r
+        regional_func(map(Base.Fix2(getregion, r), args)...; map(Base.Fix2(getregion, r), values(kwargs))...)
+    end
+
+    if Nreturns == 1
+        return MultiRegionObject(regional_return_values)
+    else
+        return ntuple(i -> MultiRegionObject(map(values -> values[i], regional_return_values)), Val(Nreturns))
+    end
+end
+
+@inline sync_device!(::Nothing)       = nothing
+@inline sync_device!(::CPU)           = nothing
+@inline sync_device!(::ReactantState) = nothing
 
 # TODO: The macro errors when there is a return and the function has (args...) in the
 # signature (example using a macro on `multi_region_boundary_conditions:L74)
@@ -211,11 +263,11 @@ end
 ##### Checkpointing
 #####
 
-function prognostic_state(mo::MultiRegionObject)
+function Oceananigans.prognostic_state(mo::MultiRegionObject)
     return Tuple(prognostic_state(regional_obj) for regional_obj in mo.regional_objects)
 end
 
-function restore_prognostic_state!(restored::MultiRegionObject, from)
+function Oceananigans.restore_prognostic_state!(restored::MultiRegionObject, from)
     regional_states = from isa MultiRegionObject ? from.regional_objects : from
 
     for (regional_obj, regional_state) in zip(restored.regional_objects, regional_states)
@@ -224,4 +276,4 @@ function restore_prognostic_state!(restored::MultiRegionObject, from)
     return restored
 end
 
-restore_prognostic_state!(::MultiRegionObject, ::Nothing) = nothing
+Oceananigans.restore_prognostic_state!(::MultiRegionObject, ::Nothing) = nothing
