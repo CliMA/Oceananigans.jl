@@ -295,9 +295,9 @@ end
             c⁰ = interior(c)[1, 1, :]
             minimum_fraction = 1.0
             cᵐⁱⁿ, cᵐᵃˣ = 0.0, 1.0
+            model = (; grid, velocities=U, timestepper=nothing, clock=(; last_Δt=1))
             for step in 1:20
-                update_advection!(scheme, (; grid), c)
-                update_flux_limiter!(scheme, grid, c, U, 1)
+                update_advection!(scheme, model, c)
                 limiter = scheme.bounds.flux_limiter
                 isnothing(limiter) || (minimum_fraction = min(minimum_fraction, minimum(interior(limiter.outgoing_fraction))))
                 c′ = [c[1, 1, k] - div_Uc(1, 1, k, grid, scheme, U, c) for k in 1:Nz]
