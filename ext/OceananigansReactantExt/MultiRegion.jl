@@ -108,10 +108,8 @@ function Oceananigans.Architectures.on_architecture(arch::ShardedDistributed, gr
     return MultiRegionGrid{eltype(grid), topology(grid)..., typeof(getregion(panels, 1).z)}(arch, YinYangPartition(), connectivity, panels)
 end
 
-const ShardedYinYangGrid = MultiRegionGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:YinYangPartition, <:Any, <:Any, <:ShardedDistributed}
-
 # The interpolation tables of a sharded grid are divided over its devices: the host grid computes its own
-function Oceananigans.Architectures.on_architecture(arch::CPU, grid::ShardedYinYangGrid)
+function Oceananigans.Architectures.on_architecture(arch::CPU, grid::ShardedYinYangPanels)
     c = grid.connectivity
     FT = eltype(grid)
     panels = on_architecture(arch, grid.region_grids)
