@@ -1,4 +1,4 @@
-using Oceananigans.Grids: Center, LatitudeLongitudeGrid, validate_lat_lon_grid_args, λnode, φnode
+using Oceananigans.Grids: Center, LatitudeLongitudeGrid, update_rotation!, validate_lat_lon_grid_args, λnode, φnode
 using Oceananigans.Operators: Operators
 using Oceananigans.Utils: KernelParameters, launch!
 using StaticArrays: @SMatrix, SVector
@@ -101,6 +101,7 @@ function RotatedLatitudeLongitudeGrid(arch::AbstractArchitecture = CPU(),
     conformal_mapping = LatitudeLongitudeRotation(north_pole)
     grid = OrthogonalSphericalShellGrid(arch, FT; size, z, radius, halo, topology, conformal_mapping)
     rotate_metrics!(grid, source_grid)
+    update_rotation!(grid)
 
     return grid
 end

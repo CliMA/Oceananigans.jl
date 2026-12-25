@@ -42,6 +42,8 @@ struct OrthogonalSphericalShellGrid{FT, TX, TY, TZ, Z, Map, CC, FC, CF, FF, Arch
     Az⁻¹ᶠᶜᵃ :: FC
     Az⁻¹ᶜᶠᵃ :: CF
     Az⁻¹ᶠᶠᵃ :: FF
+    cosθᶜᶜᵃ :: CC
+    sinθᶜᶜᵃ :: CC
     radius :: FT2
     conformal_mapping :: Map
 end
@@ -61,6 +63,7 @@ function OrthogonalSphericalShellGrid{FT, TX, TY, TZ, SZ}(architecture::Arch,
                                                           Δx⁻¹ᶜᶜᵃ :: CC, Δx⁻¹ᶠᶜᵃ :: FC, Δx⁻¹ᶜᶠᵃ :: CF, Δx⁻¹ᶠᶠᵃ :: FF,
                                                           Δy⁻¹ᶜᶜᵃ :: CC, Δy⁻¹ᶠᶜᵃ :: FC, Δy⁻¹ᶜᶠᵃ :: CF, Δy⁻¹ᶠᶠᵃ :: FF,
                                                           Az⁻¹ᶜᶜᵃ :: CC, Az⁻¹ᶠᶜᵃ :: FC, Az⁻¹ᶜᶠᵃ :: CF, Az⁻¹ᶠᶠᵃ :: FF,
+                                                          cosθᶜᶜᵃ :: CC, sinθᶜᶜᵃ :: CC,
                                                           radius :: FT2,
                                                           conformal_mapping :: Map) where {SZ, TX, TY, TZ, FT, Z, Map,
                                                                                            CC, FC, CF, FF, Arch, FT2}
@@ -76,6 +79,7 @@ function OrthogonalSphericalShellGrid{FT, TX, TY, TZ, SZ}(architecture::Arch,
                                                                                                Δx⁻¹ᶜᶜᵃ, Δx⁻¹ᶠᶜᵃ, Δx⁻¹ᶜᶠᵃ, Δx⁻¹ᶠᶠᵃ,
                                                                                                Δy⁻¹ᶜᶜᵃ, Δy⁻¹ᶠᶜᵃ, Δy⁻¹ᶜᶠᵃ, Δy⁻¹ᶠᶠᵃ,
                                                                                                Az⁻¹ᶜᶜᵃ, Az⁻¹ᶠᶜᵃ, Az⁻¹ᶜᶠᵃ, Az⁻¹ᶠᶠᵃ,
+                                                                                               cosθᶜᶜᵃ, sinθᶜᶜᵃ,
                                                                                                radius,
                                                                                                conformal_mapping)
 end
@@ -93,11 +97,14 @@ function OrthogonalSphericalShellGrid{FT, TX, TY, TZ, SZ}(architecture, Nx, Ny, 
                Azᶜᶜᵃ, Azᶠᶜᵃ, Azᶜᶠᵃ, Azᶠᶠᵃ)
 
     reciprocal_metrics = map(metric -> on_architecture(architecture, reciprocal_metric(on_architecture(CPU(), metric))), metrics)
+    rotation = rotation_cosine_and_sine(φᶠᶠᵃ, Δxᶜᶠᵃ, Δyᶠᶜᵃ, Δxᶜᶜᵃ)
+    rotation = map(r -> on_architecture(architecture, r), rotation)
 
     return OrthogonalSphericalShellGrid{FT, TX, TY, TZ, SZ}(architecture, Nx, Ny, Nz, Hx, Hy, Hz, Lz,
                                                             λᶜᶜᵃ,  λᶠᶜᵃ,  λᶜᶠᵃ,  λᶠᶠᵃ,
                                                             φᶜᶜᵃ,  φᶠᶜᵃ,  φᶜᶠᵃ,  φᶠᶠᵃ, z,
                                                             metrics..., reciprocal_metrics...,
+                                                            rotation...,
                                                             radius, conformal_mapping)
 end
 
@@ -273,6 +280,84 @@ function fill_metric_halo_regions!(grid)
     return nothing
 end
 
+#####
+##### Rotation between the grid's intrinsic frame and the geographic frame
+#####
+
+# The rotation angle θ at cell centers, from the latitude differences across the cell:
+#
+#   R cos θ = ∂φ/∂y,   R sin θ = - ∂φ/∂x,
+#
+# each averaged over the two cell faces. Faces with zero length are skipped.
+@inline function rotation_cosine_and_sine(i, j, φᶠᶠᵃ, Δxᶜᶠᵃ, Δyᶠᶜᵃ)
+    FT = eltype(φᶠᶠᵃ)
+
+    φ⁺⁺ = φᶠᶠᵃ[i+1, j+1]
+    φ⁺⁻ = φᶠᶠᵃ[i+1, j]
+    φ⁻⁺ = φᶠᶠᵃ[i,   j+1]
+    φ⁻⁻ = φᶠᶠᵃ[i,   j]
+
+    Δy⁺ = Δyᶠᶜᵃ[i+1, j]
+    Δy⁻ = Δyᶠᶜᵃ[i,   j]
+    Δx⁺ = Δxᶜᶠᵃ[i,   j+1]
+    Δx⁻ = Δxᶜᶠᵃ[i,   j]
+
+    Rcosθ₁ = ifelse(iszero(Δy⁺), zero(FT), deg2rad(φ⁺⁺ - φ⁺⁻) / Δy⁺)
+    Rcosθ₂ = ifelse(iszero(Δy⁻), zero(FT), deg2rad(φ⁻⁺ - φ⁻⁻) / Δy⁻)
+    Rsinθ₁ = ifelse(iszero(Δx⁺), zero(FT), deg2rad(φ⁺⁺ - φ⁻⁺) / Δx⁺)
+    Rsinθ₂ = ifelse(iszero(Δx⁻), zero(FT), deg2rad(φ⁺⁻ - φ⁻⁻) / Δx⁻)
+
+    Rcosθ =   (Rcosθ₁ + Rcosθ₂) / 2
+    Rsinθ = - (Rsinθ₁ + Rsinθ₂) / 2
+
+    # A degenerate cell (R = 0) is left unrotated, as `atan(0, 0) = 0`
+    R = sqrt(Rcosθ^2 + Rsinθ^2)
+    cosθ = ifelse(iszero(R), one(FT), Rcosθ / R)
+    sinθ = ifelse(iszero(R), zero(FT), Rsinθ / R)
+
+    return cosθ, sinθ
+end
+
+"""
+    rotation_cosine_and_sine(φᶠᶠᵃ, Δxᶜᶠᵃ, Δyᶠᶜᵃ, template)
+
+Return `cos θ` and `sin θ` at cell centers, where `θ` is the angle that rotates the grid's
+intrinsic frame onto the geographic frame, as arrays shaped like `template`.
+Cells whose stencil runs past the last face are given the values of the nearest cell
+whose stencil fits.
+"""
+function rotation_cosine_and_sine(φᶠᶠᵃ, Δxᶜᶠᵃ, Δyᶠᶜᵃ, template)
+    φᶠᶠᵃ   = on_architecture(CPU(), φᶠᶠᵃ)
+    Δxᶜᶠᵃ  = on_architecture(CPU(), Δxᶜᶠᵃ)
+    Δyᶠᶜᵃ  = on_architecture(CPU(), Δyᶠᶜᵃ)
+    cosθᶜᶜᵃ = copy(on_architecture(CPU(), template))
+    sinθᶜᶜᵃ = copy(on_architecture(CPU(), template))
+
+    ilast = min(last(axes(φᶠᶠᵃ, 1)), last(axes(Δyᶠᶜᵃ, 1))) - 1
+    jlast = min(last(axes(φᶠᶠᵃ, 2)), last(axes(Δxᶜᶠᵃ, 2))) - 1
+
+    for j in axes(cosθᶜᶜᵃ, 2), i in axes(cosθᶜᶜᵃ, 1)
+        i′ = min(i, ilast)
+        j′ = min(j, jlast)
+        cosθᶜᶜᵃ[i, j], sinθᶜᶜᵃ[i, j] = rotation_cosine_and_sine(i′, j′, φᶠᶠᵃ, Δxᶜᶠᵃ, Δyᶠᶜᵃ)
+    end
+
+    return cosθᶜᶜᵃ, sinθᶜᶜᵃ
+end
+
+"""
+    update_rotation!(grid::OrthogonalSphericalShellGrid)
+
+Recompute `grid.cosθᶜᶜᵃ` and `grid.sinθᶜᶜᵃ` from the grid's coordinates and metrics.
+Call this after changing `grid.φᶠᶠᵃ`, `grid.Δxᶜᶠᵃ` or `grid.Δyᶠᶜᵃ` in place.
+"""
+function update_rotation!(grid::OrthogonalSphericalShellGrid)
+    cosθᶜᶜᵃ, sinθᶜᶜᵃ = rotation_cosine_and_sine(grid.φᶠᶠᵃ, grid.Δxᶜᶠᵃ, grid.Δyᶠᶜᵃ, grid.cosθᶜᶜᵃ)
+    copyto!(parent(grid.cosθᶜᶜᵃ), parent(cosθᶜᶜᵃ))
+    copyto!(parent(grid.sinθᶜᶜᵃ), parent(sinθᶜᶜᵃ))
+    return nothing
+end
+
 function Architectures.on_architecture(arch::AbstractSerialArchitecture, grid::OrthogonalSphericalShellGrid)
     coordinates = (:λᶜᶜᵃ,
                    :λᶠᶜᵃ,
@@ -332,6 +417,7 @@ function Adapt.adapt_structure(to, grid::OrthogonalSphericalShellGrid{FT, TX, TY
            Adapt.adapt(to, grid.Δx⁻¹ᶜᶜᵃ), Adapt.adapt(to, grid.Δx⁻¹ᶠᶜᵃ), Adapt.adapt(to, grid.Δx⁻¹ᶜᶠᵃ), Adapt.adapt(to, grid.Δx⁻¹ᶠᶠᵃ),
            Adapt.adapt(to, grid.Δy⁻¹ᶜᶜᵃ), Adapt.adapt(to, grid.Δy⁻¹ᶠᶜᵃ), Adapt.adapt(to, grid.Δy⁻¹ᶜᶠᵃ), Adapt.adapt(to, grid.Δy⁻¹ᶠᶠᵃ),
            Adapt.adapt(to, grid.Az⁻¹ᶜᶜᵃ), Adapt.adapt(to, grid.Az⁻¹ᶠᶜᵃ), Adapt.adapt(to, grid.Az⁻¹ᶜᶠᵃ), Adapt.adapt(to, grid.Az⁻¹ᶠᶠᵃ),
+           Adapt.adapt(to, grid.cosθᶜᶜᵃ), Adapt.adapt(to, grid.sinθᶜᶜᵃ),
            Adapt.adapt(to, grid.radius),
            Adapt.adapt(to, grid.conformal_mapping))
 end

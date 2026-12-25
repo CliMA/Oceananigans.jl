@@ -1,5 +1,3 @@
-using Oceananigans.Grids: φnode
-
 """
 $(TYPEDSIGNATURES)
 
@@ -51,32 +49,8 @@ Return the rotation angle (in radians) of the `i, j`-th point of the `grid`.
 The rotation angle is the angle (positive counter-clockwise) that we need to rotate
 the grid's intrinsic coordinates in order to match the grid's extrinsic coordinates.
 """
-@inline function rotation_angle(i, j, grid::OrthogonalSphericalShellGrid)
-
-    φᶠᶠᵃ⁺⁺ = φnode(i+1, j+1, 1, grid, Face(), Face(), Center())
-    φᶠᶠᵃ⁺⁻ = φnode(i+1, j,   1, grid, Face(), Face(), Center())
-    φᶠᶠᵃ⁻⁺ = φnode(i,   j+1, 1, grid, Face(), Face(), Center())
-    φᶠᶠᵃ⁻⁻ = φnode(i,   j,   1, grid, Face(), Face(), Center())
-
-    Δy⁻¹ᶠᶜᵃ⁺ = Δy⁻¹ᶠᶜᶜ(i+1, j,   1, grid)
-    Δy⁻¹ᶠᶜᵃ⁻ = Δy⁻¹ᶠᶜᶜ(i,   j,   1, grid)
-    Δx⁻¹ᶜᶠᵃ⁺ = Δx⁻¹ᶜᶠᶜ(i,   j+1, 1, grid)
-    Δx⁻¹ᶜᶠᵃ⁻ = Δx⁻¹ᶜᶠᶜ(i,   j,   1, grid)
-
-    Rcosθ₁ = ifelse(isinf(Δy⁻¹ᶠᶜᵃ⁺), zero(grid), deg2rad(φᶠᶠᵃ⁺⁺ - φᶠᶠᵃ⁺⁻) * Δy⁻¹ᶠᶜᵃ⁺)
-    Rcosθ₂ = ifelse(isinf(Δy⁻¹ᶠᶜᵃ⁻), zero(grid), deg2rad(φᶠᶠᵃ⁻⁺ - φᶠᶠᵃ⁻⁻) * Δy⁻¹ᶠᶜᵃ⁻)
-
-    Rsinθ₁ = ifelse(isinf(Δx⁻¹ᶜᶠᵃ⁺), zero(grid), deg2rad(φᶠᶠᵃ⁺⁺ - φᶠᶠᵃ⁻⁺) * Δx⁻¹ᶜᶠᵃ⁺)
-    Rsinθ₂ = ifelse(isinf(Δx⁻¹ᶜᶠᵃ⁻), zero(grid), deg2rad(φᶠᶠᵃ⁺⁻ - φᶠᶠᵃ⁻⁻) * Δx⁻¹ᶜᶠᵃ⁻)
-
-    # θ is the rotation angle between intrinsic and extrinsic reference frame
-    Rcosθ =   (Rcosθ₁ + Rcosθ₂) / 2
-    Rsinθ = - (Rsinθ₁ + Rsinθ₂) / 2
-
-    θ = atan(Rsinθ, Rcosθ)
-
-    return θ
-end
+@inline rotation_angle(i, j, grid::OrthogonalSphericalShellGrid) =
+    @inbounds atan(grid.sinθᶜᶜᵃ[i, j], grid.cosθᶜᶜᵃ[i, j])
 
 # The cell-centre angle, for grids without a location-aware method
 @inline rotation_angle(i, j, grid::OrthogonalSphericalShellGrid, ℓx, ℓy) = rotation_angle(i, j, grid)
@@ -93,9 +67,8 @@ end
     u = getvalue(uₑ, i, j, k, grid)
     v = getvalue(vₑ, i, j, k, grid)
 
-    θ = rotation_angle(i, j, grid::OrthogonalSphericalShellGrid)
-    sinθ = sin(θ)
-    cosθ = cos(θ)
+    @inbounds sinθ = grid.sinθᶜᶜᵃ[i, j]
+    @inbounds cosθ = grid.cosθᶜᶜᵃ[i, j]
 
     uᵢ = u * cosθ - v * sinθ
     vᵢ = u * sinθ + v * cosθ
@@ -118,9 +91,8 @@ end
     u = getvalue(uᵢ, i, j, k, grid)
     v = getvalue(vᵢ, i, j, k, grid)
 
-    θ = rotation_angle(i, j, grid::OrthogonalSphericalShellGrid)
-    sinθ = sin(θ)
-    cosθ = cos(θ)
+    @inbounds sinθ = grid.sinθᶜᶜᵃ[i, j]
+    @inbounds cosθ = grid.cosθᶜᶜᵃ[i, j]
 
     uₑ = + u * cosθ + v * sinθ
     vₑ = - u * sinθ + v * cosθ

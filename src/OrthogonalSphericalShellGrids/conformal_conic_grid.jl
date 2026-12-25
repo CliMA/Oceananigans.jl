@@ -3,7 +3,7 @@ using KernelAbstractions: @index, @kernel
 using Oceananigans.Architectures: AbstractArchitecture, CPU
 using Oceananigans.Grids: Grids, Bounded, Center, Face, OrthogonalSphericalShellGrid, architecture,
                           cpu_face_constructor_z, topology, validate_dimension_specification, validate_halo,
-                          validate_size, validate_topology
+                          update_rotation!, validate_size, validate_topology
 using Oceananigans.Utils: KernelParameters, launch!, prettysummary
 using OrderedCollections: OrderedDict
 
@@ -714,6 +714,7 @@ function ConformalConicGrid(arch::AbstractArchitecture = CPU(),
                                         conformal_mapping)
 
     fill_conformal_conic_coordinates_and_metrics!(grid)
+    update_rotation!(grid)
 
     return grid
 end

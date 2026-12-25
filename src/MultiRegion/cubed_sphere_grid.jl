@@ -1,4 +1,4 @@
-using Oceananigans.Grids: halo_size,
+using Oceananigans.Grids: halo_size, update_rotation!,
                           size_summary,
                           topology,
                           grid_name,
@@ -360,6 +360,13 @@ function BoundaryConditions.fill_halo_regions!(grid::ConformalCubedSphereGridOfS
 
     ## End code specific to one-region-per panel partitions
     #######################################################
+
+    # The halos and corners of `φᶠᶠᵃ`, `Δxᶜᶠᵃ` and `Δyᶠᶜᵃ` have changed
+    for region in 1:number_of_regions(grid)
+        update_rotation!(getregion(grid, region))
+    end
+
+    return nothing
 end
 
 """

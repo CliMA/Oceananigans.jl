@@ -3,6 +3,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 using Statistics: mean
 using Oceananigans.Operators
 using Oceananigans.Operators: rotation_angle
+using Oceananigans.Grids: update_rotation!
 using Distances: haversine
 
 # To be used in the test below as `KernelFunctionOperation`s
@@ -149,6 +150,8 @@ end
                         grid.Δx⁻¹ᶜᶠᵃ[i, j] = 1 / grid.Δxᶜᶠᵃ[i, j]
                         grid.Δy⁻¹ᶠᶜᵃ[i, j] = 1 / grid.Δyᶠᶜᵃ[i, j]
                     end
+
+                    update_rotation!(grid)
 
                     # ensure that rotation_angle returns θᵢ
                     for i in 1:Nx, j in 1:Ny

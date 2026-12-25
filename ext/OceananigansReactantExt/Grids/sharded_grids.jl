@@ -357,6 +357,8 @@ function Oceananigans.OrthogonalSphericalShellGrids.TripolarGrid(arch::ShardedDi
         Reactant.to_rarray(global_grid.Az⁻¹ᶠᶜᵃ; sharding),
         Reactant.to_rarray(global_grid.Az⁻¹ᶜᶠᵃ; sharding),
         Reactant.to_rarray(global_grid.Az⁻¹ᶠᶠᵃ; sharding),
+        Reactant.to_rarray(global_grid.cosθᶜᶜᵃ; sharding),
+        Reactant.to_rarray(global_grid.sinθᶜᶜᵃ; sharding),
         convert(FT, global_grid.radius),
         global_grid.conformal_mapping)
 
