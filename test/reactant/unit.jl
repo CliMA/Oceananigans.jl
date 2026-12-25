@@ -853,3 +853,35 @@ end
     @test_logs RectilinearGrid(arch1; size = (4, 4, 2), halo = (1, 1, 1), extent = (1, 1, 1))
     @test_logs TripolarGrid(arch1; size = (12, 12, 2), halo = (4, 4, 4))
 end
+
+@testset "Host and compiled minimum_*spacing on ReactantState grids" begin
+    llg_cpu = LatitudeLongitudeGrid(CPU(), Float32; size = (8, 6, 4), longitude = (0, 360), latitude = (-60, 60), z = [-1000, -500, -200, -50, 0])
+    llg_r = LatitudeLongitudeGrid(ReactantState(), Float32; size = (8, 6, 4), longitude = (0, 360), latitude = (-60, 60), z = [-1000, -500, -200, -50, 0])
+
+    ibg_cpu = ImmersedBoundaryGrid(llg_cpu, GridFittedBottom((λ, φ) -> -500))
+    ibg_r = ImmersedBoundaryGrid(llg_r, GridFittedBottom((λ, φ) -> -500))
+
+    x = Float32[0, 1, 3, 6, 10, 15, 21, 28, 36]
+    y = Float32[0, 1, 3, 6, 10]
+    z = Float32[0, 1, 3]
+    mrg_cpu = Oceananigans.MultiRegion.MultiRegionGrid(RectilinearGrid(CPU(), Float32; size = (8, 4, 2), x, y, z);
+                                                       partition = Oceananigans.MultiRegion.XPartition(2))
+    mrg_r = Oceananigans.MultiRegion.MultiRegionGrid(RectilinearGrid(ReactantState(), Float32; size = (8, 4, 2), x, y, z);
+                                                     partition = Oceananigans.MultiRegion.XPartition(2))
+
+    for (g_r, g_cpu) in ((llg_r, llg_cpu), (ibg_r, ibg_cpu), (mrg_r, mrg_cpu))
+        for min_fn in (minimum_xspacing, minimum_yspacing, minimum_zspacing)
+            @test min_fn(g_r) ≈ min_fn(g_cpu)
+            @test min_fn(g_r, Center(), Center(), Center()) ≈ min_fn(g_cpu, Center(), Center(), Center())
+        end
+    end
+
+    # Inside @compile, Reactant.within_compile() keeps spacing reductions on device
+    for min_fn in (minimum_xspacing, minimum_yspacing, minimum_zspacing)
+        compiled_min = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) min_fn(llg_r)
+        @test Reactant.to_number(compiled_min(llg_r)) ≈ min_fn(llg_cpu)
+
+        compiled_min_loc = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) min_fn(llg_r, Center(), Center(), Center())
+        @test Reactant.to_number(compiled_min_loc(llg_r, Center(), Center(), Center())) ≈ min_fn(llg_cpu, Center(), Center(), Center())
+    end
+end
