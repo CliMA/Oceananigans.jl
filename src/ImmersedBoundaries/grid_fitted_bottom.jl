@@ -2,7 +2,7 @@ using Oceananigans.BoundaryConditions: FBC
 using Oceananigans.Fields: Field, fill_halo_regions!, interior
 using Oceananigans.Grids: Grids, constructor_arguments, rnode
 using Oceananigans.Utils: KernelParameters
-using OffsetArrays: OffsetArray
+using OffsetArrays: AbstractOffsetArray
 
 #####
 ##### GridFittedVerticalBoundaries (2.5D immersed boundary with modified bottom and top heights)
@@ -106,7 +106,7 @@ end
 
 set_bottom_height!(bottom_field, bottom_height) = set!(bottom_field, bottom_height)
 
-function set_bottom_height!(bottom_field, bottom_height::OffsetArray)
+function set_bottom_height!(bottom_field, bottom_height::AbstractOffsetArray)
     source = on_architecture(architecture(bottom_field), bottom_height_interior(bottom_height))
     copyto!(interior(bottom_field), source)
     return bottom_field
@@ -124,7 +124,7 @@ end
 $(TYPEDSIGNATURES)
 
 Return a `Field` at `(Center, Center, Nothing)` that wraps the bottom height of `grid`, which is
-stored on `grid.immersed_boundary` as a bare `OffsetArray`. The returned `Field` shares its data
+stored on `grid.immersed_boundary` as a bare `StaticStridesOffsetArray`. The returned `Field` shares its data
 with `grid`, so mutating it mutates the bottom height of `grid`. If `grid` has no immersed bottom,
 the returned `Field` is a copy filled with the bottom of the domain.
 """
@@ -138,6 +138,8 @@ Return a `Field` at `(Center, Center, Nothing)` that wraps the top height of `gr
 filled with the top of the domain.
 """
 top_height_field(grid::IBG) = height_field(something(grid.immersed_boundary.top_height, last(z_domain(grid))), grid.underlying_grid)
+
+height_statistics(height::Number) = (height, height, height)
 
 function height_statistics(height)
     height_interior = bottom_height_interior(height)
@@ -207,7 +209,7 @@ Adapt.adapt_structure(to, ib::GridFittedVerticalBoundaries) =
 $(TYPEDSIGNATURES)
 
 Returns a new `ib` that holds the numerical `immersed_boundary`.
-If `ib` is an `AbstractGridFittedBottom`, `ib.bottom_height` is an `OffsetArray` holding the
+If `ib` is an `AbstractGridFittedBottom`, `ib.bottom_height` is a `StaticStridesOffsetArray` holding the
 z-coordinate of the top-most interface of the last ``immersed`` cell in the column (wrap it as a
 `Field` with [`bottom_height_field`](@ref)). If `ib` is a `GridFittedBoundary`, `ib.mask` is a `Field` of
 booleans that indicates whether a cell is immersed or not.
@@ -366,24 +368,16 @@ end
 #####
 
 @inline Grids.static_column_depthᶜᶜᵃ(i, j, ibg::AGFBIBG) = top_height(i, j, ibg) - bottom_height(i, j, ibg)
-@inline Grids.static_column_depthᶜᶠᵃ(i, j, ibg::AGFBIBG) = face_column_depth(i, j, i, j-1, ibg, ibg.immersed_boundary)
-@inline Grids.static_column_depthᶠᶜᵃ(i, j, ibg::AGFBIBG) = face_column_depth(i, j, i-1, j, ibg, ibg.immersed_boundary)
+@inline Grids.static_column_depthᶜᶠᵃ(i, j, ibg::AGFBIBG) = face_column_depth(i, j, i, j-1, ibg)
+@inline Grids.static_column_depthᶠᶜᵃ(i, j, ibg::AGFBIBG) = face_column_depth(i, j, i-1, j, ibg)
 @inline Grids.static_column_depthᶠᶠᵃ(i, j, ibg::AGFBIBG) = min(static_column_depthᶠᶜᵃ(i, j-1, ibg), static_column_depthᶠᶜᵃ(i, j, ibg))
 
-# Without a top, adjacent columns share their top, so the shallower column depth is the open depth of the face
-@inline face_column_depth(i, j, i⁻, j⁻, ibg, ::GridFittedBottom) = min(static_column_depthᶜᶜᵃ(i⁻, j⁻, ibg), static_column_depthᶜᶜᵃ(i, j, ibg))
-
-# Beneath a top only the overlap of columns (i⁻, j⁻) and (i, j) is open.
-@inline function face_column_depth(i, j, i⁻, j⁻, ibg, ib)
-    ug = ibg.underlying_grid
-    k⁻ = max(bottom_cell(i⁻, j⁻, ug, ib), bottom_cell(i, j, ug, ib))
-    k⁺ = min(   top_cell(i⁻, j⁻, ug, ib),    top_cell(i, j, ug, ib))
-    H  = rnode(i, j, k⁺+1, ug, c, c, f) - rnode(i, j, k⁻, ug, c, c, f)
-
-    bottom_deficit = Δrᶜᶜᶜ(i, j, k⁻, ug) - min(Δrᶜᶜᶜ(i⁻, j⁻, k⁻, ibg), Δrᶜᶜᶜ(i, j, k⁻, ibg))
-    top_deficit    = Δrᶜᶜᶜ(i, j, k⁺, ug) - min(Δrᶜᶜᶜ(i⁻, j⁻, k⁺, ibg), Δrᶜᶜᶜ(i, j, k⁺, ibg))
-
-    return max(H - bottom_deficit - ifelse(k⁺ > k⁻, top_deficit, zero(H)), zero(H))
+# A face is open over the overlap of its two columns' tops and bottoms; without a top,
+# every column shares the same top, so this reduces to the shallower of the two depths
+@inline function face_column_depth(i, j, i⁻, j⁻, ibg)
+    zᵇ = max(bottom_height(i⁻, j⁻, ibg), bottom_height(i, j, ibg))
+    zᵗ = min(top_height(i⁻, j⁻, ibg), top_height(i, j, ibg))
+    return max(zᵗ - zᵇ, zero(ibg))
 end
 
 # Make sure column_height works for horizontally-Flat topologies.
@@ -396,6 +390,11 @@ const XYFlatAGFIBG = ImmersedBoundaryGrid{<:Any, <:Flat, <:Flat, <:Any, <:Any, <
 @inline Grids.static_column_depthᶠᶠᵃ(i, j, ibg::XFlatAGFIBG) = static_column_depthᶜᶠᵃ(i, j, ibg)
 @inline Grids.static_column_depthᶠᶠᵃ(i, j, ibg::YFlatAGFIBG) = static_column_depthᶠᶜᵃ(i, j, ibg)
 @inline Grids.static_column_depthᶠᶠᵃ(i, j, ibg::XYFlatAGFIBG) = static_column_depthᶜᶜᵃ(i, j, ibg)
+
+# Flat directions have no halo, so their index collapses to 1 as in `immersed_cell`
+@inline Grids.static_column_depthᶜᶜᵃ(i, j, ibg::XFlatAGFIBG)  = top_height(1, j, ibg) - bottom_height(1, j, ibg)
+@inline Grids.static_column_depthᶜᶜᵃ(i, j, ibg::YFlatAGFIBG)  = top_height(i, 1, ibg) - bottom_height(i, 1, ibg)
+@inline Grids.static_column_depthᶜᶜᵃ(i, j, ibg::XYFlatAGFIBG) = top_height(1, 1, ibg) - bottom_height(1, 1, ibg)
 
 function Grids.constructor_arguments(grid::AGFBIBG)
     underlying_grid_args, underlying_grid_kwargs = constructor_arguments(grid.underlying_grid)

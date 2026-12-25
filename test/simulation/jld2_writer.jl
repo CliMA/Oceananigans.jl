@@ -1,6 +1,7 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Oceananigans.Fields: FunctionField, ZeroField, OneField, ConstantField
+using Oceananigans.OutputWriters: NoFileSplitting
 
 #####
 ##### JLD2Writer tests
@@ -28,6 +29,53 @@ function test_jld2_constant_field_output(arch)
     end
 
     rm(dir; recursive=true)
+
+    return nothing
+end
+
+# A kernel function that holds many fields, so that a field of its operation is large
+struct ManyFieldsKernelFunction{F}
+    fields :: F
+end
+
+@inline (kernel::ManyFieldsKernelFunction)(i, j, k, grid) = @inbounds kernel.fields[1][i, j, k]
+Adapt.adapt_structure(to, kernel::ManyFieldsKernelFunction) = ManyFieldsKernelFunction(Adapt.adapt(to, kernel.fields))
+
+function test_jld2_large_outputs(arch)
+    grid = RectilinearGrid(arch, size=(2, 2, 8), extent=(1, 1, 1))
+    model = NonhydrostaticModel(grid)
+
+    names = ntuple(n -> Symbol(:c, n), 45)
+    kernel = ManyFieldsKernelFunction(NamedTuple{names}(ntuple(n -> CenterField(grid), 45)))
+    operation = KernelFunctionOperation{Center, Center, Center}(kernel, grid)
+    outputs = (; slice = Field(operation; indices=(:, :, 1)),
+                 column = Field(Integral(operation, dims=3)))
+
+    # Initializing and writing the outputs must not need stack in proportion to their
+    # size, so run the simulation on a task with a 1 MiB stack.
+    mktempdir() do dir
+        simulation = Simulation(model; Δt=1, stop_iteration=1, verbose=false)
+        simulation.output_writers[:large] = JLD2Writer(model, outputs;
+                                                       dir,
+                                                       filename = "large_outputs.jld2",
+                                                       schedule = IterationInterval(1),
+                                                       overwrite_files = true)
+
+        task = Task(() -> run!(simulation), 2^20)
+        schedule(task)
+        outcome = try
+            wait(task)
+            :completed
+        catch err
+            err.task.exception
+        end
+        @test outcome === :completed
+
+        jldopen(joinpath(dir, "large_outputs.jld2")) do file
+            @test file["timeseries/slice/serialized/indices"] == (:, :, 1:1)
+            @test haskey(file, "timeseries/column/1")
+        end
+    end
 
     return nothing
 end
@@ -165,6 +213,38 @@ function test_jld2_time_file_splitting(arch)
     end
     rm("test_part4.jld2")
 
+    return nothing
+end
+
+function test_jld2_duplicate_iterations(arch; file_splitting, asynchronous, new_writer)
+    dir = mktempdir()
+    grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
+    model = NonhydrostaticModel(grid, tracers=:c)
+
+    function simulation_to(stop_iteration)
+        simulation = Simulation(model; Δt=1, stop_iteration, verbose=false)
+        simulation.output_writers[:jld2] = JLD2Writer(model, model.tracers; dir, filename="duplicates", asynchronous,
+                                                      file_splitting=deepcopy(file_splitting), schedule=IterationInterval(1))
+        simulation.output_writers[:checkpointer] = Checkpointer(model; dir, schedule=IterationInterval(5), prefix="checkpoint")
+        return simulation
+    end
+
+    simulation = simulation_to(12)
+    run!(simulation)
+
+    # Picking up from iteration 10 rewinds the clock behind the output of iterations 11 and 12.
+    # The tracer is 0 in the first run and -1 after the pickup.
+    new_writer && (simulation = simulation_to(16))
+    simulation.stop_iteration = 16
+    set!(simulation; checkpoint=joinpath(dir, "checkpoint_iteration10.jld2"))
+    set!(model, c=-1)
+    @test_logs (:warn, r"^Iteration 11 ") (:warn, r"^Iteration 12 ") min_level=Logging.Warn run!(simulation)
+
+    c = FieldTimeSeries(joinpath(dir, "duplicates.jld2"), "c")
+    @test c.times == 0:16
+    @test Array(interior(c))[1, 1, 1, :] == [zeros(13); fill(-1, 4)]
+
+    rm(dir; recursive=true)
     return nothing
 end
 
@@ -581,6 +661,10 @@ for arch in archs
         test_jld2_time_file_splitting(arch)
         test_jld2_file_splitting_overhead_error(arch)
 
+        for file_splitting in (NoFileSplitting(), TimeInterval(4)), asynchronous in (false, true), new_writer in (false, true)
+            test_jld2_duplicate_iterations(arch; file_splitting, asynchronous, new_writer)
+        end
+
         #####
         ##### Compression
         #####
@@ -588,6 +672,12 @@ for arch in archs
         test_jld2_compression(arch)
         test_jld2_compress_keyword_precedence(arch)
         test_jld2_size_file_splitting(arch, true)
+
+        test_asynchronous_output(JLD2Writer, arch)
+
+        for FT in (Float32, Float64)
+            test_output_buffer_reuse(JLD2Writer, arch, FT)
+        end
 
         #####
         ##### Time-averaging
@@ -616,5 +706,6 @@ for arch in archs
         @test size(parent(ηt[1])) == (4, 4, 1)
 
         test_jld2_constant_field_output(arch)
+        test_jld2_large_outputs(arch)
     end
 end

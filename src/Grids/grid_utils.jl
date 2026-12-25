@@ -1,28 +1,42 @@
 using Base.Ryu: writeshortest
-using OffsetArrays: IdOffsetRange
+using OffsetArrays: IdOffsetRange, AbstractOffsetArray
 using Oceananigans.Utils: Utils, prettysummary
+
+reciprocal_metric(Δ::Number) = 1 / Δ
+
+# broadcasting over `Δ` returns an `OffsetArray`, so the reciprocal is written into the parent of a copy of `Δ`
+function reciprocal_metric(Δ::AbstractOffsetArray)
+    Δ⁻¹ = copy(Δ)
+    parent(Δ⁻¹) .= 1 ./ parent(Δ)
+    return Δ⁻¹
+end
 
 """
 $(TYPEDSIGNATURES)
 
 Return the grid property `ξ`, either `with_halos` or without,
 for (instantiated) location `ℓ`, topology `T`, dimension length `N` and halo size `H`.
+
+The interior is sliced past the halo entries `ξ` holds, which can exceed `H`: the distributed
+`LatitudeLongitudeGrid` builds its latitude with one more halo than the grid records.
 """
 @inline function _property(ξ, ℓ, T, N, H, with_halos)
     if with_halos
         return ξ
     else
-        i = interior_parent_indices(ℓ, T(), N, H)
+        i = interior_parent_indices(ℓ, T(), N, parent_halo(ξ, 1))
         return view(parent(ξ), i)
     end
 end
+
+@inline parent_halo(ξ, dim) = 1 - first(axes(ξ, dim))
 
 @inline function _property(ξ, ℓx, ℓy, Tx, Ty, Nx, Ny, Hx, Hy, with_halos)
     if with_halos
         return ξ
     else
-        i = interior_parent_indices(ℓx, Tx(), Nx, Hx)
-        j = interior_parent_indices(ℓy, Ty(), Ny, Hy)
+        i = interior_parent_indices(ℓx, Tx(), Nx, parent_halo(ξ, 1))
+        j = interior_parent_indices(ℓy, Ty(), Ny, parent_halo(ξ, 2))
         return view(parent(ξ), i, j)
     end
 end
@@ -64,6 +78,11 @@ const BoundaryTopology = TwoSided{<:BoundarySide, <:BoundarySide}
 @inline connected_range(::Type{<:TwoSided{<:BoundarySide, Connected}}, N, H) =    1:N+H-1
 @inline connected_range(::Type{<:TwoSided{Connected, <:BoundarySide}}, N, H) = -H+2:N
 @inline connected_range(::Type{<:DistributedFoldedTopology}, N, H) = -H+2:N+H-1
+
+# Open boundaries are stepped after the halo fill, so along the face they also cover a periodic halo
+@inline open_boundary_range(ℓ, topo, N, H)                     = connected_range(ℓ, topo, N, H)
+@inline open_boundary_range(ℓ, ::Type{Periodic}, N, H)         = -H+2:N+H-1
+@inline open_boundary_range(::Nothing, ::Type{Periodic}, N, H) = 1:N
 
 const AT = AbstractTopology
 
@@ -436,7 +455,7 @@ coordinate_summary(topo, Δ::Union{AbstractVector, AbstractMatrix}, name) =
 @inline column_depthᶠᶠᵃ(i, j, k, grid, η) = static_column_depthᶠᶠᵃ(i, j, grid)
 
 """
-    add_halos(data, loc, topo, sz, halo_sz; warnings=true)
+$(SIGNATURES)
 
 Add halos of size `halo_sz :: NTuple{3}{Int}` to `data` that corresponds to
 size `sz :: NTuple{3}{Int}`, location `loc :: NTuple{3}`, and topology
@@ -468,7 +487,7 @@ julia> data = rand(total_length(loc[1](), topo[1](), Nx, 0), total_length(loc[2]
  0.997512  0.0440224  0.726334
 
 julia> add_halos(data, loc, topo, (Nx, Ny, Nz), (1, 2, 0))
-6×7 OffsetArray(::Matrix{Float64}, 0:5, -1:5) with eltype Float64 with indices 0:5×-1:5:
+6×7 StaticStridesOffsetArray(::Matrix{Float64}, 0:5, -1:5) with eltype Float64 with indices 0:5×-1:5:
  0.0  0.0  0.0       0.0        0.0        0.0  0.0
  0.0  0.0  0.771924  0.998196   0.48775    0.0  0.0
  0.0  0.0  0.499878  0.470224   0.669928   0.0  0.0
@@ -492,7 +511,7 @@ julia> add_halos(data, loc, topo, (Nx, Ny, Nz), (1, 2, 0))
 └ @ Oceananigans.Grids ~/Oceananigans.jl/src/Grids/grid_utils.jl:650
 ┌ Warning: data has smaller size than expected in second dimension; rest of entries are filled with zeros.
 └ @ Oceananigans.Grids ~/Oceananigans.jl/src/Grids/grid_utils.jl:655
-6×7 OffsetArray(::Matrix{Float64}, 0:5, -1:5) with eltype Float64 with indices 0:5×-1:5:
+6×7 StaticStridesOffsetArray(::Matrix{Float64}, 0:5, -1:5) with eltype Float64 with indices 0:5×-1:5:
  0.0  0.0  0.0       0.0       0.0  0.0  0.0
  0.0  0.0  0.910064  0.491983  0.0  0.0  0.0
  0.0  0.0  0.597547  0.775168  0.0  0.0  0.0

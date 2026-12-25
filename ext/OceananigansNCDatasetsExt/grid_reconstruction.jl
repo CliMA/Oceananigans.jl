@@ -57,7 +57,7 @@ write_immersed_boundary_data!(ds, grid, immersed_grid_args, prefix) = nothing
 # When grid_index is nothing (single grid), use unprefixed group names
 # for backward compatibility with the legacy format.
 # When grid_index is an integer (multi-grid), prefix groups with "grid_N_".
-function write_grid_reconstruction_data!(ds, grid, grid_index; array_type=Array{eltype(grid)}, deflatelevel=0)
+function OutputWriters.write_grid_reconstruction_data!(ds, grid, grid_index; array_type=Array{eltype(grid)}, deflatelevel=0)
     underlying_grid_args, underlying_grid_kwargs, immersed_grid_args, grid_metadata = netcdf_grid_constructor_info(grid)
     underlying_grid_args, underlying_grid_kwargs, grid_metadata = map(convert_for_netcdf, (underlying_grid_args, underlying_grid_kwargs, grid_metadata))
 
@@ -88,7 +88,7 @@ end
 write_ossg_conformal_mapping!(ds, grid::ImmersedBoundaryGrid, prefix) =
     write_ossg_conformal_mapping!(ds, grid.underlying_grid, prefix)
 
-function reconstruct_grid(filename::String; grid_index=1, architecture=nothing)
+function OutputWriters.reconstruct_grid(filename::String; grid_index=1, architecture=nothing)
     ds = NCDataset(filename, "r")
     grid = reconstruct_grid(ds; grid_index, architecture)
     close(ds)
@@ -124,17 +124,15 @@ function reconstruct_immersed_boundary(ds, prefix)
     return immersed_boundary
 end
 
-function reconstruct_grid(ds; grid_index=1, architecture=nothing)
+function OutputWriters.reconstruct_grid(ds; grid_index=1, architecture=nothing)
     # Try prefixed format (multi-grid) first, fall back to unprefixed format (single-grid / legacy)
     prefixed_key = "grid_$(grid_index)_underlying_grid_reconstruction_args"
     prefix = haskey(ds.group, prefixed_key) ? "grid_$(grid_index)_" : ""
 
     # Read back the grid reconstruction metadata. The positional arguments are splatted into the
     # grid constructor, so they are kept in the order they were written, which `Dict` would not preserve.
-    underlying_grid_reconstruction_args   = ds.group["$(prefix)underlying_grid_reconstruction_args"].attrib |> materialize_from_netcdf
-    if !isnothing(architecture)
-        underlying_grid_reconstruction_args[:architecture] = architecture
-    end
+    args = materialize_grid_arguments(materialize_from_netcdf, ds.group["$(prefix)underlying_grid_reconstruction_args"].attrib, architecture)
+    underlying_grid_reconstruction_args   = OrderedDict(args)
     underlying_grid_reconstruction_kwargs = ds.group["$(prefix)underlying_grid_reconstruction_kwargs"].attrib |> materialize_from_netcdf
     grid_reconstruction_metadata          = ds.group["$(prefix)grid_reconstruction_metadata"].attrib |> materialize_from_netcdf
 
@@ -350,7 +348,7 @@ end
 reconstruct_conformal_mapping(attrib, ::Val, TY) = nothing
 
 # Read a 2D OSSG metric/coord variable from the file and pad it out to the halo-included
-# shape that the OSSG constructor expects. Returns an OffsetMatrix indexed `[1-Hx:Nx+Hx, …]`.
+# shape that the OSSG constructor expects. Returns a two-dimensional `StaticStridesOffsetArray` indexed `[1-Hx:Nx+Hx, …]`.
 function read_ossg_halo_padded_array(ds, name, FT, arch, lx, ly, topo_instances, sz, halo_sz, file_has_halos)
     raw = collect(ds[name])
     return construct_ossg_halo_padded_array(raw, name, FT, arch, lx, ly,

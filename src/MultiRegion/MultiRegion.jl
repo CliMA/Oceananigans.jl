@@ -6,22 +6,22 @@ export CubedSpherePartition, ConformalCubedSphereGrid, CubedSphereField
 export YinYangGrid, YinYangConservationFixer, owned_weights
 
 using Adapt: Adapt, adapt
-using DocStringExtensions: TYPEDFIELDS, TYPEDSIGNATURES
+using DocStringExtensions: TYPEDFIELDS
 using KernelAbstractions: KernelAbstractions as KA
 using KernelAbstractions: @kernel, @index
-using OffsetArrays: OffsetArray
+using OffsetArrays: OffsetArrays, AbstractOffsetArray
 
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: AbstractArchitecture, AbstractSerialArchitecture, CPU, GPU, architecture
 using Oceananigans.BoundaryConditions: BoundaryConditions, East, North, South, SouthAndNorth, West, WestAndEast,
-    fill_halo_regions!
+                                       fill_halo_regions!
 using Oceananigans.DistributedComputations: DistributedComputations, insert_connected_topology
 using Oceananigans.Fields: Field, location
 using Oceananigans.Grids: Grids, AbstractGrid, AbstractUnderlyingGrid, BoundarySide, Bounded, Center, Connected, Face,
-    Flat, OrthogonalSphericalShellGrid, Periodic, TwoSided, on_architecture
+                          Flat, OrthogonalSphericalShellGrid, Periodic, TwoSided, on_architecture
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
-using Oceananigans.Utils: KernelParameters, Iterate, MultiRegionObject, Reference, Utils,
-    @apply_regionally, apply_regionally!, construct_regionally, isregional, getregion, _getregion, regions, prettysummary
+using Oceananigans.Utils: KernelParameters, Iterate, MultiRegionObject, Reference, StaticStridesOffsetArray, Utils,
+                          @apply_regionally, @regional, apply_regionally!, construct_regionally, isregional, getregion, _getregion, regions, prettysummary, SIGNATURES, TYPEDSIGNATURES
 
 abstract type AbstractMultiRegionGrid{FT, TX, TY, TZ, Arch, SZ} <: AbstractGrid{FT, TX, TY, TZ, Arch, SZ} end
 

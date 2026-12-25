@@ -31,9 +31,7 @@ Base.show(io::IO, fs::ImplicitFreeSurface) =
               "└─ settings: ", fs.solver_settings)
 
 """
-    ImplicitFreeSurface(; solver_method = :Default,
-                        gravitational_acceleration = Oceananigans.defaults.gravitational_acceleration,
-                        solver_settings...)
+$(SIGNATURES)
 
 Return an implicit free-surface solver. The implicit free-surface equation is
 
@@ -152,7 +150,7 @@ function step_free_surface!(free_surface::ImplicitFreeSurface, model, timesteppe
     return nothing
 end
 
-function step_free_surface!(free_surface::ImplicitFreeSurface, model, timestepper::SplitRungeKuttaTimeStepper, Δt)
+function step_free_surface!(free_surface::ImplicitFreeSurface, model, timestepper::MultiStageTimeStepper, Δt)
     set!(free_surface.displacement, timestepper.Ψ⁻.η)
     step_free_surface!(free_surface, model, nothing, Δt)
     return nothing
@@ -169,7 +167,7 @@ function compute_transport_velocities!(model, free_surface::ImplicitFreeSurface)
     ũ, ṽ, w̃ = model.transport_velocities
 
     launch!(architecture(grid), grid, surface_kernel_parameters(grid), _compute_implicit_transport_velocities!, ũ, ṽ, grid, u, v)
-    update_vertical_velocities!(model.transport_velocities, model.grid, model)
+    update_vertical_velocities!(model.transport_velocities, model.vertical_coordinate, model.grid, model)
 
     return nothing
 end

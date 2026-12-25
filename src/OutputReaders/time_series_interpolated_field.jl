@@ -1,8 +1,8 @@
 using Adapt: Adapt, adapt
 
 using Oceananigans: location
-using Oceananigans.Architectures: Architectures, on_architecture
 using Oceananigans.AbstractOperations: AbstractOperation
+using Oceananigans.Architectures: Architectures, on_architecture
 using Oceananigans.Fields: Fields, indices, show_location
 using Oceananigans.Grids: size as grid_size
 using Oceananigans.Units: Time
@@ -77,6 +77,12 @@ function Adapt.adapt_structure(to, f::TimeSeriesInterpolation{LX, LY, LZ}) where
     T = eltype(f)
     return GPUAdaptedTimeSeriesInterpolation{LX, LY, LZ, typeof(adapted_time_series), typeof(adapted_time), typeof(indices(f)), T}(
         adapted_time_series, adapted_time, indices(f))
+end
+
+function Adapt.adapt_structure(to, f::GPUAdaptedTimeSeriesInterpolation{LX, LY, LZ, <:Any, <:Any, <:Any, T}) where {LX, LY, LZ, T}
+    time_series = Adapt.adapt(to, f.time_series)
+    time = Adapt.adapt(to, f.time)
+    return GPUAdaptedTimeSeriesInterpolation{LX, LY, LZ, typeof(time_series), typeof(time), typeof(f.indices), T}(time_series, time, f.indices)
 end
 
 #####

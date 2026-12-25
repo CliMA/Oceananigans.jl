@@ -1,9 +1,9 @@
 using Oceananigans.Grids: halo_size, surface_kernel_parameters, topology
-using Oceananigans.ImmersedBoundaries: immersed_cell
+using Oceananigans.ImmersedBoundaries: ImmersedTopIBG, immersed_cell
 using Oceananigans.Operators: Az⁻¹ᶜᶜᶜ, flux_div_xyᶜᶜᶜ, Δrᶜᶜᶜ, ∂t_σ
 
 """
-    update_vertical_velocities!(velocities, grid, model; parameters=surface_kernel_parameters(grid))
+$(SIGNATURES)
 
 Update the vertical velocity field `w` and grid vertical velocity (for z-star coordinates).
 
@@ -14,8 +14,9 @@ This function:
 For static grids, only step 2 is performed. The `velocities` argument can be either
 `model.velocities` (for momentum) or `model.transport_velocities` (for tracer advection).
 """
-function update_vertical_velocities!(velocities, grid, model; parameters = surface_kernel_parameters(grid))
-    update_grid_vertical_velocity!(velocities, model, grid, model.vertical_coordinate; parameters)
+function update_vertical_velocities!(velocities, vertical_coordinate, grid, model;
+                                     parameters = surface_kernel_parameters(grid))
+    update_grid_vertical_velocity!(velocities, model, grid, vertical_coordinate; parameters)
     compute_w_from_continuity!(velocities, grid; parameters)
     return nothing
 end
@@ -70,6 +71,11 @@ compute_w_from_continuity!(velocities, grid; parameters = surface_kernel_paramet
 #                  H
 #
 # If the grid is static, then ∂t_σ = 0 and the moving grid contribution is equal to zero
+@inline reset_immersed_w(wᵏ, immersed, grid) = wᵏ
+
+# Restart the integral in immersed cells, so `w` vanishes inside an immersed top
+@inline reset_immersed_w(wᵏ, immersed, grid::ImmersedTopIBG) = ifelse(immersed, zero(grid), wᵏ)
+
 @kernel function _compute_w_from_continuity!(U, grid)
     i, j = @index(Global, NTuple)
 
@@ -87,6 +93,8 @@ compute_w_from_continuity!(velocities, grid; parameters = surface_kernel_paramet
         w̃ = ifelse(immersed, zero(grid), w̃)
 
         wᵏ -= (δ + w̃)
+
+        wᵏ = reset_immersed_w(wᵏ, immersed, grid)
         @inbounds w[i, j, k] = wᵏ
     end
 end

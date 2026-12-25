@@ -6,7 +6,7 @@ using Oceananigans.BoundaryConditions: fill_halo_kernel, select_bc
 using Oceananigans.Grids: Bounded, Connected, offset_data, static_column_depthᶜᶜᵃ, validate_topology, xnodes, ynodes
 using Oceananigans.ImmersedBoundaries: AbstractGridFittedBottom
 using Oceananigans.Operators: Δx_qᶠᶜᶜ, Δy_qᶜᶠᶜ, δxᶠᶠᶜ, δyᶠᶠᶜ
-using OffsetArrays: OffsetArray
+using OffsetArrays: OffsetArrays, AbstractOffsetArray
 
 struct CubedSphereConformalMapping{Rotation, Fξ, Fη, Cξ, Cη}
     rotation :: Rotation
@@ -192,19 +192,7 @@ function Grids.with_halo(new_halo, old_grid::ConformalCubedSpherePanelGrid; arch
 end
 
 """
-    ConformalCubedSpherePanelGrid(architecture::AbstractArchitecture = CPU(),
-                                  FT::DataType = Float64;
-                                  size,
-                                  z,
-                                  topology = (Bounded, Bounded, Bounded),
-                                  ξ = (-1, 1),
-                                  η = (-1, 1),
-                                  radius = Oceananigans.defaults.planet_radius,
-                                  halo = (1, 1, 1),
-                                  rotation = nothing,
-                                  non_uniform_conformal_mapping = false,
-                                  spacing = GeometricSpacing(),
-                                  provided_conformal_mapping = nothing)
+$(SIGNATURES)
 
 Create a `OrthogonalSphericalShellGrid` that represents a section of a sphere after it has been conformally mapped from
 the face of a cube. The cube's coordinates are `ξ` and `η` (which, by default, both take values in the range
@@ -842,7 +830,7 @@ end
 
 @inline Grids.static_column_depthᶜᶠᵃ(i, j, grid::YFlatAGFIBConformalCubedSpherePanelGrid) = static_column_depthᶜᶜᵃ(i, j, grid)
 
-@inline function BoundaryConditions.fill_halo_kernels(bcs::FieldBoundaryConditions, data::OffsetArray, grid::ConformalCubedSpherePanelGridOfSomeKind, loc, indices)
+@inline function BoundaryConditions.fill_halo_kernels(bcs::FieldBoundaryConditions, data::AbstractOffsetArray, grid::ConformalCubedSpherePanelGridOfSomeKind, loc, indices)
     reduced_dimensions = findall(x -> x isa Nothing, loc)
     reduced_dimensions = tuple(reduced_dimensions...)
     # Fill the bottom and top halos across the full horizontal span of `data`,

@@ -2,7 +2,8 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using MPI
 using Oceananigans.DistributedComputations
-using Oceananigans.DistributedComputations: cpu_architecture, child_architecture, partition, reconstruct_global_grid
+using Oceananigans.Architectures: cpu_architecture
+using Oceananigans.DistributedComputations: child_architecture, partition, reconstruct_global_grid
 using Oceananigans.Grids: λnode, φnode
 using Oceananigans.Operators: Azᶜᶜᶜ, Δxᶠᶜᶜ
 using CUDA
@@ -66,9 +67,9 @@ end
 
 @testset "Distributed grids have the nodes of the global grid" begin
     kw = (size = (140, 92, 2), longitude = (-76 + 2/12, -64 - 2/12), latitude = (34 + 2/12, 42 - 2/12), z = (-10, 0), halo = (3, 3, 3))
-    grid = LatitudeLongitudeGrid(CPU(); kw...)
 
     for arch in archs
+        grid = LatitudeLongitudeGrid(child_architecture(arch); kw...)
         local_grid = LatitudeLongitudeGrid(arch; kw...)
         Nx, Ny, _ = size(local_grid)
 
@@ -81,6 +82,13 @@ end
             local_values = [f(i, j, local_grid) for i in 1:Nx, j in 1:Ny, k in 1:1]
             @test local_values == partition(global_values, cpu_architecture(arch), size(local_values))
         end
+
+        # The interior node views slice past the halo entries the arrays hold, which for the latitude of a
+        # distributed grid is one more than the grid's halo.
+        local_λ = [λ for λ in λnodes(local_grid, Center()), j in 1:Ny, k in 1:1]
+        local_φ = [φ for i in 1:Nx, φ in φnodes(local_grid, Center()), k in 1:1]
+        @test local_λ == partition([λ for λ in λnodes(grid, Center()), j in 1:grid.Ny, k in 1:1], cpu_architecture(arch), size(local_λ))
+        @test local_φ == partition([φ for i in 1:grid.Nx, φ in φnodes(grid, Center()), k in 1:1], cpu_architecture(arch), size(local_φ))
     end
 end
 

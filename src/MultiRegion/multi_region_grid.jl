@@ -13,11 +13,11 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
                                                                                   FixedTimeStepSize,
                                                                                   materialize_kernel_parameters
 
-struct MultiRegionGrid{FT, TX, TY, TZ, CZ, P, C, G, Arch <: AbstractSerialArchitecture} <: AbstractUnderlyingGrid{FT, TX, TY, TZ, CZ, Arch, Nothing}
-    architecture :: Arch
-    partition :: P
-    connectivity :: C
-    region_grids :: G
+mutable struct MultiRegionGrid{FT, TX, TY, TZ, CZ, P, C, G, Arch <: AbstractSerialArchitecture} <: AbstractUnderlyingGrid{FT, TX, TY, TZ, CZ, Arch, Nothing}
+    const architecture :: Arch
+    const partition :: P
+    const connectivity :: C
+    const region_grids :: G
 
     function MultiRegionGrid{FT, TX, TY, TZ, CZ}(arch::A, partition::P, connectivity::C, region_grids::G) where {FT, TX, TY, TZ, CZ, P, C, G, A <: AbstractSerialArchitecture}
         return new{FT, TX, TY, TZ, CZ, P, C, G, A}(arch, partition, connectivity, region_grids)
@@ -69,7 +69,7 @@ BoundaryConditions.FieldBoundaryConditions(mrg::MultiRegionGrids, loc::Tuple, in
     construct_regionally(inject_regional_bcs, mrg, mrg.connectivity, Reference(loc), indices; kwargs...)
 
 """
-    MultiRegionGrid(global_grid; partition = XPartition(2))
+$(SIGNATURES)
 
 Split a `global_grid` into different regions.
 
@@ -208,7 +208,7 @@ function Oceananigans.Architectures.on_architecture(arch, ibg::ImmersedRegionalG
 end
 
 # On a multi-region grid the stored bottom height is a `MultiRegionObject` of per-region halo-inclusive
-# `OffsetArray`s; strip each region's halos before copying (the bare-`OffsetArray` method does this per region).
+# `StaticStridesOffsetArray`s; strip each region's halos before copying (the bare-`AbstractOffsetArray` method does this per region).
 Oceananigans.ImmersedBoundaries.set_bottom_height!(bottom_field, bottom_height::MultiRegionObject) =
     @apply_regionally set_bottom_height!(bottom_field, bottom_height)
 
@@ -257,6 +257,7 @@ function Grids.with_halo(new_halo, mrg::MultiRegionGrid)
 end
 
 function Grids.on_architecture(arch, mrg::MultiRegionGrid{FT, TX, TY, TZ, CZ}) where {FT, TX, TY, TZ, CZ}
+    arch == architecture(mrg) && return mrg
     new_grids = on_architecture(arch, mrg.region_grids)
     new_connectivity = on_architecture(arch, mrg.connectivity)
     return MultiRegionGrid{FT, TX, TY, TZ, CZ}(arch, mrg.partition, new_connectivity, new_grids)
@@ -311,11 +312,11 @@ const MRG = MultiRegionGrid
 @inline multiregion_split_explicit_halos(old_halos, step_halo, ::XPartition) = (max(step_halo, old_halos[1]), old_halos[2], old_halos[3])
 @inline multiregion_split_explicit_halos(old_halos, step_halo, ::YPartition) = (old_halos[1], max(step_halo, old_halos[2]), old_halos[3])
 
-function SplitExplicitFreeSurfaces.maybe_extend_halos(TX, TY, grid::MultiRegionGrids, substepping::FixedSubstepNumber)
+function SplitExplicitFreeSurfaces.maybe_extend_halos(TX, TY, grid::MultiRegionGrids, substepping::FixedSubstepNumber; stages = 1)
     old_halos = halo_size(grid)
-    Nsubsteps = length(substepping.averaging_weights)
+    step_halo = stages * length(substepping.averaging_weights) + 2
 
-    new_halos = multiregion_split_explicit_halos(old_halos, Nsubsteps+2, grid.partition)
+    new_halos = multiregion_split_explicit_halos(old_halos, step_halo, grid.partition)
 
     if new_halos == old_halos
         return grid

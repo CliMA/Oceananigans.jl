@@ -17,8 +17,8 @@ where `cₙ = −(∂φ/∂t) / (∂φ/∂n)` is diagnosed from interior values,
 Inflow vs outflow is decided from the boundary-normal velocity: for `NormalFlow` fields the boundary
 value itself, for `Value` fields (tracers, tangential velocities) a `model_fields` velocity taken one
 cell into the interior, or at the boundary face when `use_boundary_velocity = true` (the interior value
-is a prognostic velocity, the boundary value is itself radiation-extrapolated; see Orlanski 1976 and the
-MITgcm `obcs` implementation). `τ = τ_in` and `cₙ = 0` on inflow, `τ = τ_out` on outflow.
+is a prognostic velocity, the boundary value is itself radiation-extrapolated; see
+[Orlanski (1976)](@cite Orlanksi1976) and the MITgcm `obcs` implementation). `τ = τ_in` and `cₙ = 0` on inflow, `τ = τ_out` on outflow.
 
 `use_boundary_velocity` only affects `Value` boundary conditions (tracers, tangential velocities). It is
 ignored for a `NormalFlowBoundaryCondition`, which radiates the normal velocity using its own boundary value.
@@ -70,10 +70,10 @@ struct NormalRadiation{FT, S, TF} <: AbstractRadiationScheme{FT}
 end
 
 function NormalRadiation(FT = defaults.FloatType;
-                   inflow_timescale = 0,
-                   outflow_timescale = Inf,
-                   use_boundary_velocity = false,
-                   target_transport = nothing)
+                         inflow_timescale = 0,
+                         outflow_timescale = Inf,
+                         use_boundary_velocity = false,
+                         target_transport = nothing)
 
     outflow_timescale = convert(FT, outflow_timescale)
     inflow_timescale = convert(FT, inflow_timescale)
