@@ -2,7 +2,7 @@
 ENV["XLA_FLAGS"] = "--xla_force_host_platform_device_count=4"
 
 using Reactant, CUDA, Enzyme, Oceananigans, Random, Test
-using Oceananigans.Architectures: ReactantState
+using Oceananigans.Architectures: ReactantState, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.MultiRegion: bound_seam_halos!, fill_seams!, fill_unowned_nodes!, owned_weights, unowned_node_interpolation, yin_yang_interpolation
 using Oceananigans.Utils: getregion
@@ -223,6 +223,17 @@ fields_at_every_location(grid) = (prognostic_fields(grid)..., velocities(grid, N
         fill_halo_regions!(serial)
         fill_halo_regions!(reactant)
         @test all(Array(b) ≈ a for (a, b) in zip(panels(serial), panels(reactant)))
+    end
+
+    @testset "Host copy of a sharded grid" begin
+        kw = (size = (96, 32, 6), z = (-1000, 0), halo = (5, 5, 4))
+        host_grid = on_architecture(CPU(), YinYangGrid(sharded_arch; kw...))
+        @test typeof(yin_yang_interpolation(host_grid)) == typeof(yin_yang_interpolation(YinYangGrid(CPU(); kw...)))
+        serial, host = tracer_and_velocities(YinYangGrid(CPU(); kw...)), tracer_and_velocities(host_grid)
+        foreach(a -> copyto!(a, smooth_values(a)), (all_panels(serial)..., all_panels(host)...))
+        fill_all!(serial)
+        fill_all!(host)
+        @test all(a ≈ b for (a, b) in zip(all_panels(serial), all_panels(host)))
     end
 
     # A single column, whose horizontal directions have no coordinates
