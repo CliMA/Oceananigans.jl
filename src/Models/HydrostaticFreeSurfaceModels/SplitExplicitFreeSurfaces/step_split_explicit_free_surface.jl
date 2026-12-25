@@ -491,6 +491,14 @@ end
 @inline fill_barotropic_state_halos!(field, ::SplitExplicitFreeSurface{ExtendedHalos}, model; kwargs...) = fill_halo_regions!(field; async=true)
 @inline fill_barotropic_state_halos!(field, ::FillHaloSplitExplicit, model; kwargs...) = fill_halo_regions!(field, model.clock, fields(model); async=true, kwargs...)
 
+# `Ũ` and `Ṽ` accumulate their boundary faces, so their normal-flow sides stay in place.
+function fill_stepped_barotropic_halos!(grid, filtered_transports, transports, η, free_surface, model)
+    fill_barotropic_state_halos!(filtered_transports, free_surface, model; fill_normal_flow_bcs = false)
+    fill_barotropic_state_halos!(transports, free_surface, model)
+    fill_barotropic_state_halos!(η, free_surface, model)
+    return nothing
+end
+
 # Every SSP solve restarts from ψⁿ at tⁿ, while the clock has reached the time of the previous stage
 @inline barotropic_start_time(clock, timestepper, Δt) = clock.time
 @inline barotropic_start_time(clock, ts::SSPRungeKutta3TimeStepper, Δt) = add_time_interval(clock.time, (0, ssp_stage_fractions(ts.coefficients)...)[clock.stage] * Δt, -1)
@@ -545,10 +553,7 @@ function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExpl
     @apply_regionally launch!(architecture(free_surface_grid), free_surface_grid, :xy, _update_split_explicit_state!, η, U, V, free_surface_grid, filtered_state)
     @apply_regionally HydrostaticFreeSurfaceModels.blend_free_surface!(free_surface, baroclinic_timestepper, model.clock.stage)
 
-    # Fill all the barotropic state. Ũ and Ṽ accumulate their boundary faces, so their normal-flow sides stay in place.
-    fill_barotropic_state_halos!((filtered_state.Ũ, filtered_state.Ṽ), free_surface, model; fill_normal_flow_bcs = false)
-    fill_barotropic_state_halos!((U, V), free_surface, model)
-    fill_barotropic_state_halos!(η, free_surface, model)
+    fill_stepped_barotropic_halos!(free_surface_grid, (filtered_state.Ũ, filtered_state.Ṽ), (U, V), η, free_surface, model)
 
     # The Flather refills above undo the pin, so re-pin the faces before the barotropic corrector reads them
     arch = architecture(free_surface_grid)

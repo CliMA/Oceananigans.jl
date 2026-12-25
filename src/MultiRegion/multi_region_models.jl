@@ -191,12 +191,12 @@ function SplitExplicitFreeSurfaces.materialize_kernel_parameters(TX, TY, grid::Y
     return parameters
 end
 
-# The transports are the components of a vector, which the exchange between the panels rotates
-function SplitExplicitFreeSurfaces.fill_extended_halos!(::YinYangGridOfSomeKind, U, V, η)
-    fill_halo_regions!((U, V))
-    fill_halo_regions!(η)
-    return nothing
-end
+# The transports are the components of a vector, which the exchange between the panels rotates.
+# Fields filled together share the message between the devices of a sharded grid.
+SplitExplicitFreeSurfaces.fill_extended_halos!(::YinYangGridOfSomeKind, U, V, η) = fill_seams!(((U, V), η))
+
+SplitExplicitFreeSurfaces.fill_stepped_barotropic_halos!(::YinYangGridOfSomeKind, filtered_transports, transports, η, free_surface, model) =
+    fill_seams!((filtered_transports, transports, η), model.clock, Oceananigans.fields(model))
 
 # On panelled grids the halos are filled through the region connectivity, on whole fields rather than on
 # per-region argument tuples.
