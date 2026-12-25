@@ -1013,3 +1013,50 @@ end
         @test parent(grid.z.∂t_σ) isa Reactant.AbstractConcreteArray{Float32}
     end
 end
+
+@kernel function _eval_column_heights!(depth, zb_out, zt_out, grid)
+    i, j = @index(Global, NTuple)
+    @inbounds depth[i, j, 1] = Oceananigans.Grids.static_column_depthᶜᶜᵃ(i, j, grid)
+    @inbounds zb_out[i, j, 1] = Oceananigans.ImmersedBoundaries.bottom_height(i, j, grid)
+    @inbounds zt_out[i, j, 1] = Oceananigans.ImmersedBoundaries.top_height(i, j, grid)
+end
+
+function run_column_heights!(d, zb, zt, grid)
+    Oceananigans.Utils.launch!(Oceananigans.Architectures.architecture(grid), grid, :xy, _eval_column_heights!, d, zb, zt, grid)
+    return nothing
+end
+
+@testset "GridFittedVerticalBoundaries reads materialized heights directly on Reactant" begin
+    z_faces = Float32[-1000, -700, -450, -250, -100, -30, 0]
+
+    for ib_maker in (
+        () -> GridFittedBottom((x, y) -> Float32(-600 + 200 * sin(x) * cos(y))),
+        () -> Oceananigans.ImmersedBoundaries.GridFittedVerticalBoundaries(
+            bottom_height = (x, y) -> Float32(-600 + 700 * (x / 100)),
+            top_height = (x, y) -> Float32(-100 - 300 * (y / 100)),
+        ),
+        () -> Oceananigans.ImmersedBoundaries.GridFittedVerticalBoundaries(
+            bottom_height = nothing,
+            top_height = (x, y) -> Float32(-150 - 200 * (y / 100)),
+        ),
+    )
+        cpu_ug = RectilinearGrid(CPU(), Float32; size = (8, 8, 6), x = (0, 100), y = (0, 100), z = z_faces, halo = (2, 2, 2))
+        cpu_g = ImmersedBoundaryGrid(cpu_ug, ib_maker())
+        cpu_d, cpu_zb, cpu_zt = (CenterField(cpu_g; indices = (:, :, 1)) for _ in 1:3)
+        run_column_heights!(cpu_d, cpu_zb, cpu_zt, cpu_g)
+
+        r_ug = RectilinearGrid(ReactantState(), Float32; size = (8, 8, 6), x = (0, 100), y = (0, 100), z = z_faces, halo = (2, 2, 2))
+        r_g = ImmersedBoundaryGrid(r_ug, ib_maker())
+        r_d, r_zb, r_zt = (CenterField(r_g; indices = (:, :, 1)) for _ in 1:3)
+
+        hlo = string(Reactant.@code_hlo run_column_heights!(r_d, r_zb, r_zt, r_g))
+        @test !occursin("stablehlo.gather", hlo)
+        @test !occursin("stablehlo.scatter", hlo)
+
+        compiled! = Reactant.@compile run_column_heights!(r_d, r_zb, r_zt, r_g)
+        compiled!(r_d, r_zb, r_zt, r_g)
+        @test Array(interior(r_d)) == Array(interior(cpu_d))
+        @test Array(interior(r_zb)) == Array(interior(cpu_zb))
+        @test Array(interior(r_zt)) == Array(interior(cpu_zt))
+    end
+end

@@ -2,6 +2,7 @@ module Grids
 
 export constant_with_arch
 
+using Adapt: Adapt
 using Reactant: Reactant, ConcreteRArray, Sharding, TracedRArray
 using OffsetArrays: OffsetArrays, OffsetArray
 
@@ -16,7 +17,7 @@ using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids,
 using Oceananigans.Utils: StaticStridesOffsetArray, unparameterized_type
 
 using ..OceananigansReactantExt: OceananigansReactantExt, deconcretize
-using ..Architectures: ShardedDistributed
+using ..Architectures: AnyConcreteReactantArray, ShardedDistributed
 
 const ReactantGrid{FT, TX, TY, TZ} = Union{
     AbstractGrid{FT, TX, TY, TZ, <:ReactantState},
