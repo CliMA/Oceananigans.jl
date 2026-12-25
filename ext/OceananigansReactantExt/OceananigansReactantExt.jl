@@ -32,6 +32,9 @@ using .ShardedFold
 include("ShardedPeriodicHalos.jl")
 using .ShardedPeriodicHalos
 
+include("ShardedFluxHalos.jl")
+using .ShardedFluxHalos
+
 include("Fields.jl")
 using .Fields
 
