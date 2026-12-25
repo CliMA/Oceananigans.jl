@@ -111,6 +111,14 @@ function test_seams(make_cases, serial_grid, sharded_grid, immersed, rtol)
     return nothing
 end
 
+# As `test_messages`, for the rounds of collective permutes
+function test_permutes(compiled, permutes)
+    hlo = string(first(Reactant.XLA.get_hlo_modules(compiled.exec)))
+    @test count(r" collective-permute(-start)?\(", hlo) == permutes
+    @test !occursin(r" (all-to-all|all-gather|all-reduce|collective-broadcast|reduce-scatter)(-start)?\(", hlo)
+    return nothing
+end
+
 # Every table of both interpolations reads the same donors of each panel
 function test_shared_donors(grid)
     tables = [getfield(interpolation, name) for interpolation in (yin_yang_interpolation(grid), unowned_node_interpolation(grid))
@@ -131,20 +139,24 @@ function transposed_fill!(cases, transposed, weights)
     return nothing
 end
 
+# Whether the compiler library has the reverse rule of `PointToPoint()` communication. The released ones do not.
+const transposes_permutes = get(ENV, "REACTANT_TRANSPOSES_PERMUTES", "false") == "true"
+
 # The fills `J` are linear. Reverse mode gives `Jᵀ w`, which is checked through `⟨Jᵀ w, v⟩ = ⟨w, J v⟩` with the
 # serial `J v`.
-function test_transposed_fills(make_cases, serial_grid, sharded_grid, immersed)
+function test_transposed_fills(test_reverse_messages, make_cases, serial_grid, sharded_grid)
     rng = Xoshiro(1)
     random_values(a) = randn(rng, eltype(a), size(a))
     w, v = make_cases(serial_grid), make_cases(serial_grid)
-    sharded_w, sharded_v, transposed = make_cases(sharded_grid), make_cases(sharded_grid), make_cases(sharded_grid)
+    sharded_w, sharded_v = make_cases(sharded_grid), make_cases(sharded_grid)
+    transposed = Enzyme.make_zero(sharded_v) # on a grid of its own, which reverse mode adds the slopes of the weights to
     set_panels!(w, sharded_w, random_values)
     set_panels!(v, sharded_v, random_values)
     v₀ = map(case -> copy.(panels(case)), v)
     fill_all!(v)
 
     compiled_transposed_fill! = @compile compile_options = compile_options transposed_fill!(sharded_v, transposed, sharded_w)
-    test_messages(compiled_transposed_fill!, 4length(sharded_v), immersed)
+    test_reverse_messages(compiled_transposed_fill!, 4length(sharded_v))
     compiled_transposed_fill!(sharded_v, transposed, sharded_w)
 
     inner_product(as, bs) = sum(sum(a .* b) for (a, b) in zip(as, bs))
@@ -194,7 +206,11 @@ fields_at_every_location(grid) = (prognostic_fields(grid)..., velocities(grid, N
         test_shared_donors(sharded_grid)
         test_fills(make_cases, serial_grid, sharded_grid, immersed, FT == Float64 ? 1e-12 : 1f-4)
         test_seams(prognostic_fields, serial_grid, sharded_grid, immersed, FT == Float64 ? 1e-12 : 1f-4)
-        FT == Float64 && test_transposed_fills(tracer_and_velocities, serial_grid, sharded_grid, immersed)
+        if FT == Float64
+            test_transposed_fills(tracer_and_velocities, serial_grid, sharded_grid) do compiled, all_to_alls
+                test_messages(compiled, all_to_alls, immersed)
+            end
+        end
     end
 
     # Devices in a row: Yang is split in y where the devices divide its 48 rows, and as Yin where they do not divide 54
@@ -238,13 +254,19 @@ fields_at_every_location(grid) = (prognostic_fields(grid)..., velocities(grid, N
         fill_all!(serial)
         bound_seam_halos!(first(serial))
         compiled_fill! = @compile compile_options = compile_options fill_together!(sharded)
-        hlo = string(first(Reactant.XLA.get_hlo_modules(compiled_fill!.exec)))
-        @test count(r" collective-permute(-start)?\(", hlo) == length(rounds)
-        @test !occursin(r" (all-to-all|all-gather|all-reduce|collective-broadcast|reduce-scatter)(-start)?\(", hlo)
+        test_permutes(compiled_fill!, length(rounds))
         compiled_fill!(sharded)
 
         for (a, b) in zip(all_panels(serial), all_panels(sharded))
             @test Array(b) ≈ shared_levels(a, b) rtol = 1e-12
+        end
+
+        if transposes_permutes
+            test_transposed_fills(tracer_and_velocities, serial_grid, sharded_grid) do compiled, fills
+                test_permutes(compiled, fills * length(rounds))
+            end
+        else
+            @test_skip "Reverse mode through collective permutes"
         end
     end
 
@@ -365,7 +387,8 @@ function test_whole_array_transposed_fills()
     rng = Xoshiro(1)
     random_values(a) = randn(rng, eltype(a), size(a))
     w, v = tracer_and_velocities(serial_grid), tracer_and_velocities(serial_grid)
-    traced_w, traced_v, transposed = tracer_and_velocities(traced_grid), tracer_and_velocities(traced_grid), tracer_and_velocities(traced_grid)
+    traced_w, traced_v = tracer_and_velocities(traced_grid), tracer_and_velocities(traced_grid)
+    transposed = Enzyme.make_zero(traced_v)
     set_panels!(w, traced_w, random_values)
     set_panels!(v, traced_v, random_values)
     v₀ = map(case -> copy.(panels(case)), v)

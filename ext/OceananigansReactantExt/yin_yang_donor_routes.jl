@@ -20,7 +20,11 @@ struct AllToAll end
 Rounds of collective permutes move the donors between the panels. A round pairs each device with at most one receiver
 and one sender, and only devices that share a part of a panel edge are paired. The number of rounds is about the
 largest number of partners of a device, whatever the number of devices, and the blocks have the length of the longest
-list of their round. Reverse mode cannot differentiate it.
+list of their round.
+
+The transpose of a round is the round with its pairs reversed, so that reverse mode communicates in the same way. This
+needs a reverse rule for `sdy.manual_computation` in Enzyme-JAX, which released libraries do not have: with them,
+compiling a gradient ends with the error "could not compute the adjoint for this operation".
 """
 struct PointToPoint end
 
