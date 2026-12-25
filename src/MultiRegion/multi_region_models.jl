@@ -61,11 +61,14 @@ function TimeSteppers.reconcile_state!(model::MultiRegionModel)
     u = model.velocities.u
     v = model.velocities.v
 
-    # Filled together, the fields share the message between the devices of a sharded Yin-Yang grid
+    # Filled together, the fields share the message between the devices of a sharded Yin-Yang grid.
+    # The free surface can have deeper halos, and then needs other donors.
     fields = Oceananigans.prognostic_fields(model)
-    scalar_names = filter(key -> !(key ∈ (:u, :v, :U, :V)), keys(fields))
+    scalar_names = filter(key -> !(key ∈ (:u, :v, :U, :V, :η)), keys(fields))
     scalars = map(key -> fields[key], scalar_names)
-    fill_seams!(((u, v), scalars...), model.clock, Oceananigans.fields(model))
+    arguments = (model.clock, Oceananigans.fields(model))
+    fill_seams!(((u, v), scalars...), arguments...)
+    haskey(fields, :η) && fill_halo_regions!(fields.η, arguments...)
 
     Models.HydrostaticFreeSurfaceModels.reconcile_free_surface!(model.free_surface, model.grid, model.clock, model.velocities)
     @apply_regionally Models.HydrostaticFreeSurfaceModels.reconcile_vertical_coordinate!(model.vertical_coordinate, model, model.grid)
@@ -170,8 +173,33 @@ end
 HydrostaticFreeSurfaceModels.default_free_surface(grid::YinYangGridOfSomeKind; gravitational_acceleration=Oceananigans.defaults.gravitational_acceleration) =
     SplitExplicitFreeSurface(; substeps=50, extend_halos=false, gravitational_acceleration)
 
-SplitExplicitFreeSurfaces.maybe_extend_halos(TX, TY, grid::YinYangGridOfSomeKind, ::FixedSubstepNumber; stages = 1) =
-    throw(ArgumentError("The SplitExplicitFreeSurface on a YinYangGrid needs extend_halos = false."))
+# With `extend_halos = true` each panel substeps into halos that are deep enough for all the substeps, or as deep as
+# the panel allows short of its poles, and the halos are interpolated from the other panel once per step, or every
+# few substeps, rather than every substep. Between two fills a panel integrates the halo with its own metrics,
+# bathymetry and forcing, so that the two panels are coupled less often: the numerics differ from
+# `extend_halos = false`, which is the default.
+function SplitExplicitFreeSurfaces.maybe_extend_halos(TX, TY, grid::YinYangGridOfSomeKind, substepping::FixedSubstepNumber; stages = 1, substeps_per_exchange = typemax(Int))
+    Hx, Hy, Hz = halo_size(grid)
+    connectivity = yin_yang_connectivity(grid)
+    step_halo = SplitExplicitFreeSurfaces.substep_halo(substepping, stages, substeps_per_exchange)
+    deepest_halo = connectivity.core_size[2] ÷ 2 - connectivity.overlap - 1
+    H = min(step_halo, deepest_halo)
+    new_halos = (max(H, Hx), max(H, Hy), Hz)
+    return new_halos == (Hx, Hy, Hz) ? grid : with_halo(new_halos, grid)
+end
+
+# Each panel has its own columns to step: its own map of active columns on an immersed boundary grid
+function SplitExplicitFreeSurfaces.materialize_kernel_parameters(TX, TY, grid::YinYangGridOfSomeKind, ::FixedSubstepNumber, strategy)
+    @apply_regionally parameters = Grids.surface_kernel_parameters(grid)
+    return parameters
+end
+
+# The transports are the components of a vector, which the exchange between the panels rotates.
+# Fields filled together share the message between the devices of a sharded grid.
+SplitExplicitFreeSurfaces.fill_extended_halos!(::YinYangGridOfSomeKind, U, V, η) = fill_seams!(((U, V), η))
+
+SplitExplicitFreeSurfaces.fill_stepped_barotropic_halos!(::YinYangGridOfSomeKind, filtered_transports, transports, η, free_surface, model) =
+    fill_seams!((filtered_transports, transports, η), model.clock, Oceananigans.fields(model))
 
 # On panelled grids the halos are filled through the region connectivity, on whole fields rather than on
 # per-region argument tuples.

@@ -98,6 +98,10 @@ function fill_seams!(fields::Tuple, args...; unowned_nodes = false, bounded = ()
     return nothing
 end
 
+# Tracers, for example: scalars that are ready together
+BoundaryConditions.fill_halo_regions!(fields::Tuple{YinYangField, YinYangField, Vararg{YinYangField}}, args::Vararg{Any, N}; kwargs...) where N =
+    fill_seams!(fields, args...)
+
 # The fills of `fill_seams!` on `grid`, one entry after the other
 function fill_grid_seams!(grid, fields, args, unowned_nodes, bounded)
     for entry in fields

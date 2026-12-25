@@ -29,8 +29,13 @@ using .MultiRegion
 include("ShardedFold.jl")
 using .ShardedFold
 
+include("ShardedPeriodicHalos.jl")
+using .ShardedPeriodicHalos
+
 include("Fields.jl")
 using .Fields
+
+include("TileWindows.jl")
 
 include("TimeSteppers.jl")
 using .TimeSteppers

@@ -3,7 +3,7 @@
 #####
 ##### 1. `DonorBuffers` give each device the nodes of each panel that it interpolates the other panel from, for all
 #####    the fields of the exchange. A device reads the nodes of its own tile itself, and the others are sent to it.
-#####    This is the only communication, one all-to-all.
+#####    This is the only communication: one all-to-all, or a few collective permutes.
 ##### 2. Each device interpolates its receivers from its own buffers: any number of fills of unowned nodes, of halos
 #####    and of bounds.
 #####
@@ -57,35 +57,17 @@ end
 #####
 
 # The columns of each of the `panels` at the corresponding `donors`, of size (nodes, devices, levels), in the order of
-# `buffer_index` on each device. An array sharded over the devices that give the donors is resharded over the devices
-# that receive them, which is one all-to-all.
+# `buffer_index` on each device
 function donor_columns(panels, donors, mesh)
-    P = devices(first(donors).tiling)
-    lengths = [sent_slots(d) * size(panel, 3) for (panel, d) in zip(panels, donors)]
-    first_rows = cumsum(lengths) .- lengths .+ 1
-    panel_tiles = [tiles(panel, d.tiling, mesh) for (panel, d) in zip(panels, donors)]
+    panel_tiles = map((panel, d) -> tiles(panel, d.tiling, mesh), panels, donors)
+    given = map((tiles, d) -> isempty(d.sent) ? nothing : tile_columns(tiles, d.sent, mesh), panel_tiles, donors)
+    received = moved(first(donors).route, given, mesh)
 
-    # The columns that every device sends, of size (slots, to, from, levels), join one array of size (·, to, from)
-    packed = [packed_donors(tiles, d, P, mesh) for (tiles, d) in zip(panel_tiles, donors)]
-    given = pinned(joined(packed, 1), mesh, (nothing, nothing, (:y, :x)))
-    received = pinned(given, mesh, (nothing, (:y, :x), nothing))
-
-    return [received_columns(tiles, d, received[row:row+n-1, :, :], P, mesh)
-            for (tiles, d, row, n) in zip(panel_tiles, donors, first_rows, lengths)]
-end
-
-function packed_donors(tiles, donors, P, mesh)
-    slots, K = sent_slots(donors), size(tiles, 5)
-    columns = tile_columns(tiles, donors.sent, mesh)
-    return reshaped(permutedims(reshaped(columns, slots, P, P, K), (1, 4, 2, 3)), slots * K, P, P)
-end
-
-function received_columns(tiles, donors, received, P, mesh)
-    slots, K = sent_slots(donors), size(tiles, 5)
-    own = tile_columns(tiles, donors.own, mesh)
-    sent = permutedims(reshaped(received, slots, K, P, P), (1, 4, 3, 2))
-    columns = joined((reshaped(own, size(own, 1), P, K), reshaped(sent, slots * P, P, K)), 1)
-    return per_device(columns, mesh)
+    return map(panel_tiles, donors, received) do tiles, d, columns
+        own = tile_columns(tiles, d.own, mesh)
+        own = reshaped(own, size(own, 1), devices(d.tiling), size(own, 4))
+        per_device(isnothing(columns) ? own : joined((own, columns), 1), mesh)
+    end
 end
 
 # The donors of every receiver among the `columns`, as an array of size (receivers, S, S, devices, levels)
@@ -305,8 +287,8 @@ function DonorBuffers(operations, grid)
 
     # Panel `r` is filled from the other panel. Every table of a grid reads the same donors.
     interpolation = operations[1][2]
-    donors = [interpolation.center_center.panels[r].donors for r in 1:2]
-    columns = donor_columns([joined(given[3 - r], 3) for r in 1:2], donors, mesh)
+    donors = ntuple(r -> interpolation.center_center.panels[r].donors, 2)
+    columns = donor_columns(ntuple(r -> joined(given[3 - r], 3), 2), donors, mesh)
     return DonorBuffers(columns, levels, channels, wet, wet_channels)
 end
 

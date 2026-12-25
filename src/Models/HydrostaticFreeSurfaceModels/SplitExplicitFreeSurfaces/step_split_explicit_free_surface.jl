@@ -238,9 +238,11 @@ end
 
 function exchange_extended_halos!(free_surface::SplitExplicitFreeSurface{ExtendedHalos}, halo_exchange)
     U, V = free_surface.barotropic_velocities
-    halo_exchange && fill_halo_regions!((U, V, free_surface.displacement))
+    halo_exchange && fill_extended_halos!(U.grid, U, V, free_surface.displacement)
     return nothing
 end
+
+fill_extended_halos!(grid, U, V, η) = fill_halo_regions!((U, V, η))
 
 # A substep clock with a smaller Δτ that advances through the substeps, for time-dependent boundary conditions.
 @inline barotropic_substep_clock(clock, start_time, substep, Δτᴮ) =
@@ -449,16 +451,22 @@ function iterate_split_explicit!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, Δt,
 
     # The substepper holds device values that do not root the fields they point into.
     GC.@preserve free_surface GUⁿ GVⁿ Gᵁᶜ Gⱽᶜ F begin
-        for substep in 1:Nsubsteps
-            @inbounds averaging_weight = weights[substep]
-            @inbounds transport_weight = transport_weights[substep]
-            sᵐ = (2substep - 1) * Δτᴮ / 2   # MIDPOINT of the substep, measured from tⁿ
-            substep_clock = barotropic_substep_clock(clock, start_time, substep, Δτᴮ)
-            halo_exchange = exchange_halos(free_surface, substep, exchange_interval)
+        barotropic_substeps!(arch, free_surface, substepper, clock, start_time, Δτᴮ, weights, transport_weights, 1:Nsubsteps, exchange_interval)
+    end
 
-            exchange_extended_halos!(free_surface, halo_exchange)
-            barotropic_substep!(timestepper, substepper, arch, substep_clock, averaging_weight, transport_weight, sᵐ, halo_exchange)
-        end
+    return nothing
+end
+
+function barotropic_substeps!(arch, free_surface, substepper, clock, start_time, Δτᴮ, weights, transport_weights, substeps, exchange_interval)
+    for substep in substeps
+        @inbounds averaging_weight = weights[substep]
+        @inbounds transport_weight = transport_weights[substep]
+        sᵐ = (2substep - 1) * Δτᴮ / 2   # MIDPOINT of the substep, measured from tⁿ
+        substep_clock = barotropic_substep_clock(clock, start_time, substep, Δτᴮ)
+        halo_exchange = exchange_halos(free_surface, substep, exchange_interval)
+
+        exchange_extended_halos!(free_surface, halo_exchange)
+        barotropic_substep!(free_surface.timestepper, substepper, arch, substep_clock, averaging_weight, transport_weight, sᵐ, halo_exchange)
     end
 
     return nothing
@@ -482,6 +490,14 @@ end
 # Pass model fields and clock when we have a possibly open BC
 @inline fill_barotropic_state_halos!(field, ::SplitExplicitFreeSurface{ExtendedHalos}, model; kwargs...) = fill_halo_regions!(field; async=true)
 @inline fill_barotropic_state_halos!(field, ::FillHaloSplitExplicit, model; kwargs...) = fill_halo_regions!(field, model.clock, fields(model); async=true, kwargs...)
+
+# `Ũ` and `Ṽ` accumulate their boundary faces, so their normal-flow sides stay in place.
+function fill_stepped_barotropic_halos!(grid, filtered_transports, transports, η, free_surface, model)
+    fill_barotropic_state_halos!(filtered_transports, free_surface, model; fill_normal_flow_bcs = false)
+    fill_barotropic_state_halos!(transports, free_surface, model)
+    fill_barotropic_state_halos!(η, free_surface, model)
+    return nothing
+end
 
 # Every SSP solve restarts from ψⁿ at tⁿ, while the clock has reached the time of the previous stage
 @inline barotropic_start_time(clock, timestepper, Δt) = clock.time
@@ -537,10 +553,7 @@ function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExpl
     @apply_regionally launch!(architecture(free_surface_grid), free_surface_grid, :xy, _update_split_explicit_state!, η, U, V, free_surface_grid, filtered_state)
     @apply_regionally HydrostaticFreeSurfaceModels.blend_free_surface!(free_surface, baroclinic_timestepper, model.clock.stage)
 
-    # Fill all the barotropic state. Ũ and Ṽ accumulate their boundary faces, so their normal-flow sides stay in place.
-    fill_barotropic_state_halos!((filtered_state.Ũ, filtered_state.Ṽ), free_surface, model; fill_normal_flow_bcs = false)
-    fill_barotropic_state_halos!((U, V), free_surface, model)
-    fill_barotropic_state_halos!(η, free_surface, model)
+    fill_stepped_barotropic_halos!(free_surface_grid, (filtered_state.Ũ, filtered_state.Ṽ), (U, V), η, free_surface, model)
 
     # The Flather refills above undo the pin, so re-pin the faces before the barotropic corrector reads them
     arch = architecture(free_surface_grid)

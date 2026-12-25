@@ -11,11 +11,29 @@ using Oceananigans.Utils: KernelParameters, prettytime
 ##### Substepping halo strategies
 #####
 ##### The strategy occupies the first type parameter of `SplitExplicitFreeSurface`.
-##### Before materialization the parameter holds the user-provided `extend_halos::Bool`;
-##### `materialize_free_surface` resolves it to one of the singleton strategies below
+##### Before materialization the parameter holds the user-provided `extend_halos`, a `Bool` or
+##### an `ExtendedHalos`; `materialize_free_surface` resolves it to one of the strategies below
 ##### based on `extend_halos` and the barotropic boundary conditions.
 
-struct ExtendedHalos end
+"""
+    ExtendedHalos(; substeps_per_exchange = typemax(Int))
+
+Substep the barotropic mode into halos that are deep enough for `substeps_per_exchange` substeps, and fill them
+only that often. By default the halos hold all the substeps of a time step, where the grid allows.
+"""
+struct ExtendedHalos
+    substeps_per_exchange :: Int
+end
+
+ExtendedHalos(; substeps_per_exchange = typemax(Int)) = ExtendedHalos(substeps_per_exchange)
+
+@inline substeps_per_exchange(strategy) = typemax(Int)
+@inline substeps_per_exchange(strategy::ExtendedHalos) = strategy.substeps_per_exchange
+
+# The halo that holds the substeps between two exchanges: a substep erodes one cell of halo per stage
+@inline substep_halo(substepping, stages, substeps_per_exchange) =
+    stages * min(length(substepping.averaging_weights), substeps_per_exchange) + 2
+
 struct LocalHaloFilling end
 struct CompleteHaloFilling end
 
@@ -33,10 +51,12 @@ has_normal_flow(bcs::FieldBoundaryConditions) =
 
 const OpenTopology = Union{TwoSided{Open}, TwoSided{<:Any, Open}}
 
-function substep_halo_filling(extend_halos::Bool, TX, TY, bcs)
-    extend_halos || return CompleteHaloFilling()
+substep_halo_filling(extend_halos::Bool, TX, TY, bcs) =
+    extend_halos ? substep_halo_filling(ExtendedHalos(), TX, TY, bcs) : CompleteHaloFilling()
+
+function substep_halo_filling(extended_halos::ExtendedHalos, TX, TY, bcs)
     open_boundaries = TX() isa OpenTopology || TY() isa OpenTopology || has_normal_flow(bcs.U) || has_normal_flow(bcs.V)
-    return open_boundaries ? LocalHaloFilling() : ExtendedHalos()
+    return open_boundaries ? LocalHaloFilling() : extended_halos
 end
 
 struct SplitExplicitFreeSurface{E, H, U, M, FT, K, S, T, W, B} <: AbstractFreeSurface{H, FT}
@@ -140,7 +160,8 @@ Keyword Arguments
                   communication (`CompleteHaloFilling`). Note that when the grid has an `Open` side or the barotropic
                   velocities have a non-zero normal flow, the per-substep `fill_halo_regions!` path is selected
                   automatically with `only_local_halos = true` (`LocalHaloFilling`) — `extend_halos = false`
-                  is not required for open boundaries.
+                  is not required for open boundaries. `ExtendedHalos(; substeps_per_exchange)` extends the
+                  halos for `substeps_per_exchange` substeps rather than for as many as possible.
 
 - `averaging_kernel`: A function of `τ` used to average the barotropic transport `U` and the free surface
                       `η` within the barotropic advancement. `τ` is the fractional substep going from 0 to 2
@@ -278,7 +299,7 @@ function HydrostaticFreeSurfaceModels.materialize_free_surface(free_surface::Spl
     maybe_extended_grid = if strategy isa CompleteHaloFilling
         grid
     else
-        maybe_extend_halos(TX, TY, grid, substepping; stages)
+        maybe_extend_halos(TX, TY, grid, substepping; stages, substeps_per_exchange = substeps_per_exchange(strategy))
     end
 
     # The barotropic fields live on `maybe_extended_grid`, whose halos size the exterior states of their open boundaries
@@ -400,13 +421,12 @@ Base.show(io::IO, sefs::SplitExplicitFreeSurface) = print(io, "$(summary(sefs))\
 #####
 
 # Extending halos is not allowed with variable time-stepping
-maybe_extend_halos(TX, TY, grid, ::FixedTimeStepSize; stages = 1) = grid
+maybe_extend_halos(TX, TY, grid, ::FixedTimeStepSize; kwargs...) = grid
 
-# A substep erodes one cell of halo per stage.
-function maybe_extend_halos(TX, TY, grid, substepping::FixedSubstepNumber; stages = 1)
+function maybe_extend_halos(TX, TY, grid, substepping::FixedSubstepNumber; stages = 1, substeps_per_exchange = typemax(Int))
     old_halos = halo_size(grid)
     Nsubsteps = length(substepping.averaging_weights)
-    step_halo = stages * Nsubsteps + 2
+    step_halo = substep_halo(substepping, stages, substeps_per_exchange)
 
     # Every rank shares the same halo, so it is capped at the smallest local size
     Nx = all_reduce(min, size(grid, 1), architecture(grid))

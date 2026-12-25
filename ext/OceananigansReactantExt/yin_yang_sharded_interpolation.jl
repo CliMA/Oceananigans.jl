@@ -56,51 +56,61 @@ function on_devices(a, tiling, mesh)
 end
 
 """
-    PanelDonors(tiling, needed, mesh)
+    PanelDonors(tiling, needed, route, r, mesh)
 
-The nodes of a panel with `tiling` that the devices read to fill the other panel, where `needed[to, from]` lists
-the nodes that device `to` needs from the tile of device `from`. The nodes that a device needs from its own tile are
-not sent. Lists shorter than the longest are padded.
+The nodes of a panel with `tiling` that the devices read to fill the other panel, panel `r`, where `needed[to, from]`
+lists the nodes that device `to` needs from the tile of device `from`. The nodes that a device needs from its own tile
+are not sent. The others travel by the `route`, which serves both panels.
 """
-struct PanelDonors{I}
+struct PanelDonors{O, I, R}
     tiling :: PanelTiling
-    own :: I  # (nodes, px, py, 2): the nodes (i, j) of its tile that each device reads itself
-    sent :: I # (slots * devices, px, py, 2): the nodes (i, j) of its tile that each device sends, a block of slots for each device
+    own :: O  # (nodes, px, py, 2): the nodes (i, j) of its tile that each device reads itself
+    sent :: I # (nodes, px, py, 2): the nodes (i, j) of its tile that each device sends, in the order of the route
+    route :: R
 end
 
-# The nodes that a device reads from its own tile, and that it gets from each of the others, with the padding
-own_nodes(needed) = max(1, maximum(length(needed[d, d]) for d in axes(needed, 1)))
-sent_slots(needed) = max(1, maximum(length(needed[to, from]) for to in axes(needed, 1), from in axes(needed, 2) if to != from; init = 0))
+# The nodes that a device reads from its own tile, with the padding
+own_nodes(needed) = maximum(length(nodes) for ((to, from), nodes) in needed if to == from; init = 1)
 
-function PanelDonors(tiling, needed::Matrix, mesh)
-    P = size(needed, 1)
-    node(to, from, n) = tile_node(tiling, get(needed[to, from], n, (1, 1)))
-    own = [node(d, d, n)[c] for n in 1:own_nodes(needed), d in 1:P, c in 1:2]
-    sent = [to == from ? 1 : node(to, from, n)[c] for n in 1:sent_slots(needed), to in 1:P, from in 1:P, c in 1:2]
-    return PanelDonors(tiling, on_devices(own, tiling, mesh), on_devices(reshape(sent, :, P, 2), tiling, mesh))
+function PanelDonors(tiling, needed, route, r, mesh)
+    P = devices(tiling)
+    own = ones(Int, own_nodes(needed), P, 2) # padded with the first node of the tile
+    sent = ones(Int, sent_nodes(route, r), P, 2)
+    starts = block_starts(route, needed, r)
+
+    for ((to, from), nodes) in needed, (n, node) in enumerate(nodes)
+        if to == from
+            own[n, to, :] .= tile_node(tiling, node)
+        else
+            sent[starts[to, from].sent + n, from, :] .= tile_node(tiling, node)
+        end
+    end
+
+    return PanelDonors(tiling, on_devices(own, tiling, mesh), on_devices(sent, tiling, mesh), route)
 end
 
 devices(tiling::PanelTiling) = prod(tiling.tiles)
-sent_slots(donors::PanelDonors) = size(donors.sent, 1) ÷ devices(donors.tiling)
 
-# A device holds the donors as one list: those of its own tile, then one block of slots for each device
-function buffer_index(donor_tiling, needed, node, to)
+# The place of `node` on device `to`, which holds the donors as one list: the `own_length` nodes of its own tile, then
+# the blocks it receives, which start at `starts`
+function buffer_index(node, to, donor_tiling, needed, own_length, starts)
     from = device(donor_tiling, node)
     n = searchsortedfirst(needed[to, from], node)
-    return to == from ? n : own_nodes(needed) + (from - 1) * sent_slots(needed) + n
+    return to == from ? n : own_length + starts[to, from].received + n
 end
 
 stored_receiver(table, m, (Hx, Hy)) = (table.receivers.i[m] + Hx, table.receivers.j[m] + Hy)
 stored_donor(table, m, a, b, (Hx, Hy)) = (table.donors.i[m] + Hx + a - 1, table.donors.j[m] + Hy + b - 1)
 
 # The donors that the receivers of `table` in the tile of device `to` need from the tile of device `from`, as
-# `needed[to, from]`
-function needed_donors(table::YinYangInterpolationTable{S}, tiling, donor_tiling, halo) where S
-    P = prod(tiling.tiles)
-    needed = [Set{NTuple{2, Int}}() for _ in 1:P, _ in 1:P]
-    for m in 1:length(table), b in 1:S, a in 1:S
-        donor = stored_donor(table, m, a, b, halo)
-        push!(needed[device(tiling, stored_receiver(table, m, halo)), device(donor_tiling, donor)], donor)
+# `needed[to, from]`, added to `needed`
+function add_needed_donors!(needed, table::YinYangInterpolationTable{S}, tiling, donor_tiling, halo) where S
+    for m in 1:length(table)
+        to = device(tiling, stored_receiver(table, m, halo))
+        for b in 1:S, a in 1:S
+            donor = stored_donor(table, m, a, b, halo)
+            push!(get!(Set{NTuple{2, Int}}, needed, (to, device(donor_tiling, donor))), donor)
+        end
     end
     return needed
 end
@@ -125,22 +135,30 @@ struct PanelReceivers{S, D, I, B, T, W, R}
         new{S, D, I, B, T, W, R}(tiling, donors, receivers, received, stencil, weights, rotation)
 end
 
-# The receivers of `table` in a panel with `tiling` and horizontal `halo`, on the devices of `mesh`, which read the
+# The first `n` nodes of a tile that are not in `nodes`
+function other_nodes(tiling, nodes, n)
+    taken = Set(nodes)
+    free = Iterators.filter(!in(taken), Iterators.product(1:tiling.nodes[1], 1:tiling.nodes[2]))
+    return collect(NTuple{2, Int}, Iterators.take(free, n))
+end
+
+# The receivers of `table` in panel `r`, with `tiling` and horizontal `halo`, on the devices of `mesh`, which read the
 # `donors` listed in `needed`
-function PanelReceivers(table::YinYangInterpolationTable{S}, tiling, donors, needed, halo, mesh) where S
+function PanelReceivers(table::YinYangInterpolationTable{S}, tiling, donors, needed, r, halo, mesh) where S
     P = devices(tiling)
-    mine = [filter(m -> device(tiling, stored_receiver(table, m, halo)) == d, 1:length(table)) for d in 1:P]
+    own_length, starts = own_nodes(needed), block_starts(donors.route, needed, r)
+    mine = [Int[] for _ in 1:P]
+    foreach(m -> push!(mine[device(tiling, stored_receiver(table, m, halo))], m), 1:length(table))
 
     # Receivers are padded with distinct nodes, so that each device writes every node of its list once
     N = maximum(length, mine)
-    tile = vec(collect(Iterators.product(1:tiling.nodes[1], 1:tiling.nodes[2])))
-    nodes = [[tile_node(tiling, stored_receiver(table, m, halo)) for m in mine[d]] for d in 1:P]
-    nodes = [first([nodes[d]; setdiff(tile, nodes[d])], N) for d in 1:P]
+    nodes = [NTuple{2, Int}[tile_node(tiling, stored_receiver(table, m, halo)) for m in mine[d]] for d in 1:P]
+    nodes = [[nodes[d]; other_nodes(tiling, nodes[d], N - length(nodes[d]))] for d in 1:P]
     receivers = [nodes[d][n][c] for n in 1:N, d in 1:P, c in 1:2]
     received = [n ≤ length(mine[d]) for n in 1:N, d in 1:P]
 
     padded(f, n, d, padding) = received[n, d] ? f(mine[d][n]) : padding
-    stencil = [padded(m -> buffer_index(donors.tiling, needed, stored_donor(table, m, a, b, halo), d), n, d, 1)
+    stencil = [padded(m -> buffer_index(stored_donor(table, m, a, b, halo), d, donors.tiling, needed, own_length, starts), n, d, 1)
                for n in 1:N, a in 1:S, b in 1:S, d in 1:P]
     weights = map(w -> [padded(m -> w[m, a], n, d, zero(eltype(w))) for n in 1:N, a in 1:S, d in 1:P], table.weights)
     rotation = map(r -> [padded(m -> r[m], n, d, zero(eltype(r))) for n in 1:N, d in 1:P], table.rotation)
@@ -165,21 +183,25 @@ Base.isempty(table::ShardedInterpolationTable) = all(panel -> isempty(panel.rece
 tables(interpolation::YinYangInterpolation) = (getfield(interpolation, name) for name in fieldnames(YinYangInterpolation))
 
 """
-    shard_interpolations(interpolations, tilings, halo, mesh)
+    shard_interpolations(interpolations, tilings, halo, mesh, communication)
 
 Return each `YinYangInterpolation` of `interpolations`, held on the CPU, divided over the devices that hold the two
 panels with `tilings` and horizontal `halo`, on the devices of `mesh`. All their tables read the same `PanelDonors` of
 each panel: a node that several tables, at any location, need on a device is held there once, and one fill of the
-donors serves them all.
+donors serves them all. The donors travel between the devices by `communication`, `AllToAll()` or `PointToPoint()`.
 """
-function shard_interpolations(interpolations, tilings, halo, mesh)
+function shard_interpolations(interpolations, tilings, halo, mesh, communication)
     # `needed[r]` for the receivers in panel `r`, whose donors are in the other panel
     needed = ntuple(2) do r
-        lists = [needed_donors(table, tilings[r], tilings[3 - r], halo) for interpolation in interpolations for table in tables(interpolation)]
-        map(sort! ∘ collect, reduce((a, b) -> union.(a, b), lists))
+        lists = Dict{NTuple{2, Int}, Set{NTuple{2, Int}}}()
+        for interpolation in interpolations, table in tables(interpolation)
+            add_needed_donors!(lists, table, tilings[r], tilings[3 - r], halo)
+        end
+        Dict(pair => sort!(collect(nodes)) for (pair, nodes) in lists)
     end
-    donors = ntuple(r -> PanelDonors(tilings[3 - r], needed[r], mesh), 2)
-    shard(table) = ShardedInterpolationTable(ntuple(r -> PanelReceivers(table, tilings[r], donors[r], needed[r], halo, mesh), 2))
+    route = donor_route(communication, needed, devices(tilings[1]))
+    donors = ntuple(r -> PanelDonors(tilings[3 - r], needed[r], route, r, mesh), 2)
+    shard(table) = ShardedInterpolationTable(ntuple(r -> PanelReceivers(table, tilings[r], donors[r], needed[r], r, halo, mesh), 2))
     return map(interpolation -> YinYangInterpolation(map(shard, tables(interpolation))...), interpolations)
 end
 

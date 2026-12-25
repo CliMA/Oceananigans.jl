@@ -4,12 +4,15 @@ ENV["XLA_FLAGS"] = "--xla_force_host_platform_device_count=4"
 using Reactant, CUDA, Enzyme, Oceananigans, Random, Test
 using Oceananigans.Architectures: ReactantState, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.MultiRegion: bound_seam_halos!, fill_seams!, fill_unowned_nodes!, owned_weights, unowned_node_interpolation, yin_yang_interpolation
+using Oceananigans.Grids: with_halo
+using Oceananigans.MultiRegion: all_levels, bound_seam_halos!, fill_seams!, fill_unowned_nodes!, interpolate_from_other_panel!,
+                                owned_weights, unowned_node_interpolation, yin_yang_interpolation, _bound_yin_yang_scalar!
 using Oceananigans.Utils: getregion
 
 Reactant.set_default_backend("cpu")
 
 const OceananigansReactantExt = Base.get_extension(Oceananigans, :OceananigansReactantExt)
+using .OceananigansReactantExt.MultiRegion: AllToAll, CheapestLayout, PointToPoint, SameLayout
 const compile_options = OceananigansReactantExt.reactant_compile_options()
 
 tupled(fields) = fields isa Tuple ? fields : (fields,)
@@ -215,6 +218,36 @@ fields_at_every_location(grid) = (prognostic_fields(grid)..., velocities(grid, N
         end
     end
 
+    # Rounds of permutes between the devices that share a part of a panel edge, in place of the all-to-all
+    @testset "Point-to-point communication, $layout, on $px × $py devices" for layout in (SameLayout(), CheapestLayout()), (px, py) in ((2, 2), (4, 1))
+        arch = Distributed(ReactantState(); partition = Partition(px, py))
+        kw = (size = (96, 32, 6), z = (-1000, 0), halo = (5, 5, 4), stencil_width = 2)
+        serial_grid, sharded_grid = YinYangGrid(CPU(); kw...), YinYangGrid(arch; kw..., layout, communication = PointToPoint())
+        (; rounds) = yin_yang_interpolation(sharded_grid).center_center.panels[1].donors.route
+
+        # A grid with other halos has the same layout and way to communicate
+        deeper_grid = with_halo((9, 9, 4), sharded_grid)
+        @test all(r -> getregion(deeper_grid, r).architecture.connectivity == getregion(sharded_grid, r).architecture.connectivity, 1:2)
+        @test yin_yang_interpolation(deeper_grid).center_center.panels[1].donors.route isa typeof(yin_yang_interpolation(sharded_grid).center_center.panels[1].donors.route)
+
+        # A device sends to and receives from at most one other in a round
+        @test all(round -> allunique(first.(round.pairs)) && allunique(last.(round.pairs)), rounds)
+
+        serial, sharded = fields_at_every_location(serial_grid), fields_at_every_location(sharded_grid)
+        set_panels!(serial, sharded, smooth_values)
+        fill_all!(serial)
+        bound_seam_halos!(first(serial))
+        compiled_fill! = @compile compile_options = compile_options fill_together!(sharded)
+        hlo = string(first(Reactant.XLA.get_hlo_modules(compiled_fill!.exec)))
+        @test count(r" collective-permute(-start)?\(", hlo) == length(rounds)
+        @test !occursin(r" (all-to-all|all-gather|all-reduce|collective-broadcast|reduce-scatter)(-start)?\(", hlo)
+        compiled_fill!(sharded)
+
+        for (a, b) in zip(all_panels(serial), all_panels(sharded))
+            @test Array(b) ≈ shared_levels(a, b) rtol = 1e-12
+        end
+    end
+
     # Outside compiled code, and on a single device
     @testset "Eager fill on $(summary(arch))" for arch in (sharded_arch, ReactantState())
         kw = (size = (96, 32, 6), z = (-1000, 0), halo = (5, 5, 4))
@@ -282,4 +315,77 @@ end
 
 @testset "Writes between arrays split along different axes of $px × $py devices" for (px, py) in ((2, 2), (4, 1))
     test_writes_between_layouts(Distributed(ReactantState(); partition = Partition(px, py)))
+end
+
+# The interpolation of the halos of `cases` from the other panel, and of the bounds of `bounded`, without the fills of
+# the vertical halos, which are kernels
+first_field(case) = first(tupled(case))
+function interpolate_halos!(cases, bounded)
+    interpolation(case) = yin_yang_interpolation(first_field(case).grid)
+    foreach(case -> interpolate_from_other_panel!(case, interpolation(case), all_levels), cases)
+    foreach(field -> interpolate_from_other_panel!(field, interpolation(field), all_levels, _bound_yin_yang_scalar!), bounded)
+    return nothing
+end
+
+# On one Reactant device the fills are operations on whole arrays: one gather of the donors of all the receivers,
+# and the halos written as the four sides of a panel. The traced kernels of the serial grid compute an index for
+# every receiver at every level instead, and scatter.
+function test_whole_array_fills(FT, stencil_width)
+    kw = (size = (96, 32, 6), z = (-1000, 0), halo = (5, 5, 4), stencil_width)
+    serial_grid, traced_grid = YinYangGrid(CPU(), FT; kw...), YinYangGrid(ReactantState(), FT; kw...)
+    cases(grid) = (fields_at_every_location(grid), (CenterField(grid), ZFaceField(grid)))
+    serial, serial_bounded = cases(serial_grid)
+    traced, traced_bounded = cases(traced_grid)
+    set_panels!((serial..., serial_bounded...), (traced..., traced_bounded...), smooth_values)
+    fill_and_bound!(serial, serial_bounded)
+
+    program = string(@code_hlo compile_options = compile_options interpolate_halos!(traced, traced_bounded))
+    receivers = length(yin_yang_interpolation(serial_grid).center_center)
+    index_sizes = [prod(parse.(Int, split(m[1], 'x'))) for m in eachmatch(r"tensor<([\dx]+)xi(?:32|64)>", program)]
+
+    # The halos are filled and bounded without a scatter, and no index is computed for every level
+    @test !occursin("stablehlo.scatter", program)
+    @test occursin("stablehlo.gather", program)
+    @test maximum(index_sizes) ≤ 2 * receivers
+
+    compiled_fill! = @compile compile_options = compile_options fill_and_bound!(traced, traced_bounded)
+    compiled_fill!(traced, traced_bounded)
+
+    for (a, b) in zip(all_panels((serial..., serial_bounded...)), all_panels((traced..., traced_bounded...)))
+        @test Array(b) ≈ a rtol = (FT == Float64 ? 1e-13 : 1f-5)
+    end
+
+    return nothing
+end
+
+# As `test_transposed_fills`, on one device
+function test_whole_array_transposed_fills()
+    kw = (size = (96, 32, 6), z = (-1000, 0), halo = (5, 5, 4), stencil_width = 4)
+    serial_grid, traced_grid = YinYangGrid(CPU(); kw...), YinYangGrid(ReactantState(); kw...)
+    rng = Xoshiro(1)
+    random_values(a) = randn(rng, eltype(a), size(a))
+    w, v = tracer_and_velocities(serial_grid), tracer_and_velocities(serial_grid)
+    traced_w, traced_v, transposed = tracer_and_velocities(traced_grid), tracer_and_velocities(traced_grid), tracer_and_velocities(traced_grid)
+    set_panels!(w, traced_w, random_values)
+    set_panels!(v, traced_v, random_values)
+    v₀ = map(case -> copy.(panels(case)), v)
+    fill_all!(v)
+
+    compiled_transposed_fill! = @compile compile_options = compile_options transposed_fill!(traced_v, transposed, traced_w)
+    compiled_transposed_fill!(traced_v, transposed, traced_w)
+
+    inner_product(as, bs) = sum(sum(a .* b) for (a, b) in zip(as, bs))
+    for n in eachindex(v)
+        Jᵀw = Array.(panels(transposed[n]))
+        @test inner_product(Jᵀw, v₀[n]) ≈ inner_product(panels(w[n]), panels(v[n])) rtol = 1e-10
+        @test maximum(maximum(abs, a .- b) for (a, b) in zip(Jᵀw, panels(w[n]))) > 0.1
+    end
+
+    return nothing
+end
+
+@testset "Fills between the panels of a YinYangGrid on one Reactant device" begin
+    test_whole_array_fills(Float64, 2)
+    test_whole_array_fills(Float32, 4)
+    test_whole_array_transposed_fills()
 end

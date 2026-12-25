@@ -144,30 +144,31 @@ const NoBC = Union{Nothing, Missing}
 ##### Periodic fill halo kernels (Always two-sided)
 #####
 
-struct PeriodicFillHalo{K, N, H}
+struct PeriodicFillHalo{K, N, H, S}
     kernel :: K
-    PeriodicFillHalo(kernel, ::Val{N}, ::Val{H}) where {N, H} = new{typeof(kernel), N, H}(kernel)
+    side :: S
+    PeriodicFillHalo(kernel, side, ::Val{N}, ::Val{H}) where {N, H} = new{typeof(kernel), N, H, typeof(side)}(kernel, side)
 end
 
-@inline function fill_halo_kernel(::WestAndEast, bc::PBC, grid, size, offset, data, reduced_dimensions)
+@inline function fill_halo_kernel(side::WestAndEast, bc::PBC, grid, size, offset, data, reduced_dimensions)
     yz_size  = periodic_size(data, 2, 3, size)
     yz_offset = periodic_offset(data, 2, 3, offset)
     kernel = configure_kernel(architecture(grid), grid, kernel_parameters(yz_size, yz_offset), _fill_periodic_west_and_east_halo!)[1]
-    return PeriodicFillHalo(kernel, Val(Base.size(grid, 1)), Val(halo_size(grid, 1)))
+    return PeriodicFillHalo(kernel, side, Val(Base.size(grid, 1)), Val(halo_size(grid, 1)))
 end
 
-@inline function fill_halo_kernel(::SouthAndNorth, bc::PBC, grid, size, offset, data, reduced_dimensions)
+@inline function fill_halo_kernel(side::SouthAndNorth, bc::PBC, grid, size, offset, data, reduced_dimensions)
     xz_size   = periodic_size(data, 1, 3, size)
     xz_offset = periodic_offset(data, 1, 3, offset)
     kernel = configure_kernel(architecture(grid), grid, kernel_parameters(xz_size, xz_offset), _fill_periodic_south_and_north_halo!)[1]
-    return PeriodicFillHalo(kernel, Val(Base.size(grid, 2)), Val(halo_size(grid, 2)))
+    return PeriodicFillHalo(kernel, side, Val(Base.size(grid, 2)), Val(halo_size(grid, 2)))
 end
 
-@inline function fill_halo_kernel(::BottomAndTop, bc::PBC, grid, size, offset, data, reduced_dimensions)
+@inline function fill_halo_kernel(side::BottomAndTop, bc::PBC, grid, size, offset, data, reduced_dimensions)
     xy_size   = periodic_size(data, 1, 2, size)
     xy_offset = periodic_offset(data, 1, 2, offset)
     kernel = configure_kernel(architecture(grid), grid, kernel_parameters(xy_size, xy_offset), _fill_periodic_bottom_and_top_halo!)[1]
-    return PeriodicFillHalo(kernel, Val(Base.size(grid, 3)), Val(halo_size(grid, 3)))
+    return PeriodicFillHalo(kernel, side, Val(Base.size(grid, 3)), Val(halo_size(grid, 3)))
 end
 
 #####
