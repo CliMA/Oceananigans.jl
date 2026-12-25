@@ -238,9 +238,11 @@ end
 
 function exchange_extended_halos!(free_surface::SplitExplicitFreeSurface{ExtendedHalos}, halo_exchange)
     U, V = free_surface.barotropic_velocities
-    halo_exchange && fill_halo_regions!((U, V, free_surface.displacement))
+    halo_exchange && fill_extended_halos!(U.grid, U, V, free_surface.displacement)
     return nothing
 end
+
+fill_extended_halos!(grid, U, V, η) = fill_halo_regions!((U, V, η))
 
 # A substep clock with a smaller Δτ that advances through the substeps, for time-dependent boundary conditions.
 @inline barotropic_substep_clock(clock, start_time, substep, Δτᴮ) =
@@ -449,16 +451,22 @@ function iterate_split_explicit!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, Δt,
 
     # The substepper holds device values that do not root the fields they point into.
     GC.@preserve free_surface GUⁿ GVⁿ Gᵁᶜ Gⱽᶜ F begin
-        for substep in 1:Nsubsteps
-            @inbounds averaging_weight = weights[substep]
-            @inbounds transport_weight = transport_weights[substep]
-            sᵐ = (2substep - 1) * Δτᴮ / 2   # MIDPOINT of the substep, measured from tⁿ
-            substep_clock = barotropic_substep_clock(clock, start_time, substep, Δτᴮ)
-            halo_exchange = exchange_halos(free_surface, substep, exchange_interval)
+        barotropic_substeps!(arch, free_surface, substepper, clock, start_time, Δτᴮ, weights, transport_weights, 1:Nsubsteps, exchange_interval)
+    end
 
-            exchange_extended_halos!(free_surface, halo_exchange)
-            barotropic_substep!(timestepper, substepper, arch, substep_clock, averaging_weight, transport_weight, sᵐ, halo_exchange)
-        end
+    return nothing
+end
+
+function barotropic_substeps!(arch, free_surface, substepper, clock, start_time, Δτᴮ, weights, transport_weights, substeps, exchange_interval)
+    for substep in substeps
+        @inbounds averaging_weight = weights[substep]
+        @inbounds transport_weight = transport_weights[substep]
+        sᵐ = (2substep - 1) * Δτᴮ / 2   # MIDPOINT of the substep, measured from tⁿ
+        substep_clock = barotropic_substep_clock(clock, start_time, substep, Δτᴮ)
+        halo_exchange = exchange_halos(free_surface, substep, exchange_interval)
+
+        exchange_extended_halos!(free_surface, halo_exchange)
+        barotropic_substep!(free_surface.timestepper, substepper, arch, substep_clock, averaging_weight, transport_weight, sᵐ, halo_exchange)
     end
 
     return nothing

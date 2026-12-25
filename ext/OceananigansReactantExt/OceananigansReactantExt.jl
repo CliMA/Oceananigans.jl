@@ -29,6 +29,8 @@ using .MultiRegion
 include("Fields.jl")
 using .Fields
 
+include("TileWindows.jl")
+
 include("TimeSteppers.jl")
 using .TimeSteppers
 
