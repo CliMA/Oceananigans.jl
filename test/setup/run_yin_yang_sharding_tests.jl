@@ -220,8 +220,9 @@ end
              (Float64, 4, true, fields_at_every_location))
 
         kw = (size = (96, 32, 6), z = (-1000, 0), halo = (5, 5, 4), stencil_width)
-        build(arch) = immersed ? ImmersedBoundaryGrid(YinYangGrid(arch, FT; kw...), GridFittedBottom(seabed)) : YinYangGrid(arch, FT; kw...)
-        serial_grid, sharded_grid = build(CPU()), build(sharded_arch)
+        build(arch; layout...) = immersed ? ImmersedBoundaryGrid(YinYangGrid(arch, FT; kw..., layout...), GridFittedBottom(seabed)) :
+                                            YinYangGrid(arch, FT; kw..., layout...)
+        serial_grid, sharded_grid = build(CPU()), build(sharded_arch; layout = CheapestLayout())
 
         # Each device holds the tile (a, b) of Yin and the tile (b, a) of Yang
         c = CenterField(sharded_grid)
@@ -247,8 +248,9 @@ end
             (((96, 32, 6), (5, 5, 4), true), ((102, 34, 6), (5, 6, 4), false))
         arch = Distributed(ReactantState(); partition = Partition(4, 1))
         kw = (; size, z = (-1000, 0), halo, stencil_width = 2)
-        serial_grid, sharded_grid = YinYangGrid(CPU(); kw...), YinYangGrid(arch; kw...)
+        serial_grid, sharded_grid = YinYangGrid(CPU(); kw...), YinYangGrid(arch; kw..., layout = CheapestLayout())
         @test transposed_yang(sharded_grid) == transposed
+        @test !transposed_yang(YinYangGrid(arch; kw...))   # by default both panels are split alike
 
         serial, sharded = tracer_and_velocities(serial_grid), tracer_and_velocities(sharded_grid)
         set_panels!(serial, sharded, smooth_values)
