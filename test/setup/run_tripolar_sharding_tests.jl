@@ -103,6 +103,36 @@ end
     test_integer_fold(Partition(2, 2))
 end
 
+# The first and the last tile of a periodic direction exchange their halos by collective permutes, however many tiles
+# lie between them
+function test_periodic_halos(partition, topology)
+    serial, sharded = map((CPU(), Distributed(ReactantState(); partition))) do arch
+        grid = RectilinearGrid(arch; size = (56, 56, 4), halo = (4, 4, 4), extent = (1, 1, 1), topology)
+        CenterField(grid)
+    end
+    values = [i + 100j + 10000k for i in 1:64, j in 1:64, k in 1:12]
+    copyto!(parent(serial), values)
+    copyto!(parent(sharded), Float64.(values))
+    fill_halo_regions!(serial)
+    @test parent(serial) != values
+
+    compiled_fill! = @compile compile_options = compile_options fill_halo_regions!(sharded)
+    hlo = string(first(Reactant.XLA.get_hlo_modules(compiled_fill!.exec)))
+    @test occursin(r" collective-permute(-start)?\(", hlo)
+    @test !occursin(r" (all-gather|all-to-all|all-reduce)(-start)?\(", hlo)
+
+    compiled_fill!(sharded)
+    @test distinct_shards(parent(sharded)) == 4
+    @test Array(parent(sharded)) == parent(serial)
+    return nothing
+end
+
+@testset "Periodic halos of a grid split by $partition" for (partition, topology) in ((Partition(2, 2), (Periodic, Periodic, Bounded)),
+                                                                                    (Partition(4, 1), (Periodic, Bounded, Bounded)),
+                                                                                    (Partition(1, 4), (Periodic, Periodic, Bounded)))
+    test_periodic_halos(partition, topology)
+end
+
 @testset "Time steps on a sharded TripolarGrid" begin
     static_z = (-1000, 0)
     mutable_z = MutableVerticalDiscretization(collect(range(-1000, 0, length = 5)))
