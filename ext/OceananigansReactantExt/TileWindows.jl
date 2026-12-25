@@ -67,6 +67,52 @@ function assembled(W, (; mesh, tiles, halo))
     return constrained(reshaped(T, nx * px, ny * py, size(W)[5:end]...), mesh, window_sharding)
 end
 
+# `len` nodes of every window along `dimension`, starting on device `i` at `starts[i]`: nothing travels
+function device_slices(W, starts, len, dimension, device_dimension, mesh)
+    slice(i) = plain(W[ntuple(d -> d == dimension ? (starts[i]:starts[i]+len-1) : Colon(), ndims(W))...])
+    S = slice(1)
+    device = Ops.iota(Int, collect(Int, size(S)); iota_dimension = device_dimension)
+    for i in 2:length(starts)
+        starts[i] == starts[1] && continue
+        here = Ops.compare(device, Ops.fill(i - 1, size(S)); comparison_direction = "EQ")
+        S = Ops.select(here, slice(i), S)
+    end
+    return constrained(S, mesh, window_sharding)
+end
+
+# The windows over a field's nodes of an array that is stored with `margins` around them, without cropping it:
+# an array with margins is split at other nodes than a field, so each device's window starts at another node
+function margin_windows(a, (lower, upper), tiling)
+    lower == upper == (0, 0) && return windows(a, tiling)
+    (; mesh, tiles, halo) = tiling
+    nx, px, ny, py = tiles
+    excess = ((lower[1] + upper[1]) ÷ px, (lower[2] + upper[2]) ÷ py)
+    deep = (halo[1] + max(lower[1], upper[1]), halo[2] + max(lower[2], upper[2]))
+    W = windows(a, Tiling(mesh, (nx + excess[1], px, ny + excess[2], py), deep))
+    starts(d, p) = Int[1 - (i - 1) * excess[d] - halo[d] + lower[d] + deep[d] for i in 1:p]
+    W = device_slices(W, starts(1, px), nx + 2halo[1], 3, 1, mesh)
+    return device_slices(W, starts(2, py), ny + 2halo[2], 4, 2, mesh)
+end
+
+# The windows of each of the `arrays`, built from one stack of them so that they travel together
+function stacked_windows(arrays, margins, tiling)
+    windowed = Vector{Any}(undef, length(arrays))
+    kinds = Any[(Reactant.unwrapped_eltype(arrays[n]), margins[n]) for n in eachindex(arrays)]
+    for kind in unique(kinds)
+        group = Int[n for n in eachindex(arrays) if kinds[n] == kind]
+        levels = Int[prod(size(arrays[n])[3:end]; init = 1) for n in group]
+        stack = joined(Any[reshaped(arrays[n], size(arrays[n], 1), size(arrays[n], 2), levels[m]) for (m, n) in enumerate(group)], 3)
+        W = margin_windows(stack, kind[2], tiling)
+        last_level = 0
+        for (m, n) in enumerate(group)
+            part = W[:, :, :, :, last_level+1:last_level+levels[m]]
+            windowed[n] = constrained(reshaped(part, size(W)[1:4]..., size(arrays[n])[3:end]...), tiling.mesh, window_sharding)
+            last_level += levels[m]
+        end
+    end
+    return windowed
+end
+
 # A value that every device holds, once per device
 function per_device(a, (; tiles))
     _, px, _, py = tiles
@@ -169,15 +215,11 @@ struct Windowed{S, T}
     batched :: Vector{Any} # each of them per device: windows, or copies of what is not split
 end
 
-function cropped(a, (lower, upper), (; mesh))
-    lower == upper == (0, 0) && return a
-    rest = ntuple(Returns(:), ndims(a) - 2)
-    return constrained(a[lower[1]+1:size(a, 1)-upper[1], lower[2]+1:size(a, 2)-upper[2], rest...], mesh, window_sharding)
-end
-
 function Windowed(state, tiling)
     leaves, margins = traced_values(state, tiling)
-    batched = Any[isnothing(margins[n]) ? per_device(leaves[n], tiling) : windows(cropped(leaves[n], margins[n], tiling), tiling) for n in eachindex(leaves)]
+    batched = Any[isnothing(margins[n]) ? per_device(leaves[n], tiling) : nothing for n in eachindex(leaves)]
+    split = Int[n for n in eachindex(leaves) if !isnothing(margins[n])]
+    batched[split] = stacked_windows(leaves[split], margins[split], tiling)
     return Windowed(state, tiling, leaves, margins, batched)
 end
 
@@ -188,9 +230,8 @@ function field_indices(windowed, fields)
 end
 
 function update_windows!(windowed, fields)
-    for n in field_indices(windowed, fields)
-        windowed.batched[n] = windows(windowed.leaves[n], windowed.tiling)
-    end
+    indices = field_indices(windowed, fields)
+    windowed.batched[indices] = stacked_windows(windowed.leaves[indices], windowed.margins[indices], windowed.tiling)
     return nothing
 end
 
