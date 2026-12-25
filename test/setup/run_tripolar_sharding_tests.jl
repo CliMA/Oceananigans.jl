@@ -2,10 +2,13 @@
 ENV["XLA_FLAGS"] = "--xla_force_host_platform_device_count=4"
 
 using Reactant, CUDA, Oceananigans, Test
-using Oceananigans.Architectures: ReactantState
+using KernelAbstractions: @kernel, @index
+using Oceananigans.Architectures: ReactantState, architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Grids: MutableVerticalDiscretization, topology
 using Oceananigans.TimeSteppers: time_step!, first_time_step!
+using Oceananigans.Utils: launch!
+using Reactant: @trace
 
 Reactant.set_default_backend("cpu")
 
@@ -131,6 +134,60 @@ end
                                                                                     (Partition(4, 1), (Periodic, Bounded, Bounded)),
                                                                                     (Partition(1, 4), (Periodic, Periodic, Bounded)))
     test_periodic_halos(partition, topology)
+end
+
+# The substeps of a sea ice model fill halos inside a traced loop. Every array that the compiler moves out of the loop
+# must keep its sharding, or XLA does not compile the loop.
+@kernel function _accelerate!(u, v, h)
+    i, j, k = @index(Global, NTuple)
+    @inbounds u[i, j, k] -= (h[i, j, k] - h[i-1, j, k]) / 10
+    @inbounds v[i, j, k] -= (h[i, j, k] - h[i, j-1, k]) / 10
+end
+
+@kernel function _converge!(h, u, v)
+    i, j, k = @index(Global, NTuple)
+    @inbounds h[i, j, k] -= (u[i+1, j, k] - u[i, j, k] + v[i, j+1, k] - v[i, j, k]) / 10
+end
+
+function substep!(h, u, v)
+    arch = architecture(h.grid)
+    fill_halo_regions!(h)
+    launch!(arch, h.grid, :xyz, _accelerate!, u, v, h)
+    fill_halo_regions!((u, v))
+    launch!(arch, h.grid, :xyz, _converge!, h, u, v)
+    return nothing
+end
+
+function traced_substeps!(h, u, v)
+    @trace track_numbers=false for _ in 1:20
+        substep!(h, u, v)
+    end
+    return nothing
+end
+
+function test_halos_in_a_traced_loop(partition)
+    serial, sharded = map((CPU(), Distributed(ReactantState(); partition))) do arch
+        grid = TripolarGrid(arch; size = (40, 40, 4), halo = (4, 4, 4), z = (-1000, 0))
+        (CenterField(grid), XFaceField(grid), YFaceField(grid))
+    end
+    set!(serial[1], (λ, φ, z) -> cosd(λ) * cosd(φ))
+    set!(serial[2], (λ, φ, z) -> sind(2λ) * cosd(φ))
+    foreach((a, b) -> copyto!(parent(b), parent(a)), serial, sharded)
+
+    compiled_substeps! = @compile compile_options = compile_options traced_substeps!(sharded...)
+    @test occursin(r" while\(", string(first(Reactant.XLA.get_hlo_modules(compiled_substeps!.exec))))
+
+    foreach(_ -> substep!(serial...), 1:20)
+    compiled_substeps!(sharded...)
+    for (a, b) in zip(serial, sharded)
+        @test distinct_shards(parent(b)) == 4
+        @test relative_error(Array(interior(b)), interior(a)) < 1e-12
+    end
+    return nothing
+end
+
+@testset "Halos of a sharded TripolarGrid in a traced loop" begin
+    test_halos_in_a_traced_loop(Partition(2, 2))
 end
 
 @testset "Time steps on a sharded TripolarGrid" begin
