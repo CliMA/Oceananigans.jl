@@ -36,7 +36,14 @@ function fill_periodic_halos!(c, side, H, arch)
     nodes = 2dimension(side) - 1
     devices = nodes + 1
     n, P = size(tiles, nodes), size(tiles, devices)
-    is_tile(p) = Ops.constant(reshape(collect(1:P) .== p, ntuple(d -> d == devices ? P : 1, 5)))
+
+    # The mask has one element per device, because XLA reduces a mask that devices share over them. The barrier hides it
+    # from constant folding, which turns the selections below into concatenations of tiles along the devices, and
+    # XLA's partitioner for GPUs makes three all-to-alls of each.
+    function is_tile(p)
+        mask = [(devices == 2 ? i : j) == p for _ in 1:1, i in 1:px, _ in 1:1, j in 1:py, _ in 1:1]
+        return only(Ops.optimization_barrier(pinned(Ops.constant(mask), mesh, tile_spec)))
+    end
 
     from_last = pinned(to_next(selected(tiles, nodes, n-2H+1:n-H), devices, P), mesh, tile_spec)
     from_first = pinned(to_previous(selected(tiles, nodes, H+1:2H), devices, P), mesh, tile_spec)
