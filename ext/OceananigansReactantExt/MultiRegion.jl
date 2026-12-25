@@ -14,7 +14,7 @@ using Oceananigans.MultiRegion: MultiRegionGrid, YinYangGrid, YinYangConnectivit
 using Oceananigans.Utils: KernelParameters, MultiRegionObject, launch!
 
 using KernelAbstractions: @kernel, @index
-using Reactant: Reactant, Ops, Sharding, TracedUtils
+using Reactant: Reactant, MLIR, Ops, Sharding, TracedRArray, TracedUtils
 
 using ..Architectures: ShardedDistributed, TransposedMesh, device_mesh, horizontal_sharding, replicated, transposed
 using ..Grids: shard_property
@@ -53,6 +53,7 @@ const ShardedYinYangPanels = MultiRegionGrid{<:Any, <:Any, <:Any, <:Any, <:Any, 
 const ShardedYinYangGrid = Union{ShardedYinYangPanels,
                                  ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:ShardedYinYangPanels}}
 
+include("yin_yang_donor_routes.jl")
 include("yin_yang_sharded_interpolation.jl")
 include("yin_yang_sharded_exchange.jl")
 
@@ -87,12 +88,13 @@ function panel_architectures(::CheapestLayout, arch, connectivity, panel)
 end
 
 Oceananigans.MultiRegion.YinYangGrid(arch::ShardedDistributed, FT::DataType = Oceananigans.defaults.FloatType;
-                                     layout = CheapestLayout(), kwargs...) =
-    on_architecture(arch, YinYangGrid(CPU(), FT; kwargs...); layout)
+                                     layout = CheapestLayout(), communication = AllToAll(), kwargs...) =
+    on_architecture(arch, YinYangGrid(CPU(), FT; kwargs...); layout, communication)
 
 const HostYinYangGrid = MultiRegionGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:YinYangPartition, <:Any, <:Any, CPU}
 
-function Oceananigans.Architectures.on_architecture(arch::ShardedDistributed, grid::HostYinYangGrid; layout = CheapestLayout())
+function Oceananigans.Architectures.on_architecture(arch::ShardedDistributed, grid::HostYinYangGrid;
+                                                       layout = CheapestLayout(), communication = AllToAll())
     c = grid.connectivity
     panel = getregion(grid, 1)
     halo = halo_size(panel)[1:2]
@@ -101,7 +103,7 @@ function Oceananigans.Architectures.on_architecture(arch::ShardedDistributed, gr
 
     # Each panel has the weights of its cells on its own devices
     masks = YinYangMasks(MultiRegionObject(map(a -> shard_property(a, c.masks.cell_weights), archs)))
-    interpolations = shard_interpolations((c.interpolation, c.unowned_interpolation), tilings, halo, device_mesh(arch))
+    interpolations = shard_interpolations((c.interpolation, c.unowned_interpolation), tilings, halo, device_mesh(arch), communication)
     connectivity = YinYangConnectivity(c.overlap, c.core_size, c.stencil_width, masks, interpolations...)
     panels = MultiRegionObject(Tuple(on_architecture(archs[r], getregion(grid, r)) for r in 1:2))
     return MultiRegionGrid{eltype(grid), topology(grid)..., typeof(getregion(panels, 1).z)}(arch, YinYangPartition(), connectivity, panels)
