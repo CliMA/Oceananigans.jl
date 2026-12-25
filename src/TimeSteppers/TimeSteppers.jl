@@ -61,12 +61,16 @@ BoundaryConditions.initialize_boundary_conditions!(model) = nothing
 
 # Prepare the model for the first time step, in case run! is not used.
 function maybe_prepare_first_time_step!(model, Δt, callbacks)
-    if model.clock.iteration == 0
-        model.clock.last_Δt = Δt
-        reconcile_state!(model)
-        initialize_boundary_conditions!(model)
-        update_state!(model, callbacks)
-    end
+    model.clock.iteration == 0 && prepare_first_time_step!(model, Δt, callbacks)
+    return nothing
+end
+
+# What the first time step does before its first stage. Compiled models, which cannot test the iteration, call it themselves.
+function prepare_first_time_step!(model, Δt, callbacks)
+    model.clock.last_Δt = Δt
+    reconcile_state!(model)
+    initialize_boundary_conditions!(model)
+    update_state!(model, callbacks)
     return nothing
 end
 

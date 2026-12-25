@@ -285,14 +285,12 @@ for all substeps within a single time step.
 cache_current_fields!(model::AbstractModel) = error("cache_current_fields! not implemented for $(typeof(model))")
 
 # Make sure the clock knows about the first stage Δt
-function maybe_prepare_first_time_step!(model::AbstractModel{<:SplitRungeKuttaTimeStepper}, Δt, callbacks)
-    if model.clock.iteration == 0
-        model.clock.last_Δt = Δt
-        model.clock.last_stage_Δt = Δt / model.timestepper.β[1]
-        reconcile_state!(model)
-        initialize_boundary_conditions!(model)
-        update_state!(model, callbacks)
-    end
+function prepare_first_time_step!(model::AbstractModel{<:SplitRungeKuttaTimeStepper}, Δt, callbacks)
+    model.clock.last_Δt = Δt
+    model.clock.last_stage_Δt = Δt / model.timestepper.β[1]
+    reconcile_state!(model)
+    initialize_boundary_conditions!(model)
+    update_state!(model, callbacks)
     return nothing
 end
 

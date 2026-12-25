@@ -189,15 +189,13 @@ end
 #####
 
 # Make sure the clock knows about the first stage Δt
-function maybe_prepare_first_time_step!(model::AbstractModel{<:RungeKutta3TimeStepper}, Δt, callbacks)
-    if model.clock.iteration == 0
-        γ¹ = model.timestepper.γ¹
-        model.clock.last_Δt = Δt
-        model.clock.last_stage_Δt = stage_Δt(Δt, γ¹, nothing)
-        reconcile_state!(model)
-        initialize_boundary_conditions!(model)
-        update_state!(model, callbacks)
-    end
+function prepare_first_time_step!(model::AbstractModel{<:RungeKutta3TimeStepper}, Δt, callbacks)
+    γ¹ = model.timestepper.γ¹
+    model.clock.last_Δt = Δt
+    model.clock.last_stage_Δt = stage_Δt(Δt, γ¹, nothing)
+    reconcile_state!(model)
+    initialize_boundary_conditions!(model)
+    update_state!(model, callbacks)
     return nothing
 end
 

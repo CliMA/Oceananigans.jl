@@ -143,14 +143,12 @@ the final `update_stage_state!` and the clock's iteration update. Defaults to no
 """
 finalize_time_step!(model, Δt, callbacks) = nothing
 
-function maybe_prepare_first_time_step!(model::AbstractModel{<:SSPRungeKutta3TimeStepper}, Δt, callbacks)
-    if model.clock.iteration == 0
-        model.clock.last_Δt = Δt
-        model.clock.last_stage_Δt = Δt
-        reconcile_state!(model)
-        initialize_boundary_conditions!(model)
-        update_state!(model, callbacks)
-    end
+function prepare_first_time_step!(model::AbstractModel{<:SSPRungeKutta3TimeStepper}, Δt, callbacks)
+    model.clock.last_Δt = Δt
+    model.clock.last_stage_Δt = Δt
+    reconcile_state!(model)
+    initialize_boundary_conditions!(model)
+    update_state!(model, callbacks)
     return nothing
 end
 
