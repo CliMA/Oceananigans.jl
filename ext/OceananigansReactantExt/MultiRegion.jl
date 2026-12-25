@@ -3,8 +3,8 @@ module MultiRegion
 using Oceananigans: Oceananigans, instantiated_location
 using Oceananigans.Architectures: CPU, ReactantState, architecture, on_architecture
 using Oceananigans.Fields: Field
-using Oceananigans.Grids: Center, Face, halo_size, immersed_peripheral_node, offset_data,
-                           topology
+using Oceananigans.Grids: Grids, Center, Face, halo_size, immersed_peripheral_node, offset_data,
+                           topology, with_halo
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
 using Oceananigans.MultiRegion: MultiRegionGrid, YinYangGrid, YinYangConnectivity, YinYangInterpolation,
                                 YinYangInterpolationTable, YinYangMasks, YinYangPartition, getregion,
@@ -88,6 +88,14 @@ function panel_architectures(::CheapestLayout, arch, connectivity, panel)
     px, py, _ = arch.ranks
     transposable = Mx % py == 0 && My % px == 0
     return transposable && sent((arch, transposed(arch))) < sent((arch, arch)) ? (arch, transposed(arch)) : (arch, arch)
+end
+
+# The layout of another sharded grid
+panel_architectures(grid::ShardedYinYangPanels, arch, connectivity, panel) = ntuple(r -> architecture(getregion(grid, r)), 2)
+
+function Grids.with_halo(new_halo, grid::ShardedYinYangPanels)
+    host_grid = with_halo(new_halo, on_architecture(CPU(), grid))
+    return on_architecture(architecture(grid), host_grid; layout = grid, communication = communication(donor_route(grid)))
 end
 
 Oceananigans.MultiRegion.YinYangGrid(arch::ShardedDistributed, FT::DataType = Oceananigans.defaults.FloatType;

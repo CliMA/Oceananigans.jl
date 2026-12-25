@@ -11,7 +11,7 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
 using Oceananigans.Utils: KernelParameters, MultiRegionObject, StaticStridesOffsetArray, configure_kernel, getregion
 using OffsetArrays: OffsetArrays
 
-using ..Architectures: ShardedDistributed
+using ..Architectures: ShardedDistributed, device_mesh, horizontal_axes
 using ..MultiRegion: plain, reshaped, joined, pinned
 
 #####
@@ -36,9 +36,9 @@ function Tiling(grid)
     return Tiling(arch.connectivity, ((Nx + 2Hx) ÷ px, px, (Ny + 2Hy) ÷ py, py), (Hx, Hy))
 end
 
-tile_sharding(a) = (nothing, :x, nothing, :y, ntuple(_ -> nothing, ndims(a) - 4)...)
-window_sharding(a) = (:x, :y, ntuple(_ -> nothing, ndims(a) - 2)...)
-constrained(a, mesh, sharding) = pinned(a, mesh, sharding(a))
+tile_sharding(a, (x, y)) = (nothing, x, nothing, y, ntuple(_ -> nothing, ndims(a) - 4)...)
+window_sharding(a, (x, y)) = (x, y, ntuple(_ -> nothing, ndims(a) - 2)...)
+constrained(a, mesh, sharding) = pinned(a, device_mesh(mesh), sharding(a, horizontal_axes(mesh)))
 
 # The nodes `a` of every tile, taken from the tile `shift` devices away along `dimension`, around the mesh
 function from_neighbor(a, mesh, dimension, shift)

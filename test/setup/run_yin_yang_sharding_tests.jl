@@ -4,6 +4,7 @@ ENV["XLA_FLAGS"] = "--xla_force_host_platform_device_count=4"
 using Reactant, CUDA, Enzyme, Oceananigans, Random, Test
 using Oceananigans.Architectures: ReactantState, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
+using Oceananigans.Grids: with_halo
 using Oceananigans.MultiRegion: all_levels, bound_seam_halos!, fill_seams!, fill_unowned_nodes!, interpolate_from_other_panel!,
                                 owned_weights, unowned_node_interpolation, yin_yang_interpolation, _bound_yin_yang_scalar!
 using Oceananigans.Utils: getregion
@@ -223,6 +224,11 @@ fields_at_every_location(grid) = (prognostic_fields(grid)..., velocities(grid, N
         kw = (size = (96, 32, 6), z = (-1000, 0), halo = (5, 5, 4), stencil_width = 2)
         serial_grid, sharded_grid = YinYangGrid(CPU(); kw...), YinYangGrid(arch; kw..., layout, communication = PointToPoint())
         (; rounds) = yin_yang_interpolation(sharded_grid).center_center.panels[1].donors.route
+
+        # A grid with other halos has the same layout and way to communicate
+        deeper_grid = with_halo((9, 9, 4), sharded_grid)
+        @test all(r -> getregion(deeper_grid, r).architecture.connectivity == getregion(sharded_grid, r).architecture.connectivity, 1:2)
+        @test yin_yang_interpolation(deeper_grid).center_center.panels[1].donors.route isa typeof(yin_yang_interpolation(sharded_grid).center_center.panels[1].donors.route)
 
         # A device sends to and receives from at most one other in a round
         @test all(round -> allunique(first.(round.pairs)) && allunique(last.(round.pairs)), rounds)

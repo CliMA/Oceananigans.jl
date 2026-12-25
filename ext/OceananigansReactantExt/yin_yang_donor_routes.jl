@@ -38,6 +38,10 @@ struct PointToPointRoute
     rounds :: Vector{Round}
 end
 
+donor_route(grid) = yin_yang_interpolation(grid).center_center.panels[1].donors.route
+communication(::AllToAllRoute) = AllToAll()
+communication(::PointToPointRoute) = PointToPoint()
+
 # The nodes that a device sends for the receivers in panel `r`, including the padding
 sent_nodes(route::AllToAllRoute, r) = route.devices * route.slots[r]
 sent_nodes(route::PointToPointRoute, r) = sum(round -> round.slots[r], route.rounds; init = 0)
