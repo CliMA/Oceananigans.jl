@@ -999,3 +999,17 @@ end
         @test w[3][1] isa Reactant.ConcreteRNumber{FT}
     end
 end
+
+@testset "Sharded MutableVerticalDiscretization grids" begin
+    arch1 = Distributed(ReactantState(); devices = Reactant.devices()[1:1], partition = Partition(1, 1))
+    z_mut = MutableVerticalDiscretization((-1000, 0))
+
+    for grid in (RectilinearGrid(arch1, Float32; size = (4, 4, 2), halo = (1, 1, 1), x = (0, 1), y = (0, 1), z = z_mut),
+                 LatitudeLongitudeGrid(arch1, Float32; size = (4, 4, 2), halo = (1, 1, 1), longitude = (0, 40), latitude = (20, 50), z = z_mut),
+                 TripolarGrid(arch1, Float32; size = (12, 12, 2), halo = (4, 4, 2), z = z_mut))
+        @test grid.z isa MutableVerticalDiscretization
+        @test parent(grid.z.ηⁿ) isa Reactant.AbstractConcreteArray{Float32}
+        @test parent(grid.z.σᶜᶜⁿ) isa Reactant.AbstractConcreteArray{Float32}
+        @test parent(grid.z.∂t_σ) isa Reactant.AbstractConcreteArray{Float32}
+    end
+end
