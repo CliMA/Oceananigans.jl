@@ -11,7 +11,7 @@ using Oceananigans.Fields: Field
 using Oceananigans.Grids: BoundaryTopology, Flat, Periodic, ZDirection, halo_size
 using Oceananigans.Solvers: BatchedTridiagonalSolver, get_coefficient, permute_index, unpermute_index
 using Oceananigans.Utils: launch!, rewrap
-using Reactant: Ops, Reactant, TracedRArray, unwrapped_eltype
+using Reactant: Ops, Reactant, TracedRArray, TracedUtils, unwrapped_eltype
 
 const AnyReactantArray = Union{AnyConcreteReactantArray, Reactant.AnyTracedRArray}
 const ReactantAbstractFFTsExt = Base.get_extension(Reactant, :ReactantAbstractFFTsExt)
@@ -71,16 +71,17 @@ end
 ##### of all levels first, and sweep whole arrays, halos included, which reads and writes only the own column.
 ##### In the halos the systems are identities, which leave the field as it is.
 #####
-##### The sweep is written with one horizontal slice per level. Barriers keep the compiler from evaluating the coefficients,
-##### or what reads the solution next, level by level, and from repeating the elimination where the solution is written.
+##### The sweep takes horizontal slices, and is a loop over blocks of levels, so that the program does not grow with the number
+##### of levels. Barriers keep the compiler from evaluating the coefficients, or what reads the solution next, level by level,
+##### and from repeating the elimination where the solution is written.
 ##### Their arrays have the vertical dimension first, which is the order in memory of the arrays of kernels: XLA stores
 ##### the operands of a barrier in the order of their dimensions, and would otherwise transpose whole fields.
 #####
 
 const ShardedColumnSolver = BatchedTridiagonalSolver{<:Any, <:Any, <:Any, <:Any, <:ShardedGrid, <:Any, <:ZDirection, Nothing}
 
-# Kernels that eliminate more levels than this at once run slower on GPUs
-const LEVELS_PER_BARRIER = 17
+# The levels that one pass of the loops takes. With fewer, GPUs spend more time on launches; with more, the program grows.
+const LEVELS_PER_PASS = 7
 
 @kernel function _evaluate_diagonals!(lower, diagonal, upper, grid, a, b, c, p, args)
     i, j, k = @index(Global, NTuple)
@@ -122,31 +123,99 @@ end
 level(a, k) = a[k:k, :, :]
 nonzero_product(a, b) = ifelse.(a .!= 0, a .* b, zero(a))
 
+# `n` levels from level `k` on, and the array with those levels replaced. `k` may be traced.
+levels_from(a, k, n) = Ops.dynamic_slice(a, Any[k, 1, 1], [n, size(a, 2), size(a, 3)])
+with_levels(a, new, k) = Ops.dynamic_update_slice(a, plain(new), Any[k, 1, 1])
+
+function assign!(x, value)
+    TracedUtils.set_mlir_data!(x, TracedUtils.get_mlir_data(value))
+    return nothing
+end
+
+# Forward elimination in a block of levels. `β` and `ϕ⁻` belong to the level below the block. `lower` and `upper` are those of
+# the interfaces below each level. Returns `β` and the solution of the last level, and the eliminated levels.
+function eliminate(β, ϕ⁻, lower, diagonal, upper, right_hand_side)
+    tolerance = 10 * eps(unwrapped_eltype(β))
+    ϕ, t = typeof(β)[], typeof(β)[]
+    for n in 1:size(diagonal, 1)
+        a, f = level(lower, n), level(right_hand_side, n)
+        push!(t, plain(level(upper, n) ./ β))
+        β = plain(level(diagonal, n) .- nonzero_product(a, last(t)))
+        ϕ⁻ = plain(ifelse.(abs.(β) .> tolerance, (f .- nonzero_product(a, ϕ⁻)) ./ β, f))
+        push!(ϕ, ϕ⁻)
+    end
+    slices = Ops.optimization_barrier(β, ϕ..., t...)
+    N = length(ϕ)
+    return slices[1], slices[N+1], joined(slices[2:N+1], 1), joined(slices[N+2:end], 1)
+end
+
+# Back substitution in a block of levels, `ϕ⁺` being the solution of the level above it. Returns the lowest level and the block.
+function substitute(ϕ⁺, ϕ, t)
+    solution = typeof(ϕ⁺)[]
+    for n in size(ϕ, 1):-1:1
+        ϕ⁺ = plain(level(ϕ, n) .- nonzero_product(level(t, n), ϕ⁺))
+        pushfirst!(solution, ϕ⁺)
+    end
+    slices = Ops.optimization_barrier(solution...)
+    return first(slices), joined(slices, 1)
+end
+
+# The bodies and conditions of the loops, whose state is changed in place. `pass` counts from zero by ones up to a constant:
+# reverse mode needs loops with a known number of passes. The first pass starts at level `first_level`.
+struct EliminateBlock; first_level::Int; end
+struct SubstituteBlock; first_level::Int; end
+struct Passes; number::Int; end
+(passes::Passes)(pass, state...) = pass < passes.number
+
+function (block::EliminateBlock)(pass, β, ϕ⁻, ϕ, t, lower, diagonal, upper, right_hand_side)
+    n = LEVELS_PER_PASS
+    k = block.first_level + n * pass
+    β⁺, ϕ⁺, ϕᵏ, tᵏ = eliminate(β, ϕ⁻, levels_from(lower, k - 1, n), levels_from(diagonal, k, n),
+                               levels_from(upper, k - 1, n), levels_from(right_hand_side, k, n))
+    assign!(ϕ, with_levels(ϕ, ϕᵏ, k))
+    assign!(t, with_levels(t, tᵏ, k - 1))
+    assign!(β, β⁺)
+    assign!(ϕ⁻, ϕ⁺)
+    assign!(pass, pass + 1)
+    return nothing
+end
+
+function (block::SubstituteBlock)(pass, ϕ⁺, ϕ, t)
+    n = LEVELS_PER_PASS
+    k = block.first_level - n * pass
+    lowest, ϕᵏ = substitute(ϕ⁺, levels_from(ϕ, k, n), levels_from(t, k, n))
+    assign!(ϕ, with_levels(ϕ, ϕᵏ, k))
+    assign!(ϕ⁺, lowest)
+    assign!(pass, pass + 1)
+    return nothing
+end
+
 # The Thomas algorithm of `solve_batched_tridiagonal_system_kernel!` for arrays with the vertical dimension first
 function sweep(lower, diagonal, upper, right_hand_side, levels)
     first_level, last_level = first(levels), last(levels)
-    β = level(diagonal, first_level)
-    ϕ, t = [level(right_hand_side, first_level) ./ β], typeof(β)[]
-    tolerance = 10 * eps(unwrapped_eltype(β))
-    for k in first_level+1:last_level
-        a, f = level(lower, k-1), level(right_hand_side, k)
-        push!(t, level(upper, k-1) ./ β)
-        β = level(diagonal, k) .- nonzero_product(a, last(t))
-        push!(ϕ, ifelse.(abs.(β) .> tolerance, (f .- nonzero_product(a, last(ϕ))) ./ β, f))
-        # The slices since the last barrier
-        if mod(k - first_level, LEVELS_PER_BARRIER) == 0 && k < last_level
-            n = LEVELS_PER_BARRIER
-            slices = Ops.optimization_barrier(β, ϕ[end-n+1:end]..., t[end-n+1:end]...)
-            β = slices[1]
-            ϕ[end-n+1:end] .= slices[2:n+1]
-            t[end-n+1:end] .= slices[n+2:end]
-        end
+    passes, rest = divrem(length(levels) - 1, LEVELS_PER_PASS)
+    β = plain(level(diagonal, first_level))
+    ϕ⁻ = plain(level(right_hand_side, first_level) ./ β)
+    ϕ = with_levels(right_hand_side, ϕ⁻, first_level)
+    t = plain(zero(right_hand_side))
+    # The levels that are left over from the blocks are eliminated first and substituted last
+    if rest > 0
+        k = first_level + 1
+        β, ϕ⁻, ϕᵏ, tᵏ = eliminate(β, ϕ⁻, levels_from(lower, k - 1, rest), levels_from(diagonal, k, rest),
+                                  levels_from(upper, k - 1, rest), levels_from(right_hand_side, k, rest))
+        ϕ, t = with_levels(ϕ, ϕᵏ, k), with_levels(t, tᵏ, k - 1)
     end
-    for n in length(t):-1:1
-        ϕ[n] = ϕ[n] .- nonzero_product(t[n], ϕ[n+1])
+    if passes > 0
+        Ops.while_loop(Passes(passes), EliminateBlock(first_level + rest + 1), Ops.constant(0), β, ϕ⁻, ϕ, t,
+                       lower, diagonal, upper, right_hand_side; track_numbers = false, mincut = true)
+        Ops.while_loop(Passes(passes), SubstituteBlock(last_level - LEVELS_PER_PASS), Ops.constant(0), ϕ⁻, ϕ, t;
+                       track_numbers = false, mincut = true)
     end
-    solution = joined(Ops.optimization_barrier(ϕ...), 1)
-    return Ops.dynamic_update_slice(right_hand_side, solution, [Ops.constant(first_level), Ops.constant(1), Ops.constant(1)])
+    if rest > 0
+        _, ϕᵏ = substitute(ϕ⁻, levels_from(ϕ, first_level, rest), levels_from(t, first_level, rest))
+        ϕ = with_levels(ϕ, ϕᵏ, first_level)
+    end
+    return ϕ
 end
 
 function Oceananigans.Solvers.solve!(ϕ::Field, solver::ShardedColumnSolver, rhs, args...)
