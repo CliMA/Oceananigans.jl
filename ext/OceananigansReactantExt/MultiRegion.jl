@@ -71,7 +71,9 @@ struct SameLayout end
     CheapestLayout()
 
 The Yang panel of a sharded `YinYangGrid` splits its arrays along the other axes of the device mesh when the exchange
-between the panels then sends fewer donors between devices.
+between the panels then sends fewer donors between devices. A compiled time step
+can then send whole tiles of masks between devices that are not neighbors, with an all-to-all if `Rx != Ry`, because the
+compiler keeps one copy of a mask that is the same on both panels.
 """
 struct CheapestLayout end
 
@@ -99,13 +101,13 @@ function Grids.with_halo(new_halo, grid::ShardedYinYangPanels)
 end
 
 Oceananigans.MultiRegion.YinYangGrid(arch::ShardedDistributed, FT::DataType = Oceananigans.defaults.FloatType;
-                                     layout = CheapestLayout(), communication = AllToAll(), kwargs...) =
+                                     layout = SameLayout(), communication = AllToAll(), kwargs...) =
     on_architecture(arch, YinYangGrid(CPU(), FT; kwargs...); layout, communication)
 
 const HostYinYangGrid = MultiRegionGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:YinYangPartition, <:Any, <:Any, CPU}
 
 function Oceananigans.Architectures.on_architecture(arch::ShardedDistributed, grid::HostYinYangGrid;
-                                                       layout = CheapestLayout(), communication = AllToAll())
+                                                       layout = SameLayout(), communication = AllToAll())
     c = grid.connectivity
     panel = getregion(grid, 1)
     halo = halo_size(panel)[1:2]
