@@ -228,7 +228,7 @@ fields_at_every_location(grid) = (prognostic_fields(grid)..., velocities(grid, N
     @testset "Host copy of a sharded grid" begin
         kw = (size = (96, 32, 6), z = (-1000, 0), halo = (5, 5, 4))
         host_grid = on_architecture(CPU(), YinYangGrid(sharded_arch; kw...))
-        @test host_grid isa typeof(YinYangGrid(CPU(); kw...))
+        @test typeof(yin_yang_interpolation(host_grid)) == typeof(yin_yang_interpolation(YinYangGrid(CPU(); kw...)))
         serial, host = tracer_and_velocities(YinYangGrid(CPU(); kw...)), tracer_and_velocities(host_grid)
         foreach(a -> copyto!(a, smooth_values(a)), (all_panels(serial)..., all_panels(host)...))
         fill_all!(serial)
