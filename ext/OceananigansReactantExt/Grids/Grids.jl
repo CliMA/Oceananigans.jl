@@ -7,12 +7,13 @@ using Reactant: Reactant, ConcreteRArray, Sharding, TracedRArray
 using OffsetArrays: OffsetArrays, OffsetArray
 
 using Oceananigans: Oceananigans
-using Oceananigans.Architectures: ReactantState, CPU
+using Oceananigans.Architectures: ReactantState, CPU, on_architecture
 using Oceananigans.DistributedComputations: Distributed
 using Oceananigans.Grids: AbstractGrid, AbstractUnderlyingGrid, AbstractVerticalCoordinate, StaticVerticalDiscretization, MutableVerticalDiscretization,
                           LatitudeLongitudeGrid, RectilinearGrid, OrthogonalSphericalShellGrid,
                           Face, Flat, Periodic, Bounded, FaceExtendedTopology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, GridFittedVerticalBoundaries
+using Oceananigans.MultiRegion: MultiRegionGrid
 using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids, RotatedLatitudeLongitudeGrid, TripolarGrid
 using Oceananigans.Utils: StaticStridesOffsetArray, unparameterized_type
 
@@ -67,6 +68,41 @@ Oceananigans.Grids._property(ξ::ConcreteCoordinate, ℓ, T, N, H, with_halos) =
 
 Oceananigans.Grids._property(ξ::ConcreteCoordinate, ℓx, ℓy, Tx, Ty, Nx, Ny, Hx, Hy, with_halos) =
     Oceananigans.Grids._property(host_coordinate(ξ), ℓx, ℓy, Tx, Ty, Nx, Ny, Hx, Hy, with_halos)
+
+# Outside `@compile`/`@jit`, compute minimum spacings on the host for serial `ReactantState` grids to avoid
+# tracing, compiling, and launching one-off reduction kernels during model construction.
+# Narrowed to serial `ReactantState` so MPI-distributed grids still perform cross-rank reductions and large
+# sharded grids do not gather global metrics onto the host.
+const SerialReactantGrid{FT, TX, TY, TZ} = AbstractGrid{FT, TX, TY, TZ, <:ReactantState}
+const ReactantMultiRegionGrid = MultiRegionGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:ReactantState}
+
+for (min_fn, sp_fn) in ((:minimum_xspacing, :xspacings),
+                        (:minimum_yspacing, :yspacings),
+                        (:minimum_zspacing, :zspacings))
+    @eval begin
+        function Oceananigans.Grids.$min_fn(grid::SerialReactantGrid)
+            if Reactant.within_compile()
+                return minimum(Oceananigans.Grids.$sp_fn(grid))
+            end
+            return Oceananigans.Grids.$min_fn(on_architecture(CPU(), grid))
+        end
+
+        function Oceananigans.Grids.$min_fn(grid::SerialReactantGrid, loc...)
+            if Reactant.within_compile()
+                return minimum(Oceananigans.Grids.$sp_fn(grid, loc...))
+            end
+            return Oceananigans.Grids.$min_fn(on_architecture(CPU(), grid), loc...)
+        end
+
+        function Oceananigans.Grids.$min_fn(grid::ReactantMultiRegionGrid)
+            return minimum(Oceananigans.Grids.$min_fn(grid[r]) for r in 1:length(grid))
+        end
+
+        function Oceananigans.Grids.$min_fn(grid::ReactantMultiRegionGrid, ℓx, ℓy, ℓz)
+            return minimum(Oceananigans.Grids.$min_fn(grid[r], ℓx, ℓy, ℓz) for r in 1:length(grid))
+        end
+    end
+end
 
 function Oceananigans.Grids.total_size(grid::ShardedGrid, loc, indices)
     sz = size(grid)
