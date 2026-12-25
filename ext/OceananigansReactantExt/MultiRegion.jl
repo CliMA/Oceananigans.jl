@@ -1,7 +1,8 @@
 module MultiRegion
 
 using Oceananigans: Oceananigans, instantiated_location
-using Oceananigans.Architectures: CPU, architecture, on_architecture
+using Oceananigans.Architectures: CPU, ReactantState, architecture, on_architecture
+using Oceananigans.Fields: Field
 using Oceananigans.Grids: Center, Face, halo_size, immersed_peripheral_node, offset_data,
                            topology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
@@ -55,6 +56,7 @@ const ShardedYinYangGrid = Union{ShardedYinYangPanels,
 
 include("yin_yang_sharded_interpolation.jl")
 include("yin_yang_sharded_exchange.jl")
+include("yin_yang_traced_interpolation.jl")
 
 """
     SameLayout()
