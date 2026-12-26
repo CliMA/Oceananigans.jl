@@ -8,11 +8,13 @@ using Oceananigans.Utils: Utils, TimeInterval, prettykeys, materialize_schedule
 
 default_included_properties(model) = []
 
-mutable struct JLD2Writer{O, T, D, IF, IN, FS, KW} <: AbstractOutputWriter
+mutable struct JLD2Writer{O, T, D, I, IF, IN, FS, KW} <: AbstractOutputWriter
     filepath :: String
     outputs :: O
     schedule :: T
     array_type :: D
+    indices :: I
+    with_halos :: Bool
     init :: IF
     including :: IN
     part :: Int
@@ -202,11 +204,11 @@ function JLD2Writer(model, outputs; filename, schedule,
     # Convert each output to WindowedTimeAverage if schedule::AveragedTimeWindow is specified
     schedule, d_outputs = time_average_outputs(schedule, nt_outputs, model)
 
-    validate_file_splitting(file_splitting, filepath, init, jld2_kw, including, d_outputs, model)
+    validate_file_splitting(file_splitting, filepath, init, jld2_kw, including, d_outputs, model, indices, with_halos)
 
     # Note: file initialization is deferred until `initialize!(writer, model)` is called
     # (typically when `run!` is invoked on a Simulation containing this writer)
-    return JLD2Writer(filepath, d_outputs, schedule, array_type, init,
+    return JLD2Writer(filepath, d_outputs, schedule, array_type, indices, with_halos, init,
                       including, part, file_splitting, overwrite_files, verbose, jld2_kw, false, asynchronous, nothing, IdDict(), Set{String}())
 end
 
@@ -226,7 +228,8 @@ end
 # can be large immutable structs (for example, fields of a `KernelFunctionOperation` whose
 # kernel function holds many fields).
 Base.@nospecializeinfer function initialize_jld2_file!(filepath, init, jld2_kw, including,
-                                                       @nospecialize(outputs), @nospecialize(model))
+                                                       @nospecialize(outputs), @nospecialize(model),
+                                                       user_indices, with_halos)
     # Output is appended to an existing file, which already holds the metadata
     isfile(filepath) && return nothing
 
@@ -285,9 +288,11 @@ Base.@nospecializeinfer function initialize_jld2_file!(filepath, init, jld2_kw, 
                 end
             end
             try
+                written = written_output(field, user_indices, with_halos)
                 file["timeseries/$name/serialized/location"] = location(field)
-                file["timeseries/$name/serialized/indices"] = indices(field)
-                serializeproperty!(file, "timeseries/$name/serialized/boundary_conditions", boundary_conditions(field))
+                file["timeseries/$name/serialized/indices"] = indices(written)
+                bcs = field isa Field ? boundary_conditions(written) : boundary_conditions(field)
+                serializeproperty!(file, "timeseries/$name/serialized/boundary_conditions", bcs)
             catch
             end
         finally
@@ -299,7 +304,8 @@ Base.@nospecializeinfer function initialize_jld2_file!(filepath, init, jld2_kw, 
 end
 
 function initialize_jld2_file!(writer::JLD2Writer, model)
-    initialize_jld2_file!(writer.filepath, writer.init, writer.jld2_kw, writer.including, writer.outputs, model)
+    initialize_jld2_file!(writer.filepath, writer.init, writer.jld2_kw, writer.including, writer.outputs, model,
+                          writer.indices, writer.with_halos)
     find_written_iterations!(writer)
     return nothing
 end
@@ -307,10 +313,10 @@ end
 # Measure the per-part metadata overhead by initializing a probe file in a scratch
 # directory, so the error can be thrown at construction time, before the actual
 # output file exists.
-function validate_file_splitting(file_splitting::FileSizeLimit, filepath, init, jld2_kw, including, outputs, model)
+function validate_file_splitting(file_splitting::FileSizeLimit, filepath, init, jld2_kw, including, outputs, model, indices, with_halos)
     metadata_size = mktempdir() do dir
         probe_filepath = joinpath(dir, basename(filepath))
-        initialize_jld2_file!(probe_filepath, init, jld2_kw, including, outputs, model)
+        initialize_jld2_file!(probe_filepath, init, jld2_kw, including, outputs, model, indices, with_halos)
         filesize(probe_filepath)
     end
 

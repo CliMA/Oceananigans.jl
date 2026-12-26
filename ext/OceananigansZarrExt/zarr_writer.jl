@@ -398,11 +398,12 @@ Dispatched on output type:
 Base.@nospecializeinfer function define_zarr_output_variable!(g, @nospecialize(writer::ZarrWriter), @nospecialize(output::AbstractField), name, @nospecialize(model))
     arch = architecture(output.grid)
     distributed = arch isa Distributed
+    written = written_output(output, writer.indices, writer.with_halos)
 
     # On-disk shape and chunk default depend on whether we're distributed.
     if distributed
-        spatial_size = drop_reduced_dimensions(output, global_field_size(output))
-        gcd_chunks = drop_reduced_dimensions(output, distributed_gcd_chunks(output))
+        spatial_size = drop_reduced_dimensions(output, global_field_size(written))
+        gcd_chunks = drop_reduced_dimensions(output, distributed_gcd_chunks(written))
     else
         sample = fetch_and_convert_output(output, model, writer)
         sample = squeeze_reduced_dimensions(output, sample)
@@ -424,7 +425,7 @@ Base.@nospecializeinfer function define_zarr_output_variable!(g, @nospecialize(w
     # count for distributed runs — usually indicates accidental coprime decomposition.
     # All ranks call concatenate_local_sizes (it's a collective), but only root emits.
     if distributed && isnothing(writer.chunks)
-        per_axis_locals_for_warn = concatenate_local_sizes(size(output), arch)
+        per_axis_locals_for_warn = concatenate_local_sizes(size(written), arch)
         per_axis_locals_for_warn = drop_reduced_dimensions(output, per_axis_locals_for_warn)
         if mpi_rank(global_communicator()) == 0
             for d in 1:length(spatial_size)
@@ -454,7 +455,7 @@ Base.@nospecializeinfer function define_zarr_output_variable!(g, @nospecialize(w
     # default `(:, :, :)` indices in that case.
     indices_for_attr = distributed ?
         [":", ":", ":"] :
-        collect(string.(indices_strings(output)))
+        collect(string.(indices_strings(written)))
 
     attrs = zarr_attribute_dict(get(writer.output_attributes, name, Dict()))
     attrs["_ARRAY_DIMENSIONS"] = array_dimensions
@@ -652,7 +653,7 @@ function write_output_distributed!(writer::ZarrWriter, model)
         end
 
         # Compute this rank's global slice (0-based offsets) and write the slab.
-        offsets = drop_reduced_dimensions(output, rank_global_offsets(output))
+        offsets = drop_reduced_dimensions(output, rank_global_offsets(written_output(output, writer.indices, writer.with_halos)))
         spatial_slices = ntuple(d -> (offsets[d]+1):(offsets[d]+size(data_arr, d)), length(offsets))
         full_slices = (spatial_slices..., new_time_index:new_time_index)
 

@@ -190,8 +190,8 @@ function Oceananigans.prognostic_state(derivative::TimeDerivative)
 end
 
 function Oceananigans.restore_prognostic_state!(restored::TimeDerivative, from)
-    restore_prognostic_state!(restored.result, from.result)
-    restore_prognostic_state!(restored.previous, from.previous)
+    restore_output_state!(restored.result, restored, from.result)
+    restore_output_state!(restored.previous, restored, from.previous)
     restored.previous_time = from.previous_time
     return restored
 end

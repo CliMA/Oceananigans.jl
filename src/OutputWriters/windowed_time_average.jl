@@ -348,7 +348,7 @@ function Oceananigans.prognostic_state(wta::WindowedTimeAverage)
 end
 
 function Oceananigans.restore_prognostic_state!(restored::WindowedTimeAverage, from)
-    restore_prognostic_state!(restored.result, from.result)
+    restore_output_state!(restored.result, restored, from.result)
     restored.window_start_time = from.window_start_time
     restored.window_start_iteration = from.window_start_iteration
     restored.previous_collection_time = from.previous_collection_time

@@ -39,6 +39,7 @@ using Oceananigans.OutputWriters:
     NoFileSplitting,
     update_file_splitting_schedule!,
     construct_output,
+    written_output,
     output_names,
     time_average_outputs,
     has_initial_output,

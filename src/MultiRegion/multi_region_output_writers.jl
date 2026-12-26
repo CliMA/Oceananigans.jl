@@ -59,6 +59,9 @@ function OutputWriters.construct_output(mrf::MultiRegionField{LX, LY, LZ}, user_
     return Field(mrf; indices, NamedTuple()...)
 end
 
+# `construct_output` already sliced multi-region fields
+OutputWriters.output_field(::MultiRegionField) = nothing
+
 function OutputWriters.serializeproperty!(file, location, csf::PanelField{LX, LY, LZ}) where {LX, LY, LZ}
     csf_CPU = on_architecture(CPU(), csf)
 

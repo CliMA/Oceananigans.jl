@@ -49,7 +49,8 @@ Base.@nospecializeinfer function CommonDataModel.defVar(ds::AbstractDataset, fie
     if write_data
         # Squeeze the data to remove dimensions where location is Nothing and add a time dimension if the field is time-dependent
         constructed_fd = construct_output(fd, (:, :, :), with_halos)
-        squeezed_field_data = squeeze_reduced_dimensions(constructed_fd; array_type)
+        written_fd = written_output(constructed_fd, (:, :, :), with_halos)
+        squeezed_field_data = squeeze_reduced_dimensions(written_fd; array_type)
         squeezed_reshaped_field_data = time_dependent ? reshape(squeezed_field_data, size(squeezed_field_data)..., 1) : squeezed_field_data
 
         defVar(ds, field_name, squeezed_reshaped_field_data, effective_dim_names; kwargs...)
@@ -290,7 +291,7 @@ Base.@nospecializeinfer function initialize_nc_file(@nospecialize(model),
                 grid_index = time_independent_grid_map[output_name]
                 output = construct_output(output, indices, with_halos)
                 attrib = haskey(output_attributes, output_name) ? output_attributes[output_name] : Dict()
-                materialized = materialize_output(output, model)
+                materialized = written_output(materialize_output(output, model), indices, with_halos)
 
                 define_output_variable!(model,
                                         dataset,
@@ -307,7 +308,7 @@ Base.@nospecializeinfer function initialize_nc_file(@nospecialize(model),
                                         with_halos,
                                         dimension_type)
 
-                save_output!(dataset, output, model, output_name, array_type)
+                save_output!(dataset, output, model, output_name, array_type, indices, with_halos)
             end
         end
 
@@ -315,7 +316,7 @@ Base.@nospecializeinfer function initialize_nc_file(@nospecialize(model),
             grid_index = dim_grid_suffix(output_grid_map[output_name])
             attrib = haskey(output_attributes, output_name) ? output_attributes[output_name] : Dict()
             attrib = merge(attrib, Dict("grid_index" => output_grid_map[output_name]))
-            materialized = materialize_output(output, model)
+            materialized = written_output(materialize_output(output, model), indices, with_halos)
 
             define_output_variable!(model,
                                     dataset,
@@ -434,9 +435,11 @@ end
 Base.open(nc::NetCDFWriter) = NCDataset(nc.filepath, "a")
 
 # Saving outputs with no time dependence (e.g. grid metrics)
-Base.@nospecializeinfer function save_output!(ds, @nospecialize(output), @nospecialize(model), output_name, array_type)
+Base.@nospecializeinfer function save_output!(ds, @nospecialize(output), @nospecialize(model), output_name, array_type,
+                                              indices, with_halos)
     fetched = fetch_output(output, model)
-    data = convert_output(fetched, array_type)
+    sliced = slice_fetched_output(fetched, output, indices, with_halos)
+    data = convert_output(sliced, array_type)
     data = squeeze_reduced_dimensions(output, data)
     colons = Tuple(Colon() for _ in 1:ndims(data))
     ds[output_name][colons...] = data

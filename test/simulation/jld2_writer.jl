@@ -114,6 +114,62 @@ function jld2_sliced_field_output(model, outputs=model.velocities)
     return size(u₁) == (2, 2, 4) && size(v₁) == (2, 2, 4) && size(w₁) == (2, 2, 5)
 end
 
+# Outputs keep their halos while they are computed; `with_halos = false` slices them off when writing
+function test_deferred_halo_slicing(arch)
+    grid = RectilinearGrid(arch, size=(4, 4, 4), halo=(2, 2, 2), extent=(1, 1, 1))
+    Nx, Ny, Nz = size(grid)
+    model = NonhydrostaticModel(grid)
+    u, v, w = model.velocities
+    set!(model, u = (x, y, z) -> sin(2π * x) + 2y + 3z)
+
+    surface_u² = Field(u * u; indices=(:, :, Nz))
+    outputs = (; u, surface_u², mean_u=Average(u, dims=1), sliced_u=view(u, 0:3, :, :))
+    filename = "test_deferred_halo_slicing.jld2"
+
+    writer = JLD2Writer(model, outputs; filename,
+                        schedule = IterationInterval(1),
+                        array_type = Array{Float64},
+                        with_halos = false,
+                        overwrite_files = true)
+
+    # The output that is computed has halos
+    @test size(parent(writer.outputs.surface_u²)) == (Nx + 4, Ny + 4, 1)
+
+    Oceananigans.write_output!(writer, model)
+
+    compute!(surface_u²)
+    mean_u = Field(Average(u, dims=1))
+
+    jldopen(filename) do file
+        @test file["timeseries/u/0"] == Array(interior(u))
+        @test file["timeseries/surface_u²/0"] == Array(interior(surface_u²))
+        @test file["timeseries/mean_u/0"] == Array(interior(mean_u))
+        @test file["timeseries/sliced_u/0"] == Array(interior(u, 1:3, :, :))
+        @test file["timeseries/surface_u²/serialized/indices"] == (1:Nx, 1:Ny, Nz:Nz)
+        @test file["timeseries/sliced_u/serialized/indices"] == (1:3, 1:Ny, 1:Nz)
+    end
+
+    rm(filename)
+
+    return nothing
+end
+
+# Checkpoints written before halo slicing was deferred hold time averages without halos
+function test_restoring_halo_free_time_average(arch)
+    grid = RectilinearGrid(arch, size=(4, 4, 4), halo=(2, 2, 2), extent=(1, 1, 1))
+    c = CenterField(grid)
+    average = WindowedTimeAverage(c; schedule=AveragedTimeInterval(2.0, window=1.0))
+
+    halo_free_result = reshape(collect(1.0:64), 4, 4, 4)
+    state = Oceananigans.prognostic_state(average)
+    Oceananigans.restore_prognostic_state!(average, merge(state, (; result=halo_free_result)))
+    @test Array(average.result)[3:6, 3:6, 3:6] == halo_free_result
+
+    @test_throws DimensionMismatch Oceananigans.restore_prognostic_state!(average, merge(state, (; result=zeros(3, 3, 3))))
+
+    return nothing
+end
+
 function test_jld2_size_file_splitting(arch, compress)
     Nx = 16
     grid = RectilinearGrid(arch, size=(Nx, Nx, Nx), extent=(1, 1, 1), halo=(1, 1, 1))
@@ -652,6 +708,9 @@ for arch in archs
         test_field_slicing("sliced_jld2_test.jld2", ("u", "v", "w"), (2, 4, 4), (2, 4, 4), (2, 4, 5))
         test_field_slicing("sliced_funcs_jld2_test.jld2", ("u", "v", "w"), (4, 4, 4), (4, 4, 4), (4, 4, 5))
         test_field_slicing("sliced_func_fields_jld2_test.jld2", ("αt", "background_u"), (2, 4, 4), (2, 4, 4))
+
+        test_deferred_halo_slicing(arch)
+        test_restoring_halo_free_time_average(arch)
 
         ####
         #### File splitting

@@ -477,3 +477,75 @@ run_active_cells_map_distributed_grid(fold_topology, pivot, Rx, Ry) = """
         @test all(ηs .≈ ηp)
     end
 end
+
+tripolar_output_writer_script(fold_topology, pivot) = """
+    using MPI
+    MPI.Init(threadlevel=:multiple)
+
+    include($(repr(distributed_tests_utils)))
+    using NCDatasets
+    using Zarr
+
+    # An error on one rank must stop the others, which otherwise wait for it forever
+    try
+        arch = Distributed(CPU(), partition = Partition(2, 2))
+        grid = TripolarGrid(arch; size = (20, 20, 2), z = (-1000, 0), halo = (4, 4, 4), fold_topology = $fold_topology, pivot = $pivot)
+        model = HydrostaticFreeSurfaceModel(grid; tracers = :c, buoyancy = nothing, free_surface = ExplicitFreeSurface())
+        set!(model, c = (λ, φ, z) -> cosd(φ) * (2 + cosd(λ)))
+
+        c = model.tracers.c
+        u, v, w = model.velocities
+        surface_c² = Field(c * c; indices = (:, :, 2))
+        c² = Field(c * c)
+        full_depth_outputs = (; c, c², ζ = ∂x(v) - ∂y(u), mean_c = Average(c, dims = 3))
+        outputs = (; surface_c², full_depth_outputs...)
+
+        # `NetCDFWriter` does not add the rank to the filename, see #6826
+        netcdf_filename = "tripolar_output_rank\$(arch.local_rank).nc"
+
+        kw = (; schedule = IterationInterval(1), with_halos = false, overwrite_files = true)
+        jld2_writer = JLD2Writer(model, outputs; filename = "tripolar_output.jld2", array_type = Array{Float64}, kw...)
+        averaged_writer = JLD2Writer(model, outputs; filename = "averaged_tripolar_output.jld2", kw...,
+                                     schedule = AveragedTimeInterval(2.0, window = 1.0))
+
+        netcdf_writer = NetCDFWriter(model, full_depth_outputs; filename = netcdf_filename, array_type = Array{Float64}, kw...)
+
+        for writer in (jld2_writer, averaged_writer, netcdf_writer,
+                       ZarrWriter(model, outputs; filename = "tripolar_output.zarr", array_type = Array{Float64}, kw...))
+            Oceananigans.write_output!(writer, model)
+        end
+
+        compute!(surface_c²)
+        compute!(c²)
+
+        jldopen(jld2_writer.filepath) do file
+            @test file["timeseries/c/0"] == interior(c)
+            @test file["timeseries/surface_c²/0"] == interior(surface_c²)
+        end
+
+        NCDataset(netcdf_writer.filepath) do ds
+            @test ds["c²"][:, :, :, 1] == interior(c²)
+        end
+
+        # Every rank writes its part of the global array in a Zarr store
+        i, j, _ = arch.local_index
+        nx, ny, _ = size(grid)
+        global_c = Zarr.zopen("tripolar_output.zarr")["c"][:, :, :, 1]
+        @test global_c[(i-1)*nx+1:i*nx, (j-1)*ny+1:j*ny, :] == interior(c)
+    catch err
+        showerror(stderr, err, catch_backtrace())
+        MPI.Abort(MPI.COMM_WORLD, 1)
+    end
+
+    MPI.Barrier(MPI.COMM_WORLD)
+    MPI.Finalize()
+"""
+
+# Computing an output fills its halos, so halos can only be sliced off after computing. See #5502.
+@testset "Test output writers without halos on a distributed TripolarGrid $fold_topology $pivot..." for (fold_topology, pivot) in fold_topologies
+    mktempdir() do dir
+        cd(dir) do
+            @test (run_mpi_script(tripolar_output_writer_script(fold_topology, pivot), 4); true)
+        end
+    end
+end
