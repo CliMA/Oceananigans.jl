@@ -46,8 +46,6 @@ function Clock(; time,
     return Clock{TT, kernel_time_type, DT, IT, typeof(stage)}(time, last_Δt, last_stage_Δt, iteration, stage)
 end
 
-materialize_clock!(clock::Clock, timestepper) = nothing
-
 """
 $(TYPEDSIGNATURES)
 
@@ -154,8 +152,7 @@ end
 next_time(clock, Δt) = clock.time + Δt
 next_time(clock::Clock{<:AbstractTime}, Δt) = clock.time + seconds_to_nanosecond(Δt)
 
-tick_time!(clock, Δt) = clock.time += Δt
-tick_time!(clock::Clock{<:AbstractTime}, Δt) = clock.time += seconds_to_nanosecond(Δt)
+tick_time!(clock, Δt) = clock.time = next_time(clock, Δt)
 
 Units.Time(clock::Clock) = Time(clock.time)
 

@@ -6,14 +6,7 @@ using Oceananigans.Fields: AbstractField, OneField, condition_operand, condition
 const XIRF = AbstractField{Nothing, <:Any, <:Any, <:ImmersedBoundaryGrid}
 const YIRF = AbstractField{<:Any, Nothing, <:Any, <:ImmersedBoundaryGrid}
 const ZIRF = AbstractField{<:Any, <:Any, Nothing, <:ImmersedBoundaryGrid}
-
-const YZIRF = AbstractField{<:Any, Nothing, Nothing, <:ImmersedBoundaryGrid}
-const XZIRF = AbstractField{Nothing, <:Any, Nothing, <:ImmersedBoundaryGrid}
-const XYIRF = AbstractField{Nothing, Nothing, <:Any, <:ImmersedBoundaryGrid}
-
-const XYZIRF = AbstractField{Nothing, Nothing, Nothing, <:ImmersedBoundaryGrid}
-
-const IRF = Union{XIRF, YIRF, ZIRF, YZIRF, XZIRF, XYIRF, XYZIRF}
+const IRF = Union{XIRF, YIRF, ZIRF}
 
 #####
 ##### Reduction operations involving immersed boundary grids exclude the immersed periphery,

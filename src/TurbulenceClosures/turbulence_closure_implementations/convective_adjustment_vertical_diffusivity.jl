@@ -97,8 +97,6 @@ function compute_closure_fields!(closure_fields, closure::FlavorOfCAVD, model; p
     buoyancy = buoyancy_force(model)
 
     launch!(arch, grid, parameters,
-            ## If we can figure out how to only precompute the "stability" of a cell:
-            # compute_stability!, closure_fields, grid, closure, tracers, buoyancy,
             compute_convective_adjustment_diffusivities!, closure_fields, grid, closure, tracers, buoyancy)
 
     return nothing

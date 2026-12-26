@@ -16,10 +16,6 @@ struct CrossAndSelfUpwinding{A, D, U, V} <: AbstractUpwindingTreatment
     δv²_stencil        :: V # stencil used for assessing v²-y-difference smoothness
 end
 
-struct VelocityUpwinding{A} <: AbstractUpwindingTreatment
-    cross_scheme    :: A # advection scheme for cross-reconstructed terms (in both divergence flux and KE gradient)
-end
-
 # `cross_scheme` is used only for `_symmetric_interpolate`s (i.e., only where we do not allow upwinding of the tangetial term)
 # Therefore, for `@show` purposes it is better to convert an upwind scheme to it's centered counterpart
 # when it is passed as `cross_scheme`

@@ -62,7 +62,7 @@ end
 function Logging.handle_message(logger::OceananigansLogger, level, message, _module, group, id,
                                 filepath, line; maxlog = nothing, kwargs...)
 
-    if !isnothing(maxlog) && maxlog isa Int
+    if maxlog isa Int
         remaining = get!(logger.message_limits, id, maxlog)
         logger.message_limits[id] = remaining - 1
         remaining > 0 || return nothing
@@ -74,7 +74,6 @@ function Logging.handle_message(logger::OceananigansLogger, level, message, _mod
     level_name = level_to_string(level)
     crayon = level_to_crayon(level)
 
-    module_name = something(_module, "nothing")
     file_name   = something(filepath, "nothing")
     line_number = something(line, "nothing")
     msg_timestamp = Dates.format(Dates.now(), "[yyyy/mm/dd HH:MM:SS.sss]")

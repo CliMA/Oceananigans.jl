@@ -69,29 +69,6 @@ end
     @inbounds v[i, j, k] = ifelse(immersedᶜᶠᶜ, zero(grid), v[i, j, k] + v_correction)
 end
 
-@kernel function _compute_split_explicit_transport_velocities!(ũ, ṽ, grid, Ũ, Ṽ, u, v, U̅, V̅)
-    i, j, k = @index(Global, NTuple)
-    Hᶠᶜ = column_depthᶠᶜᵃ(i, j, grid)
-    Hᶜᶠ = column_depthᶜᶠᵃ(i, j, grid)
-
-    immersedᶜᶠᶜ = immersed_peripheral_node(i, j, k, grid, Center(), Face(), Center()) | immersed_inactive_node(i, j, k, grid, Center(), Face(), Center())
-    immersedᶠᶜᶜ = immersed_peripheral_node(i, j, k, grid, Face(), Center(), Center()) | immersed_inactive_node(i, j, k, grid, Face(), Center(), Center())
-
-    δuᵢ = @inbounds Ũ[i, j, 1] - U̅[i, j, 1]
-    δvⱼ = @inbounds Ṽ[i, j, 1] - V̅[i, j, 1]
-
-    u_correction = ifelse(Hᶠᶜ == 0, zero(grid), δuᵢ / Hᶠᶜ)
-    v_correction = ifelse(Hᶜᶠ == 0, zero(grid), δvⱼ / Hᶜᶠ)
-
-    @inbounds begin
-        ũ⁺ = u[i, j, k] + u_correction
-        ṽ⁺ = v[i, j, k] + v_correction
-
-        ũ[i, j, k] = ifelse(immersedᶠᶜᶜ, zero(grid), ũ⁺)
-        ṽ[i, j, k] = ifelse(immersedᶜᶠᶜ, zero(grid), ṽ⁺)
-    end
-end
-
 """
 $(TYPEDSIGNATURES)
 
@@ -110,11 +87,8 @@ from continuity and halo regions are filled.
 """
 function HydrostaticFreeSurfaceModels.compute_transport_velocities!(model, free_surface::SplitExplicitFreeSurface)
     grid = model.grid
-    # `transport_velocities` holds the pre-step velocities and is also the destination; the kernel adds a
-    # depth-uniform correction, so source and destination may alias.
-    u = model.transport_velocities.u
-    v = model.transport_velocities.v
-    ũ, ṽ, w̃ = model.transport_velocities
+    # `transport_velocities` holds the pre-step velocities and is corrected in place
+    ũ, ṽ, w̃ = model.transport_velocities
     Ũ = free_surface.filtered_state.Ũ
     Ṽ = free_surface.filtered_state.Ṽ
     U̅ = free_surface.filtered_state.U̅
@@ -123,10 +97,10 @@ function HydrostaticFreeSurfaceModels.compute_transport_velocities!(model, free_
     synchronize_communication!(Ũ)
     synchronize_communication!(Ṽ)
 
-    compute_barotropic_mode!(U̅, V̅, grid, u, v)
+    compute_barotropic_mode!(U̅, V̅, grid, ũ, ṽ)
     launch!(architecture(grid), grid, volume_kernel_parameters(grid),
-            _compute_split_explicit_transport_velocities!,
-            ũ, ṽ, grid, Ũ, Ṽ, u, v, U̅, V̅)
+            _barotropic_split_explicit_corrector!,
+            ũ, ṽ, Ũ, Ṽ, U̅, V̅, grid)
 
     update_vertical_velocities!(model.transport_velocities, model.vertical_coordinate, model.grid, model)
 

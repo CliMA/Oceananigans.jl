@@ -56,10 +56,8 @@ end
 ##### conditional_operand extension
 #####
 
-ITG = ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:TripolarGrid}
-
-const TF = Union{<:AbstractField{<:Any, <:Any, <:Any, <:TripolarGridOfSomeKind},
-                 <:AbstractField{<:Any, <:Any, <:Any, <:ITG}}
+const ITG = ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:TripolarGrid}
+const TF = AbstractField{<:Any, <:Any, <:Any, <:TripolarGridOfSomeKind}
 
 @inline Fields.conditional_length(c::TF) = sum(conditional_one(c, 0))
 @inline Fields.conditional_length(c::TF, dims::Int) = sum(conditional_one(c, 0); dims)
@@ -88,21 +86,11 @@ const TripolarConditionalOperation = ConditionalOperation{<:Any, <:Any, <:Any, <
 
 using Oceananigans.ImmersedBoundaries: NotImmersedColumn, immersed_column
 
-# Immersed Tripolar Fields (non-reduced)
-const ITF = AbstractField{<:Any, <:Any, <:Any, <:ITG}
-
 # Immersed Tripolar Reduced Fields
 const XITRF = AbstractField{Nothing, <:Any, <:Any, <:ITG}
 const YITRF = AbstractField{<:Any, Nothing, <:Any, <:ITG}
 const ZITRF = AbstractField{<:Any, <:Any, Nothing, <:ITG}
-
-const YZITRF = AbstractField{<:Any, Nothing, Nothing, <:ITG}
-const XZITRF = AbstractField{Nothing, <:Any, Nothing, <:ITG}
-const XYITRF = AbstractField{Nothing, Nothing, <:Any, <:ITG}
-
-const XYZITRF = AbstractField{Nothing, Nothing, Nothing, <:ITG}
-
-const ITRF = Union{XITRF, YITRF, ZITRF, YZITRF, XZITRF, XYITRF, XYZITRF}
+const ITRF = Union{XITRF, YITRF, ZITRF}
 
 # Disambiguation: ITRF matches both IRF and TF, so we need explicit methods
 # For ITRF, we combine both tripolar (PrognosticTripolarCells) and immersed (NotImmersedColumn) conditions
@@ -120,7 +108,6 @@ end
 @inline Fields.condition_operand(func, op::ITRF, condition, mask) = immersed_reduced_tripolar_condition_operand(func, op, condition, mask)
 
 @inline function Fields.condition_operand(func, op::ITRF, condition::AbstractArray, mask)
-    arch = architecture(op)
     condition = on_architecture(architecture(op.grid), condition)
     return immersed_reduced_tripolar_condition_operand(func, op, condition, mask)
 end

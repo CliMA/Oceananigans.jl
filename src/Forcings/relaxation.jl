@@ -684,9 +684,7 @@ Adapt.adapt_structure(to, t::LinearTarget{D}) where D =
 @inline (p::LinearTarget{:y})(x, y, z, t) = p.intercept + p.gradient * y
 @inline (p::LinearTarget{:z})(x, y, z, t) = p.intercept + p.gradient * z
 
-Base.summary(l::LinearTarget{:x}) = "$(l.intercept) + $(l.gradient) * x"
-Base.summary(l::LinearTarget{:y}) = "$(l.intercept) + $(l.gradient) * y"
-Base.summary(l::LinearTarget{:z}) = "$(l.intercept) + $(l.gradient) * z"
+Base.summary(l::LinearTarget{D}) where D = "$(l.intercept) + $(l.gradient) * $D"
 
 const DirectionalMask = Union{GaussianMask, PiecewiseLinearMask, CosineRampMask}
 

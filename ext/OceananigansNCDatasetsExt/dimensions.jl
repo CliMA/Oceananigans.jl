@@ -20,7 +20,7 @@
 #
 
 """
-    create_field_dimensions!(ds, fd::AbstractField, dimension_name_generator; time_dependent=false, with_halos=false, array_type=Array{eltype(fd)})
+    create_field_dimensions!(ds, fd::AbstractField, dimension_name_generator; time_dependent=false, with_halos=false)
 
 Creates all dimensions for the given field `fd` in the NetCDF dataset `ds`. If the dimensions
 already exist, they are validated to match the expected dimensions.
@@ -28,10 +28,9 @@ already exist, they are validated to match the expected dimensions.
 Arguments:
 - `ds`: NetCDF dataset
 - `fd`: AbstractField being written
-- `dim_names`: Tuple of dimension names to create/validate
 - `dimension_name_generator`: Function to generate dimension names
 """
-Base.@nospecializeinfer function create_field_dimensions!(ds, @nospecialize(fd::AbstractField), dimension_name_generator; time_dependent=false, with_halos=false, array_type=Array{eltype(fd)}, dimension_type=Float64, grid_index=nothing)
+Base.@nospecializeinfer function create_field_dimensions!(ds, @nospecialize(fd::AbstractField), dimension_name_generator; time_dependent=false, with_halos=false, dimension_type=Float64, grid_index=nothing)
     # `field_dimensions` returns a 3-tuple with `""` in slots where the field has a
     # Nothing location or the grid axis is Flat. The "effective" dim names are what
     # actually go into the variable's NetCDF signature.
@@ -149,7 +148,6 @@ but is different from the provided array.
 #
 
 function create_spatial_dimensions!(dataset, dims, attributes_dict; dimension_type=Float64, kwargs...)
-    effective_dim_names = String[]
     for (var_name, entry) in dims
         var_name == "" && continue # Skip empty names
 
@@ -190,11 +188,6 @@ function create_spatial_dimensions!(dataset, dims, attributes_dict; dimension_ty
                                     "  Expected: $(arr) (size=$(size(arr)))"))
             end
         end
-
-        # Effective dim names list: track NetCDF dimensions consumed (deduped)
-        for dname in var_dims
-            dname ∈ effective_dim_names || push!(effective_dim_names, dname)
-        end
     end
-    return tuple(effective_dim_names...)
+    return nothing
 end

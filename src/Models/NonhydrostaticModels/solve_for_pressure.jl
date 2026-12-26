@@ -84,7 +84,6 @@ add_inhomogeneous_boundary_terms!(rhs, ::Nothing, grid, Ũ, Δt; area_weighted=
     end
 end
 
-# function add_inhomogeneous_boundary_terms!(rhs, free_surface::ImplicitFreeSurface, grid, Ũ, Δt)
 function add_inhomogeneous_boundary_terms!(rhs, free_surface, grid, Ũ, Δt; area_weighted=true)
     g = free_surface.gravitational_acceleration
     η = free_surface.displacement
@@ -119,7 +118,6 @@ end
 ##### Solve for pressure
 #####
 
-# Note that Δt is unused here.
 function solve_for_pressure!(pressure, solver, free_surface, Ũ, Δt)
     compute_source_term!(solver, free_surface, Ũ, Δt)
     update_fourier_tridiagonal_solver!(solver, free_surface, Ũ, Δt)
@@ -139,7 +137,6 @@ function update_fourier_tridiagonal_solver!(solver::FourierTridiagonalPoissonSol
     launch!(arch, grid, :xy, _update_fourier_tridiagonal_solver!, diagonal, grid, Ũ, Δt, g, η, λx, λy)
 end
 
-# ADD — fallback for DiagonallyDominant or any other preconditioner:
 update_fourier_tridiagonal_solver!(solver, free_surface, Ũ, Δt) = nothing
 
 @kernel function _update_fourier_tridiagonal_solver!(diagonal, grid, Ũ, Δt, g, η, λx, λy)

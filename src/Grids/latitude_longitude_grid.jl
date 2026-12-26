@@ -153,10 +153,7 @@ const LLGSpacing{Z, DXF, DXC, DYF, DYC} = LLG{<:Any, <:Any, <:Any, <:Any, Z, DXF
 
 const XRegularLLG    = LLGSpacing{<:Any, <:Number, <:Number}
 const YRegularLLG    = LLGSpacing{<:Any, <:Any, <:Any, <:Number, <:Number}
-const HRegularLLG    = LLGSpacing{<:Any, <:Number, <:Number, <:Number, <:Number}
 const ZRegularLLG    = LLGSpacing{<:RegularVerticalCoordinate}
-const HNonRegularLLG = LLGSpacing{<:Any, <:AbstractArray, <:AbstractArray, <:AbstractArray, <:AbstractArray}
-const YNonRegularLLG = LLGSpacing{<:Any, <:Any, <:Any, <:AbstractArray, <:AbstractArray}
 
 @inline metrics_precomputed(::LLGOTF) = false
 @inline metrics_precomputed(::LLG) = true
@@ -741,8 +738,6 @@ end
 end
 
 # Convenience
-@inline λnodes(grid::LLG, ℓx, ℓy, ℓz; with_halos=false, indices=Colon()) = λnodes(grid, ℓx; with_halos, indices)
-@inline φnodes(grid::LLG, ℓx, ℓy, ℓz; with_halos=false, indices=Colon()) = φnodes(grid, ℓy; with_halos, indices)
 @inline xnodes(grid::LLG, ℓx, ℓy, ℓz; with_halos=false) = xnodes(grid, ℓx, ℓy; with_halos)
 @inline ynodes(grid::LLG, ℓx, ℓy, ℓz; with_halos=false) = ynodes(grid, ℓy; with_halos)
 @inline ynodes(grid::LLG, ::Nothing; with_halos=false) = 1:1

@@ -79,34 +79,11 @@ output_field[1, 1, 1]
 regrid!(dst_field, src_field) =
     regrid!(dst_field, dst_field.grid, src_field.grid, src_field)
 
-function we_can_regrid_in_z(a, target_grid, source_grid, b)
-    # Check that
-    #   1. source and target grid are in the same "class" and
-    #   2. source and target Field have same horizontal size
-    unparameterized_type(typeof(source_grid)) === unparameterized_type(typeof(target_grid)) &&
-        size(a)[1:2] === size(b)[1:2] && return true
-
-    return false
-end
-
-function we_can_regrid_in_y(a, target_grid, source_grid, b)
-    # Check that
-    #   1. source and target grid are in the same "class" and
-    #   2. source and target Field have same xz size
-    unparameterized_type(typeof(source_grid)) === unparameterized_type(typeof(target_grid)) &&
-        size(a)[[1, 3]] === size(b)[[1, 3]] && return true
-
-    return false
-end
-
-function we_can_regrid_in_x(a, target_grid, source_grid, b)
-    # Check that
-    #   1. source and target grid are in the same "class" and
-    #   2. source and target Field have same yz size
-    unparameterized_type(typeof(source_grid)) === unparameterized_type(typeof(target_grid)) &&
-        size(a)[[2, 3]] === size(b)[[2, 3]] && return true
-
-    return false
+# Source and target grids must be in the same "class", with matching sizes in the dimensions that are not regridded
+function we_can_regrid_in(dim, a, target_grid, source_grid, b)
+    same_class = unparameterized_type(typeof(source_grid)) === unparameterized_type(typeof(target_grid))
+    other_dims = filter(!=(dim), (1, 2, 3))
+    return same_class && all(d -> size(a, d) == size(b, d), other_dims)
 end
 
 # The face search in the regridding kernels spans indices 1:N+1, so the face array must
@@ -146,11 +123,11 @@ regrid_in_z!(a, b) = regrid_in_z!(a, a.grid, b.grid, b)
 function regrid!(a, target_grid, source_grid, b)
     if we_can_regrid_multiple_dimensions(a, target_grid, source_grid, b)
         return regrid_multiple_dimensions!(a, target_grid, source_grid, b)
-    elseif we_can_regrid_in_z(a, target_grid, source_grid, b)
+    elseif we_can_regrid_in(3, a, target_grid, source_grid, b)
         return regrid_in_z!(a, target_grid, source_grid, b)
-    elseif we_can_regrid_in_y(a, target_grid, source_grid, b)
+    elseif we_can_regrid_in(2, a, target_grid, source_grid, b)
         return regrid_in_y!(a, target_grid, source_grid, b)
-    elseif we_can_regrid_in_x(a, target_grid, source_grid, b)
+    elseif we_can_regrid_in(1, a, target_grid, source_grid, b)
         return regrid_in_x!(a, target_grid, source_grid, b)
     else
         msg = """Regridding

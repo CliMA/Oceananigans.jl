@@ -194,7 +194,7 @@ function Oceananigans.initialize!(writer::ZarrWriter, model)
     # `initialize_zarr_store!` may call MPI collectives (concatenate_local_sizes) when
     # the model is distributed, so *all* ranks must enter it together. The Zarr write
     # primitives inside are root-gated.
-    if zarr_store_has_group_safely(writer)
+    if zarr_store_has_group(writer.store)
         if is_root
             validate_existing_zarr_store(writer)
         end
@@ -207,12 +207,6 @@ function Oceananigans.initialize!(writer::ZarrWriter, model)
     writer.initialized = true
     return nothing
 end
-
-# Root checks the filesystem; result is broadcast to other ranks via barrier semantics
-# (no actual MPI broadcast — just both ranks ask the FS and we trust they see the same
-# thing after the rm step's barrier). For simplicity we ask every rank, since reading
-# `.zgroup` is cheap and idempotent.
-zarr_store_has_group_safely(writer) = zarr_store_has_group(writer.store)
 
 #####
 ##### Distributed helpers
@@ -545,7 +539,6 @@ function Oceananigans.write_output!(writer::ZarrWriter, model::AbstractModel)
     model.clock.iteration == 0 && !has_initial_output(writer.schedule) && return nothing
 
     distributed = is_distributed_arch(model)
-    is_root = !distributed || mpi_rank(global_communicator()) == 0
 
     # File splitting. Every rank must call `start_next_file`: each rank keeps its own copy of the file path
     # and store, and setting up the new file calls MPI collectives (`reconstruct_global_grid`). Only the

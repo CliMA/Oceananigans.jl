@@ -65,13 +65,9 @@ Solvers.fft_poisson_solver(local_grid::DistributedRectilinearGrid, global_grid::
     DistributedFourierTridiagonalPoissonSolver(global_grid, local_grid)
 
 # But we need to define the precondition! methods here
-function Solvers.precondition!(p, preconditioner::DistributedFFTBasedPoissonSolver, r, args...)
-    compute_preconditioner_rhs!(preconditioner, r)
-    solve!(p, preconditioner)
-    return p
-end
+const DistributedPoissonSolver = Union{DistributedFFTBasedPoissonSolver, DistributedFourierTridiagonalPoissonSolver}
 
-function Solvers.precondition!(p, preconditioner::DistributedFourierTridiagonalPoissonSolver, r, args...)
+function Solvers.precondition!(p, preconditioner::DistributedPoissonSolver, r, args...)
     compute_preconditioner_rhs!(preconditioner, r)
     solve!(p, preconditioner)
     return p

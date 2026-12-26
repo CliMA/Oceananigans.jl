@@ -17,8 +17,6 @@ const MultiRegionFunctionField{LX, LY, LZ, C, P, F} = FunctionField{LX, LY, LZ, 
 const MultiRegionScannedField{LX, LY, LZ} = Field{LX, LY, LZ, <:Scan, <:MultiRegionGrids} where {LX, LY, LZ}
 
 const GriddedMultiRegionField = Union{MultiRegionField, MultiRegionFunctionField}
-const GriddedMultiRegionFieldTuple{N, T} = NTuple{N, T} where {N, T<:GriddedMultiRegionField}
-const GriddedMultiRegionFieldNamedTuple{S, N} = NamedTuple{S, N} where {S, N<:GriddedMultiRegionFieldTuple}
 
 # A multi-region field holds one buffer per region rather than wrapping a single one, so it is its own ancestor
 Adapt.parent_type(T::Type{<:MultiRegionField}) = T

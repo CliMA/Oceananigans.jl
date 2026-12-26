@@ -51,7 +51,6 @@ Adapt.adapt_structure(to::Reactant.ConcreteRArrayAdaptor, ib::GridFittedVertical
 Adapt.adapt_structure(to::Reactant.ConcreteRArrayAdaptor, ib::ReactantGridFittedVerticalBoundaries) =
     _adapt_grid_fitted_vertical_boundaries(to, ib)
 
-const CPUUnderlyingGrid{FT, TX, TY, TZ, CZ} = AbstractUnderlyingGrid{FT, TX, TY, TZ, CZ, <:CPU}
 const CPUImmersedBoundaryGrid{FT, TX, TY, TZ, G, I, M, S} =
     ImmersedBoundaryGrid{FT, TX, TY, TZ, G, I, M, S, <:CPU}
 

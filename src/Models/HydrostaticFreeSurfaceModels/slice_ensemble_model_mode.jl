@@ -54,15 +54,6 @@ Grids.validate_halo(TX, TY, TZ, size, e::SliceEnsembleSize) = tuple(0, e.Hy, e.H
                          buoyancy, fields, top_tracer_bcs, top_velocity_bcs, clock)
 end
 
-@inline function hydrostatic_turbulent_kinetic_energy_tendency(i, j, k, grid::YZSliceGrid,
-                                                               val_tracer_index::Val{tracer_index},
-                                                               advection,
-                                                               closure_array::CATKEVDArray, args...) where tracer_index
-
-    @inbounds closure = closure_array[i]
-    return hydrostatic_turbulent_kinetic_energy_tendency(i, j, k, grid, val_tracer_index, advection, closure, args...)
-end
-
 #####
 ##### Arrays of Coriolises
 #####

@@ -13,7 +13,7 @@ export
     z_curl_Uˢ_cross_U,
     compute_stokes_drift!
 
-using Adapt: Adapt, adapt
+using Adapt: Adapt
 using KernelAbstractions: @kernel, @index
 using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
@@ -67,7 +67,6 @@ Compute the diagnostic components of `stokes_drift`: for a [`FieldStokesDrift`](
 from `wˢ = 0` at the bottom. A no-op for the other Stokes drifts.
 """
 compute_stokes_drift!(stokes_drift, grid) = nothing
-compute_stokes_drift!(::Nothing, grid) = nothing
 
 #####
 ##### Uniform surface waves
@@ -81,11 +80,7 @@ struct UniformStokesDrift{P, UZ, VZ, UT, VT} <: AbstractStokesDrift
     parameters :: P
 end
 
-Adapt.adapt_structure(to, sd::UniformStokesDrift) = UniformStokesDrift(adapt(to, sd.∂z_uˢ),
-                                                                       adapt(to, sd.∂z_vˢ),
-                                                                       adapt(to, sd.∂t_uˢ),
-                                                                       adapt(to, sd.∂t_vˢ),
-                                                                       adapt(to, sd.parameters))
+Adapt.@adapt_structure UniformStokesDrift
 
 Base.summary(::UniformStokesDrift{Nothing}) = "UniformStokesDrift{Nothing}"
 
@@ -227,16 +222,7 @@ struct StokesDrift{P, VX, WX, UY, WY, UZ, VZ, UT, VT, WT} <: AbstractStokesDrift
     parameters :: P
 end
 
-Adapt.adapt_structure(to, sd::StokesDrift) = StokesDrift(adapt(to, sd.∂x_vˢ),
-                                                         adapt(to, sd.∂x_wˢ),
-                                                         adapt(to, sd.∂y_uˢ),
-                                                         adapt(to, sd.∂y_wˢ),
-                                                         adapt(to, sd.∂z_uˢ),
-                                                         adapt(to, sd.∂z_vˢ),
-                                                         adapt(to, sd.∂t_uˢ),
-                                                         adapt(to, sd.∂t_vˢ),
-                                                         adapt(to, sd.∂t_wˢ),
-                                                         adapt(to, sd.parameters))
+Adapt.@adapt_structure StokesDrift
 
 Base.summary(::StokesDrift{Nothing}) = "StokesDrift{Nothing}"
 
@@ -447,14 +433,7 @@ struct FieldStokesDrift{P, US, VS, WS, UT, VT, WT} <: AbstractStokesDrift
     ∂t_wˢ :: WT
 end
 
-Adapt.adapt_structure(to, sd::FieldStokesDrift) =
-    FieldStokesDrift(adapt(to, sd.parameters),
-                     adapt(to, sd.uˢ),
-                     adapt(to, sd.vˢ),
-                     adapt(to, sd.wˢ),
-                     adapt(to, sd.∂t_uˢ),
-                     adapt(to, sd.∂t_vˢ),
-                     adapt(to, sd.∂t_wˢ))
+Adapt.@adapt_structure FieldStokesDrift
 
 Base.summary(::FieldStokesDrift{Nothing}) = "FieldStokesDrift{Nothing}"
 

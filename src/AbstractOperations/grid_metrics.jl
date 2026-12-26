@@ -1,7 +1,6 @@
 using Adapt
 using Oceananigans.Fields: AbstractField, default_indices, location
-using Oceananigans.Grids: AbstractGrid, rnode, rspacings, xnode, xspacings, ynode, yspacings, znode, zspacings, λnode,
-                          λspacings, φnode, φspacings
+using Oceananigans.Grids: AbstractGrid, rnode, xnode, ynode, znode, λnode, φnode
 using Oceananigans.Operators: Operators, Ax, Ay, Az, RNode, XNode, YNode, ZNode, volume, Δr, Δx, Δy, Δz, Δλ, Δφ, ΛNode,
                               ΦNode
 
@@ -98,53 +97,17 @@ end
 # src/Grids/vertical_discretization.jl so that @autodocs picks them up
 # from the Oceananigans.Grids module where these functions are exported.
 
-function Grids.xspacings(grid, ℓx, ℓy, ℓz)
-    LX, LY, LZ = map(typeof, (ℓx, ℓy, ℓz))
-    Δx_op = KernelFunctionOperation{LX, LY, LZ}(Δx, grid, ℓx, ℓy, ℓz)
-    return Δx_op
+for (spacings, Δ) in ((:xspacings, :Δx), (:yspacings, :Δy), (:zspacings, :Δz),
+                      (:λspacings, :Δλ), (:φspacings, :Δφ), (:rspacings, :Δr))
+    @eval begin
+        function Grids.$spacings(grid, ℓx, ℓy, ℓz)
+            LX, LY, LZ = map(typeof, (ℓx, ℓy, ℓz))
+            return KernelFunctionOperation{LX, LY, LZ}($Δ, grid, ℓx, ℓy, ℓz)
+        end
+
+        @inline Grids.$spacings(field::AbstractField) = Grids.$spacings(field.grid, location(field)...)
+
+        # Some defaults for e.g. easy CFL computations.
+        @inline Grids.$spacings(grid::AbstractGrid) = Grids.$spacings(grid, Center(), Center(), Center())
+    end
 end
-
-function Grids.yspacings(grid, ℓx, ℓy, ℓz)
-    LX, LY, LZ = map(typeof, (ℓx, ℓy, ℓz))
-    Δy_op = KernelFunctionOperation{LX, LY, LZ}(Δy, grid, ℓx, ℓy, ℓz)
-    return Δy_op
-end
-
-function Grids.zspacings(grid, ℓx, ℓy, ℓz)
-    LX, LY, LZ = map(typeof, (ℓx, ℓy, ℓz))
-    Δz_op = KernelFunctionOperation{LX, LY, LZ}(Δz, grid, ℓx, ℓy, ℓz)
-    return Δz_op
-end
-
-function Grids.rspacings(grid, ℓx, ℓy, ℓz)
-    LX, LY, LZ = map(typeof, (ℓx, ℓy, ℓz))
-    Δr_op = KernelFunctionOperation{LX, LY, LZ}(Δr, grid, ℓx, ℓy, ℓz)
-    return Δr_op
-end
-
-function Grids.λspacings(grid, ℓx, ℓy, ℓz)
-    LX, LY, LZ = map(typeof, (ℓx, ℓy, ℓz))
-    Δλ_op = KernelFunctionOperation{LX, LY, LZ}(Δλ, grid, ℓx, ℓy, ℓz)
-    return Δλ_op
-end
-
-function Grids.φspacings(grid, ℓx, ℓy, ℓz)
-    LX, LY, LZ = map(typeof, (ℓx, ℓy, ℓz))
-    Δφ_op = KernelFunctionOperation{LX, LY, LZ}(Δφ, grid, ℓx, ℓy, ℓz)
-    return Δφ_op
-end
-
-@inline Grids.xspacings(field::AbstractField) = xspacings(field.grid, location(field)...)
-@inline Grids.yspacings(field::AbstractField) = yspacings(field.grid, location(field)...)
-@inline Grids.zspacings(field::AbstractField) = zspacings(field.grid, location(field)...)
-@inline Grids.λspacings(field::AbstractField) = λspacings(field.grid, location(field)...)
-@inline Grids.φspacings(field::AbstractField) = φspacings(field.grid, location(field)...)
-@inline Grids.rspacings(field::AbstractField) = rspacings(field.grid, location(field)...)
-
-# Some defaults for e.g. easy CFL computations.
-@inline Grids.xspacings(grid::AbstractGrid) = xspacings(grid, Center(), Center(), Center())
-@inline Grids.yspacings(grid::AbstractGrid) = yspacings(grid, Center(), Center(), Center())
-@inline Grids.zspacings(grid::AbstractGrid) = zspacings(grid, Center(), Center(), Center())
-@inline Grids.λspacings(grid::AbstractGrid) = λspacings(grid, Center(), Center(), Center())
-@inline Grids.φspacings(grid::AbstractGrid) = φspacings(grid, Center(), Center(), Center())
-@inline Grids.rspacings(grid::AbstractGrid) = rspacings(grid, Center(), Center(), Center())

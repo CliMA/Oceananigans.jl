@@ -295,15 +295,20 @@ reset_clock!(model::AbstractModel, ::Nothing) = reset_clock!(model)
 
 wall_time_msg(sim) = string("Simulation is stopping after running for ", run_wall_time(sim), ".")
 
+function stop_simulation!(sim, msg)
+    if sim.verbose
+        @info wall_time_msg(sim)
+        @info msg
+    end
+
+    sim.running = false
+
+    return nothing
+end
+
 function stop_iteration_exceeded(sim)
     if sim.model.clock.iteration >= sim.stop_iteration
-        if sim.verbose
-            msg = string("Model iteration ", iteration(sim), " equals or exceeds stop iteration ", Int(sim.stop_iteration), ".")
-            @info wall_time_msg(sim)
-            @info msg
-        end
-
-        sim.running = false
+        stop_simulation!(sim, string("Model iteration ", iteration(sim), " equals or exceeds stop iteration ", Int(sim.stop_iteration), "."))
     end
 
     return nothing
@@ -311,13 +316,7 @@ end
 
 function stop_time_exceeded(sim)
     if sim.model.clock.time >= sim.stop_time
-        if sim.verbose
-            msg = string("Simulation time ", prettytime(sim), " equals or exceeds stop time ", prettytime(sim.stop_time), ".")
-            @info wall_time_msg(sim)
-            @info msg
-        end
-
-        sim.running = false
+        stop_simulation!(sim, string("Simulation time ", prettytime(sim), " equals or exceeds stop time ", prettytime(sim.stop_time), "."))
     end
 
     return nothing
@@ -325,13 +324,7 @@ end
 
 function wall_time_limit_exceeded(sim)
     if sim.run_wall_time >= sim.wall_time_limit
-        if sim.verbose
-            msg = string("Simulation run time ", run_wall_time(sim), " equals or exceeds wall time limit ", prettytime(sim.wall_time_limit), ".")
-            @info wall_time_msg(sim)
-            @info msg
-        end
-
-        sim.running = false
+        stop_simulation!(sim, string("Simulation run time ", run_wall_time(sim), " equals or exceeds wall time limit ", prettytime(sim.wall_time_limit), "."))
     end
 
     return nothing

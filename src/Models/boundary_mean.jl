@@ -59,23 +59,15 @@ Base.summary(bam::BoundaryAdjacentMean) = "BoundaryAdjacentMean: ($(bam.value[])
 @inline boundary_normal_area(::Union{Val{:south}, Val{:north}}, grid) = grid_metric_operation((Center, Face, Center), Ay, grid)
 @inline boundary_normal_area(::Union{Val{:bottom}, Val{:top}}, grid)  = grid_metric_operation((Center, Center, Face), Az, grid)
 
-@inline boundary_adjacent_indices(::Val{:east}, grid, loc) = size(grid, 1), 1, 1
-@inline boundary_adjacent_indices(val_side::Val{:west}, grid, loc) = first_interior_index(val_side, loc), 1, 1
+@inline first_interior_index(::Center) = 1
+@inline first_interior_index(::Face) = 2
 
-@inline boundary_adjacent_indices(::Val{:north}, grid, loc) = 1, size(grid, 2), 1
-@inline boundary_adjacent_indices(val_side::Val{:south}, grid, loc) = 1, first_interior_index(val_side, loc), 1
-
-@inline boundary_adjacent_indices(::Val{:top}, grid, loc) = 1, 1, size(grid, 3)
-@inline boundary_adjacent_indices(val_side::Val{:bottom}, grid, loc) = 1, 1, first_interior_index(val_side, loc)
-
-@inline first_interior_index(::Union{Val{:west}, Val{:east}}, ::Tuple{Center, <:Any, <:Any}) = 1
-@inline first_interior_index(::Union{Val{:west}, Val{:east}}, ::Tuple{Face, <:Any, <:Any}) = 2
-
-@inline first_interior_index(::Union{Val{:south}, Val{:north}}, ::Tuple{<:Any, Center, <:Any}) = 1
-@inline first_interior_index(::Union{Val{:south}, Val{:north}}, ::Tuple{<:Any, Face, <:Any}) = 2
-
-@inline first_interior_index(::Union{Val{:bottom}, Val{:top}}, ::Tuple{<:Any, <:Any, Center}) = 1
-@inline first_interior_index(::Union{Val{:bottom}, Val{:top}}, ::Tuple{<:Any, <:Any, Face}) = 2
+@inline boundary_adjacent_indices(::Val{:west},   grid, loc) = first_interior_index(loc[1]), 1, 1
+@inline boundary_adjacent_indices(::Val{:east},   grid, loc) = size(grid, 1), 1, 1
+@inline boundary_adjacent_indices(::Val{:south},  grid, loc) = 1, first_interior_index(loc[2]), 1
+@inline boundary_adjacent_indices(::Val{:north},  grid, loc) = 1, size(grid, 2), 1
+@inline boundary_adjacent_indices(::Val{:bottom}, grid, loc) = 1, 1, first_interior_index(loc[3])
+@inline boundary_adjacent_indices(::Val{:top},    grid, loc) = 1, 1, size(grid, 3)
 
 (bam::BoundaryAdjacentMean)(side, u) = bam(Val(side), u)
 

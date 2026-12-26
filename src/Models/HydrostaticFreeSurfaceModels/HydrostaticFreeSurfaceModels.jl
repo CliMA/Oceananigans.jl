@@ -40,9 +40,6 @@ struct ZStarCoordinate end
 Base.summary(::ZStarCoordinate) = "ZStarCoordinate"
 Base.show(io::IO, c::ZStarCoordinate) = print(io, summary(c))
 
-# This is only used by the cubed sphere for now.
-fill_horizontal_velocity_halos!(args...) = nothing
-
 #####
 ##### Utilities to compute the vertically integrated ``barotropic'' velocities
 #####
@@ -145,10 +142,8 @@ Return a flattened `NamedTuple` of the fields in `model.velocities`, `model.free
           model.auxiliary_fields,
           biogeochemical_auxiliary_fields(model.biogeochemistry))
 
-velocity_names(user_velocities) = (:u, :v, :w)
-
 Base.@constprop :aggressive constructor_field_names(user_velocities, user_tracers, user_free_surface, auxiliary_fields, biogeochemistry, grid) =
-    tuple(velocity_names(user_velocities)...,
+    tuple(:u, :v, :w,
           tracernames(user_tracers)...,
           free_surface_names(user_free_surface, user_velocities, grid)...,
           keys(auxiliary_fields)...,

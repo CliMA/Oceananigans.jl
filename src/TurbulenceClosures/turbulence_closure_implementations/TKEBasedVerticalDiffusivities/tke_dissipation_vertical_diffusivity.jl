@@ -192,16 +192,7 @@ struct TKEDissipationClosureFields{K, L, U, KC, LC}
     _tupled_implicit_linear_coefficients :: LC
 end
 
-Adapt.adapt_structure(to, tke_dissipation_closure_fields::TKEDissipationClosureFields) =
-    TKEDissipationClosureFields(adapt(to, tke_dissipation_closure_fields.κu),
-                                    adapt(to, tke_dissipation_closure_fields.κc),
-                                    adapt(to, tke_dissipation_closure_fields.κe),
-                                    adapt(to, tke_dissipation_closure_fields.κϵ),
-                                    adapt(to, tke_dissipation_closure_fields.Le),
-                                    adapt(to, tke_dissipation_closure_fields.Lϵ),
-                                    adapt(to, tke_dissipation_closure_fields.previous_velocities),
-                                    adapt(to, tke_dissipation_closure_fields._tupled_tracer_diffusivities),
-                                    adapt(to, tke_dissipation_closure_fields._tupled_implicit_linear_coefficients))
+Adapt.@adapt_structure TKEDissipationClosureFields
 
 function BoundaryConditions.fill_halo_regions!(tke_dissipation_closure_fields::TKEDissipationClosureFields, args...; kw...)
     fields_with_halos_to_fill = (tke_dissipation_closure_fields.κu,

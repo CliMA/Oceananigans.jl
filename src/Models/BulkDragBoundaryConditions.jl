@@ -63,7 +63,6 @@ Base.summary(::QuadraticFormulation) = "QuadraticFormulation()"
 ##### Speed calculations at staggered locations
 #####
 
-@inline ϕ²(i, j, k, grid, ϕ) = @inbounds ϕ[i, j, k]^2
 @inline ϕplusψ²(i, j, k, grid, ϕ, ψ) = @inbounds (ϕ[i, j, k] + ψ)^2
 
 # Speed² at (Face, Center, Center) - for x-velocity (u) drag
@@ -115,13 +114,7 @@ const XDirectionBulkDragFunction{S} = BulkDragFunction{<:XDirection, S} where S
 const YDirectionBulkDragFunction{S} = BulkDragFunction{<:YDirection, S} where S
 const ZDirectionBulkDragFunction{S} = BulkDragFunction{<:ZDirection, S} where S
 
-Adapt.adapt_structure(to, df::BulkDragFunction) =
-    BulkDragFunction(Adapt.adapt(to, df.direction),
-                     Adapt.adapt(to, df.side),
-                     Adapt.adapt(to, df.dim),
-                     Adapt.adapt(to, df.formulation),
-                     Adapt.adapt(to, df.coefficient),
-                     Adapt.adapt(to, df.background_velocities))
+Adapt.@adapt_structure BulkDragFunction
 
 Architectures.on_architecture(to, df::BulkDragFunction) =
     BulkDragFunction(on_architecture(to, df.direction),

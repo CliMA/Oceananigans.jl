@@ -165,16 +165,6 @@ validate_dimension_specification(::Type{Flat}, ξ::Tuple,  dir, N, FT) = map(FT,
 validate_dimension_specification(::Type{Flat}, ::Nothing, dir, N, FT) = nothing
 validate_dimension_specification(::Type{Flat}, ξ::Number, dir, N, FT) = convert(FT, ξ)
 
-function validate_vertically_stretched_grid_xy(TX, TY, FT, x, y)
-    x = validate_dimension_specification(TX, x, :x, FT)
-    y = validate_dimension_specification(TY, y, :y, FT)
-
-    Lx = x[2] - x[1]
-    Ly = y[2] - y[1]
-
-    return FT(Lx), FT(Ly), FT.(x), FT.(y)
-end
-
 validate_unit_vector(ê::ZDirection, FT::DataType=Float64) = ê
 validate_unit_vector(ê::NegativeZDirection, FT::DataType=Float64) = ê
 

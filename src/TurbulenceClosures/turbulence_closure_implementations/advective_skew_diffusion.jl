@@ -39,30 +39,6 @@ R. Gerdes, C. Koberle, and J. Willebrand. (1991), "The influence of numerical ad
     return min(one(Sx), Sₘ² / S²)
 end
 
-# Slope in x-direction at F, C, F locations, zeroed out on peripheries
-@inline function Sxᶠᶜᶠ(i, j, k, grid, b, C)
-    bx   = ℑzᵃᵃᶠ(i, j, k, grid, ∂xᵣ_b, b, C)
-    bz   = ℑxᶠᵃᵃ(i, j, k, grid, ∂z_b, b, C)
-    ∂x_z = ∂x_zᶠᶜᶠ(i, j, k, grid)
-    Sx   = ifelse(bz == 0, ∂x_z, - bx / bz + ∂x_z)
-
-    inactive = peripheral_node(i, j, k, grid, Face(), Center(), Face())
-
-    return ifelse(inactive, zero(grid), Sx)
-end
-
-# Slope in y-direction at C, F, F locations, zeroed out on peripheries
-@inline function Syᶜᶠᶠ(i, j, k, grid, b, C)
-    by   = ℑzᵃᵃᶠ(i, j, k, grid, ∂yᵣ_b, b, C)
-    bz   = ℑyᵃᶠᵃ(i, j, k, grid, ∂z_b, b, C)
-    ∂y_z = ∂y_zᶜᶠᶠ(i, j, k, grid)
-    Sy   = ifelse(bz == 0, ∂y_z, - by / bz + ∂y_z)
-
-    inactive = peripheral_node(i, j, k, grid, Center(), Face(), Face())
-
-    return ifelse(inactive, zero(grid), Sy)
-end
-
 # Isopycnal slope, floored and switched off in unstable stratification exactly like the
 # slope entering the isopycnal rotation tensor of the diffusive formulation.
 @inline function isopycnal_slope(bh, bz, ∂h_z, grid, slope_model)

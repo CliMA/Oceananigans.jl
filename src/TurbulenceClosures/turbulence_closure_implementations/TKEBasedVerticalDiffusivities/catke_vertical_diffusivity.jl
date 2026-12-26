@@ -199,16 +199,7 @@ struct CATKEClosureFields{K, L, J, U, KC, LC}
     _tupled_implicit_linear_coefficients :: LC
 end
 
-Adapt.adapt_structure(to, catke_closure_fields::CATKEClosureFields) =
-    CATKEClosureFields(adapt(to, catke_closure_fields.κu),
-                           adapt(to, catke_closure_fields.κc),
-                           adapt(to, catke_closure_fields.κe),
-                           adapt(to, catke_closure_fields.Le),
-                           adapt(to, catke_closure_fields.Jᵇ),
-                           adapt(to, catke_closure_fields.Jʳ),
-                           adapt(to, catke_closure_fields.previous_velocities),
-                           adapt(to, catke_closure_fields._tupled_tracer_diffusivities),
-                           adapt(to, catke_closure_fields._tupled_implicit_linear_coefficients))
+Adapt.@adapt_structure CATKEClosureFields
 
 function BoundaryConditions.fill_halo_regions!(catke_closure_fields::CATKEClosureFields, args...; kw...)
     κ = (catke_closure_fields.κu,

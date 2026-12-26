@@ -3,7 +3,7 @@ using FFTW: FFTW
 using Oceananigans.Architectures: architecture
 using Oceananigans.Fields: interior
 using Oceananigans.Grids: XYRegularRG, XYZRegularRG, XZRegularRG, YZRegularRG
-using Oceananigans.Solvers: _spectral_poisson_solve!, compute_preconditioner_rhs!, poisson_eigenvalues, solve!
+using Oceananigans.Solvers: _spectral_poisson_solve!, compute_preconditioner_rhs!, fft_preconditioner_rhs!, poisson_eigenvalues, solve!
 
 struct DistributedFFTBasedPoissonSolver{P, F, L, λ, B, S}
     plan :: P
@@ -178,17 +178,10 @@ end
 ##### Preconditioning support for ConjugateGradientPoissonSolver
 #####
 
-using Oceananigans.Operators: V⁻¹ᶜᶜᶜ
-
-@kernel function distributed_fft_preconditioner_rhs!(preconditioner_rhs, rhs, grid)
-    i, j, k = @index(Global, NTuple)
-    @inbounds preconditioner_rhs[i, j, k] = rhs[i, j, k] * V⁻¹ᶜᶜᶜ(i, j, k, grid)
-end
-
 function Solvers.compute_preconditioner_rhs!(solver::DistributedFFTBasedPoissonSolver, rhs)
     grid = solver.local_grid
     arch = architecture(grid)
-    launch!(arch, grid, :xyz, distributed_fft_preconditioner_rhs!,
+    launch!(arch, grid, :xyz, fft_preconditioner_rhs!,
             solver.storage.zfield, rhs, grid)
     return nothing
 end

@@ -2,7 +2,6 @@ using Oceananigans: Oceananigans, prognostic_state, restore_prognostic_state!
 using Oceananigans.Diagnostics: AbstractDiagnostic
 using Oceananigans.Fields: Fields, indices, location
 using Oceananigans.Grids: Grids, grid
-using Oceananigans.OutputWriters: fetch_output, output_time, has_initial_output
 using Oceananigans.Utils: AbstractSchedule, IterationInterval, prettytime, unparameterized_type
 
 """

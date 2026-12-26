@@ -461,10 +461,7 @@ end
 ##### Extend surface! for Fields on spherical grids
 #####
 
-const SphericalGrid = Union{LatitudeLongitudeGrid,
-                            OrthogonalSphericalShellGrid,
-                            ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:LatitudeLongitudeGrid},
-                            ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:OrthogonalSphericalShellGrid}}
+const SphericalGrid = Union{LLGOrIBLLG, OSSGOrIBGOSSG}
 
 const SphericalField = Field{<:Any, <:Any, <:Any, <:Any, <:SphericalGrid}
 
