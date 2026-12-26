@@ -81,5 +81,8 @@ end
 Oceananigans.Advection.default_weno_weight_computation(arch::Distributed) =
     Oceananigans.Advection.default_weno_weight_computation(child_architecture(arch))
 
+Oceananigans.Advection.partial_momentum_advection(advection, arch::Distributed) =
+    Oceananigans.Advection.partial_momentum_advection(advection, child_architecture(arch))
+
 
 end # module

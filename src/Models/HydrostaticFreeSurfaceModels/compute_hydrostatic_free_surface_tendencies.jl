@@ -194,7 +194,43 @@ function compute_hydrostatic_momentum_tendencies!(model, velocities, kernel_para
             model.clock,
             v_forcing)
 
+    compute_partial_momentum_advection!(model.timestepper.Gⁿ, grid, kernel_parameters, model.advection.momentum, velocities)
+
     return nothing
+end
+
+compute_partial_momentum_advection!(Gⁿ, grid, kernel_parameters, advection, velocities) = nothing
+
+function compute_partial_momentum_advection!(Gⁿ, grid, kernel_parameters, advection::PartialVectorInvariant, velocities)
+    arch = architecture(grid)
+    scheme = advection.scheme
+
+    launch!(arch, grid, kernel_parameters, _subtract_horizontal_advection_U!, Gⁿ.u, grid, scheme, velocities)
+    launch!(arch, grid, kernel_parameters, _subtract_vertical_advection_U!, Gⁿ.u, grid, scheme, velocities)
+    launch!(arch, grid, kernel_parameters, _subtract_horizontal_advection_V!, Gⁿ.v, grid, scheme, velocities)
+    launch!(arch, grid, kernel_parameters, _subtract_vertical_advection_V!, Gⁿ.v, grid, scheme, velocities)
+
+    return nothing
+end
+
+@kernel function _subtract_horizontal_advection_U!(Gu, grid, scheme, velocities)
+    i, j, k = @index(Global, NTuple)
+    @inbounds Gu[i, j, k] -= horizontal_advection_U(i, j, k, grid, scheme, velocities.u, velocities.v)
+end
+
+@kernel function _subtract_vertical_advection_U!(Gu, grid, scheme, velocities)
+    i, j, k = @index(Global, NTuple)
+    @inbounds Gu[i, j, k] -= vertical_advection_U(i, j, k, grid, scheme, velocities)
+end
+
+@kernel function _subtract_horizontal_advection_V!(Gv, grid, scheme, velocities)
+    i, j, k = @index(Global, NTuple)
+    @inbounds Gv[i, j, k] -= horizontal_advection_V(i, j, k, grid, scheme, velocities.u, velocities.v)
+end
+
+@kernel function _subtract_vertical_advection_V!(Gv, grid, scheme, velocities)
+    i, j, k = @index(Global, NTuple)
+    @inbounds Gv[i, j, k] -= vertical_advection_V(i, j, k, grid, scheme, velocities)
 end
 
 function compute_biogeochemical_transitions!(model, kernel_parameters)
