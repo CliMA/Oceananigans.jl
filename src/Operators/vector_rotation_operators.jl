@@ -1,3 +1,5 @@
+using Oceananigans.Grids: φnode
+
 """
 $(TYPEDSIGNATURES)
 
@@ -42,6 +44,31 @@ _intrinsic_ coordinate systems are equivalent. However, for other grids (e.g., f
     getvalue(uᵢ, i, j, k, grid), getvalue(vᵢ, i, j, k, grid)
 
 
+# `R cos θ` and `R sin θ`, where `θ` is the `rotation_angle` and `R` is positive, or zero in a degenerate cell
+@inline function scaled_rotation_cosine_and_sine(i, j, grid::OrthogonalSphericalShellGrid)
+
+    φᶠᶠᵃ⁺⁺ = φnode(i+1, j+1, 1, grid, Face(), Face(), Center())
+    φᶠᶠᵃ⁺⁻ = φnode(i+1, j,   1, grid, Face(), Face(), Center())
+    φᶠᶠᵃ⁻⁺ = φnode(i,   j+1, 1, grid, Face(), Face(), Center())
+    φᶠᶠᵃ⁻⁻ = φnode(i,   j,   1, grid, Face(), Face(), Center())
+
+    Δy⁻¹ᶠᶜᵃ⁺ = Δy⁻¹ᶠᶜᶜ(i+1, j,   1, grid)
+    Δy⁻¹ᶠᶜᵃ⁻ = Δy⁻¹ᶠᶜᶜ(i,   j,   1, grid)
+    Δx⁻¹ᶜᶠᵃ⁺ = Δx⁻¹ᶜᶠᶜ(i,   j+1, 1, grid)
+    Δx⁻¹ᶜᶠᵃ⁻ = Δx⁻¹ᶜᶠᶜ(i,   j,   1, grid)
+
+    Rcosθ₁ = ifelse(isinf(Δy⁻¹ᶠᶜᵃ⁺), zero(grid), deg2rad(φᶠᶠᵃ⁺⁺ - φᶠᶠᵃ⁺⁻) * Δy⁻¹ᶠᶜᵃ⁺)
+    Rcosθ₂ = ifelse(isinf(Δy⁻¹ᶠᶜᵃ⁻), zero(grid), deg2rad(φᶠᶠᵃ⁻⁺ - φᶠᶠᵃ⁻⁻) * Δy⁻¹ᶠᶜᵃ⁻)
+
+    Rsinθ₁ = ifelse(isinf(Δx⁻¹ᶜᶠᵃ⁺), zero(grid), deg2rad(φᶠᶠᵃ⁺⁺ - φᶠᶠᵃ⁻⁺) * Δx⁻¹ᶜᶠᵃ⁺)
+    Rsinθ₂ = ifelse(isinf(Δx⁻¹ᶜᶠᵃ⁻), zero(grid), deg2rad(φᶠᶠᵃ⁺⁻ - φᶠᶠᵃ⁻⁻) * Δx⁻¹ᶜᶠᵃ⁻)
+
+    Rcosθ =   (Rcosθ₁ + Rcosθ₂) / 2
+    Rsinθ = - (Rsinθ₁ + Rsinθ₂) / 2
+
+    return Rcosθ, Rsinθ
+end
+
 """
 $(TYPEDSIGNATURES)
 
@@ -49,8 +76,19 @@ Return the rotation angle (in radians) of the `i, j`-th point of the `grid`.
 The rotation angle is the angle (positive counter-clockwise) that we need to rotate
 the grid's intrinsic coordinates in order to match the grid's extrinsic coordinates.
 """
-@inline rotation_angle(i, j, grid::OrthogonalSphericalShellGrid) =
-    @inbounds atan(grid.sinθᶜᶜᵃ[i, j], grid.cosθᶜᶜᵃ[i, j])
+@inline function rotation_angle(i, j, grid::OrthogonalSphericalShellGrid)
+    Rcosθ, Rsinθ = scaled_rotation_cosine_and_sine(i, j, grid)
+    return atan(Rsinθ, Rcosθ)
+end
+
+# Normalizing by `R` is much cheaper than `cos(atan(Rsinθ, Rcosθ))`. A degenerate cell is not rotated.
+@inline function rotation_cosine_and_sine(i, j, grid::OrthogonalSphericalShellGrid)
+    Rcosθ, Rsinθ = scaled_rotation_cosine_and_sine(i, j, grid)
+    R = sqrt(Rcosθ^2 + Rsinθ^2)
+    cosθ = ifelse(iszero(R), one(grid), Rcosθ / R)
+    sinθ = ifelse(iszero(R), zero(grid), Rsinθ / R)
+    return cosθ, sinθ
+end
 
 # The cell-centre angle, for grids without a location-aware method
 @inline rotation_angle(i, j, grid::OrthogonalSphericalShellGrid, ℓx, ℓy) = rotation_angle(i, j, grid)
@@ -67,8 +105,7 @@ the grid's intrinsic coordinates in order to match the grid's extrinsic coordina
     u = getvalue(uₑ, i, j, k, grid)
     v = getvalue(vₑ, i, j, k, grid)
 
-    @inbounds sinθ = grid.sinθᶜᶜᵃ[i, j]
-    @inbounds cosθ = grid.cosθᶜᶜᵃ[i, j]
+    cosθ, sinθ = rotation_cosine_and_sine(i, j, grid)
 
     uᵢ = u * cosθ - v * sinθ
     vᵢ = u * sinθ + v * cosθ
@@ -91,8 +128,7 @@ end
     u = getvalue(uᵢ, i, j, k, grid)
     v = getvalue(vᵢ, i, j, k, grid)
 
-    @inbounds sinθ = grid.sinθᶜᶜᵃ[i, j]
-    @inbounds cosθ = grid.cosθᶜᶜᵃ[i, j]
+    cosθ, sinθ = rotation_cosine_and_sine(i, j, grid)
 
     uₑ = + u * cosθ + v * sinθ
     vₑ = - u * sinθ + v * cosθ
