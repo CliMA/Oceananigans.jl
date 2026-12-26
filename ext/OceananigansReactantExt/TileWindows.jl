@@ -285,7 +285,8 @@ function map_windows!(f!, windowed)
 
     arrays = Int[n for n in eachindex(leaves) if leaves[n] isa TracedRArray]
     for (n, result) in zip(arrays, results)
-        isnothing(margins[n]) || (batched[n] = constrained(result, tiling.mesh, window_sharding))
+        # Not constrained: in reverse the arrays that are only read would add a constrained zero in each pass of a loop
+        isnothing(margins[n]) || (batched[n] = result)
     end
 
     return nothing
