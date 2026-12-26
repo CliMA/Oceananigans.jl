@@ -117,6 +117,7 @@ function OutputWriters.NetCDFWriter(model::AbstractModel, outputs;
 
     mkpath(dir)
     filename = auto_extension(filename, ".nc")
+    filename = with_architecture_suffix(architecture(model), filename, ".nc")
     filepath = abspath(joinpath(dir, filename))
 
     initialize!(file_splitting, model)
