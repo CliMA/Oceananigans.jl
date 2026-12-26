@@ -500,7 +500,7 @@ tripolar_output_writer_script(fold_topology, pivot) = """
         full_depth_outputs = (; c, c², ζ = ∂x(v) - ∂y(u), mean_c = Average(c, dims = 3))
         outputs = (; surface_c², full_depth_outputs...)
 
-        # `NetCDFWriter` does not add the rank to the filename
+        # `NetCDFWriter` does not add the rank to the filename, see #6826
         netcdf_filename = "tripolar_output_rank\$(arch.local_rank).nc"
 
         kw = (; schedule = IterationInterval(1), with_halos = false, overwrite_files = true)
@@ -508,8 +508,9 @@ tripolar_output_writer_script(fold_topology, pivot) = """
         averaged_writer = JLD2Writer(model, outputs; filename = "averaged_tripolar_output.jld2", kw...,
                                      schedule = AveragedTimeInterval(2.0, window = 1.0))
 
-        for writer in (jld2_writer, averaged_writer,
-                       NetCDFWriter(model, full_depth_outputs; filename = netcdf_filename, array_type = Array{Float64}, kw...),
+        netcdf_writer = NetCDFWriter(model, full_depth_outputs; filename = netcdf_filename, array_type = Array{Float64}, kw...)
+
+        for writer in (jld2_writer, averaged_writer, netcdf_writer,
                        ZarrWriter(model, outputs; filename = "tripolar_output.zarr", array_type = Array{Float64}, kw...))
             Oceananigans.write_output!(writer, model)
         end
@@ -522,7 +523,7 @@ tripolar_output_writer_script(fold_topology, pivot) = """
             @test file["timeseries/surface_c²/0"] == interior(surface_c²)
         end
 
-        NCDataset(netcdf_filename) do ds
+        NCDataset(netcdf_writer.filepath) do ds
             @test ds["c²"][:, :, :, 1] == interior(c²)
         end
 
