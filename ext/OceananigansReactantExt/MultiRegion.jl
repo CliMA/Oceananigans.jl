@@ -4,8 +4,8 @@ using Oceananigans: Oceananigans
 using Oceananigans.Architectures: CPU
 using Oceananigans.Grids: OrthogonalSphericalShellGrid, topology
 using Oceananigans.MultiRegion: MultiRegionGrid, YinYangGrid, YinYangConnectivity, YinYangInterpolation,
-                                YinYangInterpolationTable, YinYangMasks, YinYangPartition, getregion, map_table
-using Oceananigans.Utils: MultiRegionObject
+                                YinYangInterpolationTable, YinYangMasks, YinYangPartition, map_table
+using Oceananigans.Utils: MultiRegionObject, getregion
 using Reactant: Reactant, Sharding
 
 using ..Architectures: ShardedDistributed
