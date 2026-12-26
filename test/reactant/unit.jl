@@ -999,3 +999,96 @@ end
         @test w[3][1] isa Reactant.ConcreteRNumber{FT}
     end
 end
+
+@testset "Sharded MutableVerticalDiscretization grids" begin
+    arch1 = Distributed(ReactantState(); devices = Reactant.devices()[1:1], partition = Partition(1, 1))
+    z_mut = MutableVerticalDiscretization((-1000, 0))
+
+    for grid in (RectilinearGrid(arch1, Float32; size = (4, 4, 2), halo = (1, 1, 1), x = (0, 1), y = (0, 1), z = z_mut),
+                 LatitudeLongitudeGrid(arch1, Float32; size = (4, 4, 2), halo = (1, 1, 1), longitude = (0, 40), latitude = (20, 50), z = z_mut),
+                 TripolarGrid(arch1, Float32; size = (12, 12, 2), halo = (4, 4, 2), z = z_mut))
+        @test grid.z isa MutableVerticalDiscretization
+        @test parent(grid.z.ηⁿ) isa Reactant.AbstractConcreteArray{Float32}
+        @test parent(grid.z.σᶜᶜⁿ) isa Reactant.AbstractConcreteArray{Float32}
+        @test parent(grid.z.∂t_σ) isa Reactant.AbstractConcreteArray{Float32}
+    end
+end
+
+@kernel function _eval_column_heights!(depth, zb_out, zt_out, grid)
+    i, j = @index(Global, NTuple)
+    @inbounds depth[i, j, 1] = Oceananigans.Grids.static_column_depthᶜᶜᵃ(i, j, grid)
+    @inbounds zb_out[i, j, 1] = Oceananigans.ImmersedBoundaries.bottom_height(i, j, grid)
+    @inbounds zt_out[i, j, 1] = Oceananigans.ImmersedBoundaries.top_height(i, j, grid)
+end
+
+function run_column_heights!(d, zb, zt, grid)
+    Oceananigans.Utils.launch!(Oceananigans.Architectures.architecture(grid), grid, :xy, _eval_column_heights!, d, zb, zt, grid)
+    return nothing
+end
+
+@testset "GridFittedVerticalBoundaries reads materialized heights directly on Reactant" begin
+    z_faces = Float32[-1000, -700, -450, -250, -100, -30, 0]
+
+    for ib_maker in (
+        () -> GridFittedBottom((x, y) -> Float32(-600 + 200 * sin(x) * cos(y))),
+        () -> Oceananigans.ImmersedBoundaries.GridFittedVerticalBoundaries(
+            bottom_height = (x, y) -> Float32(-600 + 700 * (x / 100)),
+            top_height = (x, y) -> Float32(-100 - 300 * (y / 100)),
+        ),
+        () -> Oceananigans.ImmersedBoundaries.GridFittedVerticalBoundaries(
+            bottom_height = nothing,
+            top_height = (x, y) -> Float32(-150 - 200 * (y / 100)),
+        ),
+    )
+        cpu_ug = RectilinearGrid(CPU(), Float32; size = (8, 8, 6), x = (0, 100), y = (0, 100), z = z_faces, halo = (2, 2, 2))
+        cpu_g = ImmersedBoundaryGrid(cpu_ug, ib_maker())
+        cpu_d, cpu_zb, cpu_zt = (CenterField(cpu_g; indices = (:, :, 1)) for _ in 1:3)
+        run_column_heights!(cpu_d, cpu_zb, cpu_zt, cpu_g)
+
+        r_ug = RectilinearGrid(ReactantState(), Float32; size = (8, 8, 6), x = (0, 100), y = (0, 100), z = z_faces, halo = (2, 2, 2))
+        r_g = ImmersedBoundaryGrid(r_ug, ib_maker())
+        r_d, r_zb, r_zt = (CenterField(r_g; indices = (:, :, 1)) for _ in 1:3)
+
+        hlo = string(Reactant.@code_hlo run_column_heights!(r_d, r_zb, r_zt, r_g))
+        @test !occursin("stablehlo.gather", hlo)
+        @test !occursin("stablehlo.scatter", hlo)
+
+        compiled! = Reactant.@compile run_column_heights!(r_d, r_zb, r_zt, r_g)
+        compiled!(r_d, r_zb, r_zt, r_g)
+        @test Array(interior(r_d)) == Array(interior(cpu_d))
+        @test Array(interior(r_zb)) == Array(interior(cpu_zb))
+        @test Array(interior(r_zt)) == Array(interior(cpu_zt))
+    end
+end
+
+@testset "Host and compiled minimum_*spacing on ReactantState grids" begin
+    llg_cpu = LatitudeLongitudeGrid(CPU(), Float32; size = (8, 6, 4), longitude = (0, 360), latitude = (-60, 60), z = [-1000, -500, -200, -50, 0])
+    llg_r = LatitudeLongitudeGrid(ReactantState(), Float32; size = (8, 6, 4), longitude = (0, 360), latitude = (-60, 60), z = [-1000, -500, -200, -50, 0])
+
+    ibg_cpu = ImmersedBoundaryGrid(llg_cpu, GridFittedBottom((λ, φ) -> -500))
+    ibg_r = ImmersedBoundaryGrid(llg_r, GridFittedBottom((λ, φ) -> -500))
+
+    x = Float32[0, 1, 3, 6, 10, 15, 21, 28, 36]
+    y = Float32[0, 1, 3, 6, 10]
+    z = Float32[0, 1, 3]
+    mrg_cpu = Oceananigans.MultiRegion.MultiRegionGrid(RectilinearGrid(CPU(), Float32; size = (8, 4, 2), x, y, z);
+                                                       partition = Oceananigans.MultiRegion.XPartition(2))
+    mrg_r = Oceananigans.MultiRegion.MultiRegionGrid(RectilinearGrid(ReactantState(), Float32; size = (8, 4, 2), x, y, z);
+                                                     partition = Oceananigans.MultiRegion.XPartition(2))
+
+    for (g_r, g_cpu) in ((llg_r, llg_cpu), (ibg_r, ibg_cpu), (mrg_r, mrg_cpu))
+        for min_fn in (minimum_xspacing, minimum_yspacing, minimum_zspacing)
+            @test min_fn(g_r) ≈ min_fn(g_cpu)
+            @test min_fn(g_r, Center(), Center(), Center()) ≈ min_fn(g_cpu, Center(), Center(), Center())
+        end
+    end
+
+    # Inside @compile, Reactant.within_compile() keeps spacing reductions on device
+    for min_fn in (minimum_xspacing, minimum_yspacing, minimum_zspacing)
+        compiled_min = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) min_fn(llg_r)
+        @test Reactant.to_number(compiled_min(llg_r)) ≈ min_fn(llg_cpu)
+
+        compiled_min_loc = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) min_fn(llg_r, Center(), Center(), Center())
+        @test Reactant.to_number(compiled_min_loc(llg_r, Center(), Center(), Center())) ≈ min_fn(llg_cpu, Center(), Center(), Center())
+    end
+end
