@@ -573,10 +573,10 @@ function test_field_time_series_reductions_with_dims()
 
     # The reducing function is applied for every choice of `dims`
     set!(fts, (x, y, z, t) -> x - 0.5 - t)
-    data = Array(interior(fts))
+    data = interior(fts)
 
     for dims in (1, 4, (1, 4), (1, 2, 3)), reduction in (sum, mean, maximum, minimum, prod)
-        @test Array(interior(reduction(abs, fts; dims))) ≈ reduction(abs, data; dims)
+        @test interior(reduction(abs, fts; dims)) ≈ reduction(abs, data; dims)
     end
 
     @test mean(abs2, fts) ≈ mean(abs2, data)
