@@ -154,6 +154,20 @@ end
     end
 end
 
+@testset "Derivatives at the north singularities" begin
+    for arch in archs
+        @testset "$fold_topology $pivot fold topology [$(typeof(arch))]" for (fold_topology, pivot) in fold_topologies
+            grid = TripolarGrid(arch; size = (10, 10, 1), fold_topology, pivot)
+            c = CenterField(grid)
+            set!(c, (λ, φ, z) -> cosd(φ) * cosd(λ))
+
+            for ∂c in (∂x(c), ∂y(c))
+                @test all(isfinite, Array(interior(Field(∂c))))
+            end
+        end
+    end
+end
+
 @testset "Model tests..." begin
     for arch in archs
         @testset "$fold_topology $pivot fold topology" for (fold_topology, pivot) in fold_topologies
