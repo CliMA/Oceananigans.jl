@@ -35,7 +35,10 @@ end
 south_rows(::Center, halo, neighbor) = halo
 south_rows(::Face, halo, neighbor) = joined((halo, (neighbor .+ halo[:, :, end:end, :, :]) ./ 2), 3)
 north_rows(::Center, halo, neighbor) = halo
-north_rows(::Face, halo, neighbor) = joined(((neighbor .+ halo[:, :, 1:1, :, :]) ./ 2, halo[:, :, 1:end-1, :, :]), 3)
+function north_rows(::Face, halo, neighbor)
+    pole = (neighbor .+ halo[:, :, 1:1, :, :]) ./ 2
+    return size(halo, 3) == 1 ? pole : joined((pole, halo[:, :, 1:end-1, :, :]), 3)
+end
 
 function fill_across_poles!(c, sign, ℓy, Nz, (Nx, Hx, Hy, Hz), arch)
     mesh = arch.connectivity
