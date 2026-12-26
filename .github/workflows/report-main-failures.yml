@@ -26,21 +26,31 @@ jobs:
     steps:
       - name: Open an issue and comment on the pull request
         run: |
+          # Steps that failed by themselves; Buildkite also reports canceled steps as failures
           failed_steps() {
             gh api "repos/$GH_REPO/commits/$1/status?per_page=100" \
-              --jq ".statuses[] | select(.state == \"failure\" and (.context | startswith(\"$CONTEXT/\"))) | .context" | sort
+              --jq ".statuses[] | select(.state == \"failure\" and (.description | startswith(\"Canceled\") | not) and (.context | startswith(\"$CONTEXT/\"))) | .context" | sort
+          }
+
+          passed_steps() {
+            gh api "repos/$GH_REPO/commits/$1/status?per_page=100" \
+              --jq ".statuses[] | select(.state == \"success\" and (.context | startswith(\"$CONTEXT/\"))) | .context" | sort
           }
 
           # Builds of pull requests report on commits that main does not contain
           [[ "$(gh api "repos/$GH_REPO/compare/$SHA...main" --jq .status)" =~ ^(ahead|identical)$ ]] || exit 0
 
           parent=$(gh api "repos/$GH_REPO/commits/$SHA" --jq '.parents[0].sha')
-          steps=$(comm -23 <(failed_steps "$SHA") <(failed_steps "$parent") | sed "s|^$CONTEXT/|- |")
+          steps=$(comm -12 <(failed_steps "$SHA") <(passed_steps "$parent") | sed "s|^$CONTEXT/|- |")
           [[ -n "$steps" ]] || exit 0
 
           pr=$(gh api "repos/$GH_REPO/commits/$SHA/pulls" --jq "map(select(.merge_commit_sha == \"$SHA\"))[0].number // empty")
 
           title="main fails on Buildkite (${CONTEXT#buildkite/}) at ${SHA:0:9}"
+
+          # Buildkite can report a build's failure more than once
+          existing=$(gh issue list --state all --search "\"$title\" in:title" --json number --jq 'length')
+          [[ "$existing" == 0 ]] || exit 0
           body=$(printf 'Build %s fails on main at %s%s, in steps that passed on the previous commit:\n\n%s' \
                         "$BUILD_URL" "$SHA" "${pr:+, the merge of #$pr}" "$steps")
           issue=$(gh issue create --title "$title" --body "$body")
