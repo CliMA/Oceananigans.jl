@@ -748,6 +748,11 @@ end
             @test mean(abs, fts) == 2
             @test all(interior(sum(abs, fts; dims=4)) .== 4)
             @test all(interior(mean(abs, fts; dims=4)) .== 2)
+
+            # Their means over partitioned dimensions divide by the global point count
+            for dims in (1, 2, (1, 2), (1, 2, 4))
+                @test all(interior(mean(fts; dims)[1]) .≈ (4 ∈ dims ? -2 : -1))
+            end
         end
     end
 
