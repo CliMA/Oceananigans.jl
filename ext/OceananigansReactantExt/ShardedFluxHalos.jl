@@ -5,7 +5,7 @@ using Oceananigans.BoundaryConditions: BoundaryConditions, FBC, fill_halo_event!
 using Oceananigans.DistributedComputations: DistributedComputations
 using Oceananigans.Grids: halo_size
 
-using ..Architectures: ShardedDistributed, device_mesh, horizontal_axes
+using ..Architectures: ShardedDistributed, device_mesh, horizontal_axes, warn_global_fill
 using ..MultiRegion: joined, pinned, reshaped
 using ..ShardedFold: index_along
 using ..ShardedPeriodicHalos: selected
@@ -75,6 +75,7 @@ function DistributedComputations.distributed_fill_halo_event!(c, kernel!::Union{
     if split_flux_halos(c, dim, loc, grid, arch)
         fill_flux_halos!(c, dim, loc, grid, arch)
     else
+        horizontal_tiles(arch)[dim] > 1 && warn_global_fill("no-flux", c, arch)
         fill_halo_event!(c, kernel!, bcs, loc, grid, args...; kwargs...)
     end
     return nothing

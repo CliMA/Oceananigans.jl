@@ -4,7 +4,7 @@ using Oceananigans.BoundaryConditions: PBC, PeriodicFillHalo, SouthAndNorth, Wes
 using Oceananigans.DistributedComputations: DistributedComputations
 using Reactant: Ops
 
-using ..Architectures: ShardedDistributed
+using ..Architectures: ShardedDistributed, warn_global_fill
 using ..MultiRegion: joined, pinned, reshaped
 
 #####
@@ -70,6 +70,7 @@ function DistributedComputations.distributed_fill_halo_event!(c, kernel!::Horizo
     if split_periodic_halos(c, kernel!.side, N, H, arch)
         fill_periodic_halos!(c, kernel!.side, H, arch)
     else
+        size(arch.connectivity, dimension(kernel!.side)) > 1 && warn_global_fill("periodic", c, arch)
         fill_halo_event!(c, kernel!, bcs, loc, grid, args...; kwargs...)
     end
     return nothing

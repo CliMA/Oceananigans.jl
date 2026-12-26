@@ -33,3 +33,22 @@ messages(hlo) = sum(count(Regex(" $kind(-start)?\\("), hlo) for kind in ("all-to
     @test Array(parent(sharded)) == parent(serial)
     @test messages(string(first(Reactant.XLA.get_hlo_modules(compiled_fill!.exec)))) == 0
 end
+
+# The warnings that the compiled fill of a field of `Nx` × 22 cells on 4 × 1 devices gives
+function fill_warnings(Nx, H)
+    arch = Distributed(ReactantState(); devices = Reactant.devices()[1:4], partition = Partition(4, 1))
+    c = CenterField(bounded_grid(arch, Nx, H))
+    logs, _ = Test.collect_test_logs(min_level = Base.CoreLogging.Warn) do
+        for _ in 1:2
+            @compile compile_options = OceananigansReactantExt.reactant_compile_options(arch) fill_halo_regions!(c)
+        end
+    end
+    return [log.message for log in logs if occursin("not filled tile by tile", log.message)]
+end
+
+@testset "Tiles too small for their halos warn once" begin
+    @test isempty(fill_warnings(58, 3)) # tiles of 16 nodes
+    small = fill_warnings(18, 3)        # tiles of 6 nodes, two halos
+    @test length(small) == 1
+    @test occursin("24 × 28 × 8 nodes", only(small)) && occursin("4 × 1 devices", only(small))
+end

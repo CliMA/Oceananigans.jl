@@ -5,7 +5,7 @@ using Oceananigans.DistributedComputations: DistributedComputations
 using Oceananigans.Grids: Center, Face
 using Reactant: Reactant, Ops
 
-using ..Architectures: ShardedDistributed
+using ..Architectures: ShardedDistributed, warn_global_fill
 using ..MultiRegion: joined, pinned, reshaped
 
 #####
@@ -100,6 +100,7 @@ function DistributedComputations.distributed_fill_halo_event!(c, kernel!, bcs::T
         south isa FBC || fill_halo_event!(c, kernel!, (south, nothing), loc, grid, args...; kwargs...)
         fill_south_and_fold!(c, south, north.condition, loc, size(grid, loc)[3], (grid.Nx, grid.Hx, grid.Hy), arch)
     else
+        length(arch.connectivity) > 1 && warn_global_fill("fold", c, arch)
         fill_halo_event!(c, kernel!, bcs, loc, grid, args...; kwargs...)
     end
     return nothing

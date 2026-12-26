@@ -44,6 +44,19 @@ horizontal_sharding(arch::ShardedDistributed) = Sharding.DimsSharding(device_mes
 
 replicated(arch::ShardedDistributed) = Sharding.Replicated(device_mesh(arch))
 
+"""
+    warn_global_fill(fill, c, arch)
+
+Warn, once for each horizontal size, that the halos of `c` are filled by the kernel for global arrays although `c` is split
+over devices: XLA may then move much more than the halos between them, without any other sign.
+"""
+function warn_global_fill(fill, c, arch)
+    M, P = size(parent(c)), map(axis -> size(device_mesh(arch), axis), horizontal_axes(arch))
+    @warn "The $fill halos of a field of $(join(M, " × ")) nodes, halos included, are not filled tile by tile on " *
+          "$(join(P, " × ")) devices. This needs equal tiles with more nodes than two halos, and a field that is not windowed." _id=(fill, M[1:2], P) maxlog=1
+    return nothing
+end
+
 Oceananigans.Architectures.device(::ReactantState) = ReactantBackend()
 
 # Workgroups divide the launch size: in a partly filled workgroup, Reactant 0.2.318 can shift the elements that a loop
