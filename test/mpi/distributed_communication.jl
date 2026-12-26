@@ -69,6 +69,28 @@ function windowed_computed_fields_are_correct(partition; N = 16, Nz = 4)
     return correct
 end
 
+# Fields reduced in one horizontal direction still communicate in the other one
+function reduced_field_halos_are_correct(partition; N = 16, Nz = 4)
+    arch = Distributed(child_arch; partition)
+    grid = RectilinearGrid(arch; size = (N, N, Nz), extent = (N, N, Nz), halo = (3, 3, 3),
+                           topology = (Periodic, Periodic, Bounded))
+    Hx, Hy, Hz = halo_size(grid)
+    ox = (arch.local_index[1] - 1) * size(grid, 1)
+    oy = (arch.local_index[2] - 1) * size(grid, 2)
+
+    x_field = Field{Center, Nothing, Center}(grid)
+    y_field = Field{Nothing, Center, Nothing}(grid)
+    interior(x_field) .= on_architecture(child_arch, reshape(ox .+ (1:size(grid, 1)), :, 1, 1))
+    interior(y_field) .= on_architecture(child_arch, reshape(oy .+ (1:size(grid, 2)), 1, :, 1))
+    fill_halo_regions!((x_field, y_field))
+
+    x_values = Array(parent(x_field))[:, 1, Hz + 1]
+    y_values = Array(parent(y_field))[1, :, 1]
+
+    return x_values == mod1.(ox - Hx .+ eachindex(x_values), N) &&
+           y_values == mod1.(oy - Hy .+ eachindex(y_values), N)
+end
+
 staging_options = child_arch isa GPU ? (true, false) : (false,)
 staging_options = MPI.has_cuda() || !(child_arch isa GPU) ? staging_options : (true,)
 
@@ -78,6 +100,7 @@ staging_options = MPI.has_cuda() || !(child_arch isa GPU) ? staging_options : (t
         @test filled_halos_are_correct(partition)
         @test reduction_is_global(partition)
         @test windowed_computed_fields_are_correct(partition)
+        @test reduced_field_halos_are_correct(partition)
     end
     delete!(ENV, "OCEANANIGANS_HOST_STAGED_COMMUNICATION")
 end
