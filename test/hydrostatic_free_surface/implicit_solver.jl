@@ -85,6 +85,32 @@ function run_implicit_free_surface_solver_tests(arch, grid, free_surface)
     return model.free_surface.implicit_step_solver
 end
 
+@testset "Implicit free surface prescribed boundary transport" begin
+    for arch in archs, FT in float_types, topology in (Bounded, Open), direction in (1, 2), speed in (-1, 0, 1)
+        grid = RectilinearGrid(arch, FT, size = (8, 8, 4), x = (0, 8), y = (0, 8), z = (-1, 0),
+                              topology = (topology, topology, Bounded))
+        u = direction == 1 ? FT(speed) : zero(FT)
+        v = direction == 2 ? FT(speed) : zero(FT)
+        u_bcs = FieldBoundaryConditions(west = NormalFlowBoundaryCondition(u), east = NormalFlowBoundaryCondition(u))
+        v_bcs = FieldBoundaryConditions(south = NormalFlowBoundaryCondition(v), north = NormalFlowBoundaryCondition(v))
+        inflow = ValueBoundaryCondition(one(FT))
+        c_bcs = speed < 0 ? FieldBoundaryConditions(east = inflow, north = inflow) :
+                           FieldBoundaryConditions(west = inflow, south = inflow)
+        model = HydrostaticFreeSurfaceModel(grid; free_surface = ImplicitFreeSurface(),
+                                           tracers = :c, buoyancy = nothing, tracer_advection = Centered(order = 2),
+                                           boundary_conditions = (; u = u_bcs, v = v_bcs, c = c_bcs))
+        set!(model; u, v)
+
+        for _ in 1:10
+            time_step!(model, FT(0.1))
+        end
+
+        @test sum(interior(model.tracers.c)) / 4 ≈ 8abs(speed)
+        @test all(isapprox.(interior(model.transport_velocities.u), u))
+        @test all(isapprox.(interior(model.transport_velocities.v), v))
+    end
+end
+
 @testset "Implicit free surface solver tests" begin
     for arch in archs
         A = typeof(arch)
