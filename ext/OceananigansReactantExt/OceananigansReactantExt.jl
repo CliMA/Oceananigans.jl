@@ -27,6 +27,7 @@ include("MultiRegion.jl")
 using .MultiRegion
 
 include("ShardedFold.jl")
+include("ShardedPoles.jl")
 using .ShardedFold
 
 include("ShardedPeriodicHalos.jl")
