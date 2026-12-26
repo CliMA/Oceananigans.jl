@@ -8,6 +8,7 @@ using Oceananigans.TurbulenceClosures: IsopycnalSkewSymmetricDiffusivity
 using Oceananigans.TurbulenceClosures: diffusive_flux_x, diffusive_flux_y, diffusive_flux_z,
                                        ExplicitTimeDiscretization, VerticallyImplicitTimeDiscretization,
                                        compute_closure_fields!, FluxTapering
+using Oceananigans.Utils: KernelParameters
 
 """
 Test that IsopycnalSkewSymmetricDiffusivity can be constructed and timestepped
@@ -99,6 +100,29 @@ function patchy_front_model(closure, arch; n=8, nz=6, N²=1e-5, Δb=1e-2, strati
     return model
 end
 
+@kernel function _evaluate_tapered_slope!(ϵ, ϵS, grid, tapering_factor, slope, sl, b, C)
+    i, j, k = @index(Global, NTuple)
+    @inbounds ϵ[i, j, k] = tapering_factor(i, j, k, grid, sl, b, C)
+    @inbounds ϵS[i, j, k] = ϵ[i, j, k] * slope(i, j, k, grid, b, C)
+end
+
+# A periodic channel with slopes on both sides of the limiter and unstable patches, optionally over a seamount,
+# so that every kind of triad is present: masked, unstratified, tapered and untouched.
+function periodic_channel_model(Model, closure, arch; immersed, n=8, nz=6, N²=1e-5, Δb=1e-1)
+    grid = RectilinearGrid(arch, size=(n, n, nz), x=(0, Lx), y=(0, Lx), z=(-Lz, 0), halo=(4, 4, 4),
+                           topology=(Periodic, Bounded, Bounded))
+
+    if immersed
+        seamount(x, y) = -Lz * (1 - exp(-((x - Lx/2)^2 + (y - Lx/2)^2) / (Lx/4)^2) / 2)
+        grid = ImmersedBoundaryGrid(grid, GridFittedBottom(seamount))
+    end
+
+    model = Model(grid; closure, buoyancy = BuoyancyTracer(), tracers = (:b, :c))
+    set!(model, b = (x, y, z) -> N² * z + Δb * sin(2π * x / Lx) * cos(π * y / Lx) + Δb / 50 * sin(6π * z / Lz))
+
+    return model
+end
+
 @testset "IsopycnalSkewSymmetricDiffusivity" begin
     @info "Testing IsopycnalSkewSymmetricDiffusivity..."
 
@@ -134,6 +158,34 @@ end
 
             # Each triad obeys ϵ S² ≤ Sₘ², so the eight meeting a vertical face average to ϵ κ R₃₃ ≤ 2 κ Sₘ².
             @test maximum(Array(interior(model.closure_fields.ϵκR₃₃))) <= 2κ * max_slope^2 * (1 + 1e-12)
+        end
+
+        models = ((HydrostaticFreeSurfaceModel, true), (NonhydrostaticModel, false))
+
+        @testset "Stored triads match the triad functions where the fluxes read them [$(nameof(Model)), $arch]" for (Model, immersed) in models
+            closure = triad_closure(VerticallyImplicitTimeDiscretization())
+            model = periodic_channel_model(Model, closure, arch; immersed)
+            grid = model.grid
+            K = model.closure_fields
+            Nx, Ny, Nz = size(grid)
+
+            # The x-, y- and z-fluxes of the interior read one cell beyond it in x, y and z respectively
+            parameters = KernelParameters(0:Nx+1, 0:Ny+1, 0:Nz+1)
+            ϵ, ϵS = CenterField(grid), CenterField(grid)
+
+            @testset "$triad" for triad in (:x⁺⁺, :x⁺⁻, :x⁻⁺, :x⁻⁻, :y⁺⁺, :y⁺⁻, :y⁻⁺, :y⁻⁻)
+                tapering_factor = getproperty(Oceananigans.TurbulenceClosures, Symbol(:ϵ, triad))
+                slope = getproperty(Oceananigans.TurbulenceClosures, Symbol(:S, triad))
+
+                launch!(arch, grid, parameters, _evaluate_tapered_slope!,
+                        ϵ, ϵS, grid, tapering_factor, slope, closure.slope_limiter, model.buoyancy, model.tracers)
+
+                stored_ϵ = Array(parent(K[Symbol(:ϵ, triad)]))
+                stored_S = Array(parent(K[Symbol(:S, triad)]))
+
+                @test stored_ϵ == Array(parent(ϵ))
+                @test stored_ϵ .* stored_S == Array(parent(ϵS))
+            end
         end
 
         @testset "Field-valued diffusivities reproduce constant diffusivities [$arch]" begin
