@@ -88,7 +88,7 @@ end
     i′ = opposite_index(i, grid, bc)
     σ = across_pole_sign(c, loc)
     @inbounds c[i, grid.Ny + 1, k] = (c[i, grid.Ny, k] + σ * c[i′, grid.Ny, k]) / 2
-    for h in 1:grid.Hy
+    for h in 1:lastindex(c, 2)-grid.Ny-1 # a sharded field at y faces stores one halo row fewer
         @inbounds c[i, grid.Ny + 1 + h, k] = σ * c[i′, grid.Ny + 1 - h, k]
     end
     return nothing
