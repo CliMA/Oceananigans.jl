@@ -65,7 +65,7 @@ for reduction in (:sum, :maximum, :minimum, :all, :any, :prod)
                 spatial_dims = filter(d -> d != 4, dims)
                 # Initialize with the first time step
                 if isempty(spatial_dims)
-                    interior(rts[1]) .= f.(interior(fts[1]))
+                    set!(rts[1], f.(interior(fts[1])))
                     for n = 2:length(fts)
                         broadcasted_accumulate!(Base.$(reduction!), interior(rts[1]), Broadcast.broadcasted(f, interior(fts[n])))
                     end

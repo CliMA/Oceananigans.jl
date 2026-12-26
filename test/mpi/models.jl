@@ -740,6 +740,14 @@ end
             cx = CenterField(grid)
             set!(cx, (x, y, z) -> x)
             @test Array(interior(mean(cx; dims=2))) ≈ Array(interior(cx))[:, 1:1, :]
+
+            # Reductions of a `FieldTimeSeries` apply the reducing function on every rank
+            fts = FieldTimeSeries{Center, Center, Center}(grid, [0.0, 1.0])
+            set!(fts[1], -1)
+            set!(fts[2], -3)
+            @test mean(abs, fts) == 2
+            @test all(Array(interior(sum(abs, fts; dims=4))) .== 4)
+            @test all(Array(interior(mean(abs, fts; dims=4))) .== 2)
         end
     end
 
