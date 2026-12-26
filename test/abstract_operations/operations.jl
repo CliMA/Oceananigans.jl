@@ -293,6 +293,20 @@ for arch in archs
             @test Array(interior(Field(xspacings(grid, Center(), Center(), Center())), :, 1, 1)) ==
                   [Oceananigans.Operators.Δx(i, 1, 1, grid, Center(), Center(), Center()) for i in 1:size(grid, 1)]
 
+            # Spacings of a field are the spacings at its location
+            stretched_grid = RectilinearGrid(arch, size=(2, 3, 4), x=[0, 1, 3], y=[0, 1, 3, 6], z=[0, 1, 3, 6, 10],
+                                             topology=(Bounded, Bounded, Bounded))
+
+            for loc in ((Center(), Center(), Center()), (Face(), Face(), Face())), spacings in (xspacings, yspacings, zspacings, rspacings)
+                @test Field(spacings(Field(loc, stretched_grid))) == Field(spacings(stretched_grid, loc...))
+            end
+
+            spherical_grid = LatitudeLongitudeGrid(arch, size=(2, 2, 2), longitude=(0, 10), latitude=(0, 20), z=(0, 1))
+
+            for spacings in (λspacings, φspacings)
+                @test Field(spacings(CenterField(spherical_grid))) == Field(spacings(spherical_grid, Center(), Center(), Center()))
+            end
+
             # Three-index kernel functions at reduced locations still work
             three_index_kernel_function(i, j, k, grid) = i + j
             op = KernelFunctionOperation{Center, Center, Nothing}(three_index_kernel_function, grid)
