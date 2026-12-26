@@ -217,6 +217,8 @@ struct Windowed{S, T}
 end
 
 function Windowed(state, tiling)
+    # What `Adapt` computes, as the time of a clock in the precision of the kernels, a window has to find among its arguments
+    state = Adapt.adapt(Substitution(tiling), state)
     leaves, margins = traced_values(state, tiling)
     batched = Any[isnothing(margins[n]) ? per_device(leaves[n], tiling) : nothing for n in eachindex(leaves)]
     split = Int[n for n in eachindex(leaves) if !isnothing(margins[n])]
