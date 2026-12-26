@@ -59,40 +59,43 @@ const AGYFF = AbstractUnderlyingGrid{FT, <:Any, TwoSided{L, FaceFolded}} where {
 # Enforce a north fold local to the rank: `north_fold_index(i, grid)` mirrors the Center-x column `i` about the fold pivot.
 function north_fold_index end
 
+# The mirror and the node beyond row `j` are both read, and one is chosen. A row and a column chosen together for a single
+# read compile to a table of indices, hence to a gather, and to a scatter in the reverse.
+
 @inline function δyTᵃᶜᵃ(i, j, k, grid::AGYCF{<:Any, L}, f, args...) where L
     fold = j == grid.Ny
-    v⁺   = f(ifelse(fold, north_fold_index(i, grid), i), ifelse(fold, grid.Ny, j + 1), k, grid, args...)
-    return impenetrable_difference(ifelse(fold, -v⁺, v⁺), f(i, j, k, grid, args...), (L === Closed) & (j == 1), false)
+    v⁺   = ifelse(fold, -f(north_fold_index(i, grid), grid.Ny, k, grid, args...), f(i, j + 1, k, grid, args...))
+    return impenetrable_difference(v⁺, f(i, j, k, grid, args...), (L === Closed) & (j == 1), false)
 end
 
 @inline function δyTᵃᶜᵃ(i, j, k, grid::AGYCF{<:Any, L}, v::AbstractArray) where L
     fold = j == grid.Ny
-    v⁺   = @inbounds v[ifelse(fold, north_fold_index(i, grid), i), ifelse(fold, grid.Ny, j + 1), k]
-    return @inbounds impenetrable_difference(ifelse(fold, -v⁺, v⁺), v[i, j, k], (L === Closed) & (j == 1), false)
+    v⁺   = @inbounds ifelse(fold, -v[north_fold_index(i, grid), grid.Ny, k], v[i, j + 1, k])
+    return @inbounds impenetrable_difference(v⁺, v[i, j, k], (L === Closed) & (j == 1), false)
 end
 
 @inline function δyTᵃᶠᵃ(i, j, k, grid::AGYFF{FT, L}, f, args...) where {FT, L}
     fold = j == grid.Ny + 1
-    δf   = f(ifelse(fold, north_fold_index(i, grid), i), ifelse(fold, grid.Ny, j), k, grid, args...) - f(i, j - 1, k, grid, args...)
+    δf   = ifelse(fold, f(north_fold_index(i, grid), grid.Ny, k, grid, args...), f(i, j, k, grid, args...)) - f(i, j - 1, k, grid, args...)
     return ifelse((L === Closed) & (j == 1), zero(FT), δf)
 end
 
 @inline function δyTᵃᶠᵃ(i, j, k, grid::AGYFF{FT, L}, c::AbstractArray) where {FT, L}
     fold = j == grid.Ny + 1
-    δc   = @inbounds c[ifelse(fold, north_fold_index(i, grid), i), ifelse(fold, grid.Ny, j), k] - c[i, j - 1, k]
+    δc   = @inbounds ifelse(fold, c[north_fold_index(i, grid), grid.Ny, k], c[i, j, k]) - c[i, j - 1, k]
     return ifelse((L === Closed) & (j == 1), zero(FT), δc)
 end
 
 @inline function δyTᵃᶜᵃ(i, j, k, grid::AGYFF{<:Any, L}, f, args...) where L
     fold = j == grid.Ny + 1
-    v⁺   = f(ifelse(fold, north_fold_index(i, grid), i), ifelse(fold, grid.Ny, j + 1), k, grid, args...)
-    return impenetrable_difference(ifelse(fold, -v⁺, v⁺), f(i, j, k, grid, args...), (L === Closed) & (j == 1), false)
+    v⁺   = ifelse(fold, -f(north_fold_index(i, grid), grid.Ny, k, grid, args...), f(i, ifelse(fold, grid.Ny, j + 1), k, grid, args...))
+    return impenetrable_difference(v⁺, f(i, j, k, grid, args...), (L === Closed) & (j == 1), false)
 end
 
 @inline function δyTᵃᶜᵃ(i, j, k, grid::AGYFF{<:Any, L}, v::AbstractArray) where L
     fold = j == grid.Ny + 1
-    v⁺   = @inbounds v[ifelse(fold, north_fold_index(i, grid), i), ifelse(fold, grid.Ny, j + 1), k]
-    return @inbounds impenetrable_difference(ifelse(fold, -v⁺, v⁺), v[i, j, k], (L === Closed) & (j == 1), false)
+    v⁺   = @inbounds ifelse(fold, -v[north_fold_index(i, grid), grid.Ny, k], v[i, ifelse(fold, grid.Ny, j + 1), k])
+    return @inbounds impenetrable_difference(v⁺, v[i, j, k], (L === Closed) & (j == 1), false)
 end
 
 # Derivative operators

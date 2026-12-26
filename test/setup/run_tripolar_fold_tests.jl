@@ -3,6 +3,9 @@ ENV["XLA_FLAGS"] = "--xla_force_host_platform_device_count=4"
 
 using Reactant, CUDA, Enzyme, Oceananigans, Random, Test
 using Oceananigans.Architectures: ReactantState
+using Oceananigans.Operators: Δxᶜᶠᶜ, δyTᵃᶜᵃ, δyTᵃᶠᵃ
+using Oceananigans.Utils: KernelParameters, launch!
+using KernelAbstractions: @kernel, @index
 using Oceananigans.BoundaryConditions: UPivot, TPivot, FPivot, fill_halo_regions!,
                                        UPivotZipperBoundaryCondition, TPivotZipperBoundaryCondition, FPivotZipperBoundaryCondition
 
@@ -107,6 +110,87 @@ end
         test_fold_values(ReactantState(), FT, pivot; immersed)
     end
     test_fold_lookups_and_gradient(pivot; immersed)
+end
+
+#####
+##### The differences that read across the fold themselves
+#####
+
+# Widths in units of the radius: in meters, the centered differences below would lose their digits
+@inline scaled_transport(i, j, k, grid, V) = @inbounds Δxᶜᶠᶜ(i, j, k, grid) / grid.radius * V[i, j, k]
+
+@kernel function _difference_across_fold!(D, grid, V, c)
+    i, j, k = @index(Global, NTuple)
+    @inbounds begin
+        D[1][i, j, k] = δyTᵃᶜᵃ(i, j, k, grid, V)
+        D[2][i, j, k] = δyTᵃᶜᵃ(i, j, k, grid, scaled_transport, V)
+        D[3][i, j, k] = δyTᵃᶠᵃ(i, j, k, grid, c)
+    end
+end
+
+function differences_across_fold!(D, grid, V, c)
+    Nx, Ny, Nz = size(grid)
+    launch!(Oceananigans.architecture(grid), grid, KernelParameters(1:Nx, 1:Ny, 1:Nz), _difference_across_fold!, D, grid, V, c)
+    return nothing
+end
+
+function squared_differences(D, grid, V, c, weights)
+    differences_across_fold!(D, grid, V, c)
+    return sum(sum(w .* parent(d) .^ 2) for (w, d) in zip(weights, D))
+end
+
+function squared_differences_gradient!(D, dD, grid, V, dV, c, dc, weights)
+    Enzyme.autodiff(Enzyme.set_strong_zero(Enzyme.Reverse), squared_differences, Enzyme.Active, Enzyme.Duplicated(D, dD), Enzyme.Const(grid),
+                    Enzyme.Duplicated(V, dV), Enzyme.Duplicated(c, dc), Enzyme.Const(weights))
+    return nothing
+end
+
+# The halo beyond the fold holds NaN: the differences do not depend on it, nor do their slopes
+function difference_fields(arch, FT, pivot, seed)
+    grid = tripolar_grid(arch, FT, pivot)
+    D = ntuple(n -> CenterField(grid), 3)
+    V, c = Field{Center, Face, Center}(grid), CenterField(grid)
+    for (n, field) in enumerate((V, c))
+        values = randn(Xoshiro(seed + n), FT, size(parent(field)))
+        pivot === FPivot || (values[:, 4+size(grid, 2)+1:end, :] .= NaN)
+        copyto!(parent(field), values)
+    end
+    foreach(d -> fill!(parent(d), 0), D)
+    return D, grid, V, c
+end
+
+@testset "Differences across the fold ($pivot)" for pivot in (UPivot, TPivot, FPivot)
+    options = reactant_compile_options()
+    for FT in (Float32, Float64)
+        D, grid, V, c = difference_fields(CPU(), FT, pivot, 1)
+        differences_across_fold!(D, grid, V, c)
+        compiled = difference_fields(ReactantState(), FT, pivot, 1)
+        @jit compile_options = options differences_across_fold!(compiled...)
+        @test all(d -> all(isfinite, parent(d)), D)
+        @test all(map((a, b) -> isapprox(Array(parent(a)), parent(b); rtol = 10eps(FT)), compiled[1], D))
+    end
+
+    D, grid, V, c = difference_fields(ReactantState(), Float64, pivot, 1)
+    dD, dV, dc = map(Enzyme.make_zero, (D, V, c))
+    weights = map(d -> Reactant.to_rarray(randn(Xoshiro(7), size(parent(d)))), D)
+    count_lookups(text) = (count("stablehlo.gather", text), count("stablehlo.scatter", text))
+    forward = count_lookups(string(@code_hlo compile_options = options differences_across_fold!(D, grid, V, c)))
+    reverse = count_lookups(string(@code_hlo compile_options = options squared_differences_gradient!(D, dD, grid, V, dV, c, dc, weights)))
+    println("$pivot differences across the fold: gathers and scatters $forward, reverse $reverse")
+    @test forward == (0, 0)
+    @test reverse == (0, 0)
+
+    @jit compile_options = options squared_differences_gradient!(D, dD, grid, V, dV, c, dc, weights)
+    compiled_loss = @compile compile_options = options squared_differences(D, grid, V, c, weights)
+    for (field, dfield) in ((V, dV), (c, dc))
+        start, slopes = Array(parent(field)), Array(parent(dfield))
+        @test all(isfinite, slopes)
+        direction = randn(Xoshiro(8), size(start))
+        loss_at(h) = (copyto!(parent(field), start .+ h .* direction); Float64(compiled_loss(D, grid, V, c, weights)))
+        difference = (loss_at(0.5) - loss_at(-0.5)) / 1
+        copyto!(parent(field), start)
+        @test sum(slopes .* direction) ≈ difference rtol=1e-10
+    end
 end
 
 # The arrays after the fill. All halos start with random numbers.
