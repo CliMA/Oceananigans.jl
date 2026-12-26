@@ -65,9 +65,9 @@ for reduction in (:sum, :maximum, :minimum, :all, :any, :prod)
                 spatial_dims = filter(d -> d != 4, dims)
                 # Initialize with the first time step
                 if isempty(spatial_dims)
-                    set!(rts[1], fts[1])
+                    interior(rts[1]) .= f.(interior(fts[1]))
                     for n = 2:length(fts)
-                        broadcasted_accumulate!(Base.$(reduction!), interior(rts[1]), interior(fts[n]))
+                        broadcasted_accumulate!(Base.$(reduction!), interior(rts[1]), Broadcast.broadcasted(f, interior(fts[n])))
                     end
                 else
                     # Use the allocating reduction for the first step, then reuse temp
@@ -95,14 +95,14 @@ function Statistics._mean(f, c::FTS, ::Colon; condition=nothing)
     condition == nothing || error("condition_operand for FieldTimeSeries not implemented")
     # TODO: implement condition_operand for FieldTimeSeries?
     # operator = condition_operand(f, c, condition, mask)
-    return sum(c) / conditional_length(c)
+    return sum(f, c) / conditional_length(c)
 end
 
 function Statistics._mean(f, c::FTS, dims; condition=nothing)
     condition == nothing || error("condition_operand for FieldTimeSeries not implemented")
     # TODO: implement condition_operand for FieldTimeSeries?
     # operand = condition_operand(f, c, condition, mask)
-    r = sum(c; dims)
+    r = sum(f, c; dims)
     n = conditional_length(c, dims)
     r ./= n
     return r
