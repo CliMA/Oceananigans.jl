@@ -113,14 +113,14 @@ function validate_condition(cond::AbstractArray, operand::AbstractField)
 end
 
 function ConditionalOperation(c::ConditionalOperation;
-                              func = c.func,
+                              func = nothing,
                               condition = c.condition,
                               mask = c.mask)
     condition = validate_condition(condition, c.operand)
     LX, LY, LZ = location(c)
-    compined_func = func ∘ c.func
+    combined_func = isnothing(func) ? c.func : func ∘ c.func
 
-    return ConditionalOperation{LX, LY, LZ}(c.operand, compined_func, c.grid, condition, mask)
+    return ConditionalOperation{LX, LY, LZ}(c.operand, combined_func, c.grid, condition, mask)
 end
 
 function ConditionalOperation(c::NoFuncCO;
@@ -159,7 +159,7 @@ end
 
 @inline Fields.condition_operand(func, op, condition, mask) = ConditionalOperation(op; func, condition, mask)
 
-@inline Fields.condition_operand(func, op::ConditionalOperation, ::Nothing, mask) = op
+@inline Fields.condition_operand(func, op::ConditionalOperation, ::Nothing, mask) = ConditionalOperation(op; func)
 @inline Fields.condition_operand(::typeof(identity), op::ConditionalOperation, ::Nothing, mask) = op
 @inline Fields.condition_operand(::Nothing, op::ConditionalOperation, ::Nothing, mask) = op
 @inline Fields.condition_operand(op::ConditionalOperation, ::Nothing, mask) = op
