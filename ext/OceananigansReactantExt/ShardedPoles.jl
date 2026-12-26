@@ -1,18 +1,27 @@
 module ShardedPoles
 
-using Oceananigans.BoundaryConditions: AcrossPoleNormalFlowBC, AcrossPoleValueBC, across_pole_sign, fill_halo_event!
+using Oceananigans.Architectures: ReactantState
+using Oceananigans.BoundaryConditions: BoundaryConditions, AcrossPoleNormalFlowBC, AcrossPoleValueBC, across_pole_sign,
+                                          fill_halo_event!, tupled_fill_halo_event!
 using Oceananigans.DistributedComputations: DistributedComputations
-using Oceananigans.Grids: Center, Face
-using Reactant: Ops
+using Oceananigans.Grids: AbstractGrid, Center, Face
+using Reactant: Ops, within_compile
 
 using ..Architectures: ShardedDistributed
-using ..MultiRegion: joined, pinned, reshaped
+using ..MultiRegion: MultiRegion, joined, reshaped
 using ..ShardedFold: index_along, tile_column, tile_spec
 
 #####
-##### The rows across the poles of a sharded latitude-longitude grid. A halo row takes the values half a turn away, which
-##### lie on the tile `(p + px / 2, py)` apart from `Hx` columns, because the stored columns of a row include its halos.
+##### The rows across the poles of a compiled latitude-longitude grid, whose mesh is `nothing` on one device. A halo row
+##### takes the values half a turn away, which lie on the tile `(p + px / 2, py)` apart from `Hx` columns, because the stored
+##### columns of a row include its halos.
 #####
+
+pinned(a, mesh, spec) = MultiRegion.pinned(a, mesh, spec)
+pinned(a, ::Nothing, spec) = a
+
+tile_counts(mesh) = size(mesh)
+tile_counts(::Nothing) = (1, 1)
 
 roll_tiles(a, n) = n == 0 ? a : joined((a[:, n+1:end, :, :, :], a[:, 1:n, :, :, :]), 2)
 
@@ -34,24 +43,25 @@ end
 # The pole is a row of y faces, which takes the mean of its two neighbors on the great circle through the pole
 south_rows(::Center, halo, neighbor) = halo
 south_rows(::Face, halo, neighbor) = joined((halo, (neighbor .+ halo[:, :, end:end, :, :]) ./ 2), 3)
-north_rows(::Center, halo, neighbor) = halo
-function north_rows(::Face, halo, neighbor)
+north_rows(::Center, halo, neighbor, rows) = halo
+function north_rows(::Face, halo, neighbor, rows)
     pole = (neighbor .+ halo[:, :, 1:1, :, :]) ./ 2
-    return size(halo, 3) == 1 ? pole : joined((pole, halo[:, :, 1:end-1, :, :]), 3)
+    return rows == 1 ? pole : joined((pole, halo[:, :, 1:rows-1, :, :]), 3)
 end
 
-function fill_across_poles!(c, sign, ℓy, Nz, (Nx, Hx, Hy, Hz), arch)
-    mesh = arch.connectivity
-    px, py = size(mesh)
+function fill_across_poles!(c, sign, ℓy, Nz, (Nx, Ny, Hx, Hy, Hz), mesh)
+    px, py = tile_counts(mesh)
     Mx, My, K = size(parent(c))
     nx, ny = Mx ÷ px, My ÷ py
     tiles = pinned(reshaped(parent(c), nx, px, ny, py, K), mesh, tile_spec(mesh))
 
     face = ℓy isa Face
-    donors = joined((tiles[:, :, Hy+1+face:2Hy+face, :, :], tiles[:, :, ny-2Hy+1:ny-Hy, :, :]), 3)
+    rows = My - Ny - Hy   # north of the last cell, one more at faces on one device
+    last_cell = ny - rows
+    donors = joined((tiles[:, :, Hy+1+face:2Hy+face, :, :], tiles[:, :, last_cell-Hy+1:last_cell, :, :]), 3)
     across = sign .* half_turn(donors, (Nx, Hx), mesh)
     south = south_rows(ℓy, Ops.reverse(across[:, :, 1:Hy, :, :]; dimensions = [3]), tiles[:, :, Hy+2:Hy+2, :, :])
-    north = north_rows(ℓy, Ops.reverse(across[:, :, Hy+1:2Hy, :, :]; dimensions = [3]), tiles[:, :, ny-Hy:ny-Hy, :, :])
+    north = north_rows(ℓy, Ops.reverse(across[:, :, Hy+1:2Hy, :, :]; dimensions = [3]), tiles[:, :, last_cell:last_cell, :, :], rows)
 
     dims = (nx, px, 1, py, K)
     i, q, k = tile_column(Hx, dims), index_along(4, dims), index_along(5, dims)
@@ -64,22 +74,53 @@ function fill_across_poles!(c, sign, ℓy, Nz, (Nx, Hx, Hy, Hz), arch)
     return nothing
 end
 
+const AcrossPoleBC = Union{AcrossPoleValueBC, AcrossPoleNormalFlowBC}
+
 # Whether the tiles are equal, face each other across the poles and hold the donors of their halos
-function local_poles(c, grid, arch)
-    px, py = size(arch.connectivity)
-    Mx, My, _ = size(parent(c))
-    return Mx == grid.Nx + 2grid.Hx && My == grid.Ny + 2grid.Hy && Mx % px == 0 && My % py == 0 &&
-           (px == 1 || iseven(px)) && Mx ÷ px > grid.Hx && My ÷ py > 2grid.Hy + 1
+function local_poles(c, loc, grid, mesh)
+    px, py = tile_counts(mesh)
+    Mx, My, K = size(parent(c))
+    face_row = isnothing(mesh) && loc[2] isa Face
+    whole = Mx == grid.Nx + 2grid.Hx && My == grid.Ny + 2grid.Hy + face_row && (loc[3] isa Nothing || K >= grid.Nz + 2grid.Hz)
+    columns = whole && Mx % px == 0 && (px == 1 || iseven(px)) && Mx ÷ px > grid.Hx
+    rows = My % py == 0 && My ÷ py > 2grid.Hy + 1
+    !isnothing(mesh) && columns && !rows &&
+        @warn "The halos across the poles are filled with messages between all devices, because each device needs the same number of stored rows, more than $(2grid.Hy + 1), and $My rows on $py devices give $(My / py)." maxlog=1 _id=Symbol(:poles, My, :_, py)
+    return columns && rows
 end
 
-const AcrossPoleBC = Union{AcrossPoleValueBC, AcrossPoleNormalFlowBC}
+function fill_across_poles!(c, loc, grid, mesh)
+    Hz = loc[3] isa Nothing ? 0 : grid.Hz
+    return fill_across_poles!(c, across_pole_sign(c, loc), loc[2], size(grid, loc)[3], (grid.Nx, grid.Ny, grid.Hx, grid.Hy, Hz), mesh)
+end
 
 function DistributedComputations.distributed_fill_halo_event!(c, kernel!, bcs::Tuple{AcrossPoleBC, AcrossPoleBC}, loc, arch::ShardedDistributed,
                                                               grid, buffers, args; kwargs...)
-    if local_poles(c, grid, arch)
-        fill_across_poles!(c, across_pole_sign(c, loc), loc[2], size(grid, loc)[3], (grid.Nx, grid.Hx, grid.Hy, grid.Hz), arch)
+    if local_poles(c, loc, grid, arch.connectivity)
+        fill_across_poles!(c, loc, grid, arch.connectivity)
     else
         fill_halo_event!(c, kernel!, bcs, loc, grid, args...; kwargs...)
+    end
+    return nothing
+end
+
+const SerialReactantGrid = AbstractGrid{<:Any, <:Any, <:Any, <:Any, <:ReactantState}
+
+function BoundaryConditions.fill_halo_event!(c, kernel!, bcs::Tuple{AcrossPoleBC, AcrossPoleBC}, loc, grid::SerialReactantGrid, args...; kwargs...)
+    if within_compile() && local_poles(c, loc, grid, nothing)
+        fill_across_poles!(c, loc, grid, nothing)
+    else
+        invoke(fill_halo_event!, Tuple{Any, Any, Tuple{Any, Any}, Any, Any, Vararg{Any}}, c, kernel!, bcs, loc, grid, args...; kwargs...)
+    end
+    return nothing
+end
+
+function BoundaryConditions.tupled_fill_halo_event!(c, kernel!, bcs::Tuple{Tuple{AcrossPoleBC, AcrossPoleBC}, Vararg{Tuple{AcrossPoleBC, AcrossPoleBC}}},
+                                                     loc, grid::SerialReactantGrid; kwargs...)
+    if within_compile() && all(a -> local_poles(a, loc, grid, nothing), c)
+        foreach(a -> fill_across_poles!(a, loc, grid, nothing), c)
+    else
+        invoke(tupled_fill_halo_event!, NTuple{5, Any}, c, kernel!, bcs, loc, grid; kwargs...)
     end
     return nothing
 end
