@@ -11,7 +11,7 @@ using Oceananigans.OutputReaders:
     FieldTimeSeries,
     InMemoryFTS,
     InMemory, Linear, UnspecifiedBoundaryConditions,
-    new_data, time_indices, time_indices_length, ZarrPath
+    new_data, time_indices, time_indices_length, ZarrPath, build_runtime_backend
 
 #####
 ##### FieldTimeSeries from Zarr
@@ -90,7 +90,8 @@ function OutputReaders.FieldTimeSeries(typed_path::ZarrPath, name::String;
     Nt = time_indices_length(backend, times)
     data = new_data(eltype(grid), grid, loc, file_indices, Nt)
 
-    time_series = FieldTimeSeries{LX, LY, LZ}(data, grid, backend, boundary_conditions, file_indices,
+    runtime_backend = build_runtime_backend(backend, grid, loc, file_indices, times, path, name, time_indexing, boundary_conditions, reader_kw)
+    time_series = FieldTimeSeries{LX, LY, LZ}(data, grid, runtime_backend, boundary_conditions, file_indices,
                                               times, path, name, time_indexing, reader_kw)
 
     set!(time_series, path, name)

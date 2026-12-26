@@ -25,34 +25,44 @@ using Oceananigans.Utils: launch!
 #####
 
 abstract type AbstractDataBackend end
-abstract type AbstractInMemoryBackend{S} end
 
-struct InMemory{S} <: AbstractInMemoryBackend{S}
+# `prefetch` is a constructor-time signal: any concrete subtype tagged `true` is wrapped in
+# a `Prefetched` by the FTS constructor. Carried at the abstract level so `build_runtime_backend`
+# dispatches uniformly across `InMemory`, `DatasetBackend` (downstream), and any other subtype that opts in.
+abstract type AbstractInMemoryBackend{S, prefetch} end
+
+struct InMemory{S, prefetch} <: AbstractInMemoryBackend{S, prefetch}
     start :: S
     length :: S
 end
 
 """
     InMemory()
-    InMemory(length)
+    InMemory(length; prefetch=false)
 
 Return a `backend` for `FieldTimeSeries` that stores `length`
 fields in memory. If `nothing` is provided (default), then all fields are stored in memory.
+
+If `prefetch = true` (only meaningful when `length` is given), the next window of fields
+is read on a background task (`Threads.@spawn`) while the current window is in use, so that
+reading from disk overlaps with computation. Overlap requires `JULIA_NUM_THREADS ≥ 2`;
+with a single thread, the background read runs when the next window is needed.
 """
-function InMemory(length::Int)
+function InMemory(length::Int; prefetch::Bool=false)
     length < 2 && throw(ArgumentError("InMemory `length` must be 2 or greater."))
-    return InMemory(1, length)
+    return InMemory{Int, prefetch}(1, length)
 end
 
-InMemory() = InMemory(nothing, nothing)
+InMemory() = InMemory{Nothing, false}(nothing, nothing)
+InMemory(start::Int, length::Int) = InMemory{Int, false}(start, length)
 
-const TotallyInMemory = AbstractInMemoryBackend{Nothing}
-const  PartlyInMemory = AbstractInMemoryBackend{Int}
+const TotallyInMemory = AbstractInMemoryBackend{Nothing, P} where P
+const  PartlyInMemory = AbstractInMemoryBackend{Int,     P} where P
 
 Base.summary(backend::PartlyInMemory) = string("InMemory(", backend.start, ", ", length(backend), ")")
 Base.summary(backend::TotallyInMemory) = "InMemory()"
 
-new_backend(::InMemory, start, length) = InMemory(start, length)
+new_backend(::InMemory{S, P}, start, length) where {S, P} = InMemory{S, P}(start, length)
 
 """
     OnDisk()
@@ -392,6 +402,9 @@ const    ClampFTS{K} = FlavorOfFTS{<:Any, <:Any, <:Any, <:Clamp,    K} where K
 
 const CyclicalChunkedFTS = CyclicalFTS{<:PartlyInMemory}
 
+# Fallback specialised in prefetched_field_time_series.jl
+build_runtime_backend(backend, args...) = backend
+
 Architectures.architecture(fts::FieldTimeSeries) = architecture(fts.grid)
 time_indices(fts) = time_indices(fts.backend, fts.time_indexing, length(fts.times))
 
@@ -578,7 +591,8 @@ function FieldTimeSeries(loc::Tuple{<:LX, <:LY, <:LZ}, grid, times=();
         isnothing(name) && error(ArgumentError("Must provide the keyword argument `name` when `backend=OnDisk()`."))
     end
 
-    return FieldTimeSeries{LX, LY, LZ}(data, grid, backend, boundary_conditions, indices,
+    runtime_backend = build_runtime_backend(backend, grid, loc, indices, times, path, name, time_indexing, boundary_conditions, reader_kw)
+    return FieldTimeSeries{LX, LY, LZ}(data, grid, runtime_backend, boundary_conditions, indices,
                                        times, path, name, time_indexing, reader_kw)
 end
 
@@ -922,7 +936,8 @@ function FieldTimeSeries(file::JLD2.JLDFile, name::String;
 
     fts_path = isnothing(Nparts) ? path : SplitFilePath(part_paths, cumsum(iterations_per_part))
 
-    time_series = FieldTimeSeries{LX, LY, LZ}(data, grid, backend, boundary_conditions, indices,
+    runtime_backend = build_runtime_backend(backend, grid, loc, indices, times, fts_path, name, time_indexing, boundary_conditions, reader_kw)
+    time_series = FieldTimeSeries{LX, LY, LZ}(data, grid, runtime_backend, boundary_conditions, indices,
                                               times, fts_path, name, time_indexing, reader_kw)
 
     if isnothing(Nparts)

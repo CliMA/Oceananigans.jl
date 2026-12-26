@@ -47,7 +47,8 @@ using Oceananigans.OutputReaders:
     time_indices_length,
     new_data,
     UnspecifiedBoundaryConditions,
-    NetCDFPath
+    NetCDFPath,
+    build_runtime_backend
 using Oceananigans.OutputWriters:
     OutputWriters,
     NetCDFWriter,
