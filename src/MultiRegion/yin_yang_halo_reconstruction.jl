@@ -40,25 +40,25 @@ function BoundaryConditions.fill_halo_regions!(field::YinYangField, args::Vararg
     without_boundary_conditions(field.boundary_conditions) && return nothing
     fill_yin_yang_vertical_halos!(field, args...)
     seam_halos(field) || return nothing
-    interpolate_from_other_panel!(field, yin_yang_interpolation(field.grid), all_levels)
+    interpolate_receivers!(field, yin_yang_interpolation(field.grid), all_levels)
     return nothing
 end
 
 """
-    fill_unowned_nodes!(field)
-    fill_unowned_nodes!((u, v))
+    fill_dependent_nodes!(field)
+    fill_dependent_nodes!((u, v))
 
-On a Yin-Yang grid, replace the interior values of `field`, or of the horizontal vector with panel components
-`(u, v)`, at the nodes of each panel that touch no cell the panel owns, with values interpolated from the other
-panel, which owns them. The panels then agree where they overlap, up to the interpolation error, instead of
+On a Yin-Yang grid, replace the values of `field`, or of the horizontal vector with panel components `(u, v)`,
+at the dependent nodes of each panel with values interpolated from the other panel, which owns them. The
+dependent nodes of a panel are its interior nodes that touch no cell the panel owns any part of. The panels then agree where they overlap, up to the interpolation error, instead of
 each carrying its own solution there. Values at nodes that touch an owned cell are unchanged, and so are sums
 weighted by `owned_weights`. Halos are not filled. On other grids, does nothing.
 """
-fill_unowned_nodes!(field) = nothing
+fill_dependent_nodes!(field) = nothing
 
-function fill_unowned_nodes!(field::YinYangField)
+function fill_dependent_nodes!(field::YinYangField)
     seam_halos(field) || return nothing
-    interpolate_from_other_panel!(field, unowned_node_interpolation(field.grid), interior_levels)
+    interpolate_receivers!(field, dependent_node_interpolation(field.grid), interior_levels)
     return nothing
 end
 
@@ -68,7 +68,7 @@ interior_levels(data, field) = 1:size(field, 3)
 
 # Interpolate the receivers of `interpolation` in each panel of `field`, at the vertical indices `levels(data, field)`,
 # from the interior of the other panel.
-function interpolate_from_other_panel!(field, interpolation, levels)
+function interpolate_receivers!(field, interpolation, levels)
     grid = field.grid
     loc = instantiated_location(field)
     table = interpolation_table(interpolation, loc[1], loc[2])
@@ -178,18 +178,18 @@ function BoundaryConditions.fill_halo_regions!((u, v)::Tuple{YinYangXComponent, 
     fill_yin_yang_vertical_halos!(u, args...)
     fill_yin_yang_vertical_halos!(v, args...)
     seam_halos(u) || return nothing
-    interpolate_from_other_panel!((u, v), yin_yang_interpolation(u.grid), all_levels)
+    interpolate_receivers!((u, v), yin_yang_interpolation(u.grid), all_levels)
     return nothing
 end
 
-function fill_unowned_nodes!((u, v)::Tuple{YinYangXComponent, YinYangYComponent})
+function fill_dependent_nodes!((u, v)::Tuple{YinYangXComponent, YinYangYComponent})
     seam_halos(u) || return nothing
-    interpolate_from_other_panel!((u, v), unowned_node_interpolation(u.grid), interior_levels)
+    interpolate_receivers!((u, v), dependent_node_interpolation(u.grid), interior_levels)
     return nothing
 end
 
 # Each component is interpolated from both donor components, at its own location and at the other's
-function interpolate_from_other_panel!((u, v)::Tuple, interpolation, levels)
+function interpolate_receivers!((u, v)::Tuple, interpolation, levels)
     grid = u.grid
     ℓu, ℓv = horizontal_location(u), horizontal_location(v)
     table(ℓ, ℓ′) = interpolation_table(interpolation, ℓ..., ℓ′...)

@@ -148,7 +148,7 @@ adjacent_cells(i, ::Face) = (i - 1, i)
 # The interior nodes at `(ℓx, ℓy)` of a panel whose `Nx × Ny` interior cells have the owned area `fractions`
 # that touch no cell the panel owns any part of. They lie in the region the other panel owns, and changing them
 # changes no sum weighted by the owned area fractions.
-function unowned_nodes(fractions, (ℓx, ℓy))
+function dependent_nodes(fractions, (ℓx, ℓy))
     Nx, Ny = size(fractions)
     owns_part_of(i, j) = 1 ≤ i ≤ Nx && 1 ≤ j ≤ Ny && fractions[i, j] > 0
     touches_owned_cell(i, j) = any(owns_part_of(a, b) for a in adjacent_cells(i, ℓx), b in adjacent_cells(j, ℓy))

@@ -46,7 +46,7 @@ function YinYangInterpolationTable(arch, FT, s, receivers, fractional_indices, ฯ
     return on_architecture(arch, table)
 end
 
-# Tables for receiver nodes of a panel, its halo nodes or its unowned interior nodes: scalars at the four horizontal
+# Tables for receiver nodes of a panel, its halo nodes or its dependent nodes: scalars at the four horizontal
 # locations, and each horizontal velocity component from the location of the other. The tables of receivers at the
 # same location list the same receivers in the same order.
 struct YinYangInterpolation{T}
@@ -79,11 +79,11 @@ YinYangInterpolation(arch, FT, faces, halo, s) =
 # The tables that interpolate the interior nodes of a panel that touch no cell it owns from the other panel. The
 # donors exclude the nodes the other panel receives, so that the result does not depend on which panel is filled
 # first: near the dividing curve the stencils shift off center, still bracketing the receiver.
-function unowned_node_interpolation(arch, FT, faces, s)
+function dependent_node_interpolation(arch, FT, faces, s)
     fractions = owned_cell_fractions(faces...)
-    receivers(interior_size, faces, location) = unowned_nodes(fractions, location)
+    receivers(interior_size, faces, location) = dependent_nodes(fractions, location)
     function allowed_donors(location)
-        received = Set(unowned_nodes(fractions, location))
+        received = Set(dependent_nodes(fractions, location))
         return (i, j) -> !((i, j) in received)
     end
     return interpolation_tables(receivers, arch, FT, faces, s; allowed_donors, max_shift = s รท 2 - 1)
