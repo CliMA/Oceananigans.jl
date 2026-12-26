@@ -19,7 +19,7 @@ using Oceananigans.Operators: ℑxᶜᵃᵃ, ℑxᶠᵃᵃ,
                               Ay⁻¹ᶠᶜᶜ, Ax⁻¹ᶜᶠᶜ,
                               Ax_qᶠᶜᶜ, Ay_qᶜᶠᶜ,
                               vorticity_flux_xᶠᶜᶜ, vorticity_flux_yᶜᶠᶜ
-using Oceananigans.Utils: SIGNATURES
+using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 """
     AbstractRotation{S}

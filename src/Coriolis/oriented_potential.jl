@@ -26,23 +26,39 @@ end
 
 # TODO: complete the reference (authors, volume, DOI) once the paper is submitted
 """
-    OrientedPotential(grid; formulation = :simplified, schedule = TimeInterval(1day), filter_width = 6, adjustment_time = 5day)
+$(SIGNATURES)
 
-Coriolis scheme for the C grid that conserves energy, is consistent with the potential vorticity, and rotates the grid-scale
-velocities that the four-point average of `EnergyConserving` does not see. The Coriolis term is the four-point average plus the
-gradient of a Coriolis pressure and the rotated gradient of a Coriolis streamfunction, the oriented potentials, computed from the
-circulation and the divergence with weights oriented by the thermal-wind shear of each column (Silvestri et al., 2026).
+Energy-conserving Coriolis scheme for the C grid that also rotates grid-scale velocities.
+
+On the C grid, the Coriolis term at a velocity point uses the average of the four surrounding values of the other velocity
+component, as in `EnergyConserving`. This average vanishes for velocities that alternate in sign from cell to cell, which
+therefore feel no Coriolis force. `OrientedPotential` adds to the four-point averages `v̄` and `ū` the gradient of a
+Coriolis pressure `Π` and the rotated gradient of a Coriolis streamfunction `Ψ`:
+
+    x-component:  - f v̄ - (∂x Π - ∂y Ψ)
+    y-component:  + f ū - (∂y Π + ∂x Ψ)
+
+`Π` is a weighted sum of `f` times the circulation around the 16 nearest cell corners.
+`Ψ` is `f` times a weighted sum of the divergence in the 16 nearest cells.
+The weights are built from third differences, `(1, -3, 3, -1)`, so that the potentials act
+mostly at the grid scale. Both potentials use the same weights with opposite signs, so that together they do no work. The scheme
+is also consistent with the potential vorticity (Silvestri et al., 2026).
+
+A third difference changes sign when its direction is reversed, so the weights need an orientation: a pair of signs `(ςˣ, ςʸ)` in
+each column, given by the direction of the thermal-wind shear between the surface and the bottom. The orientation follows the
+shear as the flow evolves: new signs are computed on a `schedule`, and the orientation relaxes towards them.
 
 Keyword arguments
 =================
 
-- `formulation`: weights of the potentials, `:simplified`, with the profile `(1, 3, 3, 1)` across the lines, or
-  `:complete_weights`, with profiles that depend on the aspect ratio of the cell and an even part. Default: `:complete_weights`.
-- `schedule`: at which the scheme computes the new signs `(ςˣ, ςʸ)` towards which the orientation relaxes.
-  Default: `TimeInterval(1day)`. A clock in dates needs a `TimeInterval` of a `Dates.Period`. With
-  `schedule = nothing` the orientation is not updated.
-- `filter_width`: standard deviation, in cells, of the filter applied to the shear that sets the signs. Default: 6.
-- `adjustment_time`: e-folding time `τ`, in seconds, of the approach of the orientation to new signs. Default: `5day`.
+- `formulation`: weights of the potentials. `:simplified` uses the profile `(1, 3, 3, 1)` in the direction perpendicular to
+  the third difference. `:complete_weights` uses a profile that depends on the aspect ratio of the cell, and adds a symmetric
+  part to the weights of nearly square cells. Default: `:complete_weights`.
+- `schedule`: when to compute the new signs towards which the orientation relaxes. A clock in dates needs a `TimeInterval` of
+  a `Dates.Period`. With `schedule = nothing` the orientation is not updated. Default: `TimeInterval(1day)`.
+- `filter_width`: standard deviation, in cells, of the horizontal filter applied to the shear before its signs are computed.
+  Default: 6.
+- `adjustment_time`: e-folding time, in seconds, of the relaxation of the orientation towards new signs. Default: `5day`.
 
 The oriented potentials are computed by a `HydrostaticFreeSurfaceModel`. The grid must have two horizontal directions and halos
 of at least three cells along them.
@@ -129,7 +145,7 @@ end
 end
 
 """
-    compute_coriolis_auxiliary_fields!(coriolis, model)
+$(TYPEDSIGNATURES)
 
 Compute the fields that the Coriolis term reads from the velocities of the current stage, before the momentum tendencies.
 """
