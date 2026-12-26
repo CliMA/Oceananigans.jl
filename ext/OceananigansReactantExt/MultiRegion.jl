@@ -66,7 +66,8 @@ function Oceananigans.MultiRegion.YinYangGrid(arch::ShardedDistributed,
     grid = YinYangGrid(CPU(), FT; kwargs...)
     c = grid.connectivity
     masks = YinYangMasks(shard_property(arch, c.masks.cell_weights))
-    connectivity = YinYangConnectivity(c.overlap, c.core_size, c.stencil_width, masks, replicate(arch, c.interpolation))
+    connectivity = YinYangConnectivity(c.overlap, c.core_size, c.stencil_width, masks,
+                                       replicate(arch, c.interpolation), replicate(arch, c.dependent_interpolation))
     panels = MultiRegionObject(Tuple(shard_panel(arch, getregion(grid, r)) for r in 1:2))
     return MultiRegionGrid{FT, topology(grid)..., typeof(getregion(panels, 1).z)}(arch, YinYangPartition(), connectivity, panels)
 end

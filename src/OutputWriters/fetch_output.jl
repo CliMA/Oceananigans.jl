@@ -35,9 +35,43 @@ convert_output(output::AbstractArray, writer::AbstractOutputWriter) = convert_ou
 convert_output(outputs::NamedTuple, writer) =
     NamedTuple(name => convert_output(outputs[name], writer) for name in keys(outputs))
 
+# Converting to a smaller element type before the copy transfers less data
+function copy_to_host!(host_array, gpu_array)
+    FT = eltype(host_array)
+
+    if sizeof(FT) < sizeof(eltype(gpu_array))
+        converted = similar(gpu_array, FT)
+        converted .= gpu_array
+        copyto!(host_array, converted)
+    else
+        copyto!(host_array, gpu_array)
+    end
+
+    return host_array
+end
+
+convert_output(output, fetched, writer) = convert_output(fetched, writer)
+
+convert_output(output, fetched::AbstractArray, writer::AbstractOutputWriter) =
+    convert_output(architecture(fetched), output, fetched, writer)
+
+convert_output(arch, output, fetched, writer) = convert_output(fetched, writer)
+
+# Refilling the buffer is safe because `write_output!` first waits for the previous write to finish
+function convert_output(::GPU, output, fetched, writer)
+    buffer = get(writer.host_buffers, output, nothing)
+
+    if isnothing(buffer) || size(buffer) != size(fetched)
+        buffer = writer.array_type(undef, size(fetched)...)
+        writer.host_buffers[output] = buffer
+    end
+
+    return copy_to_host!(buffer, fetched)
+end
+
 function fetch_and_convert_output(output, model, writer)
     fetched = fetch_output(output, model)
-    return convert_output(fetched, writer)
+    return convert_output(output, fetched, writer)
 end
 
 fetch_and_convert_output(output::ConstantFields, model, writer) = output[1, 1, 1]

@@ -6,7 +6,8 @@ using Oceananigans.Grids: total_extent, with_halo, ColumnEnsembleSize, inactive_
                           xspacings, yspacings, zspacings,
                           xnode, ynode, znode, λnode, φnode,
                           λspacings, φspacings
-using Oceananigans.OrthogonalSphericalShellGrids: RotatedLatitudeLongitudeGrid, ConformalCubedSpherePanelGrid, rotate_coordinates
+using Oceananigans.OrthogonalSphericalShellGrids: RotatedLatitudeLongitudeGrid, ConformalCubedSpherePanelGrid, rotate_coordinates,
+                                                 rotated_basis_angle
 using Oceananigans.Operators: Δx, Δy, Δz, Δλ, Δφ, Ax, Ay, Az, volume
 using Oceananigans.Operators: Δxᶠᶜᵃ, Δxᶜᶠᵃ, Δxᶠᶠᵃ, Δxᶜᶜᵃ, Δyᶠᶜᵃ, Δyᶜᶠᵃ, Azᶠᶜᵃ, Azᶜᶠᵃ, Azᶠᶠᵃ, Azᶜᶜᵃ
 
@@ -1320,6 +1321,12 @@ end
             λᴺ, φᴺ = rotate_coordinates(0, 90, 70, 55)
             @test λᴺ ≈ 70
             @test φᴺ ≈ 55
+
+            # Kernels pass coordinates of the grid's float type and the pole as the user gave it
+            for FT in float_types
+                @test @inferred(rotate_coordinates(FT(10), FT(20), 70, 55)) isa Tuple{FT, FT}
+                @test @inferred(rotated_basis_angle(FT(10), FT(20), 70, 55)) isa FT
+            end
         end
 
         @testset "RotatedLatitudeLongitudeGrid respects north_pole argument" begin
@@ -1335,6 +1342,17 @@ end
 
             @test_throws ArgumentError RotatedLatitudeLongitudeGrid(north_pole=(0, 91); test_kw...)
             @test_throws ArgumentError RotatedLatitudeLongitudeGrid(north_pole=(0, -1); test_kw...)
+        end
+
+        @testset "Angular spacings on an OrthogonalSphericalShellGrid" begin
+            # With its pole at the geographic north pole, the grid has constant angular spacings
+            grid = RotatedLatitudeLongitudeGrid(size=(6, 5, 1), longitude=(0, 60), latitude=(-20, 30), z=(0, 1),
+                                                north_pole=(0, 90), topology=(Bounded, Bounded, Bounded))
+
+            for ℓx in (Center(), Face()), ℓy in (Center(), Face())
+                @test λspacings(grid, ℓx, ℓy, Center())[3, 3, 1] ≈ 10
+                @test φspacings(grid, ℓx, ℓy, Center())[3, 3, 1] ≈ 10
+            end
         end
 
         for arch in archs

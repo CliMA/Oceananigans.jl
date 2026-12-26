@@ -437,3 +437,123 @@ end
 
     @test derivative ≈ finite_difference rtol=1e-6
 end
+
+#####
+##### FFT-based Poisson solver
+#####
+
+function fft_poisson_objective(ϕ, solver, b, c)
+    solver.storage .= b
+    solve!(ϕ, solver)
+    return sum(interior(ϕ) .* c)
+end
+
+function nonhydrostatic_objective(model, b₀, Δt, Nt)
+    interior(model.tracers.b) .= b₀
+    set!(model, u=0, v=0, w=0)
+    reset!(model.clock)
+    for _ in 1:Nt
+        time_step!(model, Δt)
+    end
+    return sum(abs2, interior(model.velocities.w))
+end
+
+@testset "Enzyme + FFT-based Poisson solver" begin
+    using Oceananigans.Solvers: FFTBasedPoissonSolver, solve!
+    using Random: Xoshiro
+
+    rng = Xoshiro(42)
+
+    for topo in ((Periodic, Periodic, Periodic), (Periodic, Periodic, Bounded), (Bounded, Periodic, Bounded))
+        @info "Testing Enzyme through the FFT Poisson solve on $topo..."
+        grid = RectilinearGrid(CPU(); topology=topo, size=(8, 6, 4), extent=(1, 2, 3))
+        solver = FFTBasedPoissonSolver(grid)
+        ϕ = CenterField(grid)
+        b = randn(rng, size(grid)...)
+        c = randn(rng, size(grid)...)
+
+        db = zero(b)
+        autodiff(set_runtime_activity(Reverse), fft_poisson_objective, Active,
+                 Duplicated(ϕ, Enzyme.make_zero(ϕ)), Duplicated(solver, Enzyme.make_zero(solver)),
+                 Duplicated(b, db), Const(c))
+
+        δ = randn(rng, size(b)...)
+        ε = 1e-6
+        Jp = fft_poisson_objective(ϕ, solver, b .+ ε .* δ, c)
+        Jm = fft_poisson_objective(ϕ, solver, b .- ε .* δ, c)
+        fd = (Jp - Jm) / 2ε
+        @test isapprox(sum(db .* δ), fd; rtol=1e-6)
+    end
+
+    @info "Testing Enzyme through NonhydrostaticModel time steps..."
+    grid = RectilinearGrid(CPU(); topology=(Periodic, Periodic, Bounded), size=(8, 8, 8), extent=(1, 1, 1))
+    model = NonhydrostaticModel(grid; tracers=:b, buoyancy=BuoyancyTracer(), advection=Centered())
+    z = znodes(grid, Center())
+    b₀ = [1e-2 * z[k] + 1e-3 * randn(rng) for i in 1:8, j in 1:8, k in 1:8]
+    Δt, Nt = 0.01, 3
+
+    db₀ = zero(b₀)
+    autodiff(set_runtime_activity(Reverse), nonhydrostatic_objective, Active,
+             Duplicated(model, Enzyme.make_zero(model)), Duplicated(b₀, db₀), Const(Δt), Const(Nt))
+
+    δ = randn(rng, size(b₀)...)
+    ε = 1e-6
+    fd = (nonhydrostatic_objective(model, b₀ .+ ε .* δ, Δt, Nt) -
+          nonhydrostatic_objective(model, b₀ .- ε .* δ, Δt, Nt)) / 2ε
+    @test isapprox(sum(db₀ .* δ), fd; rtol=1e-5)
+end
+
+@testset "Enzyme forward mode + FFT-based Poisson solver" begin
+    using Oceananigans.Solvers: FFTBasedPoissonSolver, solve!
+    using Random: Xoshiro
+
+    rng = Xoshiro(43)
+
+    for topo in ((Periodic, Periodic, Periodic), (Periodic, Periodic, Bounded), (Bounded, Periodic, Bounded))
+        grid = RectilinearGrid(CPU(); topology=topo, size=(8, 6, 4), extent=(1, 2, 3))
+        solver = FFTBasedPoissonSolver(grid)
+        ϕ = CenterField(grid)
+        b = randn(rng, size(grid)...)
+        c = randn(rng, size(grid)...)
+        δ₁ = randn(rng, size(b)...)
+        δ₂ = randn(rng, size(b)...)
+
+        ε = 1e-6
+        fd(δ) = (fft_poisson_objective(ϕ, solver, b .+ ε .* δ, c) - fft_poisson_objective(ϕ, solver, b .- ε .* δ, c)) / 2ε
+        fd₁ = fd(δ₁)
+        fd₂ = fd(δ₂)
+
+        tangent = autodiff(set_runtime_activity(Forward), fft_poisson_objective, Duplicated,
+                           Duplicated(ϕ, Enzyme.make_zero(ϕ)), Duplicated(solver, Enzyme.make_zero(solver)),
+                           Duplicated(b, copy(δ₁)), Const(c))
+        @test isapprox(only(tangent), fd₁; rtol=1e-6)
+
+        tangents = autodiff(set_runtime_activity(Forward), fft_poisson_objective, BatchDuplicated,
+                            BatchDuplicated(ϕ, (Enzyme.make_zero(ϕ), Enzyme.make_zero(ϕ))),
+                            BatchDuplicated(solver, (Enzyme.make_zero(solver), Enzyme.make_zero(solver))),
+                            BatchDuplicated(b, (copy(δ₁), copy(δ₂))), Const(c))
+        t₁, t₂ = values(only(tangents))
+        @test isapprox(t₁, fd₁; rtol=1e-6)
+        @test isapprox(t₂, fd₂; rtol=1e-6)
+    end
+
+    grid = RectilinearGrid(CPU(); topology=(Periodic, Periodic, Bounded), size=(8, 8, 8), extent=(1, 1, 1))
+    model = NonhydrostaticModel(grid; tracers=:b, buoyancy=BuoyancyTracer(), advection=Centered())
+    z = znodes(grid, Center())
+    b₀ = [1e-2 * z[k] + 1e-3 * randn(rng) for i in 1:8, j in 1:8, k in 1:8]
+    Δt, Nt = 0.01, 3
+    δ₁ = randn(rng, size(b₀)...)
+    δ₂ = randn(rng, size(b₀)...)
+
+    ε = 1e-6
+    fd(δ) = (nonhydrostatic_objective(model, b₀ .+ ε .* δ, Δt, Nt) - nonhydrostatic_objective(model, b₀ .- ε .* δ, Δt, Nt)) / 2ε
+    fd₁ = fd(δ₁)
+    fd₂ = fd(δ₂)
+
+    tangents = autodiff(set_runtime_activity(Forward), nonhydrostatic_objective, BatchDuplicated,
+                        BatchDuplicated(model, (Enzyme.make_zero(model), Enzyme.make_zero(model))),
+                        BatchDuplicated(b₀, (copy(δ₁), copy(δ₂))), Const(Δt), Const(Nt))
+    t₁, t₂ = values(only(tangents))
+    @test isapprox(t₁, fd₁; rtol=1e-5)
+    @test isapprox(t₂, fd₂; rtol=1e-5)
+end

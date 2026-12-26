@@ -27,6 +27,7 @@ using Oceananigans.BoundaryConditions: regularize_field_boundary_conditions
 using Oceananigans.Models.NonhydrostaticModels: solve_for_pressure!
 
 using Oceananigans.DistributedComputations: NCCLDistributed
+using Oceananigans.Solvers: ConjugateGradientPoissonSolver, DiagonallyDominantPreconditioner, fft_poisson_solver
 
 function random_divergent_source_term(grid::DistributedGrid)
     arch = architecture(grid)
@@ -226,6 +227,61 @@ end
     for ranks in ((4, 1, 1), (1, 4, 1), (2, 2, 1))
         @info "  Testing NCCL async halo overlap, $ranks ranks..."
         @test test_nccl_halo_neighbor_values((44, 44, 8), ranks, (Periodic, Periodic, Bounded); async=true)
+    end
+end
+
+#####
+##### Reductions
+#####
+
+@testset "NCCL reductions of device arrays" begin
+    arch = NCCLDistributed(GPU(); partition=Partition(4, 1, 1))
+    rank = arch.local_rank
+    Nranks = MPI.Comm_size(arch.communicator)
+
+    for FT in (Float32, Float64, Int64)
+        x = CuArray(FT[rank + 1, 2rank])
+        @test Array(Oceananigans.DistributedComputations.all_reduce!(+, copy(x), arch)) == FT[sum(1:Nranks), Nranks * (Nranks - 1)]
+        @test Array(Oceananigans.DistributedComputations.all_reduce!(max, copy(x), arch)) == FT[Nranks, 2(Nranks - 1)]
+        @test Array(Oceananigans.DistributedComputations.all_reduce!(min, copy(x), arch)) == FT[1, 0]
+    end
+
+    # Reductions that NCCL does not support are staged through the host.
+    @test Array(Oceananigans.DistributedComputations.all_reduce!(|, CuArray([rank == 0, false]), arch)) == [true, false]
+
+    grid = RectilinearGrid(arch, size=(16, 4, 2), extent=(1, 1, 1))
+    c = CenterField(grid)
+    set!(c, rank + 1)
+    @test sum(c) == 4 * 4 * 2 * sum(1:Nranks)
+    @test maximum(c) == Nranks
+
+    d = CenterField(grid)
+    set!(d, 2)
+    r = Oceananigans.Fields.dot!(on_architecture(GPU(), zeros(1)), c, d)
+    @test r isa CuArray
+    @test Array(r) == [2 * 4 * 4 * 2 * sum(1:Nranks)]
+end
+
+function nccl_conjugate_gradient_poisson_solution(grid_points, ranks, topo, preconditioner_type)
+    arch = NCCLDistributed(GPU(); partition=Partition(ranks...))
+    grid = RectilinearGrid(arch; topology=topo, size=grid_points, x=(0, 2π), y=(0, 2π), z=(0, 2π))
+
+    preconditioner = preconditioner_type == :fft ? fft_poisson_solver(grid) : DiagonallyDominantPreconditioner()
+    solver = ConjugateGradientPoissonSolver(grid; preconditioner, reltol=eps(eltype(grid)), abstol=eps(eltype(grid)), maxiter=10_000)
+
+    ϕ   = CenterField(grid)
+    ∇²ϕ = CenterField(grid)
+    R, U = random_divergent_source_term(grid)
+    solve_for_pressure!(ϕ, solver, nothing, U, 1)
+    compute_∇²!(∇²ϕ, ϕ, arch, grid)
+
+    return Array(interior(∇²ϕ)) ≈ Array(R)
+end
+
+@testset "NCCL distributed conjugate gradient Poisson solver" begin
+    for preconditioner_type in (:diagonally_dominant, :fft), ranks in ((4, 1, 1), (2, 2, 1))
+        @info "  Testing NCCL CG Poisson solver [$preconditioner_type] with $ranks ranks..."
+        @test nccl_conjugate_gradient_poisson_solution((16, 16, 8), ranks, (Bounded, Bounded, Bounded), preconditioner_type)
     end
 end
 

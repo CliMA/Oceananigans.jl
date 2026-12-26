@@ -617,6 +617,70 @@ end
     end
 end
 
+@testset "ZarrWriter [chunks]" begin
+    for arch in archs
+        grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1), topology=(Periodic, Periodic, Bounded))
+        model = NonhydrostaticModel(grid; tracers=:c)
+        set!(model, u=(x, y, z) -> sin(2π * x) * z, c=(x, y, z) -> z)
+
+        dir = mktempdir()
+        u = model.velocities.u
+        c̄ = Average(model.tracers.c, dims=(1, 2))
+        writer(filename, chunks, outputs=(; u, c̄); overwrite_files=true) = ZarrWriter(model, outputs; filename, dir, chunks, overwrite_files,
+                                                                                     schedule=IterationInterval(1))
+
+        function stored_chunks(filename, chunks, outputs=(; u, c̄))
+            Oceananigans.initialize!(writer(filename, chunks, outputs), model)
+            store = Zarr.zopen(joinpath(dir, filename * ".zarr"))
+            return Tuple(store[name].metadata.chunks for name in ("time", string.(keys(outputs))...))
+        end
+
+        @test stored_chunks("default", nothing) == ((1,), (4, 4, 4, 1), (4, 1))
+        @test stored_chunks("time", (; time=4)) == ((4,), (4, 4, 4, 4), (4, 4))
+        @test stored_chunks("space_time", (; x=2, z=2, time=4)) == ((4,), (2, 4, 2, 4), (2, 4))
+        @test stored_chunks("rank", (2, 2, 2), (; u)) == ((1,), (2, 2, 2, 1))
+        @test stored_chunks("rank_plus_one", (2, 2, 2, 4), (; u)) == ((4,), (2, 2, 2, 4))
+
+        @test_throws ArgumentError writer("mixed", (2, 2, 2))
+        @test_throws ArgumentError writer("mixed", (2, 2, 2, 4))
+        @test_throws ArgumentError writer("bad", (; time=0))
+        @test_throws ArgumentError writer("bad", (; time=-1))
+        @test_throws ArgumentError writer("bad", (; time=3.14))
+        @test_throws ArgumentError writer("bad", (; w=2))
+
+        # 11 output times in chunks of 4: two full chunks and a partial one
+        simulation = Simulation(model; Δt=0.01, stop_iteration=10, verbose=false)
+        simulation.output_writers[:chunked] = writer("chunked", (; time=4))
+        simulation.output_writers[:reference] = writer("reference", nothing)
+        run!(simulation)
+
+        for name in ("time", "u", "c̄")
+            @test length(filter(!startswith("."), readdir(joinpath(dir, "chunked.zarr", name)))) == 3
+        end
+
+        # Appending fills the partial chunk and opens a new one; an existing store keeps its chunks
+        simulation = Simulation(model; Δt=0.01, stop_iteration=13, verbose=false)
+        simulation.output_writers[:chunked] = writer("chunked", nothing; overwrite_files=false)
+        simulation.output_writers[:reference] = writer("reference", nothing; overwrite_files=false)
+        run!(simulation)
+
+        chunked = Zarr.zopen(joinpath(dir, "chunked.zarr"))
+        reference = Zarr.zopen(joinpath(dir, "reference.zarr"))
+        @test chunked["u"].metadata.chunks[end] == 4
+        @test length(chunked["time"]) == 14
+        @test chunked["time"][:] == reference["time"][:]
+        @test chunked["u"][:, :, :, :] == reference["u"][:, :, :, :]
+        @test chunked["c̄"][:, :] == reference["c̄"][:, :]
+
+        u_chunked = FieldTimeSeries(joinpath(dir, "chunked.zarr"), "u")
+        u_reference = FieldTimeSeries(joinpath(dir, "reference.zarr"), "u")
+        @test u_chunked.times == u_reference.times
+        @test Array(interior(u_chunked)) == Array(interior(u_reference))
+
+        rm(dir; recursive=true)
+    end
+end
+
 #####
 ##### Alternative stores: DictStore and ZipStore
 #####
@@ -951,5 +1015,9 @@ end
 @testset "ZarrWriter [asynchronous output]" begin
     for arch in archs
         test_asynchronous_output(ZarrWriter, arch)
+
+        for FT in (Float32, Float64)
+            test_output_buffer_reuse(ZarrWriter, arch, FT)
+        end
     end
 end
