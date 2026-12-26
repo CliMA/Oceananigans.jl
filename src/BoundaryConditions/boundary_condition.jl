@@ -60,8 +60,6 @@ end
 
 # Convenience constructors for boundary condition passing classification types
 BoundaryCondition(Classification::Type, args...; kwargs...) = BoundaryCondition(Classification(), args...; kwargs...)
-BoundaryCondition(::Type{NormalFlow}, args...; kwargs...)   = BoundaryCondition(NormalFlow(nothing), args...; kwargs...)
-BoundaryCondition(::Type{Value}, args...; kwargs...)        = BoundaryCondition(Value(nothing),      args...; kwargs...)
 
 # Adapt boundary condition struct to be GPU friendly and passable to GPU kernels.
 Adapt.adapt_structure(to, b::BoundaryCondition) =

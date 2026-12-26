@@ -9,7 +9,6 @@ using Oceananigans.Grids: Bounded, Flat
 using Oceananigans.Models: validate_tracer_advection
 using Oceananigans.TimeSteppers: TimeSteppers
 using Oceananigans.TurbulenceClosures: AbstractTurbulenceClosure, compute_closure_fields!, ∂ⱼ_τ₁ⱼ, ∂ⱼ_τ₂ⱼ, ∇_dot_qᶜ
-using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: CATKEVDArray
 
 #####
 ##### Implements a "single column model mode" for HydrostaticFreeSurfaceModel
@@ -20,8 +19,6 @@ const SingleColumnGrid = AbstractGrid{<:AbstractFloat, <:Flat, <:Flat, <:Bounded
 #####
 ##### Model constructor utils
 #####
-
-PressureField(arch, ::SingleColumnGrid) = (pHY′ = nothing,)
 
 Models.materialize_free_surface(::ExplicitFreeSurface{Nothing}, velocities,                 ::SingleColumnGrid, bcs) = nothing
 Models.materialize_free_surface(::ImplicitFreeSurface{Nothing}, velocities,                 ::SingleColumnGrid, bcs) = nothing
@@ -112,22 +109,6 @@ end
 @inline function TimeSteppers.time_discretization(closure_array::AbstractArray)
     first_closure = @allowscalar first(closure_array) # assumes all closures have same time-discretization
     return TimeSteppers.time_discretization(first_closure)
-end
-
-#####
-##### CATKEVerticalDiffusivity helpers
-#####
-
-@inline Oceananigans.tracer_tendency_kernel_function(model::HydrostaticFreeSurfaceModel, closure::CATKEVDArray, ::Val{:e}) =
-    hydrostatic_turbulent_kinetic_energy_tendency
-
-@inline function hydrostatic_turbulent_kinetic_energy_tendency(i, j, k, grid::SingleColumnGrid,
-                                                               val_tracer_index::Val{tracer_index},
-                                                               advection,
-                                                               closure_array::CATKEVDArray, args...) where tracer_index
-
-    @inbounds closure = closure_array[i, j]
-    return hydrostatic_turbulent_kinetic_energy_tendency(i, j, k, grid, val_tracer_index, advection, closure, args...)
 end
 
 #####

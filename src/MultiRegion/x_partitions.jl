@@ -32,7 +32,7 @@ end
 function partition_topology(p::XPartition, grid)
     TX, TY, TZ = topology(grid)
 
-    return Tuple(((TX == Periodic ? TwoSided{Connected, Connected} : insert_connected_topology(TX, length(p), i)), TY, TZ) for i in 1:length(p))
+    return Tuple((insert_connected_topology(TX, length(p), i), TY, TZ) for i in 1:length(p))
 end
 
 divide_direction(x::Tuple, p::EqualXPartition) =
@@ -92,28 +92,6 @@ function reconstruct_extent(mrg, p::XPartition)
     return (; x, y, z)
 end
 
-const FunctionMRO    = MultiRegionObject{<:Tuple{T, Vararg{T}}} where T<:Function
-const ArrayMRO{T, N} = MultiRegionObject{<:Tuple{A, Vararg{A}}} where A<:AbstractArray{T, N} where {T, N}
-
-reconstruct_global_array(ma::FunctionMRO, args...) = ma.regional_objects[1]
-
-function reconstruct_global_array(ma::ArrayMRO{T, N}, p::EqualXPartition, arch) where {T, N}
-    local_size = size(first(ma.regional_objects))
-    global_Nx  = local_size[1] * length(p)
-    idxs = default_indices(length(local_size))
-    arr_out = zeros(eltype(first(ma.regional_objects)), global_Nx, local_size[2:end]...)
-
-    n = local_size[1]
-
-    for r = 1:length(p)
-        init = Int(n * (r - 1) + 1)
-        fin  = Int(n * r)
-        arr_out[init:fin, idxs[2:end]...] .= on_architecture(CPU(), ma[r])[1:fin-init+1, idxs[2:end]...]
-    end
-
-    return on_architecture(arch, arr_out)
-end
-
 function compact_data!(global_field, global_grid, data::MultiRegionObject, p::EqualXPartition)
     Nx = size(global_grid)[1]
     n = Nx / length(p)
@@ -127,20 +105,4 @@ function compact_data!(global_field, global_grid, data::MultiRegionObject, p::Eq
     fill_halo_regions!(global_field)
 
     return nothing
-end
-
-#####
-##### Boundary-specific Utils
-#####
-
-const XPartitionConnectivity = Union{RegionalConnectivity{East, West}, RegionalConnectivity{West, East}}
-
-####
-#### Global index flattening
-####
-
-@inline function displaced_xy_index(i, j, grid, region, p::XPartition)
-    i′ = i + grid.Nx * (region - 1)
-    t  = i′ + (j - 1) * grid.Nx * length(p)
-    return t
 end

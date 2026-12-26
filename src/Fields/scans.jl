@@ -238,9 +238,6 @@ struct Reverse end
 Base.accumulate!(op, B::Field, A::AbstractField; dims::Integer) =
     directional_accumulate!(op, B, A, dims, Forward())
 
-reverse_accumulate!(op, B::Field, A::AbstractField; dims::Integer) =
-    directional_accumulate!(op, B, A, dims, Reverse())
-
 function Base.cumsum!(B::Field, A::AbstractField; dims, condition=nothing, mask=get_neutral_mask(Base.sum!))
     Ac = condition_operand(A, condition, mask)
     return directional_accumulate!(Base.add_sum, B, Ac, dims, Forward())

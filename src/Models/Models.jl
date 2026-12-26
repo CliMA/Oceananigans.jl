@@ -246,15 +246,12 @@ Diagnostics.default_nan_checker(::OnlyParticleTrackingModel) = nothing
 
 # Extend output writer functionality to custom Oceananigans.Models
 
-OutputWriters.default_included_properties(::NonhydrostaticModel) = [:coriolis, :buoyancy, :closure]
-OutputWriters.default_included_properties(::HydrostaticFreeSurfaceModel) = [:coriolis, :buoyancy, :closure]
+OutputWriters.default_included_properties(::Union{NonhydrostaticModel, HydrostaticFreeSurfaceModel}) = [:coriolis, :buoyancy, :closure]
 OutputWriters.default_included_properties(::ShallowWaterModel) = [:coriolis, :closure]
 
 OutputWriters.checkpointer_address(::ShallowWaterModel) = "ShallowWaterModel"
 OutputWriters.checkpointer_address(::NonhydrostaticModel) = "NonhydrostaticModel"
 OutputWriters.checkpointer_address(::HydrostaticFreeSurfaceModel) = "HydrostaticFreeSurfaceModel"
-
-OutputWriters.default_included_properties(::OceananigansModels) = Symbol[]
 
 # Specialized output attributes for velocity and tracer fields
 include("output_attributes.jl")

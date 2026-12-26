@@ -184,21 +184,9 @@ function partition(A::AbstractArray, arch::Distributed, local_size)
     nx = nxs[ri]
     ny = nys[rj]
     nz = nzs[1]
-    # @assert (nx, ny, nz) == local_size
 
-    up_to = nxs[1:ri-1]
-    including = nxs[1:ri]
-    i₁ = sum(up_to) + 1
-    i₂ = sum(including)
-
-    up_to = nys[1:rj-1]
-    including = nys[1:rj]
-    j₁ = sum(up_to) + 1
-    j₂ = sum(including)
-
-    ii = UnitRange(i₁, i₂)
-    jj = UnitRange(j₁, j₂)
-    kk = 1:nz # no partitioning in z
+    ii = sum(nxs[1:ri-1])+1:sum(nxs[1:ri])
+    jj = sum(nys[1:rj-1])+1:sum(nys[1:rj])
 
     # TODO: undo this toxic assumption that all 2D arrays span x, y.
     if dims == 2
@@ -240,17 +228,15 @@ function construct_global_array(c_local::AbstractArray, arch::Distributed, n)
 
         c_global[1 + sum(nx[1:ri-1]) : sum(nx[1:ri]),
                  1 + sum(ny[1:rj-1]) : sum(ny[1:rj])] .= c_local[1:nx[ri], 1:ny[rj]]
-
-        MPI.Allreduce!(c_global, +, arch.communicator)
     else
         c_global = zeros(eltype(c_local), Nx, Ny, Nz)
 
         c_global[1 + sum(nx[1:ri-1]) : sum(nx[1:ri]),
                  1 + sum(ny[1:rj-1]) : sum(ny[1:rj]),
                  1:Nz] .= c_local[1:nx[ri], 1:ny[rj], 1:Nz]
-
-        MPI.Allreduce!(c_global, +, arch.communicator)
     end
+
+    MPI.Allreduce!(c_global, +, arch.communicator)
 
     return on_architecture(child_architecture(arch), c_global)
 end

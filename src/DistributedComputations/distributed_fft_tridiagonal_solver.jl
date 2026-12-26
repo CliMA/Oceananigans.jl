@@ -1,7 +1,7 @@
 using Statistics: mean
 
 using Oceananigans.Grids: XDirection, YDirection, ZDirection, stretched_dimensions
-using Oceananigans.Operators: V⁻¹ᶜᶜᶜ, Δxᶜᶜᶜ, Δxᶠᵃᵃ, Δyᵃᶠᵃ, Δyᶜᶜᶜ, Δzᵃᵃᶠ, Δzᶜᶜᶜ
+using Oceananigans.Operators: V⁻¹ᶜᶜᶜ, Δxᶜᶜᶜ, Δyᶜᶜᶜ, Δzᶜᶜᶜ
 using Oceananigans.Solvers: BatchedTridiagonalSolver,
                             HomogeneousNeumannFormulation,
                             XTridiagonalSolver,
@@ -31,10 +31,6 @@ const ZStretchedDistributedSolver = DistributedFourierTridiagonalPoissonSolver{<
 
 Architectures.architecture(solver::DistributedFourierTridiagonalPoissonSolver) =
     architecture(solver.global_grid)
-
-@inline Δξᶠ(i, grid, ::Val{1}) = Δxᶠᵃᵃ(i, 1, 1, grid)
-@inline Δξᶠ(j, grid, ::Val{2}) = Δyᵃᶠᵃ(1, j, 1, grid)
-@inline Δξᶠ(k, grid, ::Val{3}) = Δzᵃᵃᶠ(1, 1, k, grid)
 
 """
 $(SIGNATURES)
@@ -261,7 +257,6 @@ function DistributedFourierTridiagonalPoissonSolver(global_grid, local_grid, pla
     plan = (; forward, backward)
 
     # Storage space for right hand side of Poisson equation
-    T = complex(eltype(grid))
     source_term = zeros(T, size(grid)...)
     source_term = on_architecture(arch, source_term)
 

@@ -9,14 +9,9 @@ using Dates: Dates, AbstractTime, Period, Nanosecond
 
 @inline seconds_to_nanosecond(seconds::Number) = Nanosecond(round(Int, seconds * 1e9))
 @inline seconds_to_nanosecond(period::Period) = convert(Nanosecond, period)
-@inline seconds_to_nanosecond(ns::Nanosecond) = ns
 
 @inline period_to_seconds(seconds::Number) = float(seconds)
 @inline period_to_seconds(period::Period) = Dates.value(convert(Nanosecond, period)) / 1e9
-
-@inline function period_to_seconds(period, ::Type{T}) where T
-    return convert(T, period_to_seconds(period))
-end
 
 @inline time_difference_in_seconds(target, current) = float(target - current)
 @inline time_difference_in_seconds(target::AbstractTime, current::AbstractTime) = period_to_seconds(target - current)
@@ -46,7 +41,6 @@ function period_type(interval::Array{<:Number})
     return Array{FT, 1}
 end
 
-period_type(interval::Dates.Period) = typeof(interval)
 period_type(interval) = typeof(interval)
 
 time_type(interval::Number) = typeof(interval)

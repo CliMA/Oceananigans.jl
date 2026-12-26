@@ -22,7 +22,6 @@ default_prognostic_bc(::TwoSided,                       ::Face, default) = Impen
 default_prognostic_bc(::TwoSided{Connected, Connected}, ::Face, default) = MultiRegionCommunicationBoundaryCondition()
 
 default_prognostic_bc(::Grids.Periodic, ::Nothing, default) = nothing
-default_prognostic_bc(::Flat,           ::Nothing, default) = nothing
 default_prognostic_bc(::TwoSided,          ::Nothing, default) = nothing
 
 _default_auxiliary_bc(topo, loc) = default_prognostic_bc(topo, loc, DefaultBoundaryCondition())
@@ -208,12 +207,8 @@ function regularize_immersed_boundary_condition(ibc, grid, loc, field_name, args
     return nothing
 end
 
-@inline   regularize_west_boundary_condition(bc, args...) = regularize_boundary_condition(bc, args...)
-@inline   regularize_east_boundary_condition(bc, args...) = regularize_boundary_condition(bc, args...)
 @inline  regularize_south_boundary_condition(bc, args...) = regularize_boundary_condition(bc, args...)
 @inline  regularize_north_boundary_condition(bc, args...) = regularize_boundary_condition(bc, args...)
-@inline regularize_bottom_boundary_condition(bc, args...) = regularize_boundary_condition(bc, args...)
-@inline    regularize_top_boundary_condition(bc, args...) = regularize_boundary_condition(bc, args...)
 
 # regularize default boundary conditions
 @inline function regularize_boundary_condition(default::DefaultBoundaryCondition, grid, loc, dim, args...)
@@ -267,12 +262,12 @@ end
                                                       prognostic_names=nothing,
                                                       field_name=nothing)
 
-    west   = regularize_west_boundary_condition(bcs.west,     grid, loc, 1, LeftBoundary,  prognostic_names)
-    east   = regularize_east_boundary_condition(bcs.east,     grid, loc, 1, RightBoundary, prognostic_names)
-    south  = regularize_south_boundary_condition(bcs.south,   grid, loc, 2, LeftBoundary,  prognostic_names)
-    north  = regularize_north_boundary_condition(bcs.north,   grid, loc, 2, RightBoundary, prognostic_names)
-    bottom = regularize_bottom_boundary_condition(bcs.bottom, grid, loc, 3, LeftBoundary,  prognostic_names)
-    top    = regularize_top_boundary_condition(bcs.top,       grid, loc, 3, RightBoundary, prognostic_names)
+    west   = regularize_boundary_condition(bcs.west,   grid, loc, 1, LeftBoundary,  prognostic_names)
+    east   = regularize_boundary_condition(bcs.east,   grid, loc, 1, RightBoundary, prognostic_names)
+    south  = regularize_south_boundary_condition(bcs.south, grid, loc, 2, LeftBoundary,  prognostic_names)
+    north  = regularize_north_boundary_condition(bcs.north, grid, loc, 2, RightBoundary, prognostic_names)
+    bottom = regularize_boundary_condition(bcs.bottom, grid, loc, 3, LeftBoundary,  prognostic_names)
+    top    = regularize_boundary_condition(bcs.top,    grid, loc, 3, RightBoundary, prognostic_names)
 
     immersed = regularize_immersed_boundary_condition(bcs.immersed, grid, loc, field_name, prognostic_names)
 

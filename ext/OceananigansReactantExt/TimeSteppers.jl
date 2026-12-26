@@ -103,9 +103,7 @@ Oceananigans.TimeSteppers.maybe_prepare_first_time_step!(::ReactantModel{<:Split
 # Alias them so Reactant's tracer sees one buffer, avoiding XLA buffer donation errors.
 # We use setfield! to bypass the ReactantClock setproperty! override, which would
 # convert through Float64 and create a new ConcreteRNumber (breaking the alias).
-const ConcreteClock = Clock{<:Reactant.ConcreteRNumber}
-
-function Oceananigans.TimeSteppers.materialize_clock!(clock::ConcreteClock, ::QuasiAdamsBashforth2TimeStepper)
+function Oceananigans.TimeSteppers.materialize_clock!(clock::ConcreteReactantClock, ::QuasiAdamsBashforth2TimeStepper)
     setfield!(clock, :last_stage_Δt, getfield(clock, :last_Δt))
     return nothing
 end
@@ -165,7 +163,7 @@ function Oceananigans.TimeSteppers.first_time_step!(model::ReactantModel{<:Ocean
     return nothing
 end
 
-function Oceananigans.TimeSteppers.tick_time!(clock::Oceananigans.TimeSteppers.Clock{<:Reactant.TracedRNumber}, Δt)
+function Oceananigans.TimeSteppers.tick_time!(clock::TracedReactantClock, Δt)
     t_next = Oceananigans.TimeSteppers.next_time(clock, Δt)
     clock.time.mlir_data = t_next.mlir_data
     return t_next

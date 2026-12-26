@@ -27,8 +27,6 @@ function _open_zarr_for_read(path::AbstractString)
     end
 end
 
-using Oceananigans.Grids: Center, Face
-
 # Parse a location string like "Center" or "Face" back to a type.
 function _parse_location(s::AbstractString)
     s = last(split(s, '.')) # tolerate module-qualified names
@@ -130,7 +128,6 @@ function OutputReaders.set_from_zarr!(fts::InMemoryFTS, path::String, name; warn
 
     arch = architecture(fts)
     cpu_times = on_architecture(CPU(), fts.times)
-    grid = on_architecture(arch, fts.grid)
     loc = instantiated_location(fts)
 
     # The on-disk Zarr array is (spatial..., Nt). We read slice n into the corresponding

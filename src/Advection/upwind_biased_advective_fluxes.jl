@@ -3,7 +3,6 @@
 #####
 
 const UpwindScheme = AbstractUpwindBiasedAdvectionScheme
-const ETD = ExplicitTimeDiscretization
 
 @inline upwind_biased_product(ũ, ψᴸ, ψᴿ) = ((ũ + abs(ũ)) * ψᴸ + (ũ - abs(ũ)) * ψᴿ) / 2
 

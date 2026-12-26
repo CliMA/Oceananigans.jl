@@ -45,8 +45,6 @@ function QuasiAdamsBashforth2TimeStepper(grid, prognostic_fields;
     return QuasiAdamsBashforth2TimeStepper{FT, GT, IT}(χ, Gⁿ, G⁻, implicit_solver)
 end
 
-reset!(timestepper::QuasiAdamsBashforth2TimeStepper) = nothing
-
 function materialize_clock!(clock::Clock, timestepper::QuasiAdamsBashforth2TimeStepper)
     clock.last_Δt = clock.last_stage_Δt
     return nothing

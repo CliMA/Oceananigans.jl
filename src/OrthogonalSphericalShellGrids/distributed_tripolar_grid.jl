@@ -16,9 +16,6 @@ using Oceananigans.Grids: Bounded, Connected, DistributedFoldedTopology, FaceFol
                           PencilFoldedTopology, RightFaceFolded, SlabFoldedTopology, TwoSided, topology
 using Oceananigans.Utils: Utils, StaticStridesOffsetArray
 
-const DistributedTripolarGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} =
-    OrthogonalSphericalShellGrid{FT, TX, TY, TZ, CZ, <:Tripolar, CC, FC, CF, FF, <:Distributed{<:Union{CPU, GPU}}}
-
 const MPITripolarGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} =
     OrthogonalSphericalShellGrid{FT, TX, TY, TZ, CZ, <:Tripolar, CC, FC, CF, FF, <:Union{Distributed{<:Union{CPU, GPU}}, ReactantMPI}}
 const MPITripolarGridOfSomeKind{TY} = Union{MPITripolarGrid{<:Any, <:Any, TY},
@@ -275,31 +272,9 @@ BoundaryConditions.regularize_boundary_condition(bc::BoundaryCondition, grid::Di
 
 # Only to solve the ambiguities (this method should never be used)
 BoundaryConditions.regularize_boundary_condition(bc::BoundaryConditions.RBC, grid::DistTRG, loc, dim, bound, prognostic_names, sign) = bc
-BoundaryConditions.regularize_boundary_condition(bc::BoundaryConditions.TRVBC, grid::DistTRG, loc, dim, bound, prognostic_names, sign) = bc
 
 # Non-fold distributed ranks: no specific 7-arg method — the generic `args...`-accepting
 # methods in BoundaryConditions (lines 244-254) take over and drop the extra `sign` arg.
-
-function BoundaryConditions.regularize_field_boundary_conditions(bcs::FieldBoundaryConditions,
-                                                                 grid::MPITripolarGridOfSomeKind,
-                                                                 field_name::Symbol,
-                                                                 prognostic_names=nothing)
-
-    loc  = assumed_field_location(field_name)
-    sign = field_name == :u || field_name == :v ||
-           field_name == :U || field_name == :V ? -1 : 1
-
-    west   = regularize_boundary_condition(bcs.west,   grid, loc, 1, LeftBoundary,  prognostic_names)
-    east   = regularize_boundary_condition(bcs.east,   grid, loc, 1, RightBoundary, prognostic_names)
-    south  = regularize_boundary_condition(bcs.south,  grid, loc, 2, LeftBoundary,  prognostic_names)
-    north  = regularize_boundary_condition(bcs.north,  grid, loc, 2, RightBoundary, prognostic_names, sign)
-    bottom = regularize_boundary_condition(bcs.bottom, grid, loc, 3, LeftBoundary,  prognostic_names)
-    top    = regularize_boundary_condition(bcs.top,    grid, loc, 3, RightBoundary, prognostic_names)
-
-    immersed = regularize_immersed_boundary_condition(bcs.immersed, grid, loc, field_name, prognostic_names)
-
-    return FieldBoundaryConditions(west, east, south, north, bottom, top, immersed)
-end
 
 #####
 ##### Dispatch on (y-topology, north_bc) to determine the north zipper BC.

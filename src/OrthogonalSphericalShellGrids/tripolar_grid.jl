@@ -219,7 +219,6 @@ function TripolarGrid(arch = CPU(), FT::DataType = Oceananigans.defaults.FloatTy
         throw(ArgumentError(msg))
     end
 
-    # return λFF, φFF, λFC, φFC, λCF, φCF, λCC, φCC
     # Helper grid to launch kernels on
     grid = RectilinearGrid(; size = (Nx, Ny),
                              halo = (Hx, Hy),
@@ -271,12 +270,6 @@ function TripolarGrid(arch = CPU(), FT::DataType = Oceananigans.defaults.FloatTy
                                                   bottom = nothing)
 
 
-    # return metrics grid
-    grid = RectilinearGrid(; size = (Nx, Ny),
-                             halo = (Hx, Hy),
-                             x = (0, 1), y = (0, 1),
-                             topology = (Periodic, TY, Flat))
-
     # Allocate fields for all the metrics fields to fill halos
     # TODO: make these on_architecture(arch, zeros(Nx, Ny))
     # to build the grid on GPU
@@ -306,18 +299,9 @@ function TripolarGrid(arch = CPU(), FT::DataType = Oceananigans.defaults.FloatTy
     )
 
     # Fill all halos
-    fill_halo_regions!(Δxᶠᶠᵃ)
-    fill_halo_regions!(Δxᶠᶜᵃ)
-    fill_halo_regions!(Δxᶜᶠᵃ)
-    fill_halo_regions!(Δxᶜᶜᵃ)
-    fill_halo_regions!(Δyᶠᶠᵃ)
-    fill_halo_regions!(Δyᶠᶜᵃ)
-    fill_halo_regions!(Δyᶜᶠᵃ)
-    fill_halo_regions!(Δyᶜᶜᵃ)
-    fill_halo_regions!(Azᶠᶠᵃ)
-    fill_halo_regions!(Azᶠᶜᵃ)
-    fill_halo_regions!(Azᶜᶠᵃ)
-    fill_halo_regions!(Azᶜᶜᵃ)
+    for metric in (Δxᶠᶠᵃ, Δxᶠᶜᵃ, Δxᶜᶠᵃ, Δxᶜᶜᵃ, Δyᶠᶠᵃ, Δyᶠᶜᵃ, Δyᶜᶠᵃ, Δyᶜᶜᵃ, Azᶠᶠᵃ, Azᶠᶜᵃ, Azᶜᶠᵃ, Azᶜᶜᵃ)
+        fill_halo_regions!(metric)
+    end
 
     # Copy metrics as offset arrays
     Δxᶠᶠᵃ = deepcopy(dropdims(Δxᶠᶠᵃ.data, dims=3))

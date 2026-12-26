@@ -1,9 +1,8 @@
 using Base: @propagate_inbounds
 
-using Oceananigans.Architectures: Architectures, AbstractArchitecture, architecture
+using Oceananigans.Architectures: Architectures, architecture
 using Oceananigans.Grids: rnode, rnodes
 
-const ArchOrNothing = Union{AbstractArchitecture, Nothing}
 const GridOrNothing = Union{AbstractGrid, Nothing}
 
 """

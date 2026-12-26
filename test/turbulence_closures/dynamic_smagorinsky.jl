@@ -5,7 +5,7 @@ using Oceananigans.Operators: ℑxyzᶜᶜᶜ, ℑxyzᶠᶠᶠ
 using Oceananigans.TurbulenceClosures: DynamicSmagorinsky, LagrangianAveraging
 using Oceananigans.TurbulenceClosures.Smagorinskys: filterᶜᶜᶜ, filterᶠᶜᶜ, filterᶜᶠᶜ, filterᶜᶜᶠ,
                                                     test_filteredᶜ, test_filteredᶠ, ᾱ², compute_test_filtered!,
-                                                    ΣᵢⱼΣᵢⱼᶜᶜᶜ, Σ̄ᵢⱼΣ̄ᵢⱼᶜᶜᶜ
+                                                    ΣᵢⱼΣᵢⱼᶜᶜᶜ
 
 Random.seed!(1234)
 
@@ -170,7 +170,7 @@ end
     compute_test_filtered!(ū, filterᶠᶜᶜ, u)
     compute_test_filtered!(v̄, filterᶜᶠᶜ, v)
     compute_test_filtered!(w̄, filterᶜᶜᶠ, w)
-    @test all(evaluate(Σ̄ᵢⱼΣ̄ᵢⱼᶜᶜᶜ, ccc, grid, ū, v̄, w̄) .≈ γ^2 / 2)
+    @test all(evaluate(ΣᵢⱼΣᵢⱼᶜᶜᶜ, ccc, grid, ū, v̄, w̄) .≈ γ^2 / 2)
 end
 
 @testset "Dynamic Smagorinsky in a closed domain [$(typeof(arch)), $name averaging]" for arch in archs,

@@ -873,31 +873,9 @@ end
 end
 
 function Grids.with_halo(new_halo, old_grid::ConformalConicGrid)
-    arch = architecture(old_grid)
-    FT = eltype(old_grid)
-    Nx, Ny, Nz = size(old_grid)
-    topo = topology(old_grid)
-    grid_size = Grids.pop_flat_elements((Nx, Ny, Nz), topo)
-    halo = length(new_halo) == 3 ? Grids.pop_flat_elements(new_halo, topo) : new_halo
-    map = old_grid.conformal_mapping
-    z = cpu_face_constructor_z(old_grid)
-
-    x = (map.x₁, map.x₁ + convert(FT, Nx) * map.Δx)
-    y = (map.y₁, map.y₁ + convert(FT, Ny) * map.Δy)
-
-    return ConformalConicGrid(arch, FT;
-                              size = grid_size,
-                              x, y, z,
-                              standard_parallels = (radians_to_degrees(FT, map.standard_parallel_1),
-                                                           radians_to_degrees(FT, map.standard_parallel_2)),
-                                     central_longitude = radians_to_degrees(FT, map.central_longitude),
-                                     latitude_of_origin = radians_to_degrees(FT, map.latitude_of_origin),
-                                     false_easting = map.false_easting,
-                                     false_northing = map.false_northing,
-                                     radius = map.radius,
-                                     halo,
-                                     topology = topo,
-                                     warn = false)
+    args, kwargs = Grids.constructor_arguments(old_grid)
+    halo = length(new_halo) == 3 ? Grids.pop_flat_elements(new_halo, topology(old_grid)) : new_halo
+    return ConformalConicGrid(args[:architecture], args[:number_type]; kwargs..., halo, warn = false)
 end
 
 function Grids.constructor_arguments(grid::ConformalConicGrid)

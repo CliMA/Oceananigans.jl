@@ -17,11 +17,6 @@ end
                                     δyᵃᶠᵃ(i, j, k, grid, Ay_qᶜᶜᶜ, ∂yᵣᶜᶜᶜ, v))
 end
 
-@inline function ∇²hᶜᶜᶠ(i, j, k, grid, w)
-    return V⁻¹ᶜᶠᶜ(i, j, k, grid) * (δxᶜᵃᵃ(i, j, k, grid, Ax_qᶠᶠᶜ, ∂xᵣᶠᶠᶜ, w) +
-                                    δyᵃᶠᵃ(i, j, k, grid, Ay_qᶜᶜᶜ, ∂yᵣᶜᶜᶜ, w))
-end
-
 """
 $(TYPEDSIGNATURES)
 

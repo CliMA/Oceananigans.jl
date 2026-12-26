@@ -29,9 +29,6 @@ using .Fields
 include("TimeSteppers.jl")
 using .TimeSteppers
 
-include("TurbulenceClosures.jl")
-using .TurbulenceClosures
-
 include("Models.jl")
 using .Models
 
@@ -313,10 +310,6 @@ end
     s.f(s.t, args...)
 end
 
-function evalcond(c, i, j, k)
-    Oceananigans.AbstractOperations.evaluate_condition(c.condition, i, j, k, c.grid, c)
-end
-
 @inline function Reactant.broadcast_to_size(c::Oceananigans.AbstractOperations.ConditionalOperation, rsize)
     if c == rsize
         return ReactantCore.materialize_traced_array(c)
@@ -406,14 +399,5 @@ end
 end
 
 Base.getindex(array::StaticStridesOffsetArray{T, 1, <:Any, <:Any, <:Reactant.AbstractConcreteArray{T, 1}}, ::Colon) where T = array
-
-
-# These are additional modules that may need to be Reactantified in the future:
-#
-# include("BoundaryConditions.jl")
-# include("MultiRegion.jl")
-#
-# using .BoundaryConditions
-# using .MultiRegion
 
 end # module

@@ -5,7 +5,7 @@ using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.BuoyancyFormulations: materialize_buoyancy
 using Oceananigans.Fields: CenterField, Field, set!
 using Oceananigans.Grids: Center, inactive_node, rnode, c, f
-using Oceananigans.ImmersedBoundaries: ImmersedTopIBG, mask_immersed_field!, top_height, bottom_cell, top_cell
+using Oceananigans.ImmersedBoundaries: ImmersedTopIBG, mask_immersed_field!
 using Oceananigans.Utils: launch!
 
 #####
@@ -129,7 +129,7 @@ function top_pressure_potential(grid::ImmersedTopIBG, buoyancy, reference_tracer
     reference_pressure = CenterField(underlying_grid)
     masked_pressure    = CenterField(grid)
     launch!(arch, grid, :xy, _compute_reference_hydrostatic_pressure!, reference_pressure, grid, buoyancy, reference_tracer_fields)
-    launch!(arch, grid, :xy, _compute_unloaded_hydrostatic_pressure!, masked_pressure, grid, buoyancy, masked_tracers)
+    launch!(arch, grid, :xy, _update_immersed_top_hydrostatic_pressure!, masked_pressure, grid, buoyancy, masked_tracers, nothing)
 
     Φ = Field{Center, Center, Nothing}(grid)
     launch!(arch, grid, :xy, _compute_top_pressure_potential!, Φ, grid, reference_pressure, masked_pressure)
@@ -142,15 +142,6 @@ end
     i, j = @index(Global, NTuple)
     rᵗ = rnode(i, j, grid.Nz + 1, grid.underlying_grid, c, c, f)
     integrate_immersed_top_hydrostatic_pressure!(p, i, j, grid, grid.Nz, rᵗ, zero(grid), buoyancy, C)
-end
-
-@kernel function _compute_unloaded_hydrostatic_pressure!(p, grid, buoyancy, C)
-    i, j = @index(Global, NTuple)
-    kᵇ = bottom_cell(i, j, grid.underlying_grid, grid.immersed_boundary)
-    kᵗ = top_cell(i, j, grid.underlying_grid, grid.immersed_boundary)
-    kᵗ = ifelse(kᵇ > kᵗ, 0, kᵗ)
-    rᵗ = top_height(i, j, grid)
-    integrate_immersed_top_hydrostatic_pressure!(p, i, j, grid, kᵗ, rᵗ, zero(grid), buoyancy, C)
 end
 
 @kernel function _compute_top_pressure_potential!(Φ, grid, pʳ, pᵐ)

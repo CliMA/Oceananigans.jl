@@ -58,8 +58,6 @@ Adapt.adapt_structure(to, r::TracerReservoir) =
                     adapt(to, r.outflow_length_scale),
                     adapt(to, r.φ⁻))
 
-Base.summary(::TracerReservoir{FT}) where FT = "TracerReservoir{$FT}"
-
 function Base.show(io::IO, r::TracerReservoir)
     print(io, summary(r), '\n')
     print(io, "├── inflow_length_scale: ",  prettysummary(r.inflow_length_scale), '\n')

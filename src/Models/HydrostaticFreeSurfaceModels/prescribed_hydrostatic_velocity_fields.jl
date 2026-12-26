@@ -133,7 +133,6 @@ validate_velocity_boundary_conditions(grid, ::PrescribedVelocityFields) = nothin
 Models.extract_boundary_conditions(::PrescribedVelocityFields) = NamedTuple()
 
 free_surface_displacement_field(::PrescribedVelocityFields, ::Nothing, grid) = nothing
-HorizontalVelocityFields(::PrescribedVelocityFields, grid) = nothing, nothing
 
 Models.materialize_free_surface(::Nothing,                      ::PrescribedVelocityFields, grid, bcs) = nothing
 Models.materialize_free_surface(::ExplicitFreeSurface{Nothing}, ::PrescribedVelocityFields, grid, bcs) = nothing
@@ -143,8 +142,6 @@ Models.materialize_free_surface(::SplitExplicitFreeSurface,     ::PrescribedVelo
 hydrostatic_prognostic_fields(::PrescribedVelocityFields, ::Nothing, tracers) = tracers
 previous_hydrostatic_state_fields(::MultiStage, ::PrescribedVelocityFields, ::Nothing, tracers) = (; Ψ⁻ = map(similar, tracers))
 compute_hydrostatic_momentum_tendencies!(model, ::PrescribedVelocityFields, kernel_parameters) = nothing
-
-compute_flux_bcs!(::Nothing, c, arch, clock, model_fields) = nothing
 
 Adapt.adapt_structure(to, velocities::PrescribedVelocityFields) =
     PrescribedVelocityFields(Adapt.adapt(to, velocities.u),

@@ -1,5 +1,3 @@
-using Oceananigans.Fields: AbstractField
-
 #####
 ##### The turbulence closure proposed by Leith
 #####
@@ -72,11 +70,6 @@ end
     return ζx^2 + ζy^2
 end
 
-const ArrayOrField = Union{AbstractArray, AbstractField}
-
-@inline ψ²(i, j, k, grid, ψ::Function, args...) = ψ(i, j, k, grid, args...)^2
-@inline ψ²(i, j, k, grid, ψ::ArrayOrField, args...) = @inbounds ψ[i, j, k]^2
-
 @inline function abs²_∇h_wz(i, j, k, grid, w)
     wxz = ℑxᶜᵃᵃ(i, j, k, grid, ∂xᵣᶠᶜᶜ, ∂zᶜᶜᶜ, w)
     wyz = ℑyᵃᶜᵃ(i, j, k, grid, ∂yᵣᶜᶠᶜ, ∂zᶜᶜᶜ, w)
@@ -116,10 +109,6 @@ end
 
 @inline viscosity(::TwoDimensionalLeith, K) = K.νₑ
 @inline diffusivity(::TwoDimensionalLeith, K, ::Val{id}) where id = K.νₑ
-
-#####
-##### Abstract Smagorinsky functionality
-#####
 
 # Diffusive fluxes for Leith diffusivities
 

@@ -132,8 +132,6 @@ Base.show(io::IO, kfo::KernelFunctionOperation) =
       "└── arguments: ", if isempty(kfo.arguments)
                              "()"
                          else
-                             # Tuple(string(prettysummary(a)) for a in kfo.arguments[1:end-1])...,
-                             # prettysummary(kfo.arguments[end])
                              Tuple(shortsummary(a) for a in kfo.arguments[1:end-1])...,
                              shortsummary(kfo.arguments[end])
                          end

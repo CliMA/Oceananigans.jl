@@ -27,9 +27,7 @@ function Base.summary(fts::FieldTimeSeries{LX, LY, LZ, K}) where {LX, LY, LZ, K}
     return string("$sz_str FieldTimeSeries{$B} located at ", show_location(fts), suffix)
 end
 
-function Base.show(io::IO, fts::FieldTimeSeries{LX, LY, LZ, E}) where {LX, LY, LZ, E}
-
-    extrapolation_str = string("├── time boundaries: $(E)")
+function Base.show(io::IO, fts::FieldTimeSeries)
 
     prefix = string(summary(fts), '\n',
                    "├── grid: ", summary(fts.grid), '\n',
