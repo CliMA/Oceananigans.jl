@@ -371,6 +371,22 @@ end
     end
 end
 
+@testset "The number of substeps for a given cfl follows the gravity-wave speed" begin
+    for FT in float_types
+        grid = RectilinearGrid(FT; size=(8, 8, 4), extent=(1e5, 1e5, 1000))
+        Δt = 6000
+
+        # Quadrupling the gravitational acceleration doubles the wave speed
+        for kw in ((; cfl=0.7), (; cfl=0.7, fixed_Δt=Δt))
+            slow, fast = map((10, 40)) do gravitational_acceleration
+                free_surface = SplitExplicitFreeSurface(grid; gravitational_acceleration, kw...)
+                calculate_substeps(free_surface.substepping, Δt)
+            end
+            @test fast ≈ 2slow rtol=0.02
+        end
+    end
+end
+
 @testset "Averaging kernel moments" begin
     kernel_moment(Δτ, w, p) = sum(w[m] * (m * Δτ - 1)^p for m in eachindex(w))
     for FT in float_types
