@@ -1,8 +1,7 @@
 using Oceananigans.Architectures: architecture
-using Oceananigans.Utils: launch!
 using Oceananigans.Fields: XFaceField, YFaceField, ZFaceField
-using Oceananigans.Grids: NegativeZDirection, validate_unit_vector
-using Oceananigans.BoundaryConditions: fill_halo_regions!
+using Oceananigans.Grids: Flat, NegativeZDirection, topology, validate_unit_vector
+using Oceananigans.Utils: launch!
 
 using KernelAbstractions: @kernel, @index
 using Adapt: Adapt
@@ -42,22 +41,24 @@ model = NonhydrostaticModel(grid; buoyancy, tracers=:b)
 NonhydrostaticModel{CPU, RectilinearGrid}(time = 0 seconds, iteration = 0)
 ├── grid: 1×8×8 RectilinearGrid{Float64, Periodic, Periodic, Bounded} on CPU with 1×3×3 halo
 ├── timestepper: RungeKutta3TimeStepper
-├── advection scheme: Centered(order=2)
+├── advection scheme:
+│   ├── momentum: Centered(order=2)
+│   └── b: Centered(order=2)
 ├── tracers: b
 ├── closure: Nothing
 ├── buoyancy: BuoyancyTracer with ĝ = (0.0, -0.707107, -0.707107)
 └── coriolis: Nothing
 ```
 """
-function BuoyancyForce(grid, formulation::AbstractBuoyancyFormulation; gravity_unit_vector=NegativeZDirection(), materialize_gradients=false)
+Base.@constprop :aggressive function BuoyancyForce(grid, formulation::AbstractBuoyancyFormulation; gravity_unit_vector=NegativeZDirection(), materialize_gradients=false)
     gravity_unit_vector = validate_unit_vector(gravity_unit_vector)
 
     if materialize_gradients
-        ∂x_b = XFaceField(grid)
-        ∂y_b = YFaceField(grid)
+        ∂xᵣ_b = XFaceField(grid)
+        ∂yᵣ_b = YFaceField(grid)
         ∂z_b = ZFaceField(grid)
 
-        gradients = (; ∂x_b, ∂y_b, ∂z_b)
+        gradients = (; ∂xᵣ_b, ∂yᵣ_b, ∂z_b)
     else
         gradients = nothing
     end
@@ -90,9 +91,12 @@ Adapt.adapt_structure(to, bf::BuoyancyForce) =
 
 @inline get_temperature_and_salinity(bf::BuoyancyForce, C) = get_temperature_and_salinity(bf.formulation, C)
 
-@inline ∂x_b(i, j, k, grid, b::BuoyancyForce{<:Any, <:Any, Nothing}, C) = ∂x_b(i, j, k, grid, b.formulation, C)
-@inline ∂y_b(i, j, k, grid, b::BuoyancyForce{<:Any, <:Any, Nothing}, C) = ∂y_b(i, j, k, grid, b.formulation, C)
-@inline ∂z_b(i, j, k, grid, b::BuoyancyForce{<:Any, <:Any, Nothing}, C) = ∂z_b(i, j, k, grid, b.formulation, C)
+@inline ∂xᵣ_b(i, j, k, grid, b::BuoyancyForce{<:Any, <:Any, Nothing}, C) = ∂xᵣ_b(i, j, k, grid, b.formulation, C)
+@inline ∂yᵣ_b(i, j, k, grid, b::BuoyancyForce{<:Any, <:Any, Nothing}, C) = ∂yᵣ_b(i, j, k, grid, b.formulation, C)
+@inline  ∂z_b(i, j, k, grid, b::BuoyancyForce{<:Any, <:Any, Nothing}, C) =  ∂z_b(i, j, k, grid, b.formulation, C)
+
+@inline  ∂x_b(i, j, k, grid, b::BuoyancyForce, C) = ∂x_b(i, j, k, grid, b.formulation, C)
+@inline  ∂y_b(i, j, k, grid, b::BuoyancyForce, C) = ∂y_b(i, j, k, grid, b.formulation, C)
 
 @inline top_buoyancy_flux(i, j, grid, b::BuoyancyForce, args...) = top_buoyancy_flux(i, j, grid, b.formulation, args...)
 
@@ -123,15 +127,24 @@ end
 ##### Some performance optimizations for models that compute gradients over and over...
 #####
 
-@inline ∂x_b(i, j, k, grid, b::BuoyancyForce, C) = @inbounds b.gradients.∂x_b[i, j, k]
-@inline ∂y_b(i, j, k, grid, b::BuoyancyForce, C) = @inbounds b.gradients.∂y_b[i, j, k]
-@inline ∂z_b(i, j, k, grid, b::BuoyancyForce, C) = @inbounds b.gradients.∂z_b[i, j, k]
+# Stored gradients have one point in a Flat direction, where neighbor indices like j+1 fall
+# outside the array. The gradient does not vary in a Flat direction, so read the single point.
+@inline flat_index(i, ::Type{Flat}) = 1
+@inline flat_index(i, T) = i
+
+@inline function stored_gradient(i, j, k, grid, ∇b)
+    TX, TY, TZ = topology(grid)
+    return @inbounds ∇b[flat_index(i, TX), flat_index(j, TY), flat_index(k, TZ)]
+end
+
+@inline ∂xᵣ_b(i, j, k, grid, b::BuoyancyForce, C) = stored_gradient(i, j, k, grid, b.gradients.∂xᵣ_b)
+@inline ∂yᵣ_b(i, j, k, grid, b::BuoyancyForce, C) = stored_gradient(i, j, k, grid, b.gradients.∂yᵣ_b)
+@inline  ∂z_b(i, j, k, grid, b::BuoyancyForce, C) = stored_gradient(i, j, k, grid, b.gradients.∂z_b)
 
 function compute_buoyancy_gradients!(buoyancy, grid, tracers; parameters=:xyz)
     gradients = buoyancy.gradients
     formulation = buoyancy.formulation
     launch!(architecture(grid), grid, parameters, _compute_buoyancy_gradients!, gradients, grid, formulation, tracers)
-    fill_halo_regions!(gradients, only_local_halos=true)
 
     return nothing
 end
@@ -139,8 +152,8 @@ end
 @kernel function _compute_buoyancy_gradients!(g, grid, b, C)
     i, j, k = @index(Global, NTuple)
     @inbounds begin
-        g.∂x_b[i, j, k] = ∂x_b(i, j, k, grid, b, C)
-        g.∂y_b[i, j, k] = ∂y_b(i, j, k, grid, b, C)
-        g.∂z_b[i, j, k] = ∂z_b(i, j, k, grid, b, C)
+        g.∂xᵣ_b[i, j, k] = ∂xᵣ_b(i, j, k, grid, b, C)
+        g.∂yᵣ_b[i, j, k] = ∂yᵣ_b(i, j, k, grid, b, C)
+         g.∂z_b[i, j, k] =  ∂z_b(i, j, k, grid, b, C)
     end
 end

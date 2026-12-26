@@ -1,20 +1,23 @@
 using Oceananigans: instantiated_location
 using Oceananigans.Architectures: on_architecture, device_copy_to!
-using Oceananigans.Operators: assumed_field_location
-using Oceananigans.Fields: reduced_dimensions
-using Oceananigans.DistributedComputations: fill_send_buffers!
-
 using Oceananigans.BoundaryConditions:
     BoundaryCondition,
     ContinuousBoundaryFunction,
     DiscreteBoundaryFunction,
     fill_halo_event!,
+    needs_implicit_solver,
     MultiRegionFillHalo,
-    MultiRegionCommunicationBoundaryCondition
+    MultiRegionCommunicationBoundaryCondition,
+    XZReducedCondition
+using Oceananigans.DistributedComputations: fill_send_buffers!
+using Oceananigans.Fields: reduced_dimensions
+using Oceananigans.Operators: assumed_field_location
 
 @inline bc_str(::MultiRegionObject) = "MultiRegion Boundary Conditions"
 
-BoundaryConditions.fill_halo_regions!(field::MultiRegionField, args...; kwargs...) =
+BoundaryConditions.needs_implicit_solver(bcs::MultiRegionObject) = any(needs_implicit_solver, bcs.regional_objects)
+
+BoundaryConditions.fill_halo_regions!(field::MultiRegionField, args::Vararg{Any, N}; kwargs...) where N =
     fill_halo_regions!(field.data,
                        field.boundary_conditions,
                        field.indices,
@@ -25,6 +28,7 @@ BoundaryConditions.fill_halo_regions!(field::MultiRegionField, args...; kwargs..
                        kwargs...)
 
 BoundaryConditions.fill_halo_regions!(c::MultiRegionObject, ::Nothing, args...; kwargs...) = nothing
+BoundaryConditions.fill_halo_regions!(c::MultiRegionObject, ::Nothing, indices, loc, ::MultiRegionGrid, buffers, args...; kwargs...) = nothing
 
 #####
 ##### fill_halo_regions! for a MultiRegionObject
@@ -34,13 +38,16 @@ BoundaryConditions.fill_halo_regions!(c::MultiRegionObject, ::Nothing, args...; 
 # TODO: Optimize this some way (needs infra-regional-function synchronization between regions).
 # The complication here is the possibility of different regions having different number of tasks,
 # Which might happen, for example, for a grid that partitioned in a Bounded direction.
-function BoundaryConditions.fill_halo_regions!(c::MultiRegionObject, bcs, indices, loc, mrg::MultiRegionGrid, buffers, args...; fill_open_bcs=true, kwargs...)
+#
+# `Vararg{Any, N}` makes the compiler specialize on the `args` that are only passed on.
+function BoundaryConditions.fill_halo_regions!(c::MultiRegionObject, bcs, indices, loc, mrg::MultiRegionGrid, buffers, args::Vararg{Any, N};
+                                               fill_normal_flow_bcs=true, kwargs...) where N
     buff_ref = Reference(buffers.regional_objects)
 
     apply_regionally!(fill_send_buffers!, c, buffers, mrg)
-    apply_regionally!(fill_halo_regions!, c, bcs, indices, loc, mrg, buff_ref, args...; fill_open_bcs, kwargs...)
+    apply_regionally!(fill_halo_regions!, c, bcs, indices, loc, mrg, buff_ref, args...; fill_normal_flow_bcs, kwargs...)
     apply_regionally!(fill_send_buffers!, c, buffers, mrg)
-    apply_regionally!(fill_halo_regions!, c, bcs, indices, loc, mrg, buff_ref, args...; fill_open_bcs, kwargs...)
+    apply_regionally!(fill_halo_regions!, c, bcs, indices, loc, mrg, buff_ref, args...; fill_normal_flow_bcs, kwargs...)
 
     return nothing
 end
@@ -49,7 +56,8 @@ end
 ##### fill halo event, splat the args...
 #####
 
-BoundaryConditions.fill_halo_event!(c, kernel!::MultiRegionFillHalo, bcs, loc, grid, buffers, args...; kwargs...) = kernel!(c, bcs..., loc, grid, buffers)
+BoundaryConditions.fill_halo_event!(c, kernel!::MultiRegionFillHalo, bcs::Tuple{Any}, loc, grid, buffers, args...; kwargs...) = kernel!(c, bcs..., loc, grid, buffers)
+BoundaryConditions.fill_halo_event!(c, kernel!::MultiRegionFillHalo, bcs::Tuple{Any, Any}, loc, grid, buffers, args...; kwargs...) = kernel!(c, bcs..., loc, grid, buffers)
 
 getside(x, ::North) = x.north
 getside(x, ::South) = x.south
@@ -175,18 +183,6 @@ end
                                     fc.kernels,
                                     _getregion(fc.ordered_bcs, i))
 
-@inline Utils.getregion(bc::BoundaryCondition, i) = BoundaryCondition(bc.classification, _getregion(bc.condition, i))
-
-@inline Utils.getregion(cf::ContinuousBoundaryFunction{X, Y, Z, I}, i) where {X, Y, Z, I} =
-            ContinuousBoundaryFunction{X, Y, Z, I}(cf.func,
-                                                _getregion(cf.parameters, i),
-                                                cf.field_dependencies,
-                                                cf.field_dependencies_indices,
-                                                cf.field_dependencies_interp)
-
-@inline Utils.getregion(df::DiscreteBoundaryFunction, i) =
-            DiscreteBoundaryFunction(_getregion(df.func, i), _getregion(df.parameters, i))
-
 @inline Utils._getregion(fc::FieldBoundaryConditions, i) =
             FieldBoundaryConditions(getregion(fc.west, i),
                                     getregion(fc.east, i),
@@ -198,16 +194,7 @@ end
                                     fc.kernels,
                                     getregion(fc.ordered_bcs, i))
 
-@inline Utils._getregion(bc::BoundaryCondition, i) = BoundaryCondition(bc.classification, getregion(bc.condition, i))
-
-@inline Utils._getregion(cf::ContinuousBoundaryFunction{X, Y, Z, I}, i) where {X, Y, Z, I} =
-            ContinuousBoundaryFunction{X, Y, Z, I}(cf.func,
-                                                getregion(cf.parameters, i),
-                                                cf.field_dependencies,
-                                                cf.field_dependencies_indices,
-                                                cf.field_dependencies_interp)
-
-@inline Utils._getregion(df::DiscreteBoundaryFunction, i) = DiscreteBoundaryFunction(getregion(df.func, i), getregion(df.parameters, i))
+@regional BoundaryCondition, XZReducedCondition{D}, ContinuousBoundaryFunction{X, Y, Z, I}, DiscreteBoundaryFunction
 
 # Everything goes for multi-region BC
 validate_boundary_condition_location(::MultiRegionObject, ::Center, side) = nothing

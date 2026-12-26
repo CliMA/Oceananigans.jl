@@ -1,4 +1,5 @@
-using Oceananigans: fields
+using Oceananigans.Grids: halo_size, open_boundary_range, surface_kernel_parameters, volume_kernel_parameters
+using Oceananigans.ImmersedBoundaries: immersed_inactive_node, immersed_peripheral_node
 
 # Kernels to compute the vertical integral of the velocities
 @kernel function _compute_barotropic_mode!(U̅, V̅, grid, u, v)
@@ -14,7 +15,7 @@ using Oceananigans: fields
 end
 
 """
-    compute_barotropic_mode!(U̅, V̅, grid, u, v)
+$(TYPEDSIGNATURES)
 
 Compute the depth-integrated (barotropic) velocities from baroclinic velocity fields.
 
@@ -22,28 +23,18 @@ The barotropic transport is computed as: `U̅ = ∫ u dz` and `V̅ = ∫ v dz`.
 This function is used both during split-explicit correction and initialization.
 """
 function compute_barotropic_mode!(U̅, V̅, grid, u, v)
-    active_cells_map = get_active_column_map(grid) # may be nothing
-
-    launch!(architecture(grid), grid, :xy,
+    launch!(architecture(grid), grid, surface_kernel_parameters(grid),
             _compute_barotropic_mode!,
-            U̅, V̅, grid, u, v; active_cells_map)
-
+            U̅, V̅, grid, u, v)
     return nothing
 end
 
 """
-    barotropic_split_explicit_corrector!(u, v, free_surface, grid)
+$(TYPEDSIGNATURES)
 
-Correct baroclinic velocities so that they are consistent with the barotropic flow from
-split-explicit substepping.
+Project the baroclinic velocities onto the barotropic transport produced by the substepping,
 
-The correction ensures that the depth-integrated baroclinic velocity matches the
-filtered barotropic velocity from the split-explicit scheme:
-
-    u = u + (U̅ - ∫udz) / H
-
-where `U̅` is the filtered barotropic transport from substepping and
-`∫udz` is the depth-integral of the baroclinic velocity.
+    u = u + (U - ∫u dz) / H
 """
 function barotropic_split_explicit_corrector!(u, v, free_surface, grid)
     state = free_surface.filtered_state
@@ -51,18 +42,11 @@ function barotropic_split_explicit_corrector!(u, v, free_surface, grid)
     U̅, V̅  = state.U̅, state.V̅
     arch  = architecture(grid)
 
-    # Preparing velocities for the barotropic correction
     mask_immersed_field!(u)
     mask_immersed_field!(v)
 
-    # NOTE: the filtered `U̅` and `V̅` have been copied in the instantaneous `U` and `V`,
-    # so we use the filtered velocities as "work arrays" to store the vertical integrals
-    # of the instantaneous velocities `u` and `v`.
     compute_barotropic_mode!(U̅, V̅, grid, u, v)
-
-    # add in "good" barotropic mode
-    launch!(arch, grid, :xyz, _barotropic_split_explicit_corrector!,
-            u, v, U, V, U̅, V̅, grid)
+    launch!(arch, grid, volume_kernel_parameters(grid), _barotropic_split_explicit_corrector!, u, v, U, V, U̅, V̅, grid)
 
     return nothing
 end
@@ -72,23 +56,26 @@ end
     Hᶠᶜ = column_depthᶠᶜᵃ(i, j, grid)
     Hᶜᶠ = column_depthᶜᶠᵃ(i, j, grid)
 
+    immersedᶠᶜᶜ = immersed_peripheral_node(i, j, k, grid, Face(), Center(), Center()) | immersed_inactive_node(i, j, k, grid, Face(), Center(), Center())
+    immersedᶜᶠᶜ = immersed_peripheral_node(i, j, k, grid, Center(), Face(), Center()) | immersed_inactive_node(i, j, k, grid, Center(), Face(), Center())
+
     δuᵢ = @inbounds U[i, j, 1] - U̅[i, j, 1]
     δvⱼ = @inbounds V[i, j, 1] - V̅[i, j, 1]
 
     u_correction = ifelse(Hᶠᶜ == 0, zero(grid), δuᵢ / Hᶠᶜ)
     v_correction = ifelse(Hᶜᶠ == 0, zero(grid), δvⱼ / Hᶜᶠ)
 
-    @inbounds u[i, j, k] = u[i, j, k] + u_correction
-    @inbounds v[i, j, k] = v[i, j, k] + v_correction
+    @inbounds u[i, j, k] = ifelse(immersedᶠᶜᶜ, zero(grid), u[i, j, k] + u_correction)
+    @inbounds v[i, j, k] = ifelse(immersedᶜᶠᶜ, zero(grid), v[i, j, k] + v_correction)
 end
 
-@kernel function _compute_transport_velocities!(ũ, ṽ, grid, Ũ, Ṽ, u, v, U̅, V̅)
+@kernel function _compute_split_explicit_transport_velocities!(ũ, ṽ, grid, Ũ, Ṽ, u, v, U̅, V̅)
     i, j, k = @index(Global, NTuple)
     Hᶠᶜ = column_depthᶠᶜᵃ(i, j, grid)
     Hᶜᶠ = column_depthᶜᶠᵃ(i, j, grid)
 
-    immersedᶜᶠᶜ = peripheral_node(i, j, k, grid, Center(), Face(), Center())
-    immersedᶠᶜᶜ = peripheral_node(i, j, k, grid, Face(), Center(), Center())
+    immersedᶜᶠᶜ = immersed_peripheral_node(i, j, k, grid, Center(), Face(), Center()) | immersed_inactive_node(i, j, k, grid, Center(), Face(), Center())
+    immersedᶠᶜᶜ = immersed_peripheral_node(i, j, k, grid, Face(), Center(), Center()) | immersed_inactive_node(i, j, k, grid, Face(), Center(), Center())
 
     δuᵢ = @inbounds Ũ[i, j, 1] - U̅[i, j, 1]
     δvⱼ = @inbounds Ṽ[i, j, 1] - V̅[i, j, 1]
@@ -106,7 +93,7 @@ end
 end
 
 """
-    compute_transport_velocities!(model, free_surface::SplitExplicitFreeSurface)
+$(TYPEDSIGNATURES)
 
 Compute transport velocities used for tracer advection with split-explicit free surface.
 
@@ -121,25 +108,92 @@ free surface evolution.
 After computing horizontal transport velocities, vertical transport velocity `w̃` is computed
 from continuity and halo regions are filled.
 """
-function compute_transport_velocities!(model, free_surface::SplitExplicitFreeSurface)
+function HydrostaticFreeSurfaceModels.compute_transport_velocities!(model, free_surface::SplitExplicitFreeSurface)
     grid = model.grid
-    u, v, w = model.velocities
+    # `transport_velocities` holds the pre-step velocities and is also the destination; the kernel adds a
+    # depth-uniform correction, so source and destination may alias.
+    u = model.transport_velocities.u
+    v = model.transport_velocities.v
     ũ, ṽ, w̃ = model.transport_velocities
     Ũ = free_surface.filtered_state.Ũ
     Ṽ = free_surface.filtered_state.Ṽ
     U̅ = free_surface.filtered_state.U̅
     V̅ = free_surface.filtered_state.V̅
 
-    @apply_regionally begin
-        compute_barotropic_mode!(U̅, V̅, grid, u, v)
-        launch!(architecture(grid), grid, :xyz, _compute_transport_velocities!, ũ, ṽ, grid, Ũ, Ṽ, u, v, U̅, V̅)
-    end
+    synchronize_communication!(Ũ)
+    synchronize_communication!(Ṽ)
 
-    # Fill transport velocities
-    fill_halo_regions!((ũ, ṽ), model.clock, fields(model); async=true)
+    compute_barotropic_mode!(U̅, V̅, grid, u, v)
+    launch!(architecture(grid), grid, volume_kernel_parameters(grid),
+            _compute_split_explicit_transport_velocities!,
+            ũ, ṽ, grid, Ũ, Ṽ, u, v, U̅, V̅)
 
-    # Update grid velocity and vertical transport velocity
-    @apply_regionally update_vertical_velocities!(model.transport_velocities, model.grid, model)
+    update_vertical_velocities!(model.transport_velocities, model.vertical_coordinate, model.grid, model)
 
     return nothing
+end
+
+#####
+##### Correction of the radiating open boundary columns
+#####
+
+"""
+$(TYPEDSIGNATURES)
+
+Project the boundary-normal velocity columns of radiating open boundaries back onto the barotropic transport.
+Radiation schemes step each level on its own, so after the boundary step these columns no longer integrate to
+`U` and `V`. Other boundaries and the interior already satisfy the correction and are left untouched.
+"""
+function radiating_boundary_split_explicit_corrector!(u, v, free_surface)
+    U, V = free_surface.barotropic_velocities
+    correct_boundary_columns!(u.boundary_conditions.west,  West(),  u, U)
+    correct_boundary_columns!(u.boundary_conditions.east,  East(),  u, U)
+    correct_boundary_columns!(v.boundary_conditions.south, South(), v, V)
+    correct_boundary_columns!(v.boundary_conditions.north, North(), v, V)
+    return nothing
+end
+
+correct_boundary_columns!(bc, side, velocity, transport) = nothing
+
+# The columns along the face span the range the boundary step covers
+boundary_columns(grid, d) = KernelParameters(open_boundary_range(Center(), topology(grid, d), size(grid, d), halo_size(grid, d)))
+
+correct_boundary_columns!(::RNFBC, ::West,  u, U) = launch!(architecture(u.grid), u.grid, boundary_columns(u.grid, 2), _correct_x_boundary_columns!, u, U, u.grid, 1)
+correct_boundary_columns!(::RNFBC, ::East,  u, U) = launch!(architecture(u.grid), u.grid, boundary_columns(u.grid, 2), _correct_x_boundary_columns!, u, U, u.grid, size(u.grid, 1) + 1)
+correct_boundary_columns!(::RNFBC, ::South, v, V) = launch!(architecture(v.grid), v.grid, boundary_columns(v.grid, 1), _correct_y_boundary_columns!, v, V, v.grid, 1)
+correct_boundary_columns!(::RNFBC, ::North, v, V) = launch!(architecture(v.grid), v.grid, boundary_columns(v.grid, 1), _correct_y_boundary_columns!, v, V, v.grid, size(v.grid, 2) + 1)
+
+@inline peripheral_or_inactiveᶠᶜᶜ(i, j, k, grid) = immersed_peripheral_node(i, j, k, grid, Face(), Center(), Center()) | immersed_inactive_node(i, j, k, grid, Face(), Center(), Center())
+@inline peripheral_or_inactiveᶜᶠᶜ(i, j, k, grid) = immersed_peripheral_node(i, j, k, grid, Center(), Face(), Center()) | immersed_inactive_node(i, j, k, grid, Center(), Face(), Center())
+
+@kernel function _correct_x_boundary_columns!(u, U, grid, i)
+    j, = @index(Global, NTuple)
+    Hᶠᶜ = column_depthᶠᶜᵃ(i, j, grid)
+
+    ∫u = zero(grid)
+    for k in 1:grid.Nz
+        @inbounds ∫u += ifelse(peripheral_or_inactiveᶠᶜᶜ(i, j, k, grid), zero(grid), Δzᶠᶜᶜ(i, j, k, grid) * u[i, j, k])
+    end
+
+    δu = @inbounds ifelse(Hᶠᶜ == 0, zero(grid), (U[i, j, 1] - ∫u) / Hᶠᶜ)
+
+    for k in 1:grid.Nz
+        @inbounds u[i, j, k] = ifelse(peripheral_or_inactiveᶠᶜᶜ(i, j, k, grid), zero(grid), u[i, j, k] + δu)
+    end
+end
+
+@kernel function _correct_y_boundary_columns!(v, V, grid, j)
+    i, = @index(Global, NTuple)
+    Hᶜᶠ = column_depthᶜᶠᵃ(i, j, grid)
+
+    ∫v = zero(grid)
+    for k in 1:grid.Nz
+        @inbounds ∫v += ifelse(peripheral_or_inactiveᶜᶠᶜ(i, j, k, grid), zero(grid), Δzᶜᶠᶜ(i, j, k, grid) * v[i, j, k])
+    end
+
+    δv = @inbounds ifelse(Hᶜᶠ == 0, zero(grid), (V[i, j, 1] - ∫v) / Hᶜᶠ)
+
+    for k in 1:grid.Nz
+        @inbounds v[i, j, k] = ifelse(peripheral_or_inactiveᶜᶠᶜ(i, j, k, grid), zero(grid), v[i, j, k] + δv)
+    end
 end

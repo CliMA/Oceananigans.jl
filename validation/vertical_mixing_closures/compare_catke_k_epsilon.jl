@@ -49,6 +49,7 @@ for closure in (k_epsilon, catke) #, k_epsilon_const_stability)
 
     model = HydrostaticFreeSurfaceModel(grid;
                                         closure,
+                                        timestepper = :QuasiAdamsBashforth2,
                                         coriolis,
                                         tracers = (:b,),
                                         buoyancy = BuoyancyTracer(),
