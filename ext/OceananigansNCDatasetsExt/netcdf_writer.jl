@@ -39,7 +39,7 @@ Base.@nospecializeinfer function CommonDataModel.defVar(ds::AbstractDataset, fie
 
     # CF: for OSSG fields, add `coordinates = "λ_** φ_** z_aac"` so xarray/ncview/Panoply
     # find the 2D auxiliary lat/lon. No-op for grids whose horizontal coordinates are 1D.
-    attrib = add_aux_coordinates_attribute!(attrib, fd, dimension_name_generator; grid_index)
+    attrib = add_aux_coordinates_attribute!(attrib, ds, fd, dimension_name_generator; with_halos, dimension_type, grid_index)
 
     # Add indices to attributes
     attrib = merge(attrib, Dict("indices" => convert_for_netcdf(indices(fd))))
@@ -80,9 +80,9 @@ Base.@nospecializeinfer function add_location_attribute!(attrib, @nospecialize(f
     return merge(loc_attrib, attrib)
 end
 
-Base.@nospecializeinfer function add_aux_coordinates_attribute!(attrib, @nospecialize(fd::AbstractField), dim_name_generator; grid_index=nothing)
-    coordinates = field_auxiliary_coordinates(fd, dim_name_generator; grid_index)
-    isempty(coordinates) || (attrib["coordinates"] = join(coordinates, " "))
+Base.@nospecializeinfer function add_aux_coordinates_attribute!(attrib, ds, @nospecialize(fd::AbstractField), dim_name_generator; kw...)
+    coordinates = resolve_auxiliary_coordinates(ds, fd, grid(fd), dim_name_generator; kw...)
+    isempty(coordinates) || (attrib["coordinates"] = join(first.(coordinates), " "))
     return attrib
 end
 
