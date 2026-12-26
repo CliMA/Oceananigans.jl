@@ -581,6 +581,22 @@ function test_field_time_series_reductions_with_dims()
 
     @test mean(abs2, fts) ≈ mean(abs2, data)
 
+    # On immersed and tripolar grids, means count the same cells as the means of the snapshots
+    immersed_grid = ImmersedBoundaryGrid(grid, GridFittedBottom((x, y) -> x - 1))
+    tripolar_grid = TripolarGrid(size=(20, 20, 2), z=(0, 1))
+
+    for grid in (immersed_grid, tripolar_grid)
+        fts = FieldTimeSeries{Center, Center, Center}(grid, [0.0, 1.0])
+        set!(fts[1], (x, y, z) -> x + z)
+        set!(fts[2], (x, y, z) -> 3x - z)
+        m₁, m₂ = (interior(mean(fts[n]; dims=(1, 2))) for n in 1:2)
+
+        @test mean(fts) ≈ (mean(fts[1]) + mean(fts[2])) / 2
+        @test interior(mean(fts; dims=(1, 2))[1]) ≈ m₁ nans=true
+        @test interior(mean(fts; dims=(1, 2, 4))[1]) ≈ (m₁ + m₂) / 2 nans=true
+        @test interior(mean(fts; dims=4)[1]) ≈ (interior(fts[1]) + interior(fts[2])) / 2
+    end
+
     return nothing
 end
 

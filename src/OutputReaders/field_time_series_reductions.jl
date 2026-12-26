@@ -103,7 +103,9 @@ function Statistics._mean(f, c::FTS, dims; condition=nothing)
     # TODO: implement condition_operand for FieldTimeSeries?
     # operand = condition_operand(f, c, condition, mask)
     r = sum(f, c; dims)
-    n = conditional_length(c, dims)
-    r ./= n
+    dims = tupleit(dims)
+    spatial_dims = filter(d -> d != 4, dims)
+    4 ∈ dims && (r ./= length(c.times))
+    isempty(spatial_dims) || (r ./= conditional_length(c[1], spatial_dims))
     return r
 end
