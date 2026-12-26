@@ -106,21 +106,116 @@ end
 # OrthogonalSphericalShellGrid path: dimensions are 1D bare `i_*`/`j_*` indices plus the
 # vertical, and the lat/lon are 2D auxiliary coord variables that don't correspond
 # positionally to `nodes(fd)`. The common path is that `gather_dimensions` has already
-# created these dimensions at file init, so this is a no-op. But fields can also be
-# written into subgroups (e.g. `bottom_height` for an `ImmersedBoundaryGrid`'s
-# reconstruction record) whose dimension scope is local — for those, we need to
-# `defDim` the missing bare dims here on the fly, using the field's interior shape.
+# created these dimensions at file init, so this is a no-op. There are two exceptions:
+#
+#   - Fields can be written into subgroups (e.g. `bottom_height` for an `ImmersedBoundaryGrid`'s
+#     reconstruction record) whose dimension scope is local. For those, we `defDim` the missing
+#     bare dims here on the fly.
+#   - Windowed fields get their own dimensions and coordinates (see `resolve_windowed_dim_name`).
 function create_field_coord_variables!(ds, fd, grid::OrthogonalSphericalShellGrid,
                                        spatial_dim_names, dim_name_generator;
                                        with_halos, dimension_type, grid_index)
-    field_sizes = size(interior(fd))
-    for (dname, dsize) in zip(spatial_dim_names, field_sizes)
-        isempty(dname) && continue
-        dname ∈ keys(ds.dim) && continue
-        defDim(ds, dname, dsize)
+    x_name, y_name, z_name = spatial_dim_names
+    i_index, j_index, _ = indices(fd)
+    i_range, j_range, k_range = written_ranges(fd, grid, with_halos)
+
+    base_names = field_auxiliary_coordinates(fd, dim_name_generator; grid_index)
+    coordinates = resolve_auxiliary_coordinates(ds, fd, grid, dim_name_generator; with_halos, dimension_type, grid_index)
+
+    λ_name = length(coordinates) > 1 ? first(first(coordinates)) : ""
+
+    if λ_name != "" && λ_name ∈ keys(ds)
+        x_name, y_name = dimnames(ds[λ_name])
+    else
+        x_name = resolve_windowed_index_dim_name(ds, x_name, i_index, length(i_range))
+        y_name = resolve_windowed_index_dim_name(ds, y_name, j_index, length(j_range))
     end
-    return spatial_dim_names
+
+    z_name == "" || (z_name = first(last(coordinates)))
+    resolved_dim_names = (x_name, y_name, z_name)
+
+    # Only windowed coordinates are created here. They inherit the attributes of the
+    # base coordinate they derive from.
+    base_attributes = default_dimension_attributes(grid, dim_name_generator; grid_index)
+    windowed_coordinates = OrderedDict{String, Any}()
+    windowed_attributes = Dict{String, Any}()
+
+    for (base_name, (name, data)) in zip(base_names, coordinates)
+        name == base_name && continue
+        windowed_coordinates[name] = ndims(data) == 2 ? (array = data, dims = (x_name, y_name)) : data
+        haskey(base_attributes, base_name) && (windowed_attributes[name] = base_attributes[base_name])
+    end
+
+    create_spatial_dimensions!(ds, windowed_coordinates, windowed_attributes; dimension_type)
+
+    for (name, range) in zip(resolved_dim_names, (i_range, j_range, k_range))
+        isempty(name) && continue
+        name ∈ keys(ds.dim) && continue
+        defDim(ds, name, length(range))
+    end
+
+    return resolved_dim_names
 end
+
+# The `i_*`/`j_*` dimensions carry no coordinate values, so windows of the same length can share one.
+function resolve_windowed_index_dim_name(ds, base_name, index, len)
+    (base_name == "" || index === Colon()) && return base_name
+    candidate = base_name
+    n = 1
+    while candidate ∈ keys(ds.dim) && ds.dim[candidate] != len
+        n += 1
+        candidate = string(base_name, "_", n)
+    end
+    return candidate
+end
+
+# The range of indices of `fd` that is written along each axis. These are `UnitRange`s, because
+# indexing with the offset axes of `fd` returns arrays that never equal those read from a file.
+function written_ranges(fd, grid, with_halos)
+    loc = instantiated_location(fd)
+    topo = map(T -> T(), topology(grid))
+    return map(indices(fd), axes(fd.data), loc, topo, size(grid)) do index, axis, ℓ, t, N
+        with_halos ? UnitRange(axis) : restrict_to_interior(index, ℓ, t, N)
+    end
+end
+
+# The (name => data) pairs of the auxiliary coordinates that belong to `fd`, in the order of
+# `field_auxiliary_coordinates`: 2D λ and φ (unless `fd` is reduced in the horizontal), then the vertical.
+function resolve_auxiliary_coordinates(ds, fd, grid::OrthogonalSphericalShellGrid, dim_name_generator;
+                                       with_halos, dimension_type, grid_index)
+    ℓx, ℓy, ℓz = instantiated_location(fd)
+    i_index, j_index, k_index = indices(fd)
+    i_range, j_range, k_range = written_ranges(fd, grid, with_halos)
+
+    coordinate_data = []
+    coordinate_indices = []
+
+    if !isnothing(ℓx) && !isnothing(ℓy)
+        horizontal_index = i_index === Colon() && j_index === Colon() ? Colon() : (i_index, j_index)
+        for nodes_function in (λnodes, φnodes)
+            horizontal_nodes = on_architecture(CPU(), nodes_function(grid, ℓx, ℓy; with_halos=true))
+            push!(coordinate_data, collect(view(horizontal_nodes, i_range, j_range)))
+            push!(coordinate_indices, horizontal_index)
+        end
+    end
+
+    if !isnothing(ℓz)
+        vertical_nodes = on_architecture(CPU(), rnodes(grid, ℓz; with_halos=true))
+        push!(coordinate_data, isnothing(vertical_nodes) ? nothing : collect(view(vertical_nodes, k_range))) # `nothing` if `Flat`
+        push!(coordinate_indices, k_index)
+    end
+
+    base_names = field_auxiliary_coordinates(fd, dim_name_generator; grid_index)
+
+    return [resolve_windowed_dim_name(ds, name, index, data, dimension_type) => data
+            for (name, index, data) in zip(base_names, coordinate_indices, coordinate_data)]
+end
+
+resolve_auxiliary_coordinates(ds, fd, grid::ImmersedBoundaryGrid, dim_name_generator; kw...) =
+    resolve_auxiliary_coordinates(ds, fd, grid.underlying_grid, dim_name_generator; kw...)
+
+# Grids with 1D horizontal coordinates have no auxiliary coordinates
+resolve_auxiliary_coordinates(ds, fd, grid, dim_name_generator; kw...) = []
 
 # Defer through ImmersedBoundaryGrid to the underlying grid's dispatch.
 create_field_coord_variables!(ds, fd, grid::ImmersedBoundaryGrid, spatial_dim_names, gen; kw...) =
