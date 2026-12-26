@@ -21,7 +21,8 @@ function OutputWriters.ZarrWriter(model::AbstractModel, outputs;
                                   dimensions = Dict{String, Any}(),
                                   include_grid_metrics = true,
                                   dimension_name_generator = trilocation_dim_name,
-                                  dimension_type = Float64)
+                                  dimension_type = Float64,
+                                  asynchronous = false)
 
     # Reject ZipStore explicitly — it's read-only in Zarr.jl by design.
     if store isa Zarr.ZipStore
@@ -36,6 +37,10 @@ function OutputWriters.ZarrWriter(model::AbstractModel, outputs;
                     Zarr.writezip(io, writer.store)
                 end
             """))
+    end
+
+    if asynchronous && is_distributed_arch(model)
+        throw(ArgumentError("ZarrWriter does not support asynchronous output on distributed architectures"))
     end
 
     # Resolve filepath + store.
@@ -93,6 +98,8 @@ function OutputWriters.ZarrWriter(model::AbstractModel, outputs;
                               default_output_attributes(model),
                               output_attributes)
 
+    zarr_time_chunk(chunks, d_outputs, dimensions) # validates `chunks` against the outputs
+
     return ZarrWriter(filepath,
                       store,
                       unique_grids,
@@ -114,7 +121,29 @@ function OutputWriters.ZarrWriter(model::AbstractModel, outputs;
                       chunks,
                       dimension_name_generator,
                       dimension_type,
-                      false)
+                      false,
+                      asynchronous,
+                      nothing,
+                      IdDict())
+end
+
+zarr_output_rank(output::AbstractField, dimensions) = length(drop_reduced_dimensions(output, size(output)))
+zarr_output_rank(output::Union{WindowedTimeAverage{<:AbstractField}, TimeDerivative, TimeFilteredOutput}, dimensions) = zarr_output_rank(output.operand, dimensions)
+zarr_output_rank(output, dimensions) = length(dimensions)
+
+zarr_time_chunk(writer::ZarrWriter) = zarr_time_chunk(writer.chunks, writer.outputs, writer.dimensions)
+
+function zarr_time_chunk(chunks, outputs, dimensions)
+    isnothing(chunks) && return 1
+    all(c -> c isa Integer && c ≥ 1, chunks) || throw(ArgumentError("`chunks` entries must be positive integers, got $chunks"))
+    if chunks isa NamedTuple
+        issubset(keys(chunks), (:x, :y, :z, :time)) || throw(ArgumentError("`chunks` keys must be among x, y, z, time, got $(keys(chunks))"))
+        return get(chunks, :time, 1)
+    end
+    output_ranks = [zarr_output_rank(output, get(dimensions, string(name), ())) for (name, output) in pairs(outputs)]
+    all(==(length(chunks)), output_ranks) && return 1
+    all(==(length(chunks) - 1), output_ranks) && return last(chunks)
+    throw(ArgumentError("`chunks` length $(length(chunks)) must equal the rank of every output, or the rank plus one for time; output ranks are $(Tuple(output_ranks))"))
 end
 
 zarr_attribute_dict(attributes) =
@@ -312,7 +341,7 @@ Base.@nospecializeinfer function initialize_zarr_store!(@nospecialize(writer::Za
             "standard_name"     => "time",
             "axis"              => "T",
         )
-        Zarr.zcreate(writer.dimension_type, g, "time", 0; chunks=(1,), attrs=time_attrs)
+        Zarr.zcreate(writer.dimension_type, g, "time", 0; chunks=(zarr_time_chunk(writer),), attrs=time_attrs)
 
         grid_groups = write_zarr_grid_reconstruction!(g, serialize_grids)
 
@@ -349,11 +378,16 @@ Base.@nospecializeinfer function initialize_zarr_store!(@nospecialize(writer::Za
 end
 
 
+# NoCompressor's multidimensional single-chunk fastpath can't write to `Vector{UInt8}`-backed stores (`DictStore`, S3); compress there.
+zarr_compressor(compressor, store) = compressor
+zarr_compressor(::Nothing, store) = Zarr.BloscCompressor()
+zarr_compressor(::Nothing, ::Zarr.DirectoryStore) = Zarr.NoCompressor()
+
 """
     define_zarr_output_variable!(g, writer, output, name, model)
 
 Create a Zarr array for `output` under group `g`, with shape `(spatial_dims..., 0)` and
-chunk `(spatial_chunks..., 1)`. Time grows along the last axis.
+chunk `(spatial_chunks..., time_chunk)`. Time grows along the last axis.
 
 Dispatched on output type:
   - `AbstractField`: uses field location + grid to name dims via `trilocation_dim_name`.
@@ -361,12 +395,6 @@ Dispatched on output type:
   - Anything else (functions, custom callables): requires `writer.dimensions[name]` to
     supply a tuple of dimension names.
 """
-
-# NoCompressor's multidimensional single-chunk fastpath can't write to `Vector{UInt8}`-backed stores (`DictStore`, S3); compress there.
-zarr_compressor(compressor, store) = compressor
-zarr_compressor(::Nothing, store) = Zarr.BloscCompressor()
-zarr_compressor(::Nothing, ::Zarr.DirectoryStore) = Zarr.NoCompressor()
-
 Base.@nospecializeinfer function define_zarr_output_variable!(g, @nospecialize(writer::ZarrWriter), @nospecialize(output::AbstractField), name, @nospecialize(model))
     arch = architecture(output.grid)
     distributed = arch isa Distributed
@@ -386,10 +414,10 @@ Base.@nospecializeinfer function define_zarr_output_variable!(g, @nospecialize(w
     # Chunk shape: user override > distributed-GCD default > full extent.
     spatial_chunks = if isnothing(writer.chunks)
         gcd_chunks
+    elseif writer.chunks isa NamedTuple
+        map((axis, default) -> get(writer.chunks, axis, default), drop_reduced_dimensions(output, (:x, :y, :z)), gcd_chunks)
     else
-        length(writer.chunks) == length(spatial_size) ? writer.chunks :
-        length(writer.chunks) == length(spatial_size) + 1 ? writer.chunks[1:end-1] :
-        throw(ArgumentError("`chunks` length $(length(writer.chunks)) doesn't match field rank $(length(spatial_size))"))
+        writer.chunks[1:length(spatial_size)]
     end
 
     # Warn (root only) if the GCD-derived chunk gives a pathologically small chunk
@@ -410,7 +438,7 @@ Base.@nospecializeinfer function define_zarr_output_variable!(g, @nospecialize(w
     end
 
     shape  = (spatial_size...,    0)
-    chunks = (spatial_chunks..., 1)
+    chunks = (spatial_chunks..., zarr_time_chunk(writer))
 
     # _ARRAY_DIMENSIONS in C order (reverse of Julia order, then `time` last in Julia
     # but first in C order — i.e., the reversed sequence ends in the slowest-varying axis).
@@ -488,18 +516,10 @@ function define_zarr_output_variable!(g, writer::ZarrWriter, output, name, model
             "$(length(spatial_size)) dimensions"))
     end
 
-    spatial_chunks = if isnothing(writer.chunks)
-        spatial_size
-    elseif length(writer.chunks) == length(spatial_size)
-        writer.chunks
-    elseif length(writer.chunks) == length(spatial_size) + 1
-        writer.chunks[1:end-1]
-    else
-        throw(ArgumentError("`chunks` length doesn't match output `$name` rank"))
-    end
+    spatial_chunks = writer.chunks isa Tuple ? writer.chunks[1:length(spatial_size)] : spatial_size
 
     shape  = (spatial_size...,    0)
-    chunks = (spatial_chunks..., 1)
+    chunks = (spatial_chunks..., zarr_time_chunk(writer))
     array_dimensions = reverse(String[user_dims..., "time"])
 
     attrs = zarr_attribute_dict(get(writer.output_attributes, name, Dict()))
@@ -521,16 +541,17 @@ end
 #####
 
 function Oceananigans.write_output!(writer::ZarrWriter, model::AbstractModel)
+    wait(writer)
     model.clock.iteration == 0 && !has_initial_output(writer.schedule) && return nothing
 
     distributed = is_distributed_arch(model)
     is_root = !distributed || mpi_rank(global_communicator()) == 0
 
-    # File splitting (root-only when distributed; everyone else waits)
+    # File splitting. Every rank must call `start_next_file`: each rank keeps its own copy of the file path
+    # and store, and setting up the new file calls MPI collectives (`reconstruct_global_grid`). Only the
+    # root rank moves or deletes directories (see `start_next_file`).
     if writer.file_splitting(model)
-        if is_root
-            start_next_file(model, writer)
-        end
+        start_next_file(model, writer)
         zarr_barrier()
     end
     update_file_splitting_schedule!(writer.file_splitting, writer.filepath)
@@ -549,25 +570,28 @@ function Oceananigans.write_output!(writer::ZarrWriter, model::AbstractModel)
 end
 
 function write_output_serial!(writer::ZarrWriter, model)
-    g = Zarr.zopen(writer.store, "w")
-
     # Fetch every output before computing the output time: for a schedule like `FilteredTimeInterval`,
     # `output_time` advances internal state that fetching still depends on (which frame's
     # accumulated sum is "current").
     fetched = [(name, output, fetch_and_convert_output(output, model, writer)) for (name, output) in pairs(writer.outputs)]
 
     time = zarr_time_value(output_time(model.clock, writer.schedule), writer.dimension_type)
-    append!(g["time"], [time]; dims=1)
-    for (name, output, data) in fetched
-        data = squeeze_reduced_dimensions(output, data)
-        arr = g[string(name)]
-        data_arr = data isa AbstractArray ? data : fill(data)
-        if eltype(data_arr) === Bool
-            data_arr = Int8.(data_arr)
+
+    write_to_disk!(writer) do
+        g = Zarr.zopen(writer.store, "w")
+        append!(g["time"], [time]; dims=1)
+        for (name, output, data) in fetched
+            data = squeeze_reduced_dimensions(output, data)
+            arr = g[string(name)]
+            data_arr = data isa AbstractArray ? data : fill(data)
+            if eltype(data_arr) === Bool
+                data_arr = Int8.(data_arr)
+            end
+            append!(arr, data_arr; dims=ndims(arr))
         end
-        append!(arr, data_arr; dims=ndims(arr))
+        Zarr.consolidate_metadata(g)
     end
-    Zarr.consolidate_metadata(g)
+
     return nothing
 end
 
@@ -653,10 +677,14 @@ end
 function start_next_file(model, writer::ZarrWriter)
     writer.verbose && @info "Splitting Zarr output because $(summary(writer.file_splitting)) is activated."
 
+    # Called by every rank. Only the root rank touches the filesystem; the other ranks wait at the
+    # barriers so they never see a half-renamed directory.
+    is_root = !is_distributed_arch(model) || mpi_rank(global_communicator()) == 0
+
     if writer.part == 1
         part1_path = replace(writer.filepath, r".zarr$" => "_part1.zarr")
         writer.verbose && @info "Renaming first part: $(writer.filepath) -> $part1_path"
-        if isdir(writer.filepath)
+        if is_root && isdir(writer.filepath)
             mv(writer.filepath, part1_path; force=writer.overwrite_files)
         end
         writer.filepath = part1_path
@@ -664,9 +692,10 @@ function start_next_file(model, writer::ZarrWriter)
 
     writer.part += 1
     writer.filepath = replace(writer.filepath, r"part\d+.zarr$" => "part" * string(writer.part) * ".zarr")
-    if writer.overwrite_files && isdir(writer.filepath)
+    if is_root && writer.overwrite_files && isdir(writer.filepath)
         rm(writer.filepath; recursive=true, force=true)
     end
+    zarr_barrier()
     writer.store = Zarr.DirectoryStore(writer.filepath)
     writer.verbose && @info "Now writing to: $(writer.filepath)"
 
@@ -690,7 +719,7 @@ function Base.show(io::IO, ow::ZarrWriter)
               "├── store: ", store_str, "\n",
               "├── $Noutputs outputs: ", prettykeys(ow.outputs), show_averaging_schedule(averaging_schedule), "\n",
               "├── array_type: ", show_array_type(ow.array_type), "\n",
-              "├── chunks: ", chunks_str, "\n",
+              "├── chunks (new stores): ", chunks_str, "\n",
               "├── compressor: ", compressor_str, "\n",
               "└── file_splitting: ", summary(ow.file_splitting))
 end

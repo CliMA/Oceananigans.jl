@@ -1,6 +1,6 @@
 module TimeSteppers
 
-using ..Architectures: ReactantState
+using ..Architectures: ReactantState, ShardedDistributed
 using ..Grids: ReactantGrid
 
 using Reactant: Reactant, ConcreteRNumber, Sharding
@@ -31,7 +31,7 @@ function Oceananigans.TimeSteppers.Clock(grid::ReactantGrid)
     FT = eltype(grid)
     arch = architecture(grid)
 
-    sharding = if arch isa Distributed
+    sharding = if arch isa ShardedDistributed
         Sharding.Replicated(arch.connectivity)
     else
         Sharding.NoSharding()
@@ -70,7 +70,7 @@ const TracedReactantClock = Oceananigans.TimeSteppers.Clock{<:Reactant.TracedRNu
 # for a composite type parameter.
 function Oceananigans.TimeSteppers.convert_time(grid, clock::TracedReactantClock)
     FT  = eltype(grid)
-    new_time = convert(FT, clock.time)   # promote_to(TracedRNumber{FT}, clock.time)
+    new_time = OceananigansTimeSteppers.clock_convert(FT, clock.time)
     return Clock(; time          = new_time,
                    last_Δt       = clock.last_Δt,
                    last_stage_Δt = clock.last_stage_Δt,
