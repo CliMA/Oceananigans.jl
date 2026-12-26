@@ -29,6 +29,9 @@ using .MultiRegion
 include("ShardedFold.jl")
 using .ShardedFold
 
+include("FoldSlices.jl")
+using .FoldSlices
+
 include("ShardedPeriodicHalos.jl")
 using .ShardedPeriodicHalos
 
