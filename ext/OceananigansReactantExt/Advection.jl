@@ -6,14 +6,19 @@ using KernelAbstractions: @index, @kernel
 using ..Architectures: ShardedDistributed, device_mesh, horizontal_axes
 using ..MultiRegion: pinned
 using Oceananigans: Oceananigans
-using Oceananigans.Advection: HCGOrIBG, OnlySelfUpwinding, VectorInvariant, VectorInvariantSelfVerticalUpwinding, VelocityStencil, WENO,
-                              _advective_tracer_flux_x, _advective_tracer_flux_y, _advective_tracer_flux_z, divergence_smoothness, u_smoothness,
-                              upwind_stencil, v_smoothness, vector_invariant_flux_Wu, vector_invariant_flux_Wv, weno_differences,
+using Oceananigans.Advection: BoundsPreservation, HCGOrIBG, LeftBias, OnlySelfUpwinding, RightBias, StoredFluxes, VectorInvariant,
+                              VectorInvariantSelfVerticalUpwinding, VelocityStencil, WENO,
+                              _advective_tracer_flux_x, _advective_tracer_flux_y, _advective_tracer_flux_z,
+                              biased_interpolate_xᶠᶜᶜ, biased_interpolate_yᶜᶠᶜ, biased_interpolate_zᶜᶜᶠ,
+                              bounds_preserving_limiter, divergence_smoothness, explicit_velocity_scaleᶜᶜᶠ,
+                              rescaled_reconstruction, u_smoothness, upwind_biased_product, upwind_stencil, v_smoothness,
+                              vector_invariant_flux_Wu, vector_invariant_flux_Wv, weno_differences,
                               δx_u², δx_v², δy_u², δy_v², δˢᵁ, δˢⱽ, δᴿᵁ, δᴿⱽ
 using Oceananigans.Architectures: ReactantState, architecture
-using Oceananigans.Grids: halo_size
+using Oceananigans.BoundaryConditions: fill_bottom_and_top_halo!
+using Oceananigans.Grids: Center, halo_size
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
-using Oceananigans.Operators: V⁻¹ᶜᶜᶜ, δxᶜᵃᵃ, δyᵃᶜᵃ, δzᵃᵃᶜ, ζ₃ᶠᶠᶜ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ
+using Oceananigans.Operators: Axᶠᶜᶜ, Ayᶜᶠᶜ, Azᶜᶜᶠ, V⁻¹ᶜᶜᶜ, δxᶜᵃᵃ, δyᵃᶜᵃ, δzᵃᵃᶜ, ζ₃ᶠᶠᶜ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ
 using Oceananigans.OrthogonalSphericalShellGrids: TripolarGrid
 using Oceananigans.TurbulenceClosures: tracer_advecting_velocities
 using Oceananigans.Utils: KernelParameters, launch!, rewrap, worksize
@@ -59,7 +64,7 @@ end
 ##### Tracers
 #####
 
-# A limiter of `BoundsPreservation` needs more than the fluxes
+# Without a limiter of `BoundsPreservation`
 const UnboundedWENO = WENO{<:Any, <:Any, <:Any, <:Any, Nothing}
 
 struct StoredTracerFluxes{X, Y, Z}
@@ -79,6 +84,49 @@ function Oceananigans.Models.HydrostaticFreeSurfaceModels.prepare_advection(sche
     return StoredTracerFluxes(stored(_advective_tracer_flux_x, (1:Nx+1, 1:Ny, 1:Nz), c, scheme, U.u, c),
                               stored(_advective_tracer_flux_y, (1:Nx, 1:Ny+1, 1:Nz), c, scheme, U.v, c),
                               stored(_advective_tracer_flux_z, (1:Nx, 1:Ny, 1:Nz+1), c, scheme, U.w, c))
+end
+
+# The fluxes that `BoundsPreservation` limits, stored if the scheme asks for it. Each face reads the rescaling factor of
+# the cells on its two sides, which is evaluated once too.
+const StoredBoundedWENO = WENO{<:Any, <:Any, <:Any, <:Any, <:BoundsPreservation{<:Any, <:Any, StoredFluxes}}
+
+function Oceananigans.Advection.update_bounds_preserving_limiter!(scheme::StoredBoundedWENO, grid::ReactantTripolarGrid, c)
+    isnothing(c) && return nothing
+    θ = scheme.bounds.limiter
+    Nx, Ny, Nz = worksize(grid)
+    parent(θ) .= parent(stored(bounds_preserving_limiter, (0:Nx+1, 0:Ny+1, 1:Nz), c, scheme, c))
+    fill_bottom_and_top_halo!(θ.data, θ.boundary_conditions, θ.indices, (Center(), Center(), Center()), grid)
+    return nothing
+end
+
+@inline function bounded_tracer_flux_x(i, j, k, grid, scheme, u, c)
+    θ = scheme.bounds.limiter
+    cᴸ = rescaled_reconstruction(biased_interpolate_xᶠᶜᶜ(i, j, k, grid, scheme, LeftBias,  c), i-1, j, k, grid, θ, c)
+    cᴿ = rescaled_reconstruction(biased_interpolate_xᶠᶜᶜ(i, j, k, grid, scheme, RightBias, c), i,   j, k, grid, θ, c)
+    return Axᶠᶜᶜ(i, j, k, grid) * upwind_biased_product(@inbounds(u[i, j, k]), cᴸ, cᴿ)
+end
+
+@inline function bounded_tracer_flux_y(i, j, k, grid, scheme, v, c)
+    θ = scheme.bounds.limiter
+    cᴸ = rescaled_reconstruction(biased_interpolate_yᶜᶠᶜ(i, j, k, grid, scheme, LeftBias,  c), i, j-1, k, grid, θ, c)
+    cᴿ = rescaled_reconstruction(biased_interpolate_yᶜᶠᶜ(i, j, k, grid, scheme, RightBias, c), i, j,   k, grid, θ, c)
+    return Ayᶜᶠᶜ(i, j, k, grid) * upwind_biased_product(@inbounds(v[i, j, k]), cᴸ, cᴿ)
+end
+
+@inline function bounded_tracer_flux_z(i, j, k, grid, scheme, w, c)
+    θ = scheme.bounds.limiter
+    cᴸ = rescaled_reconstruction(biased_interpolate_zᶜᶜᶠ(i, j, k, grid, scheme, LeftBias,  c), i, j, k-1, grid, θ, c)
+    cᴿ = rescaled_reconstruction(biased_interpolate_zᶜᶜᶠ(i, j, k, grid, scheme, RightBias, c), i, j, k,   grid, θ, c)
+    wᵉ = explicit_velocity_scaleᶜᶜᶠ(i, j, k, grid, scheme, scheme.time_discretization, w) * @inbounds(w[i, j, k])
+    return Azᶜᶜᶠ(i, j, k, grid) * upwind_biased_product(wᵉ, cᴸ, cᴿ)
+end
+
+function Oceananigans.Models.HydrostaticFreeSurfaceModels.prepare_advection(scheme::StoredBoundedWENO, grid::ReactantTripolarGrid, model, val_tracer_name::Val{name}) where name
+    Nx, Ny, Nz = worksize(grid)
+    U, c = tracer_advecting_velocities(model, val_tracer_name), model.tracers[name]
+    return StoredTracerFluxes(stored(bounded_tracer_flux_x, (1:Nx+1, 1:Ny, 1:Nz), c, scheme, U.u, c),
+                              stored(bounded_tracer_flux_y, (1:Nx, 1:Ny+1, 1:Nz), c, scheme, U.v, c),
+                              stored(bounded_tracer_flux_z, (1:Nx, 1:Ny, 1:Nz+1), c, scheme, U.w, c))
 end
 
 #####

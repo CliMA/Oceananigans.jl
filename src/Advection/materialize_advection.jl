@@ -43,7 +43,7 @@ function materialize_advection(vi::VectorInvariant{N, FT, TD}, grid) where {N, F
 end
 
 materialize_bounds(bounds, grid) = bounds
-materialize_bounds(bounds::BoundsPreservation, grid) = BoundsPreservation(bounds.minimum_value, bounds.maximum_value, bounds.maximum_courant_number, CenterField(grid))
+materialize_bounds(bounds::BoundsPreservation, grid) = BoundsPreservation(bounds.minimum_value, bounds.maximum_value, bounds.maximum_courant_number, CenterField(grid), bounds.limited_fluxes)
 
 materialize_advection(weno::WENO{N, FT, WCT}, grid) where {N, FT, WCT} =
     WENO{N, FT, WCT}(materialize_bounds(weno.bounds, grid),

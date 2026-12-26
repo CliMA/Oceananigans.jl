@@ -14,6 +14,7 @@ export
     Centered, UpwindBiased, WENO, MinmodExtrapolation, ContinuedExtrapolation, BottomExtrapolation,
     VectorInvariant, WENOVectorInvariant,
     FluxFormAdvection,
+    RecomputedFluxes, StoredFluxes,
     AdaptiveImplicitVerticalAdvection,
     update_advection!,
     EnergyConserving,

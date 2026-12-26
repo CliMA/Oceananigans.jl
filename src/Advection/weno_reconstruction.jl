@@ -45,6 +45,9 @@ Keyword arguments
                            Default: `nothing`, which does not use a bounds-preserving scheme.
 - `maximum_courant_number`: The Courant number `ω̂₁ ∈ (0, 1/2)` up to which `bounds` is guaranteed. Raising it
                             admits a larger time step and limits more aggressively. Default: `5//18`.
+- `limited_fluxes`: Whether the fluxes that `bounds` limits are computed wherever they are read, `RecomputedFluxes()`,
+                    or once and stored, `StoredFluxes()`, which takes less memory in models compiled with Reactant on
+                    a `TripolarGrid` and changes nothing elsewhere. Default: `RecomputedFluxes()`.
 
 Examples
 ========
@@ -105,11 +108,13 @@ function WENO(FT::DataType=Oceananigans.defaults.FloatType;
               boundary_extrapolation = MinmodExtrapolation(),
               time_discretization = ExplicitTimeDiscretization(),
               bounds = nothing,
-              maximum_courant_number = 5//18)
+              maximum_courant_number = 5//18,
+              limited_fluxes = RecomputedFluxes())
 
     mod(order, 2) == 0 && throw(ArgumentError("WENO reconstruction scheme is defined only for odd orders"))
 
     isnothing(bounds) || bounds isa NTuple{2} || throw(ArgumentError("bounds must be nothing or a tuple of two values"))
+    isnothing(bounds) && limited_fluxes isa StoredFluxes && throw(ArgumentError("limited_fluxes = StoredFluxes() needs bounds"))
     0 < maximum_courant_number < 1//2 || throw(ArgumentError("maximum_courant_number must lie in (0, 1/2), found $maximum_courant_number"))
 
     if order < 3
@@ -120,7 +125,7 @@ function WENO(FT::DataType=Oceananigans.defaults.FloatType;
 
         N = Int((order + 1) ÷ 2)
         preserved_bounds = isnothing(bounds) ? nothing :
-            BoundsPreservation(convert(FT, bounds[1]), convert(FT, bounds[2]), convert(FT, maximum_courant_number), nothing)
+            BoundsPreservation(convert(FT, bounds[1]), convert(FT, bounds[2]), convert(FT, maximum_courant_number), nothing, limited_fluxes)
 
         return WENO{N, FT, weight_computation}(preserved_bounds, boundary_extrapolation, advecting_velocity_scheme, time_discretization)
     end

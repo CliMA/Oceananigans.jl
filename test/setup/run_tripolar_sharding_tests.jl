@@ -3,6 +3,7 @@ ENV["XLA_FLAGS"] = "--xla_force_host_platform_device_count=4"
 
 using Reactant, CUDA, Enzyme, Oceananigans, Test
 using KernelAbstractions: @kernel, @index
+using Oceananigans.Advection: RecomputedFluxes, StoredFluxes
 using Oceananigans.Architectures: ReactantState, architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Grids: MutableVerticalDiscretization, ZDirection, topology
@@ -341,6 +342,11 @@ end
     z = MutableVerticalDiscretization(collect(range(-1000, 0, length = 5)))
     for arch in (Distributed(ReactantState(); partition = Partition(2, 2)), ReactantState())
         test_compiled_tripolar(arch, z; weno...)
+        # The bounds cut into the initial range of `c`, so that the limiter acts
+        for limited_fluxes in (RecomputedFluxes(), StoredFluxes())
+            bounded = WENO(order = 5, bounds = (-1/2, 1/2), weight_computation = NormalDivision; limited_fluxes)
+            test_compiled_tripolar(arch, z; weno..., tracer_advection = (b = weno.tracer_advection, c = bounded))
+        end
     end
 
     stores_operands(arch) = (model = tripolar_model(arch, z; weno...); prepare_advection(model.advection.momentum, model.grid, model) !== model.advection.momentum)
