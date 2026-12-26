@@ -38,6 +38,8 @@ using .ShardedFluxHalos
 include("Fields.jl")
 using .Fields
 
+include("Advection.jl")
+
 include("TileWindows.jl")
 
 include("TimeSteppers.jl")

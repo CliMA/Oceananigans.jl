@@ -87,6 +87,9 @@ end
 # Fallback
 compute_free_surface_tendency!(grid, model, free_surface, Δt) = nothing
 
+# The advection scheme that the tendency kernels of momentum, or of the tracer `val_tracer_name`, receive
+prepare_advection(scheme, grid, model, val_tracer_name...) = scheme
+
 @inline function top_tracer_boundary_conditions(grid, tracers)
     names = propertynames(tracers)
     values = Tuple(tracers[c].boundary_conditions.top for c in names)
@@ -118,7 +121,7 @@ end
 @inline function launch_tracer_tendency!(model, arch, grid, kernel_parameters, ::Val{tracer_index}, ::Val{tracer_name}) where {tracer_index, tracer_name}
 
     @inbounds c_tendency    = model.timestepper.Gⁿ[tracer_name]
-    @inbounds c_advection   = model.advection[tracer_name]
+    @inbounds c_advection   = prepare_advection(model.advection[tracer_name], grid, model, Val(tracer_name))
     @inbounds c_forcing     = model.forcing[tracer_name]
     @inbounds c_immersed_bc = immersed_boundary_condition(model.tracers[tracer_name])
 
@@ -154,6 +157,8 @@ function compute_hydrostatic_momentum_tendencies!(model, velocities, kernel_para
     grid = model.grid
     arch = architecture(grid)
 
+    advection = prepare_advection(model.advection.momentum, grid, model)
+
     u_immersed_bc = immersed_boundary_condition(velocities.u)
     v_immersed_bc = immersed_boundary_condition(velocities.v)
 
@@ -162,7 +167,7 @@ function compute_hydrostatic_momentum_tendencies!(model, velocities, kernel_para
 
     launch!(arch, grid, kernel_parameters,
             compute_hydrostatic_free_surface_Gu!, model.timestepper.Gⁿ.u, grid,
-            model.advection.momentum,
+            advection,
             model.coriolis,
             model.closure,
             u_immersed_bc,
@@ -179,7 +184,7 @@ function compute_hydrostatic_momentum_tendencies!(model, velocities, kernel_para
 
     launch!(arch, grid, kernel_parameters,
             compute_hydrostatic_free_surface_Gv!, model.timestepper.Gⁿ.v, grid,
-            model.advection.momentum,
+            advection,
             model.coriolis,
             model.closure,
             v_immersed_bc,

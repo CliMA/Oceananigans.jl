@@ -6,9 +6,10 @@ using KernelAbstractions: @kernel, @index
 using Oceananigans.Architectures: ReactantState, architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Grids: MutableVerticalDiscretization, ZDirection, topology
+using Oceananigans.Models.HydrostaticFreeSurfaceModels: prepare_advection
 using Oceananigans.Solvers: BatchedTridiagonalSolver, solve!
 using Oceananigans.TimeSteppers: time_step!, first_time_step!
-using Oceananigans.Utils: launch!
+using Oceananigans.Utils: NormalDivision, launch!
 using Reactant: @trace
 
 Reactant.set_default_backend("cpu")
@@ -22,13 +23,13 @@ distinct_shards(array) = length(unique(array.sharding.device_to_array_slices))
 near(λ, φ, λ₀, φ₀) = sind(φ) * sind(φ₀) + cosd(φ) * cosd(φ₀) * cosd(λ - λ₀) > cosd(8)
 bottom_height(λ, φ) = φ < -72 || near(λ, φ, 70, 55) || near(λ, φ, 250, 55) ? 100 : -1000 + 500 * exp(-(φ - 85)^2 / 50)
 
-function tripolar_model(arch, z)
-    grid = TripolarGrid(arch; size = (40, 40, 4), halo = (4, 4, 4), z)
+function tripolar_model(arch, z; size = (40, 40, 4), halo = (4, 4, 4), momentum_advection = VectorInvariant(), tracer_advection = Centered())
+    grid = TripolarGrid(arch; size, halo, z)
     grid = ImmersedBoundaryGrid(grid, GridFittedBottom(bottom_height))
     return HydrostaticFreeSurfaceModel(grid;
                                        free_surface = SplitExplicitFreeSurface(grid; substeps = 10),
                                        tracers = (:b, :c), buoyancy = BuoyancyTracer(),
-                                       momentum_advection = VectorInvariant(), tracer_advection = Centered(),
+                                       momentum_advection, tracer_advection,
                                        coriolis = HydrostaticSphericalCoriolis())
 end
 
@@ -49,9 +50,9 @@ function copy_scaling!(target::MutableVerticalDiscretization, source)
     return nothing
 end
 
-function test_sharded_tripolar(partition, z)
-    serial = tripolar_model(CPU(), z)
-    sharded = tripolar_model(Distributed(ReactantState(); partition), z)
+function test_compiled_tripolar(arch, z; kw...)
+    serial = tripolar_model(CPU(), z; kw...)
+    sharded = tripolar_model(arch, z; kw...)
     @test topology(sharded.grid) == topology(serial.grid)
 
     set!(serial, u = (λ, φ, z) -> sind(2λ) * cosd(φ) / 10, v = (λ, φ, z) -> cosd(λ) * cosd(φ) / 10,
@@ -61,6 +62,7 @@ function test_sharded_tripolar(partition, z)
     copy_scaling!(sharded.grid.z, serial.grid.z)
 
     Δt = 300
+    compile_options = OceananigansReactantExt.reactant_compile_options(arch)
     compiled_first_time_step! = @compile compile_options = compile_options first_time_step!(sharded, Δt)
     compiled_step! = @compile compile_options = compile_options time_step!(sharded, Δt)
     first_time_step!(serial, Δt)
@@ -72,7 +74,7 @@ function test_sharded_tripolar(partition, z)
 
     Ny = size(serial.grid, 2)
     for (name, a, b, a₀) in zip(keys(initial), prognostic_fields(serial), prognostic_fields(sharded), initial)
-        @test distinct_shards(parent(b)) == 4
+        arch isa Distributed && @test distinct_shards(parent(b)) == 4
         serial_values, sharded_values = interior(a), Array(interior(b))
         @test all(isfinite, serial_values)
         @test maximum(abs, Array(parent(a)) .- a₀) > 1e-6 * maximum(abs, a₀)   # far more than the tolerance below
@@ -326,7 +328,22 @@ end
     for (partition, z) in ((Partition(2, 2), mutable_z), (Partition(1, 4), static_z))
         @info "Testing the sharded TripolarGrid" partition
         @testset "$partition" begin
-            test_sharded_tripolar(partition, z)
+            test_compiled_tripolar(Distributed(ReactantState(); partition), z)
         end
     end
+end
+
+# The tendencies of a compiled model with WENO advection are computed from stored fluxes and differences
+@testset "WENO advection on a compiled TripolarGrid" begin
+    weno = (size = (38, 38, 4), halo = (5, 5, 4),
+            momentum_advection = WENOVectorInvariant(order = 5, weight_computation = NormalDivision),
+            tracer_advection = WENO(order = 5, weight_computation = NormalDivision))
+    z = MutableVerticalDiscretization(collect(range(-1000, 0, length = 5)))
+    for arch in (Distributed(ReactantState(); partition = Partition(2, 2)), ReactantState())
+        test_compiled_tripolar(arch, z; weno...)
+    end
+
+    stores_operands(arch) = (model = tripolar_model(arch, z; weno...); prepare_advection(model.advection.momentum, model.grid, model) !== model.advection.momentum)
+    @test !stores_operands(CPU())
+    @test stores_operands(ReactantState())
 end
