@@ -6,8 +6,9 @@ using Reactant: Reactant, Ops, MLIR, TracedRArray, TracedRNumber, TracedUtils
 using Reactant.ReactantCore: @trace
 
 using Oceananigans.Architectures: ReactantState, architecture
-using Oceananigans.Grids: Center, Connected, Face, OrthogonalSphericalShellGrid, TwoSided, halo_size, topology
+using Oceananigans.Grids: AbstractGrid, Center, Connected, Face, OrthogonalSphericalShellGrid, TwoSided, halo_size, topology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
+using Oceananigans.Fields: Field
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: SplitExplicitFreeSurfaces,
     SplitExplicitFreeSurface, ExtendedHalos, ForwardBackwardScheme, apply_barotropic_kernel!, exchange_extended_halos!,
     _split_explicit_barotropic_velocity!, _split_explicit_free_surface!
@@ -440,7 +441,11 @@ end
 regions(a::MultiRegionObject) = a.regional_objects
 regions(a) = (a,)
 
-const ForwardBackwardExtendedHalos = SplitExplicitFreeSurface{ExtendedHalos, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:ForwardBackwardScheme}
+# The halos of a direction that is not `Connected` are neither extended nor exchanged between the substeps, and its walls
+# or its period are at nodes of the grid rather than of a window
+const ConnectedGrid = AbstractGrid{<:Any, TwoSided{Connected, Connected}, TwoSided{Connected, Connected}}
+const ConnectedField = Field{<:Any, <:Any, <:Any, <:Any, <:ConnectedGrid}
+const ForwardBackwardExtendedHalos = SplitExplicitFreeSurface{ExtendedHalos, <:ConnectedField, <:Any, <:Any, <:Any, <:Any, <:Any, <:ForwardBackwardScheme}
 
 function SplitExplicitFreeSurfaces.barotropic_substeps!(arch::ShardedDistributed, free_surface::ForwardBackwardExtendedHalos,
                                                         substepper, clock, start_time, Δτᴮ, weights, transport_weights,

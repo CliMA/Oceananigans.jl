@@ -5,9 +5,8 @@ using ..Grids: ShardedDistributed, ShardedGrid
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: ReactantState
 using Oceananigans.DistributedComputations: Distributed
-using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
+using Oceananigans.Grids: Closed, Periodic, TwoSided
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModel, SplitExplicitFreeSurface
-using Oceananigans.OrthogonalSphericalShellGrids: TripolarGrid
 using Oceananigans.TimeSteppers: RungeKutta3TimeStepper, SplitRungeKuttaTimeStepper, reconcile_state!
 using Oceananigans.Utils: AdaptiveVerticallyImplicitDiscretization
 using Reactant: ConcreteRNumber, Sharding
@@ -33,13 +32,13 @@ Oceananigans.TimeSteppers.maybe_prepare_first_time_step!(model::ReactantHFSM{<:S
 Oceananigans.Models.complete_communication_and_compute_buffer!(model, ::ShardedGrid, ::ShardedDistributed) = nothing
 Oceananigans.Models.interior_tendency_kernel_parameters(::ShardedDistributed, grid) = :xyz
 
-# On a `TripolarGrid` the barotropic kernels find neighbors across the fold by index unless the halos are filled, and then
-# XLA gathers whole fields on every device. So fill the halos in every substep, which gives the same result.
-const ShardedTripolarGrid = TripolarGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:ShardedDistributed}
-const ShardedTripolarGridOfSomeKind = Union{ShardedTripolarGrid, ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:ShardedTripolarGrid}}
+# A sharded grid that is not a panel holds the whole domain. Unless the halos are filled, the barotropic kernels find neighbors
+# across a fold or a periodic boundary by index, and then XLA gathers fields on every device. So fill the halos in every
+# substep, which gives the same result.
+const ShardedWholeGrid = ShardedGrid{<:Any, <:Union{Periodic, TwoSided{Closed, Closed}}}
 
 function Oceananigans.Models.materialize_free_surface(free_surface::SplitExplicitFreeSurface{true}, velocities::NamedTuple,
-                                                      grid::ShardedTripolarGridOfSomeKind, bcs)
+                                                      grid::ShardedWholeGrid, bcs)
     settings = (getfield(free_surface, name) for name in fieldnames(SplitExplicitFreeSurface))
     return Oceananigans.Models.materialize_free_surface(SplitExplicitFreeSurface{false}(settings...), velocities, grid, bcs)
 end
