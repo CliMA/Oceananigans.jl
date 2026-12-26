@@ -265,6 +265,15 @@ end
     return @inbounds f[i, j, k] - masked_multiply(cᴺ * (k == Nz), f[i, j, Nz+1])
 end
 
+# An inflow through the top or bottom face carries the known halo value into rows Nz or 1
+@inline function Solvers.get_coefficient(i, j, k, grid, f::AbstractArray{<:Any, 3}, p, ::ZDirection,
+                                         clo, K, id, ℓx, ℓy, ℓz::Center, Δt, clk, fields, advection, w, density, args...)
+    Nz = size(grid, 3)
+    cᴺ = implicit_advection_upper_diagonal(i, j, Nz, grid, advection, w, Δt, ℓx, ℓy, ℓz, density)
+    a⁰ = implicit_advection_lower_diagonal(i, j, 0,  grid, advection, w, Δt, ℓx, ℓy, ℓz, density)
+    return @inbounds f[i, j, k] - masked_multiply(cᴺ * (k == Nz), f[i, j, Nz+1]) - masked_multiply(a⁰ * (k == 1), f[i, j, 0])
+end
+
 #####
 ##### Implicit step functions
 #####
