@@ -462,16 +462,13 @@ Adapt.adapt_structure(to, free_surface::SplitExplicitFreeSurface{extend_halos}) 
                                            nothing,
                                            nothing)
 
-for Type in (SplitExplicitFreeSurface,
-             FixedTimeStepSize,
-             FixedSubstepNumber)
+on_architecture_properties(to, a) = map(name -> on_architecture(to, getproperty(a, name)), propertynames(a))
 
-    @eval begin
-        function Grids.on_architecture(to, fs::$Type)
-            args = Tuple(on_architecture(to, prop) for prop in propertynames(fs))
-            return $Type(args...)
-        end
-    end
+Grids.on_architecture(to, fs::SplitExplicitFreeSurface{E}) where E =
+    SplitExplicitFreeSurface{E}(on_architecture_properties(to, fs)...)
+
+for Type in (FixedTimeStepSize, FixedSubstepNumber, RungeKutta3Scheme, ProgressiveSlowForcing)
+    @eval Grids.on_architecture(to, a::$Type) = $Type(on_architecture_properties(to, a)...)
 end
 
 #####
