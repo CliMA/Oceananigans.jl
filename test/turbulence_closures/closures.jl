@@ -780,6 +780,7 @@ end
 
         model = HydrostaticFreeSurfaceModel(grid;
                                             free_surface = SplitExplicitFreeSurface(grid; substeps=5),
+                                            timestepper = :QuasiAdamsBashforth2,
                                             closure = TKEDissipationVerticalDiffusivity())
 
         @test Oceananigans.Diagnostics.cell_diffusion_timescale(model) == Inf
@@ -803,6 +804,7 @@ end
 
         model = HydrostaticFreeSurfaceModel(grid;
                                             free_surface = SplitExplicitFreeSurface(grid; substeps=5),
+                                            timestepper = :QuasiAdamsBashforth2,
                                             closure = TKEDissipationVerticalDiffusivity(ExplicitTimeDiscretization()))
 
         @test Oceananigans.Diagnostics.cell_diffusion_timescale(model) isa Number

@@ -153,6 +153,13 @@ reduced_z_advection_log = (:info, "Using the advection scheme UpwindBiased(order
         end
     end
 
+    @testset "TKEDissipationVerticalDiffusivity requires QuasiAdamsBashforth2" begin
+        grid = RectilinearGrid(topology=(Flat, Flat, Bounded), size=4, extent=1)
+        closure = TKEDissipationVerticalDiffusivity()
+        @test_throws "QuasiAdamsBashforth2" HydrostaticFreeSurfaceModel(grid; closure)
+        @test HydrostaticFreeSurfaceModel(grid; closure, timestepper=:QuasiAdamsBashforth2) isa HydrostaticFreeSurfaceModel
+    end
+
     @testset "Halo size check in model constructor" begin
         for topo in topos_3d
             grid = RectilinearGrid(topology=topo, size=(1, 1, 1), extent=(1, 2, 3), halo=(1, 1, 1))

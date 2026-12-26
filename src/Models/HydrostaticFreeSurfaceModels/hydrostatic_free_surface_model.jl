@@ -15,7 +15,7 @@ using Oceananigans.ImmersedBoundaries: GridFittedBoundary, ImmersedBoundaryGrid
 using Oceananigans.Models.NonhydrostaticModels: materialize_top_pressure
 using Oceananigans.Models: AbstractModel, extract_boundary_conditions, materialize_tracers, timestepper_name,
                            validate_model_halo, validate_tracer_advection
-using Oceananigans.TimeSteppers: AbstractLagrangianParticles, Clock, TimeStepper, materialize_clock!,
+using Oceananigans.TimeSteppers: AbstractLagrangianParticles, Clock, MultiStageTimeStepper, TimeStepper, materialize_clock!,
                                  materialize_lagrangian_particles, reconcile_state!,
                                  time_discretization, update_state!
 using Oceananigans.TurbulenceClosures: VerticallyImplicitTimeDiscretization, add_closure_specific_boundary_conditions,
@@ -23,6 +23,7 @@ using Oceananigans.TurbulenceClosures: VerticallyImplicitTimeDiscretization, add
                                        build_closure_fields, closure_required_tracers, implicit_diffusion_solver,
                                        initialize_closure_fields!, validate_closure, with_penetrative_radiation,
                                        with_tracers
+using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: FlavorOfTD
 using Oceananigans.Utils: tupleit
 
 PressureField(grid) = (; pHY′ = CenterField(grid))
@@ -43,6 +44,11 @@ function validate_immersed_boundary(grid::GridFittedBoundaryIBG, free_surface)
                  "or land masks) can be built with a bottom height equal to the top of the domain.")
     throw(ArgumentError(msg))
 end
+
+validate_timestepper_closure(timestepper, closure) = nothing
+
+validate_timestepper_closure(::MultiStageTimeStepper, ::FlavorOfTD) =
+    throw(ArgumentError("TKEDissipationVerticalDiffusivity requires `timestepper = :QuasiAdamsBashforth2`"))
 
 function default_vertical_coordinate(grid)
     if grid.z isa MutableVerticalDiscretization
@@ -323,6 +329,7 @@ function build_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, timeste
     cached_state = previous_hydrostatic_state_fields(timestepper, velocities, free_surface, tracers)
     timestepper = TimeStepper(timestepper, grid, prognostic_fields; implicit_solver, Gⁿ, G⁻, cached_state...)
     validate_timestepper_free_surface(timestepper, free_surface)
+    validate_timestepper_closure(timestepper, closure)
     particles = materialize_lagrangian_particles(particles, timestepper)
     materialize_clock!(clock, timestepper)
 
