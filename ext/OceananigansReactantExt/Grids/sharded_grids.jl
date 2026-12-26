@@ -184,67 +184,28 @@ function Oceananigans.LatitudeLongitudeGrid(arch::ShardedDistributed,
 
     warn_straddling_sharded_size(arch, grid)
 
-    # Extracting the local range
-    xsharding  = Sharding.DimsSharding(arch.connectivity, (1,  ), (:x,   )) # X Stencil sharding
-    ysharding  = Sharding.DimsSharding(arch.connectivity, (1,  ), (:y,   )) # Y Stencil sharding
-    xysharding = Sharding.DimsSharding(arch.connectivity, (1, 2), (:x, :y)) # XY Pencil sharding
-
-    λsharding = parent(λᶜᵃᵃ) isa StepRangeLen ? Sharding.NoSharding() : xsharding
-    φsharding = parent(φᵃᶜᵃ) isa StepRangeLen ? Sharding.NoSharding() : ysharding
-
-    # y metrics are either 1D or a number, while x and z metrics are either 2D or 1D
-    xzmetric_sharding = ndims(grid.Δxᶜᶜᵃ) == 1 ? ysharding : xysharding
-
-    # Sharding common metricd
-    Δλᶠᵃᵃ = Reactant.to_rarray(grid.Δλᶠᵃᵃ; sharding=xsharding)
-    Δλᶜᵃᵃ = Reactant.to_rarray(grid.Δλᶜᵃᵃ; sharding=xsharding)
-    λᶠᵃᵃ  = Reactant.to_rarray(grid.λᶠᵃᵃ ; sharding=λsharding)
-    λᶜᵃᵃ  = Reactant.to_rarray(grid.λᶜᵃᵃ ; sharding=λsharding)
-    Δφᵃᶠᵃ = Reactant.to_rarray(grid.Δφᵃᶠᵃ; sharding=ysharding)
-    Δφᵃᶜᵃ = Reactant.to_rarray(grid.Δφᵃᶜᵃ; sharding=ysharding)
-    φᵃᶠᵃ  = Reactant.to_rarray(grid.φᵃᶠᵃ ; sharding=φsharding)
-    φᵃᶜᵃ  = Reactant.to_rarray(grid.φᵃᶜᵃ ; sharding=φsharding)
-    z     = shard_vertical_discretization(arch, grid.z) # Intentionally not sharded
-
-    Δxᶜᶜᵃ = Reactant.to_rarray(grid.Δxᶜᶜᵃ; sharding=xzmetric_sharding)
-    Δxᶠᶜᵃ = Reactant.to_rarray(grid.Δxᶠᶜᵃ; sharding=xzmetric_sharding)
-    Δxᶜᶠᵃ = Reactant.to_rarray(grid.Δxᶜᶠᵃ; sharding=xzmetric_sharding)
-    Δxᶠᶠᵃ = Reactant.to_rarray(grid.Δxᶠᶠᵃ; sharding=xzmetric_sharding)
-    Δyᶠᶜᵃ = Reactant.to_rarray(grid.Δyᶠᶜᵃ; sharding=ysharding)
-    Δyᶜᶠᵃ = Reactant.to_rarray(grid.Δyᶜᶠᵃ; sharding=ysharding)
-    Azᶜᶜᵃ = Reactant.to_rarray(grid.Azᶜᶜᵃ; sharding=xzmetric_sharding)
-    Azᶠᶜᵃ = Reactant.to_rarray(grid.Azᶠᶜᵃ; sharding=xzmetric_sharding)
-    Azᶜᶠᵃ = Reactant.to_rarray(grid.Azᶜᶠᵃ; sharding=xzmetric_sharding)
-    Azᶠᶠᵃ = Reactant.to_rarray(grid.Azᶠᶠᵃ; sharding=xzmetric_sharding)
-
-    Δx⁻¹ᶜᶜᵃ = Reactant.to_rarray(grid.Δx⁻¹ᶜᶜᵃ; sharding=xzmetric_sharding)
-    Δx⁻¹ᶠᶜᵃ = Reactant.to_rarray(grid.Δx⁻¹ᶠᶜᵃ; sharding=xzmetric_sharding)
-    Δx⁻¹ᶜᶠᵃ = Reactant.to_rarray(grid.Δx⁻¹ᶜᶠᵃ; sharding=xzmetric_sharding)
-    Δx⁻¹ᶠᶠᵃ = Reactant.to_rarray(grid.Δx⁻¹ᶠᶠᵃ; sharding=xzmetric_sharding)
-    Δy⁻¹ᶠᶜᵃ = Reactant.to_rarray(grid.Δy⁻¹ᶠᶜᵃ; sharding=ysharding)
-    Δy⁻¹ᶜᶠᵃ = Reactant.to_rarray(grid.Δy⁻¹ᶜᶠᵃ; sharding=ysharding)
-    Az⁻¹ᶜᶜᵃ = Reactant.to_rarray(grid.Az⁻¹ᶜᶜᵃ; sharding=xzmetric_sharding)
-    Az⁻¹ᶠᶜᵃ = Reactant.to_rarray(grid.Az⁻¹ᶠᶜᵃ; sharding=xzmetric_sharding)
-    Az⁻¹ᶜᶠᵃ = Reactant.to_rarray(grid.Az⁻¹ᶜᶠᵃ; sharding=xzmetric_sharding)
-    Az⁻¹ᶠᶠᵃ = Reactant.to_rarray(grid.Az⁻¹ᶠᶠᵃ; sharding=xzmetric_sharding)
-
     if !precompute_metrics
         throw(ArgumentError("On-the-fly metric computation is not supported on sharded architectures."))
     end
 
-    return LatitudeLongitudeGrid{TX, TY, TZ}(arch,
-                                             grid.Nx, grid.Ny, grid.Nz,
-                                             grid.Hx, grid.Hy, grid.Hz,
-                                             grid.Lx, grid.Ly, grid.Lz,
-                                             Δλᶠᵃᵃ, Δλᶜᵃᵃ, λᶠᵃᵃ, λᶜᵃᵃ,
-                                             Δφᵃᶠᵃ, Δφᵃᶜᵃ, φᵃᶠᵃ, φᵃᶜᵃ,
-                                             z, # Intentionally not sharded
-                                             Δxᶜᶜᵃ, Δxᶠᶜᵃ, Δxᶜᶠᵃ, Δxᶠᶠᵃ,
-                                             Δyᶠᶜᵃ, Δyᶜᶠᵃ,
-                                             Azᶜᶜᵃ, Azᶠᶜᵃ, Azᶜᶠᵃ, Azᶠᶠᵃ,
-                                             Δx⁻¹ᶜᶜᵃ, Δx⁻¹ᶠᶜᵃ, Δx⁻¹ᶜᶠᵃ, Δx⁻¹ᶠᶠᵃ,
-                                             Δy⁻¹ᶠᶜᵃ, Δy⁻¹ᶜᶠᵃ,
-                                             Az⁻¹ᶜᶜᵃ, Az⁻¹ᶠᶜᵃ, Az⁻¹ᶜᶠᵃ, Az⁻¹ᶠᶠᵃ,
+    return on_architecture(arch, grid)
+end
+
+function Oceananigans.Architectures.on_architecture(arch::ShardedDistributed, grid::LatitudeLongitudeGrid)
+    TX, TY, TZ = topology(grid)
+    xsharding = Sharding.DimsSharding(arch.connectivity, (1,), (:x,))
+    ysharding = Sharding.DimsSharding(arch.connectivity, (1,), (:y,))
+
+    shard(a, sharding) = a isa Number ? a : Reactant.to_rarray(a; sharding = parent(a) isa StepRangeLen ? Sharding.NoSharding() : sharding)
+    longitudes = (shard(a, xsharding) for a in (grid.Δλᶠᵃᵃ, grid.Δλᶜᵃᵃ, grid.λᶠᵃᵃ, grid.λᶜᵃᵃ))
+    latitudes = (shard(a, ysharding) for a in (grid.Δφᵃᶠᵃ, grid.Δφᵃᶜᵃ, grid.φᵃᶠᵃ, grid.φᵃᶜᵃ))
+
+    # Metrics depend on latitude alone where the longitudes are evenly spaced
+    metric_names = fieldnames(LatitudeLongitudeGrid)[findfirst(==(:Δxᶜᶜᵃ), fieldnames(LatitudeLongitudeGrid)):findfirst(==(:Az⁻¹ᶠᶠᵃ), fieldnames(LatitudeLongitudeGrid))]
+    metrics = (shard(a, ndims(a) == 1 ? ysharding : horizontal_sharding(arch)) for a in (getfield(grid, name) for name in metric_names))
+
+    return LatitudeLongitudeGrid{TX, TY, TZ}(arch, grid.Nx, grid.Ny, grid.Nz, grid.Hx, grid.Hy, grid.Hz, grid.Lx, grid.Ly, grid.Lz,
+                                             longitudes..., latitudes..., shard_vertical_discretization(arch, grid.z), metrics...,
                                              grid.radius, grid.south_pole, grid.north_pole)
 end
 

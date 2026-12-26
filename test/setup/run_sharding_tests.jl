@@ -1,4 +1,5 @@
 include(joinpath(@__DIR__, "sharding_test_utils.jl"))
+using Test
 
 function time_step_sharded_model(arch)
 
@@ -42,3 +43,20 @@ end
 
 arch = Distributed(ReactantState(), partition = Partition(2, 2))
 run_and_save(arch, "distributed_pencil_llg.jld2")
+
+distinct_shards(array) = length(unique(Reactant.ancestor(array).sharding.device_to_array_slices))
+
+@testset "LatitudeLongitudeGrid moved to $(arch.ranks) devices, $label" for (label, longitude, latitude) in
+        (("evenly spaced", (0, 360), (-90, 90)), ("stretched", collect(360 .* range(0, 1; length = 41) .^ 1.1), collect(80 .* sin.(range(-π/2, π/2; length = 41)))))
+
+    host_grid = LatitudeLongitudeGrid(CPU(); size = (40, 40, 4), halo = (4, 4, 4), z = (0, 1), longitude, latitude)
+    moved = on_architecture(arch, host_grid)
+    built = LatitudeLongitudeGrid(arch; size = (40, 40, 4), halo = (4, 4, 4), z = (0, 1), longitude, latitude)
+
+    for name in (:λᶜᵃᵃ, :φᵃᶜᵃ, :Δφᵃᶜᵃ, :Δxᶜᶜᵃ, :Δxᶠᶠᵃ, :Δyᶜᶠᵃ, :Azᶜᶜᵃ, :Az⁻¹ᶜᶜᵃ)
+        getfield(host_grid, name) isa Number && continue
+        a, b, c = (parent(getfield(grid, name)) for grid in (host_grid, moved, built))
+        @test Array(b) == Array(a)
+        a isa AbstractRange || @test distinct_shards(b) == distinct_shards(c)
+    end
+end

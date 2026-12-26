@@ -9,7 +9,7 @@ Reactant.MLIR.IR.DUMP_MLIR_ALWAYS[] = true
 
 using Oceananigans
 using Oceananigans.Units
-using Oceananigans.Architectures: ReactantState
+using Oceananigans.Architectures: ReactantState, on_architecture
 using Oceananigans.TimeSteppers: first_time_step!
 using JLD2
 using CUDA
