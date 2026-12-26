@@ -1,10 +1,13 @@
 module TileWindows
 
 using Adapt: Adapt
+using Oceananigans: Oceananigans
 using Reactant: Reactant, Ops, MLIR, TracedRArray, TracedRNumber, TracedUtils
+using Reactant.ReactantCore: @trace
 
 using Oceananigans.Architectures: ReactantState, architecture
-using Oceananigans.Grids: halo_size
+using Oceananigans.Grids: Center, Connected, Face, OrthogonalSphericalShellGrid, TwoSided, halo_size, topology
+using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: SplitExplicitFreeSurfaces,
     SplitExplicitFreeSurface, ExtendedHalos, ForwardBackwardScheme, apply_barotropic_kernel!, exchange_extended_halos!,
     _split_explicit_barotropic_velocity!, _split_explicit_free_surface!
@@ -71,11 +74,9 @@ end
 function device_slices(W, starts, len, dimension, device_dimension, mesh)
     slice(i) = plain(W[ntuple(d -> d == dimension ? (starts[i]:starts[i]+len-1) : Colon(), ndims(W))...])
     S = slice(1)
-    device = Ops.iota(Int, collect(Int, size(S)); iota_dimension = device_dimension)
     for i in 2:length(starts)
         starts[i] == starts[1] && continue
-        here = Ops.compare(device, Ops.fill(i - 1, size(S)); comparison_direction = "EQ")
-        S = Ops.select(here, slice(i), S)
+        S = Ops.select(on_device(i, device_dimension, dimension, size(S)), slice(i), S)
     end
     return constrained(S, mesh, window_sharding)
 end
@@ -284,6 +285,149 @@ function map_windows!(f!, windowed)
         isnothing(margins[n]) || (batched[n] = constrained(result, tiling.mesh, window_sharding))
     end
 
+    return nothing
+end
+
+#####
+##### Exchange between the windows of a tripolar grid, without global arrays: two messages in x, then two in y and one
+##### across the fold, whatever the number of fields. The first and the last tile of a direction hold the halo of the
+##### grid, which their neighbors around the mesh fill at the same nodes as the halo of the grid, not at those of the window.
+#####
+
+"""
+    connected(grid)
+
+The `grid` as the kernels of a window see it: the nodes beyond a tile belong to its neighbors, not to a wall.
+A closed side of the domain has to lie within the immersed boundary.
+"""
+connected(grid::ImmersedBoundaryGrid) = ImmersedBoundaryGrid{connected_topology(grid)...}(connected(grid.underlying_grid),
+                                                                                          grid.immersed_boundary, nothing, nothing)
+
+function connected(grid::OrthogonalSphericalShellGrid)
+    properties = Any[getfield(grid, name) for name in fieldnames(typeof(grid)) if name != :architecture]
+    return OrthogonalSphericalShellGrid{eltype(grid), connected_topology(grid)..., Nothing}(nothing, properties...)
+end
+
+connected_topology(grid) = (TwoSided{Connected, Connected}, TwoSided{Connected, Connected}, topology(grid, 3))
+
+# The numbers 1, 2, ... along the dimension `d` of an array of size `dims`
+index_along(d, dims) = Ops.iota(Int32, collect(Int, dims); iota_dimension = d) .+ Int32(1)
+
+nodes(W, range, dimension) = W[ntuple(d -> d == dimension ? range : Colon(), ndims(W))...]
+choose(condition, a, b) = Ops.select(condition, plain(a), plain(b))
+
+# Whether the nodes of an array of size `dims` are those of the device `i` along `device_dimension`. The nodes along
+# `dimension` are numbered through all devices: Reactant turns a condition on the device alone into a slice of one
+# device, and the partitioner moves what is computed from it to the first device and back.
+function on_device(i, device_dimension, dimension, dims)
+    K = dims[dimension]
+    node = index_along(device_dimension, dims) .* Int32(K) .+ index_along(dimension, dims)
+    return (node .> Int32(i * K)) .& (node .≤ Int32((i + 1) * K))
+end
+
+# What the device `shift` devices away along `device_dimension` holds, around the mesh
+function from_device(strip, mesh, device_dimension, shift)
+    strip = constrained(strip, mesh, window_sharding) # else equal shifts of two strips become one of the whole window
+    received = Ops.rotate(plain(strip), mod(-shift, size(strip, device_dimension)); dimension = device_dimension)
+    return constrained(received, mesh, window_sharding)
+end
+
+function exchange_x(W, (; mesh, tiles, halo))
+    nx, px, _, _ = tiles
+    H, _ = halo
+    eastward = device_slices(W, Int[p == px ? nx - H + 1 : nx + 1 for p in 1:px], H, 3, 1, mesh)
+    westward = device_slices(W, Int[p == 1 ? 2H + 1 : H + 1 for p in 1:px], H, 3, 1, mesh)
+    west = from_device(eastward, mesh, 1, 1)
+    east = from_device(westward, mesh, 1, -1)
+
+    edge = (px, size(W, 2), 2H, size(W)[4:5]...)
+    low = choose(on_device(1, 1, 3, edge), joined((nodes(W, 1:H, 3), west), 3), joined((west, nodes(W, H+1:2H, 3)), 3))
+    high = choose(on_device(px, 1, 3, edge), joined((east, nodes(W, nx+H+1:nx+2H, 3)), 3), joined((nodes(W, nx+1:nx+H, 3), east), 3))
+    return constrained(joined((low, nodes(W, 2H+1:nx, 3), high), 3), mesh, window_sharding)
+end
+
+# The `rows` 0:H from the last one of the grid, as the fold mirrors them, for one level of `mirror`
+function folded(rows, mirror, (ℓx, ℓy), sign, Nx, (; tiles, halo))
+    nx, px, _, _ = tiles
+    H, _ = halo
+    K = size(rows, 4)
+    mirror = ℓx isa Face ? joined((nodes(rows, 1:1, 3), nodes(mirror, 1:nx+2H-1, 3) .* sign), 3) : mirror .* sign
+    ℓy isa Face && return joined((nodes(rows, 1:1, 4), nodes(mirror, 1:K-1, 4)), 4)
+
+    # The last row lies on the fold: its redundant half is replaced too
+    i = index_along(3, size(rows)) .+ (index_along(1, size(rows)) .- Int32(1)) .* Int32(nx) .- Int32(2H)
+    i = ifelse.(i .< Int32(1), i .+ Int32(Nx), ifelse.(i .> Int32(Nx), i .- Int32(Nx), i))
+    redundant = Int32(2) .* i .> Int32(ℓx isa Face ? Nx + 2 : Nx + 1)
+    return choose((index_along(4, size(rows)) .> Int32(1)) .| redundant, mirror, rows)
+end
+
+function exchange_y(W, locations, signs, Nx, (; mesh, tiles, halo))
+    _, _, ny, py = tiles
+    _, H = halo
+    south = from_device(nodes(W, ny+1:ny+H, 4), mesh, 2, 1)
+    north = from_device(nodes(W, H+1:2H, 4), mesh, 2, -1)
+    mirror = constrained(Ops.reverse(plain(nodes(W, ny-H:ny, 4)); dimensions = [1, 3, 4]), mesh, window_sharding)
+
+    rows = nodes(W, ny:ny+H, 4)
+    FT = Reactant.unwrapped_eltype(W)
+    fold = joined([folded(rows[:, :, :, :, n:n], mirror[:, :, :, :, n:n], locations[n], convert(FT, signs[n]), Nx, (; tiles, halo))
+                   for n in eachindex(locations)], 5)
+
+    edge(K) = (size(W)[1:3]..., K, size(W, 5))
+    low = choose(on_device(1, 2, 4, edge(H)), nodes(W, 1:H, 4), south)
+    high = choose(on_device(py, 2, 4, edge(2H + 1)), joined((fold, nodes(W, ny+H+1:ny+2H, 4)), 4), joined((rows, north), 4))
+    return constrained(joined((low, nodes(W, H+1:ny-1, 4), high), 4), mesh, window_sharding)
+end
+
+"""
+    exchange_windows!(windowed, fields)
+
+Fill the halos of the windows of `fields`, two-dimensional fields on a tripolar grid whose northern boundary conditions
+fold them, from the windows of the neighbors.
+"""
+function exchange_windows!(windowed, fields)
+    (; tiling, batched) = windowed
+    indices = Int[only(field_indices(windowed, field)) for field in fields]
+    locations = [Oceananigans.instantiated_location(field) for field in fields]
+    signs = [field.boundary_conditions.north.condition for field in fields]
+    W = exchange_x(joined(batched[indices], 5), tiling)
+    W = exchange_y(W, locations, signs, first(fields).grid.Nx, tiling)
+    for (n, index) in enumerate(indices)
+        batched[index] = constrained(W[:, :, :, :, n:n], tiling.mesh, window_sharding)
+    end
+    return nothing
+end
+
+# The step of a loop. A loop takes the traced values that its body names as arguments, but not those that it finds here.
+const loop = Ref{Any}()
+
+function step_loop!(carried)
+    (; f!, windowed, indices) = loop[]
+    outside = copy(windowed.batched)
+    windowed.batched[indices] = collect(Any, carried)
+    f!(windowed)
+    for (a, n) in zip(carried, indices)
+        TracedUtils.set_mlir_data!(a, TracedUtils.get_mlir_data(windowed.batched[n]))
+    end
+    copyto!(windowed.batched, outside)
+    return nothing
+end
+
+"""
+    repeat_windows!(f!, windowed, fields, iterations)
+
+Call `f!(windowed)` `iterations` times in a compiled loop that carries the windows of `fields`. What `f!` does to other
+windows is lost.
+"""
+function repeat_windows!(f!, windowed, fields, iterations)
+    indices = field_indices(windowed, fields)
+    carried = Tuple(windowed.batched[indices])
+    loop[] = (; f!, windowed, indices)
+    @trace track_numbers=false for _ in 1:iterations
+        step_loop!(carried)
+    end
+    loop[] = nothing
+    windowed.batched[indices] = collect(Any, carried)
     return nothing
 end
 
