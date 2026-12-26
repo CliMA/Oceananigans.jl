@@ -746,8 +746,8 @@ end
             set!(fts[1], -1)
             set!(fts[2], -3)
             @test mean(abs, fts) == 2
-            @test all(Array(interior(sum(abs, fts; dims=4))) .== 4)
-            @test all(Array(interior(mean(abs, fts; dims=4))) .== 2)
+            @test all(interior(sum(abs, fts; dims=4)) .== 4)
+            @test all(interior(mean(abs, fts; dims=4)) .== 2)
         end
     end
 
