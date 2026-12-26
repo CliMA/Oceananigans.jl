@@ -295,9 +295,41 @@ function Oceananigans.Architectures.on_architecture(arch::ShardedDistributed, gr
     return OrthogonalSphericalShellGrid{TX, TY, TZ}(arch, properties...)
 end
 
+# `fill(ConcreteRArray, ...)` would compile a program for every array
 function Base.zeros(arch::ShardedDistributed, FT, global_sz...)
-    return fill(
-        Reactant.ConcreteRArray, FT(0), global_sz...;
-        sharding=horizontal_sharding(arch)
-    )
+    sharding = Sharding.NamedSharding(horizontal_sharding(arch), length(global_sz))
+    return sharded_zeros(XLA.default_backend(), Reactant.unwrapped_eltype(FT), global_sz, sharding)
+end
+
+# One tile of zeros on the host is copied to every device of this process, so that the memory of the host
+# does not grow with the number of devices
+function sharded_zeros(client::XLA.PJRT.Client, T, global_sz, sharding)
+    issorted(sharding.mesh.logical_device_ids) || error("PJRT doesn't support non-iota meshes. Use IFRT instead.")
+    slices, sharding = Sharding.sharding_to_array_slices(sharding, global_sz; client, return_updated_sharding=Val(true))
+
+    # PJRT does not pad: the tiles of a size that does not divide differ in size
+    tiles = Dict(sz => zeros(T, sz) for sz in unique(map(slice -> length.(slice), slices)))
+    data = ntuple(length(slices)) do n
+        device = XLA.get_device(client, sharding.mesh.device_ids[n])
+        XLA.PJRT.AsyncBuffer(client, tiles[length.(slices[n])], device)
+    end
+
+    return Reactant.ConcretePJRTArray{T, length(global_sz)}(data, global_sz, Sharding.ShardInfo(sharding, slices))
+end
+
+function sharded_zeros(client::XLA.IFRT.Client, T, global_sz, sharding)
+    mesh = sharding.mesh
+    partitions = map(axes -> prod(axis -> size(mesh, axis), axes), Tuple(sharding.partition_spec))
+    tile_sz = cld.(global_sz, partitions)
+    padded_sz = tile_sz .* partitions
+    padding = padded_sz == global_sz ? nothing : padded_sz .- global_sz
+
+    devices = vec(XLA.get_device.((client,), mesh.device_ids))
+    hlo_sharding = convert(Sharding.HloSharding, sharding).hlo_sharding
+    shards_of_tile = [collect(Int64, 0:count(XLA.is_addressable, devices)-1)]
+    data = XLA.IFRT.Array(client, [zeros(T, tile_sz)], shards_of_tile, padded_sz, XLA.IFRT.Sharding(devices, hlo_sharding))
+    slices = Sharding.sharding_to_array_slices(sharding, padded_sz; client)
+
+    return Reactant.ConcreteIFRTArray{T, length(global_sz)}(XLA.IFRT.AsyncArray(data, nothing), global_sz,
+                                                            Sharding.ShardInfo(sharding, slices), padding)
 end

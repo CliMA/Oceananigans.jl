@@ -3,7 +3,7 @@ module Grids
 export constant_with_arch
 
 using Adapt: Adapt
-using Reactant: Reactant, ConcreteRArray, Sharding, TracedRArray
+using Reactant: Reactant, ConcreteRArray, Sharding, TracedRArray, XLA
 using OffsetArrays: OffsetArrays, OffsetArray
 
 using Oceananigans: Oceananigans
