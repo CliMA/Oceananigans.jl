@@ -369,7 +369,9 @@ function exchange_y(W, locations, signs, Nx, (; mesh, tiles, halo))
     _, H = halo
     south = from_device(nodes(W, ny+1:ny+H, 4), mesh, 2, 1)
     north = from_device(nodes(W, H+1:2H, 4), mesh, 2, -1)
-    mirror = constrained(Ops.reverse(plain(nodes(W, ny-H:ny, 4)); dimensions = [1, 3, 4]), mesh, window_sharding)
+    # One message for all fields: without the barrier each field takes its slice before the strip is sent
+    mirror = Ops.reverse(plain(nodes(W, ny-H:ny, 4)); dimensions = [1, 3, 4])
+    mirror = only(Ops.optimization_barrier(constrained(mirror, mesh, window_sharding)))
 
     rows = nodes(W, ny:ny+H, 4)
     FT = Reactant.unwrapped_eltype(W)
