@@ -455,4 +455,118 @@ function EnzymeCore.EnzymeRules.reverse(config,
     return (nothing, nothing)
 end
 
+
+#####
+##### FFTBasedPoissonSolver
+#####
+
+# `solve!(ϕ, solver)` (the form used by NonhydrostaticModel, with b = solver.storage) computes
+#
+#     solver.storage ← L⁺ b,    ϕ ← Re(L⁺ b),
+#
+# where L⁺ = F⁻¹ D F is the pseudo-inverse of the screened Laplacian (∇² + m): F is the FFT/DCT
+# eigenbasis and D = -1 / (λx + λy + λz - m) with the undetermined mode set to zero.
+# L⁺ is a real, symmetric linear operator that acts on the real and imaginary parts separately,
+# and it does not depend on the primal values of ϕ or b. So the solve needs no tape, and its
+# adjoint is the same solve applied to the incoming adjoints:
+#
+#     b̄ ← L⁺ (b̄_out + ϕ̄),    ϕ̄ ← 0,
+#
+# where b̄_out is the adjoint of solver.storage after the solve. FFTW has no Enzyme rules, so
+# without this rule the pressure solve cannot be differentiated.
+
+using Oceananigans.Solvers: FFTBasedPoissonSolver, apply_transforms!, spectral_poisson_solve!
+using Oceananigans.Architectures: architecture
+using Oceananigans.Fields: interior
+
+const FFTSolverShadow = Union{EnzymeCore.Duplicated{<:FFTBasedPoissonSolver},
+                              EnzymeCore.MixedDuplicated{<:FFTBasedPoissonSolver},
+                              EnzymeCore.BatchDuplicated{<:FFTBasedPoissonSolver},
+                              EnzymeCore.BatchMixedDuplicated{<:FFTBasedPoissonSolver}}
+
+shadows(x::Union{EnzymeCore.Duplicated, EnzymeCore.MixedDuplicated}) = (unref(x.dval),)
+shadows(x::Union{EnzymeCore.BatchDuplicated, EnzymeCore.BatchMixedDuplicated}) = map(unref, x.dval)
+shadows(::EnzymeCore.Const) = nothing
+unref(x::Base.RefValue) = x[]
+unref(x) = x
+
+function EnzymeCore.EnzymeRules.augmented_primal(config,
+                                                 func::EnzymeCore.Const{typeof(Oceananigans.Solvers.solve!)},
+                                                 ::Type{RT},
+                                                 ϕ::EnzymeCore.Annotation,
+                                                 solver::FFTSolverShadow) where RT
+    func.val(ϕ.val, solver.val)
+    primal = EnzymeCore.EnzymeRules.needs_primal(config) ? ϕ.val : nothing
+    shadow = if EnzymeCore.EnzymeRules.needs_shadow(config)
+        dϕ = shadows(ϕ)
+        EnzymeCore.EnzymeRules.width(config) == 1 ? dϕ[1] : dϕ
+    else
+        nothing
+    end
+    return EnzymeCore.EnzymeRules.AugmentedReturn(primal, shadow, nothing)
+end
+
+function EnzymeCore.EnzymeRules.reverse(config,
+                                        func::EnzymeCore.Const{typeof(Oceananigans.Solvers.solve!)},
+                                        ::Type{RT}, tape,
+                                        ϕ::EnzymeCore.Annotation,
+                                        solver::FFTSolverShadow) where RT
+    s = solver.val
+    arch = architecture(s)
+    λx, λy, λz = s.eigenvalues
+    dϕs = shadows(ϕ)
+    for (i, ds) in enumerate(shadows(solver))
+        b̄ = ds.storage
+        b̄ === s.storage && continue        # runtime activity: inactive solver shadows alias the primal
+        isnothing(dϕs) || (b̄ .+= interior(dϕs[i]))
+        # b̄ ← L⁺ b̄, using the primal storage and buffer as scratch (they are dead after the solve)
+        apply_transforms!(s.transforms.forward, b̄, s.buffer)
+        spectral_poisson_solve!(s.storage, b̄, λx, λy, λz, 0, arch, s.grid)
+        apply_transforms!(s.transforms.backward, s.storage, s.buffer)
+        b̄ .= s.storage
+    end
+    isnothing(dϕs) || foreach(dϕ -> fill!(interior(dϕ), 0), dϕs)
+    return (nothing, nothing)
+end
+
+# Forward mode: each lane's tangent is the same solve, ḃ ← L⁺ ḃ and ϕ̇ ← Re(L⁺ ḃ), done in place in
+# that lane's shadow storage, so the primal storage still holds L⁺ b on return.
+
+using Oceananigans.Solvers: copy_real_component!
+using Oceananigans.Fields: indices
+using Oceananigans.Utils: launch!
+
+function EnzymeCore.EnzymeRules.forward(config,
+                                        func::EnzymeCore.Const{typeof(Oceananigans.Solvers.solve!)},
+                                        ::Type{RT},
+                                        ϕ::EnzymeCore.Annotation,
+                                        solver::FFTSolverShadow) where RT
+    s = solver.val
+    func.val(ϕ.val, s)
+    arch = architecture(s)
+    λx, λy, λz = s.eigenvalues
+    dϕs = shadows(ϕ)
+    for (i, ds) in enumerate(shadows(solver))
+        ḃ = ds.storage
+        ḃ === s.storage && continue        # runtime activity: inactive solver shadows alias the primal
+        apply_transforms!(s.transforms.forward, ḃ, s.buffer)
+        spectral_poisson_solve!(ḃ, ḃ, λx, λy, λz, 0, arch, s.grid)  # pointwise, so in place is safe
+        apply_transforms!(s.transforms.backward, ḃ, s.buffer)
+        isnothing(dϕs) || launch!(arch, s.grid, :xyz, copy_real_component!, dϕs[i], ḃ, indices(dϕs[i]))
+    end
+
+    needs_primal = EnzymeCore.EnzymeRules.needs_primal(config)
+    needs_shadow = EnzymeCore.EnzymeRules.needs_shadow(config)
+    width = EnzymeCore.EnzymeRules.width(config)
+    if needs_primal && needs_shadow
+        return width == 1 ? EnzymeCore.Duplicated(ϕ.val, dϕs[1]) : EnzymeCore.BatchDuplicated(ϕ.val, dϕs)
+    elseif needs_shadow
+        return width == 1 ? dϕs[1] : dϕs
+    elseif needs_primal
+        return ϕ.val
+    else
+        return nothing
+    end
+end
+
 end

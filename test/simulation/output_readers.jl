@@ -1,6 +1,7 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Oceananigans.Units: Time
+using Oceananigans.Utils: getvalue
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: indices, interpolate, interpolate!
 using Oceananigans.OutputReaders: Cyclical, Clamp, Linear, SplitFilePath, cpu_interpolating_time_indices,
@@ -733,6 +734,22 @@ function test_interpolation_with_in_memory_backends(filepath_sine)
     return nothing
 end
 
+function test_time_interpolation_keeps_boundary_conditions(arch)
+    grid = RectilinearGrid(arch, size=(4, 1, 1), extent=(1, 1, 1), topology=(Bounded, Periodic, Bounded))
+    boundary_conditions = FieldBoundaryConditions(grid, (Center(), Center(), Center()); west = ValueBoundaryCondition(0))
+    fts = FieldTimeSeries{Center, Center, Center}(grid, [0.0, 1.0]; boundary_conditions)
+    set!(fts[1], 1)
+    set!(fts[2], 3)
+
+    interpolated = fts[Time(0.5)]
+    Hx, Hy, Hz = halo_size(grid)
+    west_halo = Array(parent(interpolated))[Hx, Hy + 1, Hz + 1]
+
+    @test west_halo == -2
+
+    return nothing
+end
+
 function test_field_time_series_with_subsetted_times(backend)
     grid = RectilinearGrid(size = (4, 4, 4), extent = (1, 1, 1))
     output_times = 0:0.1:1
@@ -851,6 +868,40 @@ function test_precomputed_time_interpolator(arch)
                 @test @allowscalar fts[i, j, k, time_interpolator] == fts[i, j, k, Time(t)]
             end
         end
+    end
+
+    return nothing
+end
+
+@kernel function _read_with_getvalue!(value, series, grid, time)
+    i, j, k = @index(Global, NTuple)
+    @inbounds value[i, j, k] = getvalue(series, i, j, k, grid, time)
+end
+
+@kernel function _read_named_tuple_with_getvalue!(value, series, grid, time)
+    i, j, k = @index(Global, NTuple)
+    v = getvalue((; series, offset=1), i, j, k, grid, time)
+    @inbounds value[i, j, k] = v.series + v.offset
+end
+
+function test_getvalue_field_time_series(arch)
+    grid = RectilinearGrid(arch, size=(2, 2, 2), extent=(1, 1, 1))
+    fts = FieldTimeSeries{Center, Center, Center}(grid, [0, 1, 3])
+    for n in 1:3
+        set!(fts[n], (x, y, z) -> n * x + z)
+    end
+
+    value = CenterField(grid)
+    t = 2.25
+    expected = 0.375 * Array(interior(fts[2])) + 0.625 * Array(interior(fts[3]))
+    time_interpolator = cpu_interpolating_time_indices(arch, fts.times, fts.time_indexing, t)
+
+    for time in (Clock(time=t), Time(t), time_interpolator)
+        launch!(arch, grid, :xyz, _read_with_getvalue!, value, fts, grid, time)
+        @test Array(interior(value)) ≈ expected
+
+        launch!(arch, grid, :xyz, _read_named_tuple_with_getvalue!, value, fts, grid, time)
+        @test Array(interior(value)) ≈ expected .+ 1
     end
 
     return nothing
@@ -1052,8 +1103,18 @@ end
     end
 
     for arch in archs
+        @testset "Time interpolation keeps the series boundary conditions [$(typeof(arch))]" begin
+            test_time_interpolation_keeps_boundary_conditions(arch)
+        end
+    end
+
+    for arch in archs
         @testset "Precomputed TimeInterpolator [$(typeof(arch))]" begin
             test_precomputed_time_interpolator(arch)
+        end
+
+        @testset "getvalue reads a FieldTimeSeries at a clock's time [$(typeof(arch))]" begin
+            test_getvalue_field_time_series(arch)
         end
     end
 

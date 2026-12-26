@@ -10,7 +10,7 @@ using Oceananigans.Fields: Fields, interpolate, interpolator, _interpolate, Fixe
                            FractionalIndices, instantiated_location, flatten_node, mapped_data
 using Oceananigans.Grids: _node
 using Oceananigans.Units: Time
-using Oceananigans.Utils: period_to_seconds, seconds_to_nanosecond, time_difference_in_seconds
+using Oceananigans.Utils: Utils, period_to_seconds, seconds_to_nanosecond, time_difference_in_seconds
 
 @inline interp_time(t₁, t₂, θ) = t₂ * θ + t₁ * (1 - θ)
 
@@ -292,6 +292,33 @@ end
     return ifelse(n₁ == n₂, oftype(ψ̃, ψ₁), ψ̃)
 end
 
+"""
+$(TYPEDSIGNATURES)
+
+Return `fts` at index `(i, j, k)`, interpolated to the time of `clock`. `clock` may also be a
+`Time` or a precomputed `TimeInterpolator`, which are used as they are.
+
+```jldoctest
+using Oceananigans
+using Oceananigans.Utils: getvalue
+
+grid = RectilinearGrid(size=(2, 2, 2), extent=(1, 1, 1))
+fts = FieldTimeSeries{Center, Center, Center}(grid, [0, 1])
+set!(fts[1], 1)
+set!(fts[2], 3)
+
+getvalue(fts, 1, 1, 1, grid, Clock(time=0.25))
+
+# output
+
+1.5
+```
+"""
+@inline Utils.getvalue(fts::FlavorOfFTS, i, j, k, grid, clock, args...) = @inbounds fts[i, j, k, series_time(clock)]
+
+@inline series_time(clock) = Time(clock.time)
+@inline series_time(time::Union{Time, TimeInterpolator}) = time
+
 #####
 ##### Global `getindex` with `time_index :: Time`
 #####
@@ -319,7 +346,7 @@ function Base.getindex(fts::FieldTimeSeries, time_index::Time)
 
     ψ₂ = fts[n₂]
     ψ₁ = fts[n₁]
-    ψ̃  = Field(ψ₂ * ñ + ψ₁ * (1 - ñ); status)
+    ψ̃  = Field(ψ₂ * ñ + ψ₁ * (1 - ñ); status, boundary_conditions = fts.boundary_conditions)
 
     # Compute the field and return it
     return compute!(ψ̃)
