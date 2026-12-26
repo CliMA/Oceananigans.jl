@@ -21,11 +21,13 @@ function stencil_donors(donor, table::YinYangInterpolationTable{S}, halo) where 
                       index_vector_dim = 2, slice_sizes = [S, S, size(donor, 3)])
 end
 
-# As `interpolate_donor`, with the sums in the same order. The result has size (receivers, levels).
+# As `interpolate_donor`, with the sums in the same order. The result has size (receivers, levels). For every broadcast
+# Reactant adds a function to the program, whose name it searches among all others. These operations add none.
 function interpolated(donors, table::YinYangInterpolationTable{S}) where S
-    wx, wy = table.weights.x, table.weights.y
-    row(b) = sum(wx[:, a] .* donors[:, a, b, :] for a in 1:S)
-    return sum(wy[:, b] .* row(b) for b in 1:S)
+    N, _, _, K = size(donors)
+    weighted(w, n, values) = Ops.multiply(Ops.broadcast_in_dim(plain(w[:, n]), [1], [N, K]), plain(values))
+    row(b) = reduce(Ops.add, [weighted(table.weights.x, a, donors[:, a, b, :]) for a in 1:S])
+    return reduce(Ops.add, [weighted(table.weights.y, b, row(b)) for b in 1:S])
 end
 
 #####
