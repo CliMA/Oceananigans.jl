@@ -63,8 +63,12 @@ function Fields.set!(model::NonhydrostaticModel; enforce_incompressibility=true,
 
     if enforce_incompressibility
         FT = eltype(model.grid)
+        free_surface = model.free_surface
+        η₀ = isnothing(free_surface) ? nothing : copy(parent(free_surface.displacement))
         compute_pressure_correction!(model, one(FT))
         make_pressure_correction!(model, one(FT))
+        # The correction also steps the free surface, which must keep its initial displacement.
+        isnothing(free_surface) || copyto!(parent(free_surface.displacement), η₀)
         velocities_are_set && initialize_closure_fields!(model.closure_fields, model.closure, model)
         update_state!(model)
     end

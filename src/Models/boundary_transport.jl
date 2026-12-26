@@ -375,15 +375,13 @@ apply_targeted_right_boundary_correction!(velocity, bc, side::RightSide, boundar
 ##### Net-zero transport
 #####
 
-enforce_net_zero_transport!(velocities, ::Nothing) = nothing
+enforce_target_transports!(velocities, ::Nothing) = nothing
 
-function enforce_net_zero_transport!(velocities, boundary_transport)
+# Shift the normal velocity on each boundary that has a `target_transport` to match its target.
+function enforce_target_transports!(velocities, boundary_transport)
     u, v, w = velocities
-
-    # Step 1: compute current fluxes before any corrections.
     update_open_boundary_transport!(boundary_transport)
 
-    # Step 2: per-boundary corrections for targeted boundaries.
     apply_targeted_boundary_correction!(u, u.boundary_conditions.west,   Val(:west),   boundary_transport)
     apply_targeted_boundary_correction!(v, v.boundary_conditions.south,  Val(:south),  boundary_transport)
     apply_targeted_boundary_correction!(w, w.boundary_conditions.bottom, Val(:bottom), boundary_transport)
@@ -391,7 +389,18 @@ function enforce_net_zero_transport!(velocities, boundary_transport)
     apply_targeted_boundary_correction!(v, v.boundary_conditions.north,  Val(:north),  boundary_transport)
     apply_targeted_boundary_correction!(w, w.boundary_conditions.top,    Val(:top),    boundary_transport)
 
-    # Step 3: distribute the remaining imbalance over pool boundaries.
+    return nothing
+end
+
+enforce_net_zero_transport!(velocities, ::Nothing) = nothing
+
+function enforce_net_zero_transport!(velocities, boundary_transport)
+    u, v, w = velocities
+
+    # Step 1: per-boundary corrections for targeted boundaries.
+    enforce_target_transports!(velocities, boundary_transport)
+
+    # Step 2: distribute the remaining imbalance over pool boundaries.
     A = boundary_transport.total_area_pool_boundaries
     ∮udA = open_boundary_inflow_transport(boundary_transport, velocities)
 
