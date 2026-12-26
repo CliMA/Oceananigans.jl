@@ -410,6 +410,12 @@ function Oceananigans.MultiRegion.fill_grid_seams!(grid::ShardedYinYangGrid, fie
     return nothing
 end
 
+# Whether the bottom or top values of `field` are computed from the arguments of the fill, which can be other fields
+function vertical_fill_reads_arguments(field)
+    bcs = getregion(field.boundary_conditions, 1)
+    return needs_halo_fill_args((bcs.bottom, bcs.top))
+end
+
 # As the fills of every entry one after the other, which read only the donors of their own fields: no donor of an
 # unowned node or of a halo node is itself filled, so one copy of the donors serves all the fills
 function fill_sharded_seams!(grid, fields, args, unowned_nodes, bounded)
@@ -436,5 +442,9 @@ function fill_sharded_seams!(grid, fields, args, unowned_nodes, bounded)
 
     foreach(operation -> receive!(operation..., buffers), halo_fills)
     foreach(operation -> receive!(operation..., buffers), bounds)
+
+    # These values can depend on halos that were filled only now: the vertical momentum at a terrain surface reads the
+    # horizontal momentum on the next face. The first fill served the donors, which are not beside the seams.
+    fill_vertical_halos!(filter(entry -> any(vertical_fill_reads_arguments, seam_fields(entry)), filled))
     return nothing
 end

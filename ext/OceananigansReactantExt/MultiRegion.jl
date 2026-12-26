@@ -2,6 +2,7 @@ module MultiRegion
 
 using Oceananigans: Oceananigans, instantiated_location
 using Oceananigans.Architectures: CPU, ReactantState, architecture, on_architecture
+using Oceananigans.BoundaryConditions: needs_halo_fill_args
 using Oceananigans.Fields: Field
 using Oceananigans.Grids: Grids, Center, Face, halo_size, immersed_peripheral_node, offset_data,
                            topology, with_halo

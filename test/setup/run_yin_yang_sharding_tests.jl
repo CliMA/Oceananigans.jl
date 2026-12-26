@@ -211,6 +211,38 @@ Adapt.adapt_structure(to, z::TerrainCoordinate) =
     @test all(length.(slices) == (nx ÷ px, ny ÷ py) for slices in horizontal_slices(parent(sharded.height)))
 end
 
+# As the vertical velocity at a sloping surface: the last column and row of a panel read halos of u and v
+@inline surface_velocity(i, j, grid, clock, fields) = @inbounds fields.u[i+1, j, 1] + 2 * fields.v[i, j+1, 1]
+
+function surface_flow(grid)
+    bottom = NormalFlowBoundaryCondition(surface_velocity; discrete_form = true)
+    w = ZFaceField(grid; boundary_conditions = FieldBoundaryConditions(grid, (Center(), Center(), Face()); bottom))
+    return XFaceField(grid), YFaceField(grid), w
+end
+
+fill_surface_flow!((u, v, w)) = fill_seams!(((u, v), w), nothing, (; u, v))
+
+@testset "Bottom value that reads other fields of the same fill over 2 × 2 devices" begin
+    kw = (size = (96, 32, 6), z = (-1000, 0), halo = (5, 5, 4), stencil_width = 2)
+    serial_grid = YinYangGrid(CPU(); kw...)
+    serial = surface_flow(serial_grid)
+    sharded = surface_flow(YinYangGrid(Distributed(ReactantState(); partition = Partition(2, 2)); kw...))
+    set_panels!(serial, sharded, smooth_values)
+    fill_surface_flow!(serial)
+
+    # No halo node takes its value from the last column or row, whose bottom values change with the halos
+    (; donors) = yin_yang_interpolation(serial_grid).center_center
+    Nx, Ny = size(getregion(serial_grid, 1))
+    @test maximum(donors.i) + 1 < Nx && maximum(donors.j) + 1 < Ny
+
+    compiled_fill! = @compile compile_options = sharded_compile_options fill_surface_flow!(sharded)
+    compiled_fill!(sharded)
+    for (a, b) in zip(all_panels(serial), all_panels(sharded))
+        @test distinct_shards(b) == 4
+        @test Array(b) ≈ shared_levels(a, b) rtol = 1e-12
+    end
+end
+
 @testset "Exchange between the panels of a sharded YinYangGrid" begin
     sharded_arch = Distributed(ReactantState(); partition = Partition(2, 2))
 
