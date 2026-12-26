@@ -276,7 +276,7 @@ function barotropic_substepper(timestepper::ForwardBackwardScheme, free_surface,
     η̅, U̅, V̅ = state.η̅, state.U̅, state.V̅
     Ũ, Ṽ    = state.Ũ, state.Ṽ
 
-    (; Δτᴮ, clock, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w) = substep_arguments
+    (; Δτᴮ, clock, target_time, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w) = substep_arguments
 
     filled_halos = substep_filled_halos(free_surface)
 
@@ -295,7 +295,7 @@ function barotropic_substepper(timestepper::ForwardBackwardScheme, free_surface,
     velocity_halos     = barotropic_halo_arguments(free_surface, arch, grid, barotropic_model_fields, (U, V))
     free_surface_halos = barotropic_halo_arguments(free_surface, arch, grid, barotropic_model_fields, (η, ))
 
-    face_pins = configure_face_pins(arch, grid, U, V, free_surface.boundary_transport)
+    face_pins = configure_face_pins(arch, grid, U, V, free_surface.boundary_transport, target_time)
 
     return (; free_surface_kernel!,
               velocity_kernel!,
@@ -316,7 +316,7 @@ function barotropic_substepper(timestepper::RungeKutta3Scheme, free_surface, arc
     η̅, U̅, V̅ = state.η̅, state.U̅, state.V̅
     Ũ, Ṽ    = state.Ũ, state.Ṽ
 
-    (; Δτᴮ, clock, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w) = substep_arguments
+    (; Δτᴮ, clock, target_time, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w) = substep_arguments
 
     filled_halos = substep_filled_halos(free_surface)
 
@@ -353,7 +353,7 @@ function barotropic_substepper(timestepper::RungeKutta3Scheme, free_surface, arc
     # Each stage advances η with the transport of its previous stage, so that is the transport pinned to the target.
     stage_pins = ntuple(Val(Nstages)) do stage
         ηᵖ, Uᵖ, Vᵖ = previous_state[stage]
-        configure_face_pins(arch, grid, Uᵖ, Vᵖ, free_surface.boundary_transport)
+        configure_face_pins(arch, grid, Uᵖ, Vᵖ, free_surface.boundary_transport, target_time)
     end
 
     # Each stage holds its own exterior states; all of them step from the one cached at the substep start.
@@ -442,7 +442,8 @@ function iterate_split_explicit!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, Δt,
 
     Gᵁᶜ, Gⱽᶜ, w = stage_reconstruction(free_surface.slow_forcing, baroclinic_timestepper, clock.stage, Δt)
 
-    substep_arguments = (; Δτᴮ, clock, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w)
+    target_time = barotropic_target_time(clock, baroclinic_timestepper, Δt)
+    substep_arguments = (; Δτᴮ, clock, target_time, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w)
     substepper = barotropic_substepper(timestepper, free_surface, arch, grid, parameters, substep_arguments)
 
     exchange_interval = halo_exchange_interval(free_surface, grid, Nsubsteps)
@@ -487,6 +488,17 @@ end
 @inline barotropic_start_time(clock, timestepper, Δt) = clock.time
 @inline barotropic_start_time(clock, ts::SSPRungeKutta3TimeStepper, Δt) = add_time_interval(clock.time, (0, ssp_stage_fractions(ts.coefficients)...)[clock.stage] * Δt, -1)
 
+# Targets hold the transport at the midpoint of the interval the barotropic step advances
+barotropic_target_time(clock, timestepper, Δt) = add_time_interval(barotropic_start_time(clock, timestepper, Δt), Δt / 2)
+
+# Every stage of a split Runge-Kutta step advances tⁿ by Δt = Δtⁿ / βᵐ, but the clock sits at tⁿ + Δtⁿ / βᵐ⁻¹ from stage 2 on
+function barotropic_target_time(clock, timestepper::SplitRungeKuttaTimeStepper, Δt)
+    m = clock.stage
+    β = timestepper.β
+    elapsed = m > 1 ? Δt * β[m] / β[m-1] : zero(Δt)
+    return add_time_interval(clock.time, Δt / 2 - elapsed)
+end
+
 function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExplicitFreeSurface, model, baroclinic_timestepper, Δt)
     # Note: free_surface.displacement.grid != model.grid for DistributedSplitExplicitFreeSurface since
     # halo_size(free_surface.displacement.grid) != halo_size(model.grid)
@@ -528,6 +540,9 @@ function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExpl
     t = barotropic_start_time(model.clock, baroclinic_timestepper, Δt)
     update_model_field_time_series!(model, Time(t), Time(add_time_interval(t, Δτᴮ, Nsubsteps - 1)))
 
+    # The targets of this step carry the current free surface forcing out of the domain
+    compute_exported_volume_flux!(free_surface.boundary_transport, F, model.clock, (; η, U, V))
+
     # Solve for the free surface at tⁿ⁺¹.
     # Substep times start from `t`; the η forcing `F` reads `model.clock`, the time of the stage.
     iterate_split_explicit!(free_surface, free_surface_grid, GUⁿ, GVⁿ, Δτᴮ, Δt, F, model.clock, weights,
@@ -545,7 +560,9 @@ function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExpl
     # The Flather refills above undo the pin, so re-pin the faces before the barotropic corrector reads them
     arch = architecture(free_surface_grid)
     boundary_transport = free_surface.boundary_transport
-    enforce_barotropic_transport_targets!(arch, free_surface_grid, U, V, boundary_transport)
+    target_time = barotropic_target_time(model.clock, baroclinic_timestepper, Δt)
+    enforce_barotropic_transport_targets!(arch, free_surface_grid, U, V, boundary_transport, target_time)
+    enforce_barotropic_transport_targets!(arch, free_surface_grid, filtered_state.Ũ, filtered_state.Ṽ, boundary_transport, target_time)
 
     return nothing
 end
