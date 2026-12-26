@@ -246,29 +246,4 @@ function Oceananigans.Architectures.on_architecture(arch::ReactantState, grid::L
         grid.Lx, grid.Ly, grid.Lz, props..., grid.radius, grid.south_pole, grid.north_pole)
 end
 
-function Oceananigans.Architectures.on_architecture(new_arch::ShardedDistributed, old_grid::LatitudeLongitudeGrid)
-    child_arch = child_architecture(new_arch)
-    old_properties = (old_grid.Δλᶠᵃᵃ, old_grid.Δλᶜᵃᵃ, old_grid.λᶠᵃᵃ,  old_grid.λᶜᵃᵃ,
-                      old_grid.Δφᵃᶠᵃ, old_grid.Δφᵃᶜᵃ, old_grid.φᵃᶠᵃ,  old_grid.φᵃᶜᵃ,
-                      old_grid.z,
-                      old_grid.Δxᶜᶜᵃ, old_grid.Δxᶠᶜᵃ, old_grid.Δxᶜᶠᵃ, old_grid.Δxᶠᶠᵃ,
-                      old_grid.Δyᶠᶜᵃ, old_grid.Δyᶜᶠᵃ,
-                      old_grid.Azᶜᶜᵃ, old_grid.Azᶠᶜᵃ, old_grid.Azᶜᶠᵃ, old_grid.Azᶠᶠᵃ,
-                      old_grid.Δx⁻¹ᶜᶜᵃ, old_grid.Δx⁻¹ᶠᶜᵃ, old_grid.Δx⁻¹ᶜᶠᵃ, old_grid.Δx⁻¹ᶠᶠᵃ,
-                      old_grid.Δy⁻¹ᶠᶜᵃ, old_grid.Δy⁻¹ᶜᶠᵃ,
-                      old_grid.Az⁻¹ᶜᶜᵃ, old_grid.Az⁻¹ᶠᶜᵃ, old_grid.Az⁻¹ᶜᶠᵃ, old_grid.Az⁻¹ᶠᶠᵃ)
-
-    sharding = Sharding.DimsSharding(new_arch.connectivity, (1, 2), (:x, :y))
-    new_properties = Tuple(Reactant.to_rarray(p; sharding) for p in old_properties)
-
-    TX, TY, TZ = topology(old_grid)
-
-    return LatitudeLongitudeGrid{TX, TY, TZ}(new_arch,
-                                             old_grid.Nx, old_grid.Ny, old_grid.Nz,
-                                             old_grid.Hx, old_grid.Hy, old_grid.Hz,
-                                             old_grid.Lx, old_grid.Ly, old_grid.Lz,
-                                             new_properties...,
-                                             old_grid.radius, old_grid.south_pole, old_grid.north_pole)
-end
-
 end # module
