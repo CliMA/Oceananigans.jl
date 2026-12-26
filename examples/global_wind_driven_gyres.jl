@@ -37,7 +37,7 @@
 using Oceananigans
 using Oceananigans.Units
 using Oceananigans.Architectures: on_architecture
-using Oceananigans.Coriolis: DualGridScheme
+using Oceananigans.Coriolis: OrientedPotential
 using Oceananigans.Grids: φnode
 using Oceananigans.ImmersedBoundaries: InterfaceImmersedCondition
 using NCDatasets
@@ -332,10 +332,10 @@ end
 
 rotation_rates = (Ω, Ω / 2)
 coriolis_titles = Dict(Ω => "f = 2Ω sin φ", Ω / 2 => "f = Ω sin φ")
-filenames = Dict(rotation_rate => run_gyres(grid, HydrostaticSphericalCoriolis(; rotation_rate, scheme=DualGridScheme(grid)), @sprintf("omega_%g", rotation_rate / Ω))
+filenames = Dict(rotation_rate => run_gyres(grid, HydrostaticSphericalCoriolis(; rotation_rate, scheme=OrientedPotential(grid)), @sprintf("omega_%g", rotation_rate / Ω))
                  for rotation_rate in rotation_rates)
 
-f_plane_filename = run_gyres(grid, FPlane(latitude=30, scheme=DualGridScheme(grid)), "f_plane")
+f_plane_filename = run_gyres(grid, FPlane(latitude=30, scheme=OrientedPotential(grid)), "f_plane")
 
 # ## Gyre transports
 #
