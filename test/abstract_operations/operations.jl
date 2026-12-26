@@ -592,6 +592,16 @@ for arch in archs
             co2 = ConditionalOperation(co; func=abs)
             @test co2 isa ConditionalOperation
             @test co2.operand === c
+
+            # Reducing functions compose with the operation's own function, which is applied once
+            set!(c, 3)
+            left_half(i, j, k, grid, c) = i == 1
+            co = ConditionalOperation(c; condition=left_half, mask=0)
+            co2 = ConditionalOperation(c; func=x -> x + 1, condition=left_half, mask=0)
+
+            @test sum(abs2, co) == sum(abs2, c; condition=left_half) == 4 * 9
+            @test sum(abs2, co2) == 4 * 16
+            @test sum(ConditionalOperation(co2)) == sum(co2) == 4 * 4
         end
 
         @testset "Indexing of AbstractOperations [$A]" begin
