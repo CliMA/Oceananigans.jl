@@ -2,17 +2,16 @@
 ##### FieldTimeSeries reader for Zarr stores
 #####
 
+using Oceananigans: instantiated_location
 using Oceananigans.Architectures: on_architecture, cpu_architecture, architecture
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions
-using Oceananigans.Fields: instantiated_location, set!, location, indices, interior
-using Oceananigans.Grids: offset_data
+using Oceananigans.Fields: Fields, Field, set!, location, indices, interior
 using Oceananigans.OutputReaders:
+    OutputReaders,
+    FieldTimeSeries,
     InMemoryFTS,
-    InMemory, OnDisk, Linear, UnspecifiedBoundaryConditions,
+    InMemory, Linear, UnspecifiedBoundaryConditions,
     new_data, time_indices, time_indices_length, ZarrPath
-
-import Oceananigans.OutputReaders: set_from_zarr!, FieldTimeSeries
-import Oceananigans.Fields: Field
 
 #####
 ##### FieldTimeSeries from Zarr
@@ -32,6 +31,7 @@ using Oceananigans.Grids: Center, Face
 
 # Parse a location string like "Center" or "Face" back to a type.
 function _parse_location(s::AbstractString)
+    s = last(split(s, '.')) # tolerate module-qualified names
     s == "Nothing" && return Nothing
     s == "Center"  && return Center
     s == "Face"    && return Face
@@ -49,16 +49,16 @@ function _parse_index(s::AbstractString)
     end
 end
 
-function FieldTimeSeries(typed_path::ZarrPath, name::String;
-                         backend = InMemory(),
-                         architecture = CPU(),
-                         grid = nothing,
-                         location = nothing,
-                         boundary_conditions = UnspecifiedBoundaryConditions(),
-                         time_indexing = Linear(),
-                         iterations = nothing,
-                         times = nothing,
-                         reader_kw = NamedTuple())
+function OutputReaders.FieldTimeSeries(typed_path::ZarrPath, name::String;
+                                       backend = InMemory(),
+                                       architecture = CPU(),
+                                       grid = nothing,
+                                       location = nothing,
+                                       boundary_conditions = UnspecifiedBoundaryConditions(),
+                                       time_indexing = Linear(),
+                                       iterations = nothing,
+                                       times = nothing,
+                                       reader_kw = NamedTuple())
 
     path  = typed_path.path
     group = _open_zarr_for_read(path)
@@ -85,7 +85,7 @@ function FieldTimeSeries(typed_path::ZarrPath, name::String;
         boundary_conditions = FieldBoundaryConditions(grid, loc)
     end
 
-    isnothing(times) && (times = group["time"][:] |> collect)
+    isnothing(times) && (times = zarr_times(group))
 
     Nt = time_indices_length(backend, times)
     data = new_data(eltype(grid), grid, loc, file_indices, Nt)
@@ -97,14 +97,36 @@ function FieldTimeSeries(typed_path::ZarrPath, name::String;
     return time_series
 end
 
+# The `seconds since <epoch>` axis a calendar clock writes decodes back to that clock's instants,
+# as NCDatasets does for NetCDF; a bare `seconds` axis stays numeric.
+function zarr_times(group)
+    time = group["time"]
+    values = collect(time[:])
+    epoch = time_epoch(get(time.attrs, "units", "seconds"))
+    isnothing(epoch) && return values
+    return [epoch + Dates.Millisecond(round(Int, 1000 * value)) for value in values]
+end
+
+function time_epoch(units)
+    m = match(r"^seconds since (.+)$", units)
+    isnothing(m) && return nothing
+    stamp = replace(strip(m[1]), "T" => " ", "Z" => "")
+    return DateTime(stamp, Dates.dateformat"yyyy-mm-dd HH:MM:SS.sss")
+end
+
+matching_time(file_time, t, Δt) = isapprox(file_time, t; atol=100*eps(Δt), rtol=sqrt(eps(Δt)))
+
+# Calendar instants are exact to the millisecond, so a match is within that resolution.
+matching_time(file_time::AbstractTime, t, Δt) = abs(time_difference_in_seconds(file_time, t)) < 1e-3
+
 #####
 ##### set! / set_from_zarr!
 #####
 
-function set_from_zarr!(fts::InMemoryFTS, path::String, name; warn_missing_data=true)
+function OutputReaders.set_from_zarr!(fts::InMemoryFTS, path::String, name; warn_missing_data=true)
     group = _open_zarr_for_read(path)
     arr   = group[name]
-    file_times = group["time"][:]
+    file_times = zarr_times(group)
 
     arch = architecture(fts)
     cpu_times = on_architecture(CPU(), fts.times)
@@ -113,11 +135,11 @@ function set_from_zarr!(fts::InMemoryFTS, path::String, name; warn_missing_data=
 
     # The on-disk Zarr array is (spatial..., Nt). We read slice n into the corresponding
     # fts entry. For each requested fts time index, find the closest matching file time.
-    Δt = length(file_times) > 1 ? abs(file_times[2] - file_times[1]) : one(eltype(file_times))
+    Δt = length(file_times) > 1 ? abs(time_difference_in_seconds(file_times[2], file_times[1])) : 1.0
 
     for n in time_indices(fts)
         t = cpu_times[n]
-        file_index = findfirst(ft -> isapprox(ft, t; atol=100*eps(Δt), rtol=sqrt(eps(eltype(file_times)))), file_times)
+        file_index = findfirst(ft -> matching_time(ft, t, Δt), file_times)
         if isnothing(file_index)
             warn_missing_data && @warn "No data at time $t (index $n) for $name in $path"
             continue
@@ -135,30 +157,30 @@ end
 
 # Load a single timestep from a Zarr array into a Field. The on-disk data may have been
 # saved with halos (`with_halos=true`) or interior-only (`with_halos=false`). Distinguish
-# by shape: if `raw` matches the halo-extended parent shape, use `offset_data`;
-# otherwise it should match the interior, in which case we allocate a fresh Field and
-# copy the interior in.
-function Field(loc::Tuple, arr::Zarr.ZArray, name::String, time_index::Int;
-               grid,
-               architecture = CPU(),
-               indices = (:, :, :),
-               boundary_conditions = nothing)
+# by shape and copy into either the parent array or interior view.
+function Fields.Field(loc::Tuple, arr::Zarr.ZArray, name::String, time_index::Int;
+                      grid,
+                      architecture = CPU(),
+                      indices = (:, :, :),
+                      boundary_conditions = nothing)
 
     nd = ndims(arr)
     time_slice = (ntuple(_ -> :, nd - 1)..., time_index)
     raw = arr[time_slice...]
+    raw = inflate_reduced_dimensions(raw, loc, grid)
 
     grid_arch = on_architecture(architecture, grid)
     raw_arch  = on_architecture(architecture, raw)
 
     fld = Oceananigans.Fields.Field(loc, grid_arch; boundary_conditions, indices)
-    parent_size = size(parent(fld))
-    if size(raw_arch) == parent_size[1:length(size(raw_arch))]
-        # raw matches halo-extended parent — copy parent-to-parent.
+    if length(raw_arch) == length(parent(fld))
         copyto!(parent(fld), raw_arch)
+    elseif length(raw_arch) == length(interior(fld))
+        interior(fld) .= reshape(raw_arch, size(interior(fld)))
     else
-        # raw matches the interior — copy into the interior view.
-        interior(fld) .= raw_arch
+        msg = "Zarr slice for $name has length $(length(raw_arch)); expected " *
+              "interior length $(length(interior(fld))) or parent length $(length(parent(fld)))."
+        throw(DimensionMismatch(msg))
     end
     return fld
 end

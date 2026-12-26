@@ -11,89 +11,86 @@ Extension that adds NetCDF (via NCDatasets.jl) read/write support to Oceananigan
 """
 module OceananigansNCDatasetsExt
 
-using NCDatasets
-using NCDatasets: AbstractDataset
+using NCDatasets: NCDataset, defDim, defGroup, defVar, dimnames, name, sync
+using NCDatasets.CommonDataModel: CommonDataModel, AbstractDataset
+using NCDatasets.DiskArrays: AbstractDiskArray
 
 using Dates: AbstractTime, UTC, now, DateTime
 using Printf: @sprintf
 using OrderedCollections: OrderedDict
 using Statistics: mean
 
-using Oceananigans: initialize!, prettytime, pretty_filesize, AbstractModel, instantiated_location
-using Oceananigans.AbstractOperations: KernelFunctionOperation, AbstractOperation
-using Oceananigans.Architectures: CPU, GPU, on_architecture
-using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields
-using Oceananigans.Fields: set!, Reduction, reduced_dimensions, reduced_location, location, indices
+using Oceananigans: Oceananigans, prettytime, pretty_filesize, AbstractModel, initialize!
+using Oceananigans.AbstractOperations: AbstractOperation
+using Oceananigans.Architectures: Architectures, CPU, GPU, architecture, child_architecture, on_architecture
+using Oceananigans.Fields: Fields, AbstractField, Field, data, interior, set!, Reduction, location, indices
 using Oceananigans.Grids:
-    Center, Face, Flat, Periodic, Bounded,
-    RightCenterFolded, RightFaceFolded,
-    AbstractGrid, RectilinearGrid, LatitudeLongitudeGrid,
-    StaticVerticalDiscretization, MutableVerticalDiscretization, AbstractVerticalCoordinate,
-    grid, topology, halo_size, xspacings, yspacings, zspacings, λspacings, φspacings,
-    λnodes, φnodes,
-    parent_index_range, nodes, ξnodes, ηnodes, rnodes, validate_index, peripheral_node,
-    constructor_arguments, architecture,
-    generate_coordinate, total_length, interior_indices
-
-# Aliased to avoid clashing with `Oceananigans.OutputReaders.new_data`, which is a
-# different function (5-arg, for FieldTimeSeries data allocation).
-import Oceananigans.Grids: new_data as allocate_grid_data
+    Center, Face, TwoSided, grid, nodes, constructor_arguments,
+    generate_coordinate, validate_topology, AbstractVerticalCoordinate, OrthogonalSphericalShellGrid
 using Oceananigans.OrthogonalSphericalShellGrids:
     TripolarGrid, RotatedLatitudeLongitudeGrid,
-    ConformalCubedSpherePanelGrid, Tripolar, LatitudeLongitudeRotation,
+    Tripolar, LatitudeLongitudeRotation,
     conformal_mapping_info
-using Oceananigans.Grids: OrthogonalSphericalShellGrid
-
-using OffsetArrays: OffsetArray
 using Oceananigans.ImmersedBoundaries:
-    ImmersedBoundaryGrid, GridFittedBottom, GFBIBG, GridFittedBoundary, PartialCellBottom, PCBIBG,
-    CenterImmersedCondition, InterfaceImmersedCondition, underlying_grid
+    ImmersedBoundaryGrid, GridFittedBottom, GridFittedBoundary, PartialCellBottom,
+    GridFittedVerticalBoundaries, PartialCellVerticalBoundaries,
+    CenterImmersedCondition, InterfaceImmersedCondition, bottom_height_field
 using Oceananigans.Models: LagrangianParticles
 using Oceananigans.OutputReaders:
+    OutputReaders,
+    FieldTimeSeries,
+    auto_extension,
     InMemoryFTS,
     time_indices,
     InMemory,
-    OnDisk,
     Linear,
     time_indices_length,
     new_data,
     UnspecifiedBoundaryConditions,
     NetCDFPath
 using Oceananigans.OutputWriters:
-    auto_extension,
-    output_averaging_schedule,
-    show_averaging_schedule,
-    AveragedTimeInterval,
-    WindowedTimeAverage,
-    NoFileSplitting,
-    update_file_splitting_schedule!,
-    construct_output,
-    time_average_outputs,
-    restrict_to_interior,
-    output_write_indices,
-    slice_output_for_write,
-    fetch_output,
-    convert_output,
-    fetch_and_convert_output,
-    show_array_type
-using Oceananigans.Utils:
-    TimeInterval, IterationInterval, WallTimeInterval, materialize_schedule,
-    versioninfo_with_gpu, oceananigans_versioninfo, prettykeys, add_time_interval
-
-import NCDatasets: defVar
-import Oceananigans: write_output!
-import Oceananigans.OutputReaders: FieldTimeSeries, set_from_netcdf!
-import Oceananigans.OutputWriters:
+    OutputWriters,
     NetCDFWriter,
     write_grid_reconstruction_data!,
     convert_for_netcdf,
     materialize_from_netcdf,
     reconstruct_grid,
     trilocation_dim_name,
-    add_grid_suffix,
-    dimension_name_generator_free_surface,
-    vertical_coordinate_name
+    output_averaging_schedule,
+    show_averaging_schedule,
+    WindowedTimeAverage,
+    TimeDerivative,
+    TimeFilteredOutput,
+    NoFileSplitting,
+    update_file_splitting_schedule!,
+    construct_output,
+    written_output,
+    slice_fetched_output,
+    output_names,
+    time_average_outputs,
+    has_initial_output,
+    output_time,
+    write_to_disk!,
+    fetch_output,
+    convert_output,
+    fetch_and_convert_output,
+    show_array_type,
+    default_dimension_attributes,
+    gather_dimensions,
+    gather_grid_metrics,
+    gather_immersed_boundary,
+    field_dimensions,
+    field_auxiliary_coordinates,
+    squeeze_reduced_dimensions,
+    inflate_reduced_dimensions,
+    materialize_serialized_output,
+    materialize_grid_arguments,
+    serialize_vertical_coordinate,
+    construct_ossg_halo_padded_array,
+    halo_fill_2d_metric
+using Oceananigans.Utils:
+    materialize_schedule, versioninfo_with_gpu, oceananigans_versioninfo, prettykeys,
+    time_difference_in_seconds
 
 const c = Center()
 const f = Face()
@@ -101,6 +98,10 @@ const f = Face()
 #####
 ##### Include scripts
 #####
+
+# Both Oceananigans and DiskArrays define a `copyto!` for this pair; the Oceananigans
+# semantics (copy into the interior) apply.
+Base.copyto!(f::Field, src::AbstractDiskArray) = copyto!(interior(f), src)
 
 include("utils.jl")
 include("dimensions.jl")

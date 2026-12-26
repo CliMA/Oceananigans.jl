@@ -1,5 +1,5 @@
-using Oceananigans.Utils: prettykeys
 using Oceananigans.Solvers: iteration
+using Oceananigans.Utils: prettykeys
 
 mutable struct NaNChecker{F}
     fields :: F
@@ -9,6 +9,8 @@ end
 
 NaNChecker(fields) = NaNChecker(fields, false, false) # default
 default_nan_checker(model) = nothing
+
+Oceananigans.prognostic_state(::NaNChecker) = nothing
 
 function Base.summary(nc::NaNChecker)
     fieldnames = prettykeys(nc.fields)
@@ -22,7 +24,7 @@ end
 Base.show(io::IO, nc::NaNChecker) = print(io, summary(nc))
 
 """
-    NaNChecker(; fields, erroring=false)
+$(SIGNATURES)
 
 Return a `NaNChecker`, which sets `sim.running=false` if a `NaN` is detected
 in any member of `fields` when `NaNChecker(sim)` is called. `fields` should be
@@ -68,7 +70,7 @@ function (nc::NaNChecker)(simulation)
 end
 
 """
-    erroring_NaNChecker!(simulation)
+$(TYPEDSIGNATURES)
 
 Toggle `simulation`'s `NaNChecker` to throw an error when a `NaN` is detected.
 """
