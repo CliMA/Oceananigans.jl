@@ -69,6 +69,7 @@ using Oceananigans.OutputWriters:
     has_initial_output,
     output_time,
     write_to_disk!,
+    with_architecture_suffix,
     fetch_output,
     convert_output,
     fetch_and_convert_output,

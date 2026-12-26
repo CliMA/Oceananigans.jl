@@ -1,6 +1,7 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using JLD2
+using NCDatasets
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModel, ExplicitFreeSurface
 using Oceananigans.OrthogonalSphericalShellGrids: TripolarGrid
 
@@ -458,4 +459,63 @@ end
 
     rm(serial_file, force=true)
     cleanup_rank_files(dist_prefix)
+end
+
+#####
+##### NetCDFWriter
+#####
+
+# Every rank writes its own file. Combining NetCDF output is not supported.
+netcdf_mpi_script(filename) = """
+    using MPI
+    MPI.Init(threadlevel=:multiple)
+
+    using Oceananigans
+    using NCDatasets
+
+    # An error on one rank must stop the others, which otherwise wait for it forever
+    try
+        arch = Distributed(CPU(), partition=Partition(1, 4))
+        grid = RectilinearGrid(arch; size=(4, 16, 4), extent=(1, 1, 1), topology=(Periodic, Periodic, Bounded))
+        model = NonhydrostaticModel(grid; tracers=:c)
+        set!(model, c = (x, y, z) -> x + 10y + 100z)
+
+        writer = NetCDFWriter(model, model.tracers;
+                              filename = "$filename",
+                              schedule = IterationInterval(1),
+                              array_type = Array{Float64},
+                              overwrite_files = true)
+
+        Oceananigans.write_output!(writer, model)
+    catch err
+        showerror(stderr, err, catch_backtrace())
+        MPI.Abort(MPI.COMM_WORLD, 1)
+    end
+
+    MPI.Barrier(MPI.COMM_WORLD)
+    MPI.Finalize()
+"""
+
+@testset "Distributed NetCDFWriter writes one file per rank" begin
+    prefix = "distributed_netcdf"
+    run_mpi_script(netcdf_mpi_script(prefix), "run_netcdf.jl")
+
+    @test !isfile("$prefix.nc")
+
+    corners = map(0:3) do rank
+        filename = "$(prefix)_rank$rank.nc"
+
+        corner = NCDataset(filename) do ds
+            x, y, z = Array(ds["x_caa"]), Array(ds["y_aca"]), Array(ds["z_aac"])
+            @test size(ds["c"]) == (4, 4, 4, 1)
+            @test ds["c"][:, :, :, 1] ≈ [x + 10y + 100z for x in x, y in y, z in z]
+            (first(x), first(y))
+        end
+
+        rm(filename)
+        return corner
+    end
+
+    # Each rank wrote a different part of the domain
+    @test allunique(corners)
 end
