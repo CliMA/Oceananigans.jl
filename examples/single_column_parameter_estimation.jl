@@ -62,6 +62,7 @@ u_bcs = FieldBoundaryConditions(top=FluxBoundaryCondition(τˣ))
 b_bcs = FieldBoundaryConditions(top=FluxBoundaryCondition(Jᵇ))
 
 model = HydrostaticFreeSurfaceModel(grid; closure,
+                                    timestepper = :QuasiAdamsBashforth2,
                                     coriolis = FPlane(f=1e-4),
                                     tracers = :b,
                                     buoyancy = BuoyancyTracer(),

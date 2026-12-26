@@ -34,7 +34,7 @@ using Oceananigans.Grids: Grids, AbstractGrid, grid, halo_size, inflate_halo_siz
 using Oceananigans.OutputReaders: extract_field_time_series, update_field_time_series!
 using Oceananigans.OutputWriters: OutputWriters, checkpointer_address
 using Oceananigans.Solvers: Solvers
-using Oceananigans.TimeSteppers: TimeSteppers, Clock, clock_convert, kernel_time_type, reset!
+using Oceananigans.TimeSteppers: TimeSteppers, Clock, MultiStageTimeStepper, clock_convert, kernel_time_type, reset!
 using Oceananigans.Units: Time
 using Oceananigans.Utils: @apply_regionally, TYPEDSIGNATURES
 
@@ -205,13 +205,17 @@ end
 zero_field!(field) = fill!(field, 0)
 zero_field!(::ZeroField) = nothing # eg the vertical velocity of single column models
 
+# Multi-stage time steppers have no tendencies from the previous time step
+previous_tendencies(timestepper) = timestepper.G⁻
+previous_tendencies(::MultiStageTimeStepper) = ()
+
 function TimeSteppers.reset!(model::OceananigansModels)
 
     for field in fields(model)
         zero_field!(field)
     end
 
-    for field in model.timestepper.G⁻
+    for field in previous_tendencies(model.timestepper)
         zero_field!(field)
     end
 

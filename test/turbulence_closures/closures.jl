@@ -226,6 +226,7 @@ function run_catke_tke_substepping_tests(arch, closure)
                                         momentum_advection = nothing,
                                         tracer_advection = nothing,
                                         closure,
+                                        timestepper = :QuasiAdamsBashforth2,
                                         buoyancy = BuoyancyTracer(),
                                         tracers = (:b))
 
@@ -270,7 +271,7 @@ function run_time_step_with_catke_tests(arch, closure, timestepper)
     # Supplying closure tracers explicitly should error
     @test_throws ArgumentError HydrostaticFreeSurfaceModel(grid; closure, buoyancy, tracers = (:b, :c, :e))
 
-    model = HydrostaticFreeSurfaceModel(grid; closure, buoyancy, tracers = (:b, :c))
+    model = HydrostaticFreeSurfaceModel(grid; closure, timestepper, buoyancy, tracers = (:b, :c))
 
     # Default boundary condition is Flux, Nothing... with CATKE this has to change.
     @test !(model.tracers.e.boundary_conditions.top.condition isa BoundaryCondition{Flux, Nothing})
@@ -779,6 +780,7 @@ end
 
         model = HydrostaticFreeSurfaceModel(grid;
                                             free_surface = SplitExplicitFreeSurface(grid; substeps=5),
+                                            timestepper = :QuasiAdamsBashforth2,
                                             closure = TKEDissipationVerticalDiffusivity())
 
         @test Oceananigans.Diagnostics.cell_diffusion_timescale(model) == Inf
@@ -802,6 +804,7 @@ end
 
         model = HydrostaticFreeSurfaceModel(grid;
                                             free_surface = SplitExplicitFreeSurface(grid; substeps=5),
+                                            timestepper = :QuasiAdamsBashforth2,
                                             closure = TKEDissipationVerticalDiffusivity(ExplicitTimeDiscretization()))
 
         @test Oceananigans.Diagnostics.cell_diffusion_timescale(model) isa Number

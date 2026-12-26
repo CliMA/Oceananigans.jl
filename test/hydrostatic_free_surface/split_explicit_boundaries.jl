@@ -278,6 +278,7 @@ end
 
     u_bcs = FieldBoundaryConditions(east=NormalFlowBoundaryCondition(0))
     model = HydrostaticFreeSurfaceModel(grid; free_surface=SplitExplicitFreeSurface(grid; substeps=10),
+                                        timestepper=:QuasiAdamsBashforth2,
                                         boundary_conditions=(; u=u_bcs, U=U_bcs), buoyancy=nothing, tracers=())
 
     time_step!(model, 100.0)

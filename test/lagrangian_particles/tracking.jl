@@ -194,7 +194,7 @@ function run_particle_tracking_tests(grid, dynamics, timestepper=:QuasiAdamsBash
     interior(w, :, :, grid.Nz - 1) .= (0.2 + top_boundary - initial_z) / Δt
 
     velocities = PrescribedVelocityFields(; u, v, w)
-    model = HydrostaticFreeSurfaceModel(grid; particles, velocities, buoyancy=nothing, tracers=())
+    model = HydrostaticFreeSurfaceModel(grid; timestepper=:QuasiAdamsBashforth2, particles, velocities, buoyancy=nothing, tracers=())
     time_step!(model, Δt)
 
     if dynamics == no_dynamics

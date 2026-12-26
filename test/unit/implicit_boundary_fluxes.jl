@@ -67,7 +67,7 @@ function catke_drag_column(arch, Δt, nsteps; implicit, λ=0.05, u₀=1.0)
         u_top = FluxBoundaryCondition(mom_drag_u; discrete_form=true, parameters=(; λ))
         v_top = FluxBoundaryCondition(mom_drag_v; discrete_form=true, parameters=(; λ))
     end
-    model = HydrostaticFreeSurfaceModel(grid; closure=CATKEVerticalDiffusivity(),
+    model = HydrostaticFreeSurfaceModel(grid; closure=CATKEVerticalDiffusivity(), timestepper=:QuasiAdamsBashforth2,
         buoyancy=BuoyancyTracer(), tracers=(:b,), coriolis=nothing, momentum_advection=nothing,
         boundary_conditions=(u=FieldBoundaryConditions(top=u_top), v=FieldBoundaryConditions(top=v_top)))
     set!(model, u=u₀, v=u₀)

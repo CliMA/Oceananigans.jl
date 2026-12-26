@@ -656,7 +656,7 @@ timesteppers = (:QuasiAdamsBashforth2, :RungeKutta3)
                     gravitational_acceleration = (10σ)^2 / Lx
 
                     @testset "[$(typeof(arch)), $grid_name, $topo, $timestepper, $(nameof(typeof(free_surface)))]" for free_surface in free_surface_types(Val(timestepper), gravitational_acceleration, grid)
-                        model = HydrostaticFreeSurfaceModel(grid; free_surface, kwargs...)
+                        model = HydrostaticFreeSurfaceModel(grid; free_surface, timestepper, kwargs...)
                         internal_wave_dynamics_test(model, solution, Δt)
                     end
                 end

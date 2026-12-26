@@ -106,13 +106,15 @@ set!(model, b=bᵢ)
 # Fast wave speeds make the equations stiff, so the CFL condition restricts the time step to
 # small values to maintain numerical stability.
 
-simulation = Simulation(model, Δt=1second, stop_time=6hours)
+simulation = Simulation(model, Δt=20seconds, stop_time=6hours)
 
 # The [`TimeStepWizard`](@ref) is incorporated in the simulation via the
 # [`conjure_time_step_wizard!`](@ref) helper function and it ensures stable
-# time-stepping with a Courant–Friedrichs–Lewy (CFL) number of 0.3.
+# time-stepping with a Courant–Friedrichs–Lewy (CFL) number of 0.7.
+# The wizard changes the time step as the flow evolves, which suits the default
+# `:SplitRungeKutta3` time stepper better than `:QuasiAdamsBashforth2`.
 
-conjure_time_step_wizard!(simulation, cfl=0.3)
+conjure_time_step_wizard!(simulation, cfl=0.7)
 
 # ## Track simulation progress
 #

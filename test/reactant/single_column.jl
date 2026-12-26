@@ -58,6 +58,7 @@ using Statistics: mean
         closure = TKEDissipationVerticalDiffusivity()
         model = HydrostaticFreeSurfaceModel(grid;
                     closure,
+                    timestepper = :QuasiAdamsBashforth2,
                     buoyancy = BuoyancyTracer(),
                     tracers = :b)
 
@@ -79,6 +80,7 @@ using Statistics: mean
         u_bcs = FieldBoundaryConditions(top=FluxBoundaryCondition(-1e-4))
         model = HydrostaticFreeSurfaceModel(grid;
                     closure = TKEDissipationVerticalDiffusivity(),
+                    timestepper = :QuasiAdamsBashforth2,
                     buoyancy = BuoyancyTracer(),
                     boundary_conditions = (; u=u_bcs),
                     tracers = :b)
