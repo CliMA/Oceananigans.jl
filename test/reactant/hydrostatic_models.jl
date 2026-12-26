@@ -2,6 +2,7 @@ include(joinpath(@__DIR__, "..", "setup", "reactant_test_utils.jl"))
 using Reactant: @trace
 using Enzyme
 using CUDA
+using Oceananigans.Fields: VelocityFields
 using Statistics: mean
 
 #####
@@ -93,4 +94,20 @@ using Statistics: mean
             end
         end
     end
+end
+
+@testset "Vertical velocity on an immersed grid with Bounded topology" begin
+    # The launch over 20 × 20 columns does not divide into workgroups of 16 × 16
+    function vertical_velocity(arch)
+        grid = RectilinearGrid(arch; size=(16, 16, 4), extent=(1, 1, 1), halo=(3, 3, 3), topology=(Bounded, Bounded, Bounded))
+        grid = ImmersedBoundaryGrid(grid, GridFittedBottom((x, y) -> -1 + x / 2))
+        velocities = VelocityFields(grid)
+        set!(velocities.u, (x, y, z) -> sinpi(x) * cospi(z))
+        set!(velocities.v, (x, y, z) -> sinpi(y) * x)
+        compute_w! = Oceananigans.Models.HydrostaticFreeSurfaceModels.compute_w_from_continuity!
+        arch isa CPU ? compute_w!(velocities, grid) : @jit compile_options=reactant_compile_options() compute_w!(velocities, grid)
+        return Array(interior(velocities.w))
+    end
+
+    @test vertical_velocity(ReactantState()) ≈ vertical_velocity(CPU())
 end

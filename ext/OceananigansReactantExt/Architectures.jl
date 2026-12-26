@@ -46,6 +46,10 @@ replicated(arch::ShardedDistributed) = Sharding.Replicated(device_mesh(arch))
 
 Oceananigans.Architectures.device(::ReactantState) = ReactantBackend()
 
+# Workgroups divide the launch size: in a partly filled workgroup, Reactant 0.2.318 can shift the elements that a loop
+# over a column reads
+@inline Oceananigans.Utils.workgroup_layout(::ReactantBackend, grid_size, launch_size) = map(N -> gcd(N, 16), launch_size[1:min(2, end)])
+
 Oceananigans.Architectures.architecture(::AnyConcreteReactantArray) = ReactantState()
 Oceananigans.Architectures.architecture(::Reactant.AnyTracedRArray) = ReactantState()
 
