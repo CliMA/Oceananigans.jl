@@ -64,7 +64,7 @@ materialize_target(FT, target) = target
 current_target(FT, ::Nothing, time) = nothing
 current_target(FT, target::Number, time) = convert(FT, target)
 current_target(FT, target::NetInflow, time) = NetInflow(convert(FT, net_inflow_value(target.transport, time)), target.depth_exponent)
-current_target(FT, target, time) = convert(FT, target(time)) # any other target is a callable of the model time
+current_target(FT, target, time) = convert(FT, net_inflow_value(target, time)) # any other target varies in time
 
 #####
 ##### Pinning a face: the face integral of each targeted side, one sum over the ranks, then a shift of its columns

@@ -6,7 +6,7 @@ MPI.Initialized() || MPI.Init(threadlevel=:multiple)
 using Oceananigans.Architectures: cpu_architecture
 using Oceananigans.DistributedComputations: child_architecture, partition, reconstruct_global_grid
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, GridFittedBottom, immersed_peripheral_node
-using Oceananigans.BoundaryConditions: NormalRadiation, GravityWaveRadiationBoundaryCondition, NetInflow, TransportTimeSeries
+using Oceananigans.BoundaryConditions: NormalRadiation, GravityWaveRadiationBoundaryCondition, NetInflow
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: LocalHaloFilling, CompleteHaloFilling
 
 # # Distributed SplitExplicitFreeSurface boundary handling
@@ -255,7 +255,9 @@ end
 function build_targeted(grid; net)
     flather(target) = GravityWaveRadiationBoundaryCondition((0.0, 0.0); target_transport = target)
     Q = 1e-3
-    series = TransportTimeSeries([0, 0.05], [Q, 3Q])
+    series = FieldTimeSeries{Nothing, Nothing, Nothing}(grid, [0, 0.05])
+    set!(series[1], Q)
+    set!(series[2], 3Q)
     net_inflow = NetInflow(series; depth_exponent = 1/2)
     west = net ? net_inflow : series
     east = net ? net_inflow : 2Q

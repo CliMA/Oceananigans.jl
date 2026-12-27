@@ -3,7 +3,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 using Oceananigans
 using Oceananigans.BoundaryConditions: GravityWaveRadiation, NormalRadiation, GravityWaveRadiationBoundaryCondition, SurfaceWaveRadiationBoundaryCondition, fill_halo_regions!
 using Oceananigans.BoundaryConditions: ObliqueRadiation, oblique_radiation_update, normal_radiation_update
-using Oceananigans.BoundaryConditions: TracerReservoir, reservoir_update, TransportTimeSeries
+using Oceananigans.BoundaryConditions: TracerReservoir, reservoir_update, net_inflow_value
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: RungeKutta3Scheme
 using Oceananigans.Units
 using Oceananigans.MultiRegion: MultiRegionGrid, XPartition
@@ -775,6 +775,14 @@ end
 
 # A time-dependent target is evaluated at the midpoint of each barotropic step, so after a step the face carries the
 # target at tⁿ⁺¹ - Δt / 2, for QuasiAdamsBashforth2, the last stage of SplitRungeKutta3, and the SSPRungeKutta3 blend.
+function transport_series(grid, times, values)
+    series = FieldTimeSeries{Nothing, Nothing, Nothing}(grid, times)
+    for (n, value) in enumerate(values)
+        set!(series[n], value)
+    end
+    return series
+end
+
 function test_gravity_wave_time_dependent_target_transport()
     Nx, Ny, H = 8, 8, 10.0
     Lx = Ly = 1e4
@@ -800,21 +808,21 @@ function test_gravity_wave_time_dependent_target_transport()
 
     west_transport(model) = sum(interior(model.free_surface.barotropic_velocities.U, 1, :, 1)) * Δy
 
-    series = TransportTimeSeries([0, 10Δt], [Q, 3Q])
+    series = transport_series(grid, [0, 10Δt], [Q, 3Q])
     with_series = run_model(series)
-    follows_series = isapprox(west_transport(with_series), series(with_series.clock.time - Δt / 2); rtol = 1e-12)
+    follows_series = isapprox(west_transport(with_series), net_inflow_value(series, with_series.clock.time - Δt / 2); rtol = 1e-12)
 
     with_series_rk = run_model(series; timestepper = :SplitRungeKutta3)
-    follows_series_rk = isapprox(west_transport(with_series_rk), series(with_series_rk.clock.time - Δt / 2); rtol = 1e-12)
+    follows_series_rk = isapprox(west_transport(with_series_rk), net_inflow_value(series, with_series_rk.clock.time - Δt / 2); rtol = 1e-12)
 
     with_series_ssp = run_model(series; timestepper = :SSPRungeKutta3)
-    follows_series_ssp = isapprox(west_transport(with_series_ssp), series(with_series_ssp.clock.time - Δt / 2); rtol = 1e-12)
+    follows_series_ssp = isapprox(west_transport(with_series_ssp), net_inflow_value(series, with_series_ssp.clock.time - Δt / 2); rtol = 1e-12)
 
     ramp = 2Q / 10Δt
     with_callable = run_model(grid -> (t -> Q + ramp * t))
     follows_callable = isapprox(west_transport(with_callable), west_transport(with_series); rtol = 1e-12)
 
-    constant_series = run_model(TransportTimeSeries([0, 10Δt], [Q, Q]))
+    constant_series = run_model(transport_series(grid, [0, 10Δt], [Q, Q]))
     constant_number = run_model(Q)
     matches_number = interior(constant_series.free_surface.barotropic_velocities.U) ==
                      interior(constant_number.free_surface.barotropic_velocities.U)
@@ -1046,10 +1054,10 @@ function test_gravity_wave_net_inflow()
     time_step!(changing, Δt)
     following = isapprox(net_inflow(changing), Q / 4; rtol = 1e-12)
 
-    series = TransportTimeSeries([0, 20Δt], [0, Q])
+    series = transport_series(grid, [0, 20Δt], [0, Q])
     follows_series = all((:QuasiAdamsBashforth2, :SplitRungeKutta3, :SSPRungeKutta3)) do timestepper
         varying = run_model(NetInflow(series); timestepper)
-        return isapprox(net_inflow(varying), series(varying.clock.time - Δt / 2); rtol = 1e-12)
+        return isapprox(net_inflow(varying), net_inflow_value(series, varying.clock.time - Δt / 2); rtol = 1e-12)
     end
 
     ramp(t) = Q * t / (20Δt)
@@ -1094,13 +1102,6 @@ end
 
     @testset "GravityWaveRadiation with a time-dependent target_transport" begin
         @test test_gravity_wave_time_dependent_target_transport()
-    end
-
-    @testset "TransportTimeSeries rejects ill-formed times" begin
-        @test_throws ArgumentError TransportTimeSeries([0], [1.0])
-        @test_throws ArgumentError TransportTimeSeries([0, 0], [1.0, 2.0])
-        @test_throws ArgumentError TransportTimeSeries([1, 0], [1.0, 2.0])
-        @test_throws ArgumentError TransportTimeSeries([0, 1], [1.0])
     end
 
     @testset "GravityWaveRadiation sides sharing a NetInflow" begin

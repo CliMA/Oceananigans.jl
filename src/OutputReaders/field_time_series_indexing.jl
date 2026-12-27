@@ -252,6 +252,10 @@ BoundaryConditions.regularize_boundary_condition(f::FTS0, grid, loc, dim, args..
 # 0D -> index do not matter!
 @inline BoundaryConditions.getbc(f::FTS0, ::Int, ::Int, grid::AbstractGrid, clock, args...) = @inbounds f[1, 1, 1, Time(clock.time)]
 
+# A target transport is read on the host once per barotropic step
+BoundaryConditions._eval_tt(f::FTS0, grid) = f
+BoundaryConditions.net_inflow_value(f::FTS0, time) = @allowscalar f[1, 1, 1, Time(time)]
+
 #####
 ##### Time interpolation / extrapolation
 ##### Local getindex with integers `(i, j, k)` and `n :: Time`
