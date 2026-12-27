@@ -3,15 +3,6 @@ using Oceananigans.Coriolis: ESC, ENC, AESC, AENC, TS, 𝒯⁺⁺, 𝒯⁻⁺, �
 using Oceananigans.Operators: ℑxᶠᵃᵃ, ℑyᵃᶠᵃ
 
 #####
-##### Barotropic Coriolis inside the substeps (`CoriolisForwardBackwardScheme`)
-#####
-
-const CoriolisSplitExplicit = SplitExplicitFreeSurface{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:CoriolisForwardBackwardScheme}
-
-substep_coriolis_args(timestepper, model) = ()
-substep_coriolis_args(::CoriolisForwardBackwardScheme, model) = (model.coriolis,)
-
-#####
 ##### Reference transports: the barotropic transports whose Coriolis force is already in `Gᵁ` and `Gⱽ`
 #####
 
@@ -36,7 +27,7 @@ end
 function initialize_free_surface_state!(free_surface, baroclinic_timestepper::SplitRungeKuttaTimeStepper, timestepper::CoriolisForwardBackwardScheme)
     parent(timestepper.reference_transports.U) .= parent(free_surface.barotropic_velocities.U)
     parent(timestepper.reference_transports.V) .= parent(free_surface.barotropic_velocities.V)
-    return invoke(initialize_free_surface_state!, Tuple{Any, SplitRungeKuttaTimeStepper, Any}, free_surface, baroclinic_timestepper, timestepper)
+    return invoke(initialize_free_surface_state!, Tuple{Any, MultiStageTimeStepper, Any}, free_surface, baroclinic_timestepper, timestepper)
 end
 
 initialize_free_surface_state!(free_surface, ::SSPRungeKutta3TimeStepper, ::CoriolisForwardBackwardScheme) =
@@ -173,102 +164,109 @@ end
 ##### Evolution kernels: U first with the old V, then V with the new U
 #####
 
-@kernel function _split_explicit_barotropic_x_velocity!(grid, filled_halos, Δτ, η, U, V, Gᵁ, g, Vʳ, coriolis, timestepper)
+@kernel function _split_explicit_barotropic_x_velocity!(averaging_weight, sᵐ, grid, filled_halos, Δτ, η, U, V, Gᵁ, Gᵁᶜ, w, g, U̅, Vʳ, coriolis, timestepper)
     i, j = @index(Global, NTuple)
     k_top = grid.Nz+1
 
     Hᶠᶜ = x_column_depth(i, j, k_top, grid, filled_halos, η)
     ∂xᵣ = x_derivative_operator(filled_halos)
-    Cᵁ = barotropic_x_coriolis(i, j, k_top, grid, coriolis, V, Vʳ, Hᶠᶜ)
+    Gᵁˢ = slow_forcing(i, j, Gᵁ, Gᵁᶜ, w, sᵐ)
+    Cᵁ  = barotropic_x_coriolis(i, j, k_top, grid, coriolis, V, Vʳ, Hᶠᶜ)
 
-    @inbounds U[i, j, 1] += Δτ * (- g * Hᶠᶜ * ∂xᵣ(i, j, k_top, grid, η★, timestepper, η) + Gᵁ[i, j, 1] - Cᵁ)
+    @inbounds begin
+        Uᵐ⁺¹ = U[i, j, 1] + Δτ * (- g * Hᶠᶜ * ∂xᵣ(i, j, k_top, grid, η★, timestepper, η) + Gᵁˢ - Cᵁ)
+        U[i, j, 1] = Uᵐ⁺¹
+        U̅[i, j, 1] += averaging_weight * Uᵐ⁺¹
+    end
 end
 
-@kernel function _split_explicit_barotropic_y_velocity!(grid, filled_halos, Δτ, η, U, V, Gⱽ, g, Uʳ, coriolis, timestepper)
+@kernel function _split_explicit_barotropic_y_velocity!(averaging_weight, sᵐ, grid, filled_halos, Δτ, η, U, V, Gⱽ, Gⱽᶜ, w, g, V̅, Uʳ, coriolis, timestepper)
     i, j = @index(Global, NTuple)
     k_top = grid.Nz+1
 
     Hᶜᶠ = y_column_depth(i, j, k_top, grid, filled_halos, η)
     ∂yᵣ = y_derivative_operator(filled_halos)
-    Cⱽ = barotropic_y_coriolis(i, j, k_top, grid, coriolis, U, Uʳ, Hᶜᶠ)
+    Gⱽˢ = slow_forcing(i, j, Gⱽ, Gⱽᶜ, w, sᵐ)
+    Cⱽ  = barotropic_y_coriolis(i, j, k_top, grid, coriolis, U, Uʳ, Hᶜᶠ)
 
-    @inbounds V[i, j, 1] += Δτ * (- g * Hᶜᶠ * ∂yᵣ(i, j, k_top, grid, η★, timestepper, η) + Gⱽ[i, j, 1] - Cⱽ)
-end
-
-#####
-##### Substepping driver, for both extended halos and halo filling
-#####
-
-@inline fills_halos(::SplitExplicitFreeSurface{ExtendedHalos}) = Val(false)
-@inline fills_halos(::FillHaloSplitExplicit) = Val(true)
-
-# Extended halos are refreshed all at once, only when the substeps outnumber them
-@inline substep_exchange_halos!(::Val{true}, fields, exchange) = nothing
-
-function substep_exchange_halos!(::Val{false}, fields, exchange)
-    if exchange
-        fill_halo_regions!(fields)
+    @inbounds begin
+        Vᵐ⁺¹ = V[i, j, 1] + Δτ * (- g * Hᶜᶠ * ∂yᵣ(i, j, k_top, grid, η★, timestepper, η) + Gⱽˢ - Cⱽ)
+        V[i, j, 1] = Vᵐ⁺¹
+        V̅[i, j, 1] += averaging_weight * Vᵐ⁺¹
     end
-    return nothing
 end
 
-@inline substep_fill_halos!(::Val{false}, arch, args, clock, only_local_halos) = nothing
-@inline substep_fill_halos!(::Val{true},  arch, args, clock, only_local_halos) = maybe_distributed_fill_halo_regions!(arch, args[1:end-1]..., clock, args[end]; only_local_halos)
+#####
+##### Substepper
+#####
 
-iterate_split_explicit!(free_surface::CoriolisSplitExplicit, grid, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, ::Val{Nsubsteps}, start_time, coriolis) where Nsubsteps =
-    @apply_regionally iterate_split_explicit_with_coriolis!(free_surface, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, Val(Nsubsteps), start_time, coriolis)
+function barotropic_substepper(timestepper::CoriolisForwardBackwardScheme, free_surface, arch, grid, parameters, substep_arguments)
 
-function iterate_split_explicit_with_coriolis!(free_surface, GUⁿ, GVⁿ, Δτᴮ, F, clock, weights, transport_weights, ::Val{Nsubsteps}, start_time, coriolis) where Nsubsteps
-    η           = free_surface.displacement
-    grid        = free_surface.displacement.grid
-    arch        = architecture(grid)
-    state       = free_surface.filtered_state
-    timestepper = free_surface.timestepper
-    g           = free_surface.gravitational_acceleration
-    filled      = fills_halos(free_surface)
-
+    η       = free_surface.displacement
     U, V    = free_surface.barotropic_velocities
     Uʳ, Vʳ  = timestepper.reference_transports
+    state   = free_surface.filtered_state
     η̅, U̅, V̅ = state.η̅, state.U̅, state.V̅
     Ũ, Ṽ    = state.Ũ, state.Ṽ
 
-    workspec = Utils.possibly_load_active_cells_map(grid, free_surface.kernel_parameters, false)
-    x_velocity_kernel!, _   = configure_kernel(arch, grid, workspec, _split_explicit_barotropic_x_velocity!)
-    y_velocity_kernel!, _   = configure_kernel(arch, grid, workspec, _split_explicit_barotropic_y_velocity!)
-    free_surface_kernel!, _ = configure_kernel(arch, grid, workspec, _split_explicit_free_surface!)
+    (; Δτᴮ, clock, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w, coriolis) = substep_arguments
 
-    U_args = (grid, filled, Δτᴮ, η, U, V, GUⁿ, g, Vʳ, coriolis, timestepper)
-    V_args = (grid, filled, Δτᴮ, η, U, V, GVⁿ, g, Uʳ, coriolis, timestepper)
-    η_args = (grid, filled, Δτᴮ, η, U, V, F, clock, η̅, U̅, V̅, Ũ, Ṽ, timestepper)
+    filled_halos = substep_filled_halos(free_surface)
+
+    @apply_regionally workspec = Utils.possibly_load_active_cells_map(grid, parameters, false)
+    @apply_regionally x_velocity_kernel!, _   = configure_kernel(arch, grid, workspec, _split_explicit_barotropic_x_velocity!)
+    @apply_regionally y_velocity_kernel!, _   = configure_kernel(arch, grid, workspec, _split_explicit_barotropic_y_velocity!)
+    @apply_regionally free_surface_kernel!, _ = configure_kernel(arch, grid, workspec, _split_explicit_free_surface!)
+
+    U_args = (grid, filled_halos, Δτᴮ, η, U, V, GUⁿ, Gᵁᶜ, w, g, U̅, Vʳ, coriolis, timestepper)
+    V_args = (grid, filled_halos, Δτᴮ, η, U, V, GVⁿ, Gⱽᶜ, w, g, V̅, Uʳ, coriolis, timestepper)
+    η_args = (grid, filled_halos, Δτᴮ, η, U, V, F, clock, η̅, Ũ, Ṽ, timestepper)
+
+    @apply_regionally converted_U_args = convert_to_device(arch, U_args)
+    @apply_regionally converted_V_args = convert_to_device(arch, V_args)
+    @apply_regionally converted_η_args = convert_to_device(arch, η_args)
 
     barotropic_model_fields = (; U, V, η)
-    Uh, Vh, ηh = map(field -> build_halo_fill_args(arch, field, grid, barotropic_model_fields), (U, V, η))
-    exchange_interval = halo_exchange_interval(free_surface, grid, Nsubsteps)
 
-    GC.@preserve U_args V_args η_args begin
-        converted_U_args = convert_to_device(arch, U_args)
-        converted_V_args = convert_to_device(arch, V_args)
-        converted_η_args = convert_to_device(arch, η_args)
-        face_pins = configure_face_pins(arch, grid, U, V, free_surface.boundary_transport)
+    x_velocity_halos   = barotropic_halo_arguments(free_surface, arch, grid, barotropic_model_fields, (U, ))
+    y_velocity_halos   = barotropic_halo_arguments(free_surface, arch, grid, barotropic_model_fields, (V, ))
+    free_surface_halos = barotropic_halo_arguments(free_surface, arch, grid, barotropic_model_fields, (η, ))
 
-        for substep in 1:Nsubsteps # unrolling stalls LLVM's SLP vectorizer on immersed grids
-            @inbounds averaging_weight = weights[substep]
-            @inbounds transport_weight = transport_weights[substep]
+    face_pins = configure_face_pins(arch, grid, U, V, free_surface.boundary_transport)
 
-            substep_clock = (; time = add_time_interval(start_time, Δτᴮ, substep - 1), iteration = clock.iteration, stage = 0, last_stage_Δt = Δτᴮ)
-            exchange = substep > 1 && (substep - 1) % exchange_interval == 0
-            only_local_halos = !exchange
+    return (; free_surface_kernel!,
+              x_velocity_kernel!,
+              y_velocity_kernel!,
+              η_args = converted_η_args,
+              U_args = converted_U_args,
+              V_args = converted_V_args,
+              x_velocity_halos,
+              y_velocity_halos,
+              free_surface_halos,
+              face_pins,
+              barotropic_model_fields,
+              Δτᴮ)
+end
 
-            substep_exchange_halos!(filled, (U, V, η), exchange)
-            substep_fill_halos!(filled, arch, ηh, substep_clock, only_local_halos)
-            x_velocity_kernel!(converted_U_args...)
-            substep_fill_halos!(filled, arch, Uh, substep_clock, only_local_halos)
-            y_velocity_kernel!(converted_V_args...)
-            substep_fill_halos!(filled, arch, Vh, substep_clock, only_local_halos)
-            pin_barotropic_faces!(face_pins)
-            free_surface_kernel!(averaging_weight, transport_weight, converted_η_args...)
-        end
-    end
+function barotropic_substep!(::CoriolisForwardBackwardScheme, substepper, arch, substep_clock, averaging_weight, transport_weight, sᵐ, halo_exchange)
+
+    (; barotropic_model_fields, Δτᴮ) = substepper
+    (; U, V, η) = barotropic_model_fields
+
+    fill_barotropic_halos!(arch, substep_clock, substepper.free_surface_halos, halo_exchange)
+    @apply_regionally cache_boundary_conditions!((U, V, η), substep_clock, barotropic_model_fields)
+
+    @apply_regionally apply_barotropic_kernel!(substepper.x_velocity_kernel!, substepper.U_args, averaging_weight, sᵐ)
+    @apply_regionally step_boundary_conditions!((U,), substep_clock, barotropic_model_fields, Δτᴮ)
+    fill_barotropic_halos!(arch, substep_clock, substepper.x_velocity_halos, halo_exchange)
+
+    @apply_regionally apply_barotropic_kernel!(substepper.y_velocity_kernel!, substepper.V_args, averaging_weight, sᵐ)
+    @apply_regionally step_boundary_conditions!((V,), substep_clock, barotropic_model_fields, Δτᴮ)
+    fill_barotropic_halos!(arch, substep_clock, substepper.y_velocity_halos, halo_exchange)
+
+    pin_barotropic_faces!(substepper.face_pins)
+    @apply_regionally apply_barotropic_kernel!(substepper.free_surface_kernel!, substepper.η_args, averaging_weight, transport_weight)
+    @apply_regionally step_boundary_conditions!((η,), substep_clock, barotropic_model_fields, Δτᴮ)
 
     return nothing
 end

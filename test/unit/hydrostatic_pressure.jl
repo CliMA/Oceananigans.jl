@@ -13,7 +13,7 @@ end
 function uniform_buoyancy_hydrostatic_pressure(model, grid, b₀)
     set!(model, b=b₀)
     pressures = model isa NonhydrostaticModel ? model.pressures : model.pressure
-    update_hydrostatic_pressure!(pressures.pHY′, architecture(grid), grid, model.buoyancy, model.tracers)
+    update_hydrostatic_pressure!(pressures.pHY′, architecture(grid), grid, model.buoyancy, model.tracers, nothing)
     return Array(interior(pressures.pHY′))
 end
 
