@@ -3,6 +3,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: VectorInvariant, PrescribedVelocityFields
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: ExplicitFreeSurface, ImplicitFreeSurface
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: SingleColumnGrid
+using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: ProgressiveSlowForcing, RungeKutta3Scheme
 using Oceananigans.Models: reset!
 using Oceananigans.Advection: EnergyConserving, EnstrophyConserving, FluxFormAdvection, CrossAndSelfUpwinding, EnergyConservingUpwinding
 using Oceananigans.TurbulenceClosures
@@ -417,6 +418,32 @@ reduced_z_advection_log = (:info, "Using the advection scheme UpwindBiased(order
             end
 
             rm(dir; recursive=true)
+        end
+
+        @testset "Moving free surfaces between architectures [$arch]" begin
+            grid = RectilinearGrid(arch, size=(4, 4, 2), extent=(1, 1, 1))
+            split_explicit = SplitExplicitFreeSurface(grid; substeps=10, timestepper=RungeKutta3Scheme(),
+                                                      slow_forcing=ProgressiveSlowForcing())
+
+            for free_surface in (ExplicitFreeSurface(), ImplicitFreeSurface(), split_explicit)
+                model = HydrostaticFreeSurfaceModel(grid; free_surface, timestepper=:SplitRungeKutta3)
+                set!(model, η=(x, y, z) -> x)
+                moved = on_architecture(CPU(), model.free_surface)
+
+                @test nameof(typeof(moved)) == nameof(typeof(free_surface))
+                @test parent(moved.displacement) isa Array
+                @test parent(moved.displacement) == Array(parent(model.free_surface.displacement))
+
+                if moved isa SplitExplicitFreeSurface
+                    @test parent(moved.barotropic_velocities.U) isa Array
+                    @test parent(moved.timestepper.U¹) isa Array
+                    @test parent(moved.slow_forcing.Gᵁ[1]) isa Array
+                    @test moved.substepping.averaging_weights == model.free_surface.substepping.averaging_weights
+                end
+            end
+
+            substepping = SplitExplicitFreeSurface(grid; cfl=0.7).substepping
+            @test on_architecture(CPU(), substepping).Δt_barotropic == substepping.Δt_barotropic
         end
 
         @testset "HydrostaticFreeSurfaceModel with tracers and forcings [$arch]" begin

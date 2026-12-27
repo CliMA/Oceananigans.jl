@@ -28,6 +28,9 @@ function all_reduce(op, val::GPUArraysCore.AbstractGPUArray, arch::Distributed)
     return on_architecture(child_architecture(arch), MPI.Allreduce(Array(val), op, arch.communicator))
 end
 
+# MPI reads device buffers outside the device's stream, so the device must finish first.
+synchronize_before_reduction!(arch::Distributed) = sync_device!(arch)
+
 all_reduce!(op, val, arch::Distributed) = MPI.Allreduce!(val, op, arch.communicator)
 all_reduce!(op, val, arch) = val
 

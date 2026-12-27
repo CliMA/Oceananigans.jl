@@ -2,11 +2,15 @@ module Utils
 
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: ReactantState
+using Oceananigans.DistributedComputations: Distributed
+using Oceananigans.TimeSteppers: clock_convert
 using Oceananigans.Utils: prettytime, prettysummary
 using Reactant: Reactant, ConcreteIFRTNumber, ConcretePJRTNumber
 
-# Reactant tracing breaks if Δt is converted outside the kernel, so pass it through.
-@inline Oceananigans.Utils.kernel_time_step(::ReactantState, grid, Δt) = Δt
+# Δt takes the grid's float type and stays what it is, a plain number or a traced one. `eltype(grid)` is a traced
+# type inside a compiled function when the grid's coordinates are traced, so the conversion is to the type it wraps.
+@inline Oceananigans.Utils.kernel_time_step(::Union{ReactantState, Distributed{<:ReactantState}}, grid, Δt) =
+    clock_convert(Reactant.unwrapped_eltype(eltype(grid)), Δt)
 
 function Oceananigans.Utils.prettytime(concrete_number::Union{ConcretePJRTNumber,ConcreteIFRTNumber})
     number = Reactant.to_number(concrete_number)

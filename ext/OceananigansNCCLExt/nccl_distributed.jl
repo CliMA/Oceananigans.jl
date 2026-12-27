@@ -46,6 +46,16 @@ end
 
 MPI.Allreduce(sendbuf::CUDA.AnyCuArray, op, c::NCCLCommunicator) = MPI.Allreduce(Array(sendbuf), op, c.mpi)
 
+const NCCLReductionOperator = Union{typeof(+), typeof(*), typeof(max), typeof(min)}
+const NCCLReducibleArray = CUDA.DenseCuArray{<:Union{Int8, UInt8, Int32, UInt32, Int64, UInt64, Float16, Float32, Float64}}
+
+# Reductions that NCCL supports stay on the device, ordered on the task's stream.
+MPI.Allreduce!(sendbuf::NCCLReducibleArray, recvbuf::NCCLReducibleArray, op::NCCLReductionOperator, c::NCCLCommunicator) =
+    NCCL.Allreduce!(sendbuf, recvbuf, op, c.nccl; stream = CUDA.stream())
+
+MPI.Allreduce!(sendrecvbuf::NCCLReducibleArray, op::NCCLReductionOperator, c::NCCLCommunicator) =
+    NCCL.Allreduce!(sendrecvbuf, op, c.nccl; stream = CUDA.stream())
+
 function MPI.Bcast!(buf::CUDA.AnyCuArray, c::NCCLCommunicator; kwargs...)
     host_buffer = Array(buf)
     MPI.Bcast!(host_buffer, c.mpi; kwargs...)
@@ -60,6 +70,9 @@ end
 const NCCLDistributedArchitecture = Distributed{<:GPU, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:NCCLCommunicator}
 const NCCLDistributedGrid{FT, TX, TY, TZ}  = Oceananigans.Grids.AbstractGrid{FT, TX, TY, TZ, <:NCCLDistributedArchitecture}
 const NCCLDistributedField = Oceananigans.Fields.Field{<:Any, <:Any, <:Any, <:Any, <:NCCLDistributedGrid}
+
+# NCCL reductions are ordered on the device stream, and the host-staged ones copy through it.
+DC.synchronize_before_reduction!(::NCCLDistributedArchitecture) = nothing
 
 #####
 ##### NCCLDistributed constructor
