@@ -3,7 +3,7 @@ using CubedSphere: GeometricSpacing, conformal_cubed_sphere_mapping,
 using CubedSphere.SphericalGeometry: cartesian_to_lat_lon, lat_lon_to_cartesian, spherical_area_quadrilateral
 using JLD2: jldopen
 using Oceananigans.BoundaryConditions: fill_halo_kernel, select_bc
-using Oceananigans.Grids: Bounded, Connected, offset_data, static_column_depthᶜᶜᵃ, validate_topology, xnodes, ynodes
+using Oceananigans.Grids: Bounded, Connected, λnode, φnode, offset_data, static_column_depthᶜᶜᵃ, validate_topology, xnodes, ynodes
 using Oceananigans.ImmersedBoundaries: AbstractGridFittedBottom
 using Oceananigans.Operators: Δx_qᶠᶜᶜ, Δy_qᶜᶠᶜ, δxᶠᶠᶜ, δyᶠᶠᶜ
 using OffsetArrays: OffsetArrays, AbstractOffsetArray
@@ -69,6 +69,45 @@ const XFlatAGFIBConformalCubedSpherePanelGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF
     ImmersedBoundaryGrid{<:Any, <:Flat, <:Any, <:Any, <:ConformalCubedSpherePanelGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch}, <:AbstractGridFittedBottom}
 const YFlatAGFIBConformalCubedSpherePanelGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} =
     ImmersedBoundaryGrid{<:Any, <:Any, <:Flat, <:Any, <:ConformalCubedSpherePanelGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch}, <:AbstractGridFittedBottom}
+
+#####
+##### Location-aware rotation angle
+#####
+
+# Eastward and northward parts, seen from `(λ, φ)`, of the chord from `(λ₁, φ₁)` to `(λ₂, φ₂)` on the unit sphere
+@inline function east_north_chord(λ, φ, λ₁, φ₁, λ₂, φ₂)
+    east = cosd(φ₂) * sind(λ₂ - λ) - cosd(φ₁) * sind(λ₁ - λ)
+    north = north_part(λ, φ, λ₂, φ₂) - north_part(λ, φ, λ₁, φ₁)
+    return east, north
+end
+
+# Northward component, at `(λ, φ)`, of the unit vector to `(λₖ, φₖ)`, written as a sum of small terms so that
+# the difference between two nearby points keeps its precision in `Float32`
+@inline north_part(λ, φ, λₖ, φₖ) = sind(φₖ - φ) + 2 * sind(φ) * cosd(φₖ) * sind((λₖ - λ) / 2)^2
+
+# The velocity at a face is normal to that face's edge, so the basis there follows from the edge's direction.
+# The angle of the neighboring cell center does not: near a cube corner the two differ by a finite angle at
+# every resolution.
+
+# The edge of an x-face points along the grid's ŷ, whose bearing is the rotation angle
+@inline function Operators.rotation_angle(i, j, grid::ConformalCubedSpherePanelGrid, ::Face, ::Center)
+    λ = λnode(i, j, 1, grid, Face(), Center(), Center())
+    φ = φnode(i, j, 1, grid, Face(), Center(), Center())
+    east, north = east_north_chord(λ, φ,
+                                   λnode(i, j,   1, grid, Face(), Face(), Center()), φnode(i, j,   1, grid, Face(), Face(), Center()),
+                                   λnode(i, j+1, 1, grid, Face(), Face(), Center()), φnode(i, j+1, 1, grid, Face(), Face(), Center()))
+    return atan(east, north)
+end
+
+# The edge of a y-face points along the grid's x̂, a quarter turn clockwise from ŷ
+@inline function Operators.rotation_angle(i, j, grid::ConformalCubedSpherePanelGrid, ::Center, ::Face)
+    λ = λnode(i, j, 1, grid, Center(), Face(), Center())
+    φ = φnode(i, j, 1, grid, Center(), Face(), Center())
+    east, north = east_north_chord(λ, φ,
+                                   λnode(i,   j, 1, grid, Face(), Face(), Center()), φnode(i,   j, 1, grid, Face(), Face(), Center()),
+                                   λnode(i+1, j, 1, grid, Face(), Face(), Center()), φnode(i+1, j, 1, grid, Face(), Face(), Center()))
+    return atan(-north, east)
+end
 
 # architecture = CPU() by default, assuming that a DataType positional arg is specifying the floating point type.
 ConformalCubedSpherePanelGrid(FT::DataType; kwargs...) = ConformalCubedSpherePanelGrid(CPU(), FT; kwargs...)
