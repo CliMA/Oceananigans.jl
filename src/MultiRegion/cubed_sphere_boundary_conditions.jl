@@ -225,7 +225,17 @@ end
     end
 end
 
-BoundaryConditions.fill_halo_regions!(fields::Tuple{CubedSphereField, CubedSphereField}, args...; signed=true, kwargs...) = fill_halo_regions!(fields...; signed, kwargs...)
+# A tuple of two fields is exchanged as a horizontal vector only when its members are staggered like the components
+# of one, at (Face, Center) and (Center, Face). Any other pair (two tracers, say) is filled field by field by the
+# generic tuple method. Fields that form a vector at other locations are passed to the two-field methods below.
+const CubedSphereFaceCenterField = CubedSphereField{<:Face, <:Center}
+const CubedSphereCenterFaceField = CubedSphereField{<:Center, <:Face}
+
+BoundaryConditions.fill_halo_regions!((u, v)::Tuple{CubedSphereFaceCenterField, CubedSphereCenterFaceField}, args...; signed=true, kwargs...) =
+    fill_halo_regions!(u, v; signed, kwargs...)
+
+BoundaryConditions.fill_halo_regions!((v, u)::Tuple{CubedSphereCenterFaceField, CubedSphereFaceCenterField}, args...; signed=true, kwargs...) =
+    fill_halo_regions!(u, v; signed, kwargs...)
 
 function BoundaryConditions.fill_halo_regions!(field_1::CubedSphereField{<:Center, <:Center},
                                                field_2::CubedSphereField{<:Center, <:Center}, args...; signed=true, kwargs...)
