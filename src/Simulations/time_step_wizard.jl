@@ -23,14 +23,14 @@ Base.summary(wizard::TimeStepWizard) = string("TimeStepWizard(",
                                               ", min_Δt=",        prettysummary(wizard.min_Δt), ")")
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Callback function that adjusts the simulation time step to meet specified target values
 for advective and diffusive Courant-Friedrichs-Lewy (CFL) numbers (`cfl` and `diffusive_cfl`),
 subject to the limits
 
 ```julia
-max(min_Δt, min_change * last_Δt) ≤ new_Δt ≤ min(max_Δt, max_change * last_Δt)
+max(min_Δt, min_change * simulation.Δt) ≤ new_Δt ≤ min(max_Δt, max_change * simulation.Δt)
 ```
 
 where `new_Δt` is the new time step calculated by the `TimeStepWizard`.
@@ -108,7 +108,7 @@ end
     simulation.Δt = new_time_step(simulation.Δt, wizard, simulation.model)
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Add a `TimeStepWizard` built with `wizard_kw` as a `Callback` to `simulation`,
 called on `schedule` which is `IterationInterval(10)` by default.

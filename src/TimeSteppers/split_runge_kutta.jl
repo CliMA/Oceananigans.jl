@@ -71,7 +71,7 @@ function SplitRungeKuttaTimeStepper(grid, prognostic_fields, args...;
 end
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Construct a `SplitRungeKuttaTimeStepper` by specifying either `coefficients` or number of `stages`.
 
@@ -117,6 +117,35 @@ function SplitRungeKuttaTimeStepper(; coefficients = nothing, stages = 3)
 end
 
 """
+    ModifiedRungeKutta4TimeStepper(args...; a = 0.23, kwargs...)
+
+Return the modified four-stage Runge-Kutta scheme of [Silvestri et al. (2026)](@cite Silvestri2026RK3): the
+`:SplitRungeKutta4` scheme, `β = (4, 3, 2, 1)`, with two modifications.
+
+- The first stage advances by `a Δt` instead of `Δt/4`, so that `β = (1/a, 3, 2, 1)`. The scheme is third order for
+  every `a`, with stability function `R(z) = 1 + z + z²/2 + z³/6 + (a/6) z⁴`: `a = 1/4` recovers `:SplitRungeKutta4`,
+  and `a < 1/4` damps the perturbation that the barotropic sub-cycle injects into the first baroclinic mode.
+- The split-explicit free surface reconstructs the depth-integrated pressure gradient progressively across the stages,
+  with `slow_forcing = ProgressiveSlowForcing(ModifiedRungeKutta4TimeStepper())`.
+
+`args` and `kwargs` are passed to `SplitRungeKuttaTimeStepper`.
+
+Examples
+========
+
+```jldoctest
+julia> using Oceananigans.TimeSteppers
+
+julia> ModifiedRungeKutta4TimeStepper()
+SplitRungeKuttaTimeStepper
+├── stages: 4
+├── β: (4.3478260869565215, 3, 2, 1)
+└── implicit_solver: nothing
+```
+"""
+ModifiedRungeKutta4TimeStepper(args...; a = 0.23, kwargs...) = SplitRungeKuttaTimeStepper(args...; coefficients = (1/a, 3, 2, 1), kwargs...)
+
+"""
 $(TYPEDSIGNATURES)
 
 Convert spectral Runge-Kutta coefficients `c` to low-storage coefficients `β` for use
@@ -149,7 +178,7 @@ function spectral_coefficients(c::AbstractVector)
 end
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Step forward `model` one time step `Δt` using the split Runge-Kutta method.
 
@@ -193,7 +222,7 @@ function time_step!(model::AbstractModel{<:SplitRungeKuttaTimeStepper}, Δt; cal
 
         # Update the clock stage
         Δτ = Δt / β
-        kernel_Δτ = kernel_Δt / β
+        kernel_Δτ = kernel_Δt / convert(eltype(grid), β)
         model.clock.stage = stage
         model.clock.last_stage_Δt = Δτ
 
@@ -278,6 +307,8 @@ Oceananigans.restore_prognostic_state!(restored::SplitRungeKuttaTimeStepper, ::N
 #####
 ##### Show methods
 #####
+
+@inline number_of_stages(ts::SplitRungeKuttaTimeStepper) = ts.Nstages
 
 Base.summary(ts::SplitRungeKuttaTimeStepper) = string("SplitRungeKuttaTimeStepper(", ts.Nstages, ")")
 

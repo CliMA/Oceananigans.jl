@@ -1,9 +1,9 @@
 module OutputReaders
 
 using GPUArraysCore: @allowscalar
-using Oceananigans: Oceananigans
+using Oceananigans: Oceananigans, instantiated_location
 using Oceananigans.Architectures: ReactantState, on_architecture, CPU
-using Oceananigans.Fields: Field, FixedTime, instantiated_location
+using Oceananigans.Fields: Field, FixedTime
 using Oceananigans.Grids: offset_data
 using Oceananigans.OutputReaders: TimeInterpolator, TotallyInMemoryFTS, memory_index
 using Oceananigans.Units: Time
@@ -29,7 +29,7 @@ end
 
 function Oceananigans.OutputReaders.cpu_interpolating_time_indices(::ReactantState, times, time_indexing, t)
     cpu_times = on_architecture(CPU(), times)
-    return TimeInterpolator(time_indexing, cpu_times, t)
+    return @allowscalar TimeInterpolator(time_indexing, cpu_times, t)
 end
 
 # A dynamic slice along the time axis, so the index may be known only at run time

@@ -5,6 +5,8 @@ using Oceananigans.Fields: Field, FunctionField
 using Oceananigans.Forcings: MultipleForcings, FieldRelaxation, FieldTimeSeriesTarget, FieldTimeSeriesRelaxation,
                               InterpolatedFieldTarget, InflowOutflowRelaxation, MaterializedRelaxationTarget
 using Oceananigans.ImmersedBoundaries: mask_immersed_field!, immersed_peripheral_node, peripheral_node
+using Oceananigans.OutputReaders: time_indices
+using Oceananigans.TimeSteppers: update_state!
 
 """ Take one time step with three forcing arrays on u, v, w. """
 function time_step_with_forcing_array(arch)
@@ -159,6 +161,38 @@ function time_step_with_field_time_series_forcing_in_column(arch)
     time_step!(model, 2)
 
     return u_forcing.backend.start == 4
+end
+
+""" Page a partly in-memory FieldTimeSeries forcing at the time that kernels see on a Float32 grid. """
+function time_step_with_field_time_series_forcing_near_record_in_float32(arch)
+    grid = RectilinearGrid(arch, Float32, size=(1, 1, 1), extent=(1, 1, 1))
+    times = 0:3600.0:(20 * 86400)
+    filename = "float32_fts_forcing_test.jld2"
+    on_disk = FieldTimeSeries{Face, Center, Center}(grid, times; backend=OnDisk(), path=filename, name="F")
+    sample = XFaceField(grid)
+
+    for n in eachindex(times)
+        set!(sample, n)
+        set!(on_disk, sample, n)
+    end
+
+    u_forcing = FieldTimeSeries(filename, "F"; architecture=arch, backend=InMemory(2))
+    model = NonhydrostaticModel(grid; forcing=(; u=u_forcing))
+
+    # Float32(tₙ + 1//100) == tₙ at 10 days, so kernels interpolate between records n - 1 and n
+    # while the host clock alone would page in records n and n + 1.
+    n = 241
+    model.clock.time = times[n] + 1//100
+    update_state!(model)
+    @test time_indices(u_forcing) == (n - 1, n)
+
+    Δt = 1e-3
+    time_step!(model, Δt)
+    @test model.velocities.u[1, 1, 1] ≈ n * Δt
+
+    rm(filename, force=true)
+
+    return true
 end
 
 function relaxed_time_stepping(arch, mask_type; mask_kwargs...)
@@ -960,6 +994,7 @@ end
             @testset "FieldTimeSeries forcing on [$(summary(arch))]" begin
                 @test time_step_with_field_time_series_forcing(arch)
                 @test time_step_with_field_time_series_forcing_in_column(arch)
+                @test time_step_with_field_time_series_forcing_near_record_in_float32(arch)
             end
 
             @testset "Settling tracer comparison [$(summary(arch))]" begin

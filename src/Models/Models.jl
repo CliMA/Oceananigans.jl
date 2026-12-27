@@ -14,29 +14,29 @@ export
     XDirectionBulkDragFunction, YDirectionBulkDragFunction, ZDirectionBulkDragFunction,
     LinearFormulation, QuadraticFormulation,
     BoundaryAdjacentMean, boundary_total_area,
-    initialize_boundary_transport, enforce_net_zero_transport!
+    initialize_boundary_transport, enforce_net_zero_transport!,
+    TopPressure, top_pressure_potential
 
 using Adapt: Adapt, adapt
-using DocStringExtensions: TYPEDSIGNATURES
 using GPUArraysCore: GPUArraysCore
 using JLD2: JLD2, jldopen
 
 using Oceananigans: Oceananigans, AbstractModel, fields, prognostic_fields
 using Oceananigans.AbstractOperations: AbstractOperation
-using Oceananigans.Architectures: on_architecture
-using Oceananigans.DistributedComputations: DistributedComputations
 using Oceananigans.Advection: AbstractAdvectionScheme, Centered
-using Oceananigans.Architectures: Architectures
+using Oceananigans.Architectures: on_architecture,
+                                  Architectures
 using Oceananigans.BoundaryConditions: BoundaryConditions
 using Oceananigans.Diagnostics: Diagnostics, NaNChecker
+using Oceananigans.DistributedComputations: DistributedComputations
 using Oceananigans.Fields: Fields, Field, TracerFields, ZeroField, set!
 using Oceananigans.Grids: Grids, AbstractGrid, grid, halo_size, inflate_halo_size
 using Oceananigans.OutputReaders: extract_field_time_series, update_field_time_series!
 using Oceananigans.OutputWriters: OutputWriters, checkpointer_address
 using Oceananigans.Solvers: Solvers
-using Oceananigans.TimeSteppers: TimeSteppers, Clock, reset!
+using Oceananigans.TimeSteppers: TimeSteppers, Clock, clock_convert, kernel_time_type, reset!
 using Oceananigans.Units: Time
-using Oceananigans.Utils: @apply_regionally
+using Oceananigans.Utils: @apply_regionally, TYPEDSIGNATURES
 
 # A prototype interface for AbstractModel.
 #
@@ -131,7 +131,7 @@ include("HydrostaticFreeSurfaceModels/HydrostaticFreeSurfaceModels.jl")
 include("ShallowWaterModels/ShallowWaterModels.jl")
 include("LagrangianParticleTracking/LagrangianParticleTracking.jl")
 
-using .NonhydrostaticModels: NonhydrostaticModel, PressureField, BackgroundField, BackgroundFields
+using .NonhydrostaticModels: NonhydrostaticModel, PressureField, BackgroundField, BackgroundFields, TopPressure, top_pressure_potential
 
 using .HydrostaticFreeSurfaceModels:
     HydrostaticFreeSurfaceModel,
@@ -175,7 +175,10 @@ end
 # `extract_field_time_series` already returns a flat, type-stable tuple of every FieldTimeSeries;
 # a series reachable through more than one path is updated more than once, which is a harmless no-op.
 function update_model_field_time_series!(model::OceananigansModels, clock::Clock)
-    time = Time(clock.time)
+    # Page at the time kernels see: with a Float32 grid, `clock.time` is rounded when passed to kernels,
+    # and near a record a rounded time can need a different pair of records than `clock.time` does.
+    # `clock_convert` is the conversion `Adapt` uses, which the Reactant extension specializes for traced times.
+    time = Time(clock_convert(kernel_time_type(clock), clock.time))
 
     possible_fts = possible_field_time_series(model)
     time_series_tuple = extract_field_time_series(possible_fts)

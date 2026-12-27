@@ -139,7 +139,7 @@ struct IterationInterval <: AbstractSchedule
 end
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Return a callable `IterationInterval` that "actuates" (i.e., schedules output or callback execution)
 whenever the model iteration (modified by `offset`) is a multiple of `interval`.
@@ -169,7 +169,7 @@ mutable struct WallTimeInterval{FT} <: AbstractSchedule
 end
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Return a callable `WallTimeInterval` that schedules periodic output or diagnostic evaluation
 on a `interval` of "wall time" while a simulation runs, in units of seconds.
@@ -296,11 +296,17 @@ end
 Base.copy(st::SpecifiedTimes) = SpecifiedTimes(copy(st.times), st.previous_actuation)
 
 function Oceananigans.prognostic_state(schedule::SpecifiedTimes)
-    return (; previous_actuation = schedule.previous_actuation)
+    return (; previous_actuation = schedule.previous_actuation, times = schedule.times)
 end
 
 function Oceananigans.restore_prognostic_state!(restored::SpecifiedTimes, from)
     restored.previous_actuation = from.previous_actuation
+
+    if hasproperty(from, :times) && from.previous_actuation > 0
+        last_actuation_time = from.times[from.previous_actuation]
+        restored.previous_actuation = count(≤(last_actuation_time), restored.times)
+    end
+
     return restored
 end
 
@@ -317,7 +323,7 @@ mutable struct ConsecutiveIterations{S} <: AbstractSchedule
 end
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Return a `schedule::ConsecutiveIterations` that actuates both when `parent_schedule`
 actuates, and at iterations immediately following the actuation of `parent_schedule`.
@@ -363,7 +369,7 @@ struct PrecedingIterations{S, FT} <: AbstractSchedule
 end
 
 """
-$(MethodSignatures(; defaults = true))
+$(SIGNATURES)
 
 Return a `schedule::PrecedingIterations` that actuates both when `parent_schedule` actuates,
 and at the iteration immediately preceding the actuation of `parent_schedule`. This is the
