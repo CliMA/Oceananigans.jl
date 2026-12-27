@@ -2,7 +2,8 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 include(joinpath(@__DIR__, "..", "setup", "yin_yang_test_utils.jl"))
 
 using Oceananigans.MultiRegion: YinYangInterpolationTable, yin_yang_interpolation, interpolation_table,
-                                stencil_start, lagrange_weight, fill_dependent_nodes!, dependent_node_interpolation, owned_weights
+                                stencil_start, lagrange_weight, fill_dependent_nodes!, dependent_node_interpolation,
+                                owned_weights, halo_strips
 
 # Geographic velocity of a wavenumber-4 Rossby-Haurwitz wave
 rossby_haurwitz_velocity(λ, φ; R = 4) = (cosd(φ) + cosd(φ)^(R-1) * (R * sind(φ)^2 - cosd(φ)^2) * cosd(R * λ),
@@ -87,6 +88,68 @@ end
         @test interpolation_table(interpolation, Center(), Center()) === interpolation.center_center
         @test interpolation_table(interpolation, Face(), Center(), Center(), Face()) === interpolation.face_center_from_center_face
         @test eltype(yin_yang_interpolation(typed_grid).face_center.weights.x) == Float32
+
+        # Halo nodes are ordered strip by strip (south, north, west, east), disjoint and covering all horizontal halos
+        Hx, Hy, _ = Oceananigans.Grids.halo_size(grid)
+        strips = halo_strips((Nx, Ny), (Hx, Hy))
+        @test length(strips) == 4
+        strip_nodes = [(i, j) for (is, js) in strips for j in js for i in is]
+        @test receivers == strip_nodes
+        @test length(unique(receivers)) == length(receivers) == (Nx + 2Hx) * (Ny + 2Hy) - Nx * Ny
+        @test all(((i, j),) -> !(1 ≤ i ≤ Nx && 1 ≤ j ≤ Ny), receivers)
+    end
+
+    @testset "Panel-order independence" begin
+        # Swapping the two panels' initial states swaps the filled halos and dependent nodes identically,
+        # verifying that neither panel's donor reads depend on the other panel's writes
+        Nz = size(grid, 3)
+        A₁ = [1 + 0.3 * sin(0.2 * i) * cos(0.3 * j) + 0.1 * k for i in 1:Nx, j in 1:Ny, k in 1:Nz]
+        A₂ = [-2 + 0.5 * cos(0.15 * i) - 0.4 * sin(0.25 * j) - 0.2 * k for i in 1:Nx, j in 1:Ny, k in 1:Nz]
+
+        c = CenterField(grid)
+        c_swapped = CenterField(grid)
+        fill!(parent(getregion(c, 1)), 999)
+        fill!(parent(getregion(c, 2)), -999)
+        set!(getregion(c, 1), A₁)
+        set!(getregion(c, 2), A₂)
+        set!(getregion(c_swapped, 1), A₂)
+        set!(getregion(c_swapped, 2), A₁)
+        fill_halo_regions!(c)
+        fill_halo_regions!(c_swapped)
+        # Vertical BCs fill 1:Nz plus the adjacent bottom/top halo levels; compare all populated levels including horizontal halos
+        Hz = Oceananigans.Grids.halo_size(grid)[3]
+        populated_z = Hz:(Hz + Nz + 1)
+        @test Array(parent(getregion(c, 1)))[:, :, populated_z] == Array(parent(getregion(c_swapped, 2)))[:, :, populated_z]
+        @test Array(parent(getregion(c, 2)))[:, :, populated_z] == Array(parent(getregion(c_swapped, 1)))[:, :, populated_z]
+
+        fill_dependent_nodes!(c)
+        fill_dependent_nodes!(c_swapped)
+        @test Array(interior(getregion(c, 1))) == Array(interior(getregion(c_swapped, 2)))
+        @test Array(interior(getregion(c, 2))) == Array(interior(getregion(c_swapped, 1)))
+
+        u, v = XFaceField(grid), YFaceField(grid)
+        u_swapped, v_swapped = XFaceField(grid), YFaceField(grid)
+        set!(getregion(u, 1), A₁)
+        set!(getregion(v, 1), A₂)
+        set!(getregion(u, 2), A₂)
+        set!(getregion(v, 2), A₁)
+        set!(getregion(u_swapped, 1), A₂)
+        set!(getregion(v_swapped, 1), A₁)
+        set!(getregion(u_swapped, 2), A₁)
+        set!(getregion(v_swapped, 2), A₂)
+        fill_halo_regions!((u, v))
+        fill_halo_regions!((u_swapped, v_swapped))
+        @test Array(parent(getregion(u, 1))) == Array(parent(getregion(u_swapped, 2)))
+        @test Array(parent(getregion(u, 2))) == Array(parent(getregion(u_swapped, 1)))
+        @test Array(parent(getregion(v, 1))) == Array(parent(getregion(v_swapped, 2)))
+        @test Array(parent(getregion(v, 2))) == Array(parent(getregion(v_swapped, 1)))
+
+        fill_dependent_nodes!((u, v))
+        fill_dependent_nodes!((u_swapped, v_swapped))
+        @test Array(interior(getregion(u, 1))) == Array(interior(getregion(u_swapped, 2)))
+        @test Array(interior(getregion(u, 2))) == Array(interior(getregion(u_swapped, 1)))
+        @test Array(interior(getregion(v, 1))) == Array(interior(getregion(v_swapped, 2)))
+        @test Array(interior(getregion(v, 2))) == Array(interior(getregion(v_swapped, 1)))
     end
 
     @testset "Scalar halo fills" begin

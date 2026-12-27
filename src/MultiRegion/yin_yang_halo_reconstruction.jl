@@ -40,7 +40,7 @@ function BoundaryConditions.fill_halo_regions!(field::YinYangField, args::Vararg
     without_boundary_conditions(field.boundary_conditions) && return nothing
     fill_yin_yang_vertical_halos!(field, args...)
     seam_halos(field) || return nothing
-    interpolate_receivers!(field, yin_yang_interpolation(field.grid), all_levels)
+    interpolate_receivers!(field, yin_yang_interpolation(field.grid), all_levels, HaloStrips())
     return nothing
 end
 
@@ -58,25 +58,44 @@ fill_dependent_nodes!(field) = nothing
 
 function fill_dependent_nodes!(field::YinYangField)
     seam_halos(field) || return nothing
-    interpolate_receivers!(field, dependent_node_interpolation(field.grid), interior_levels)
+    interpolate_receivers!(field, dependent_node_interpolation(field.grid), interior_levels, FlatReceivers())
     return nothing
 end
+
+# How interpolated receiver values are written back to a panel: four disjoint rectangular halo
+# strips (keeping the store affine) or a flat receiver list (for dependent nodes).
+struct HaloStrips end
+struct FlatReceivers end
 
 # The vertical indices interpolated by a fill: those of the vertical halos too, or the interior only
 all_levels(data, field) = axes(data, 3)
 interior_levels(data, field) = 1:size(field, 3)
 
 # Interpolate the receivers of `interpolation` in each panel of `field`, at the vertical indices `levels(data, field)`,
-# from the interior of the other panel.
-function interpolate_receivers!(field, interpolation, levels)
+# from the interior of the other panel. Both panels are interpolated into scratch buffers before either is written,
+# so neither panel's donor reads depend on the other panel's writes.
+function interpolate_receivers!(field, interpolation, levels, write_mode)
     grid = field.grid
     loc = instantiated_location(field)
     table = interpolation_table(interpolation, loc[1], loc[2])
-    for r in 1:2
+    length(table) == 0 && return nothing
+
+    buffers = ntuple(2) do r
         donor = 3 - r
         data = getregion(field.data, r)
-        launch_yin_yang_interpolation!(getregion(grid, r), levels(data, field), table, _interpolate_yin_yang_scalar!,
-                                       data, getregion(field.data, donor), getregion(grid, donor), loc, table)
+        ks = levels(data, field)
+        panel = getregion(grid, r)
+        buf = KA.allocate(device(architecture(panel)), eltype(data), (length(table), length(ks)))
+        launch_yin_yang_interpolation!(panel, ks, table, _compute_yin_yang_scalar!,
+                                       buf, first(ks), getregion(field.data, donor),
+                                       getregion(grid, donor), loc, table)
+        return buf
+    end
+
+    for r in 1:2
+        data = getregion(field.data, r)
+        panel = getregion(grid, r)
+        write_yin_yang_receivers!(write_mode, panel, data, buffers[r], levels(data, field), nothing, loc, table)
     end
     return nothing
 end
@@ -87,6 +106,69 @@ function launch_yin_yang_interpolation!(grid, ks, table, kernel!, args::Vararg{A
     kernel_parameters = KernelParameters((length(table), length(ks)), (0, first(ks) - 1))
     launch!(architecture(grid), grid, kernel_parameters, kernel!, args...)
     return nothing
+end
+
+function write_yin_yang_receivers!(::HaloStrips, panel, data, buf, ks, mask_grid, loc, table)
+    Nx, Ny, _ = size(panel)
+    Hx, Hy, _ = halo_size(panel)
+    k₀ = first(ks)
+    n₀ = 0
+    for (is, js) in halo_strips((Nx, Ny), (Hx, Hy))
+        nx = length(is)
+        ny = length(js)
+        if nx > 0 && ny > 0
+            launch!(architecture(panel), panel, KernelParameters(is, js, ks), _write_yin_yang_halo_strip!,
+                    data, buf, n₀, first(is), first(js), nx, k₀)
+            mask_yin_yang_halo_strip!(panel, data, is, js, ks, mask_grid, loc)
+        end
+        n₀ += nx * ny
+    end
+    return nothing
+end
+
+mask_yin_yang_halo_strip!(panel, data, is, js, ks, mask_grid, loc) = nothing
+
+function mask_yin_yang_halo_strip!(panel, data, is, js, ks, mask_grid::ImmersedBoundaryGrid, loc)
+    is′ = maskable_receiver_index(first(is), loc[1], mask_grid.Hx):last(is)
+    js′ = maskable_receiver_index(first(js), loc[2], mask_grid.Hy):last(js)
+    (isempty(is′) || isempty(js′)) && return nothing
+    launch!(architecture(panel), panel, KernelParameters(is′, js′, ks), _mask_yin_yang_halo_strip!,
+            data, mask_grid, loc)
+    return nothing
+end
+
+function write_yin_yang_receivers!(::FlatReceivers, panel, data, buf, ks, mask_grid, loc, table)
+    launch_yin_yang_interpolation!(panel, ks, table, _write_yin_yang_flat!,
+                                   data, buf, first(ks), mask_grid, loc, table)
+    return nothing
+end
+
+@kernel function _compute_yin_yang_scalar!(buf, k₀, donor, donor_grid, loc, table)
+    n, k = @index(Global, NTuple)
+    @inbounds buf[n, k - k₀ + 1] = interpolate_donor(donor, donor_grid, loc, table, n, k)
+end
+
+@kernel function _write_yin_yang_halo_strip!(c, buf, n₀, i₀, j₀, nx, k₀)
+    i, j, k = @index(Global, NTuple)
+    @inbounds begin
+        n = n₀ + (i - i₀ + 1) + (j - j₀) * nx
+        c[i, j, k] = buf[n, k - k₀ + 1]
+    end
+end
+
+@kernel function _mask_yin_yang_halo_strip!(c, grid, loc)
+    i, j, k = @index(Global, NTuple)
+    @inbounds c[i, j, k] = ifelse(immersed_peripheral_receiver(i, j, k, grid, loc...), zero(c[i, j, k]), c[i, j, k])
+end
+
+@kernel function _write_yin_yang_flat!(c, buf, k₀, mask_grid, loc, table)
+    n, k = @index(Global, NTuple)
+    @inbounds begin
+        i = table.receivers.i[n]
+        j = table.receivers.j[n]
+        value = buf[n, k - k₀ + 1]
+        c[i, j, k] = ifelse(immersed_vector_receiver(i, j, k, mask_grid, loc), zero(value), value)
+    end
 end
 
 @kernel function _interpolate_yin_yang_scalar!(c, donor, donor_grid, loc, table)
@@ -178,37 +260,66 @@ function BoundaryConditions.fill_halo_regions!((u, v)::Tuple{YinYangXComponent, 
     fill_yin_yang_vertical_halos!(u, args...)
     fill_yin_yang_vertical_halos!(v, args...)
     seam_halos(u) || return nothing
-    interpolate_receivers!((u, v), yin_yang_interpolation(u.grid), all_levels)
+    interpolate_receivers!((u, v), yin_yang_interpolation(u.grid), all_levels, HaloStrips())
     return nothing
 end
 
 function fill_dependent_nodes!((u, v)::Tuple{YinYangXComponent, YinYangYComponent})
     seam_halos(u) || return nothing
-    interpolate_receivers!((u, v), dependent_node_interpolation(u.grid), interior_levels)
+    interpolate_receivers!((u, v), dependent_node_interpolation(u.grid), interior_levels, FlatReceivers())
     return nothing
 end
 
-# Each component is interpolated from both donor components, at its own location and at the other's
-function interpolate_receivers!((u, v)::Tuple, interpolation, levels)
+# Each component is interpolated from both donor components, at its own location and at the other's.
+# Both components on both panels are interpolated into scratch buffers before any panel is written.
+function interpolate_receivers!((u, v)::Tuple, interpolation, levels, write_mode)
     grid = u.grid
     ℓu, ℓv = horizontal_location(u), horizontal_location(v)
     table(ℓ, ℓ′) = interpolation_table(interpolation, ℓ..., ℓ′...)
     uu, uv, vu, vv = table(ℓu, ℓu), table(ℓu, ℓv), table(ℓv, ℓu), table(ℓv, ℓv)
 
-    for r in 1:2
+    buffers = ntuple(2) do r
         uʳ, vʳ = getregion(u.data, r), getregion(v.data, r)
         uᵈ, vᵈ = getregion(u.data, 3 - r), getregion(v.data, 3 - r)
         panel = getregion(grid, r)
-        launch_yin_yang_interpolation!(panel, levels(uʳ, u), uu, _interpolate_yin_yang_vector_component!,
-                                       uʳ, uᵈ, vᵈ, panel, instantiated_location(u), (uu, uv), Val(1))
-        launch_yin_yang_interpolation!(panel, levels(vʳ, v), vv, _interpolate_yin_yang_vector_component!,
-                                       vʳ, uᵈ, vᵈ, panel, instantiated_location(v), (vu, vv), Val(2))
+        ks_u, ks_v = levels(uʳ, u), levels(vʳ, v)
+        u_buf = compute_yin_yang_vector_buffer(panel, uʳ, uᵈ, vᵈ, ks_u, (uu, uv), Val(1))
+        v_buf = compute_yin_yang_vector_buffer(panel, vʳ, uᵈ, vᵈ, ks_v, (vu, vv), Val(2))
+        return (u_buf, v_buf)
+    end
+
+    loc_u, loc_v = instantiated_location(u), instantiated_location(v)
+    for r in 1:2
+        uʳ, vʳ = getregion(u.data, r), getregion(v.data, r)
+        panel = getregion(grid, r)
+        u_buf, v_buf = buffers[r]
+        isnothing(u_buf) || write_yin_yang_receivers!(write_mode, panel, uʳ, u_buf, levels(uʳ, u), panel, loc_u, uu)
+        isnothing(v_buf) || write_yin_yang_receivers!(write_mode, panel, vʳ, v_buf, levels(vʳ, v), panel, loc_v, vv)
     end
     return nothing
 end
 
+function compute_yin_yang_vector_buffer(panel, data, uᵈ, vᵈ, ks, tables, component)
+    u_table = tables[1]
+    length(u_table) == 0 && return nothing
+    buf = KA.allocate(device(architecture(panel)), eltype(data), (length(u_table), length(ks)))
+    launch_yin_yang_interpolation!(panel, ks, u_table, _compute_yin_yang_vector_component!,
+                                   buf, first(ks), uᵈ, vᵈ, tables, component)
+    return buf
+end
+
 @inline rotated_component(::Val{1}, u, v, cosψ, sinψ) = u * cosψ - v * sinψ
 @inline rotated_component(::Val{2}, u, v, cosψ, sinψ) = u * sinψ + v * cosψ
+
+@kernel function _compute_yin_yang_vector_component!(buf, k₀, uᵈ, vᵈ, tables, component)
+    n, k = @index(Global, NTuple)
+    @inbounds begin
+        u_table, v_table = tables
+        ũ = interpolate_donor(uᵈ, u_table, n, k)
+        ṽ = interpolate_donor(vᵈ, v_table, n, k)
+        buf[n, k - k₀ + 1] = rotated_component(component, ũ, ṽ, u_table.rotation.cosψ[n], u_table.rotation.sinψ[n])
+    end
+end
 
 # Component 1 or 2 of the donor vector `(uᵈ, vᵈ)` interpolated with `u_table` and `v_table`, which list the same
 # receivers in the same order, and rotated into the receivers' basis. Receivers on immersed boundaries of `grid`
@@ -226,6 +337,12 @@ end
     end
 end
 
+@inline immersed_peripheral_receiver(i, j, k, grid, ℓx, ℓy, ℓz) =
+    immersed_peripheral_node(i, j, k, grid, ℓx, ℓy, ℓz)
+
+@inline immersed_peripheral_receiver(i, j, k, grid, ℓx, ℓy, ::Nothing) =
+    column_immersed(immersed_peripheral_node, i, j, grid, ℓx, ℓy)
+
 @inline immersed_vector_receiver(i, j, k, ::Nothing, loc) = false
 @inline immersed_vector_receiver(i, j, k, grid, loc) = immersed_vector_receiver(i, j, k, grid, loc...)
 
@@ -234,11 +351,8 @@ end
     i′ = maskable_receiver_index(i, ℓx, grid.Hx)
     j′ = maskable_receiver_index(j, ℓy, grid.Hy)
     available = (i == i′) & (j == j′)
-    return available & immersed_peripheral_node(i′, j′, k, grid, ℓx, ℓy, ℓz)
+    return available & immersed_peripheral_receiver(i′, j′, k, grid, ℓx, ℓy, ℓz)
 end
 
 @inline maskable_receiver_index(i, ::Face, H) = max(i, 2 - H)
 @inline maskable_receiver_index(i, loc, H) = i
-
-@inline immersed_vector_receiver(i, j, k, grid, ℓx, ℓy, ::Nothing) =
-    column_immersed(immersed_vector_receiver, i, j, grid, ℓx, ℓy)
