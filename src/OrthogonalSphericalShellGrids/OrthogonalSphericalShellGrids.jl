@@ -13,7 +13,9 @@ using Oceananigans.DistributedComputations: DistributedComputations
 using Oceananigans.Fields: Fields
 using Oceananigans.Grids: Grids, Grids, add_halos, fill_metric_halo_regions!, generate_coordinate, halo_size, topology,
                           total_length
-using Oceananigans.Operators: Operators
+using Oceananigans.Operators: Operators, δxᶠᶜᶜ, δyᶜᶠᶜ, Δx⁻¹ᶠᶜᶜ, Δy⁻¹ᶜᶠᶜ
+using Oceananigans.Advection: Advection, VectorInvariantKineticEnergyUpwinding, VectorInvariantSelfVerticalUpwinding,
+                              biased_interpolate_xᶠᶜᶜ, biased_interpolate_yᶜᶠᶜ, bias, Az_Δr_∂t_σ
 using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 using Adapt: Adapt, adapt
@@ -28,6 +30,7 @@ include("rotated_latitude_longitude_grid.jl")
 include("conformal_conic_grid.jl")
 include("conformal_conic_interpolation.jl")
 include("conformal_cubed_sphere_panel.jl")
+include("conformal_cubed_sphere_kinetic_energy.jl")
 
 # Distributed computations on a tripolar grid
 include("distributed_tripolar_grid.jl")

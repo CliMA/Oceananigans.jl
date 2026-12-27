@@ -6,22 +6,24 @@ using Oceananigans.BoundaryConditions: fill_halo_kernel, select_bc
 using Oceananigans.Grids: Bounded, Connected, λnode, φnode, offset_data, static_column_depthᶜᶜᵃ, validate_topology, xnodes, ynodes
 using Oceananigans.ImmersedBoundaries: AbstractGridFittedBottom
 using Oceananigans.Operators: Δx_qᶠᶜᶜ, Δy_qᶜᶠᶜ, δxᶠᶠᶜ, δyᶠᶠᶜ
-using OffsetArrays: OffsetArrays, AbstractOffsetArray
+using OffsetArrays: OffsetArrays, OffsetArray, AbstractOffsetArray
 
-struct CubedSphereConformalMapping{Rotation, Fξ, Fη, Cξ, Cη}
+struct CubedSphereConformalMapping{Rotation, Fξ, Fη, Cξ, Cη, C}
     rotation :: Rotation
     ξᶠᵃᵃ :: Fξ
     ηᵃᶠᵃ :: Fη
     ξᶜᵃᵃ :: Cξ
     ηᵃᶜᵃ :: Cη
+    corner_cosines :: C # see `compute_corner_cosines!`
 
     CubedSphereConformalMapping(
         rotation::Rotation,
         ξᶠᵃᵃ::Fξ,
         ηᵃᶠᵃ::Fη,
         ξᶜᵃᵃ::Cξ,
-        ηᵃᶜᵃ::Cη
-    ) where {Rotation, Fξ, Fη, Cξ, Cη} = new{Rotation, Fξ, Fη, Cξ, Cη}(rotation, ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ)
+        ηᵃᶜᵃ::Cη,
+        corner_cosines::C = nothing
+    ) where {Rotation, Fξ, Fη, Cξ, Cη, C} = new{Rotation, Fξ, Fη, Cξ, Cη, C}(rotation, ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ, corner_cosines)
 end
 
 """
@@ -45,7 +47,8 @@ function Architectures.on_architecture(architecture, conformal_mapping::CubedSph
         on_architecture(architecture, conformal_mapping.ξᶠᵃᵃ),
         on_architecture(architecture, conformal_mapping.ηᵃᶠᵃ),
         on_architecture(architecture, conformal_mapping.ξᶜᵃᵃ),
-        on_architecture(architecture, conformal_mapping.ηᵃᶜᵃ)
+        on_architecture(architecture, conformal_mapping.ηᵃᶜᵃ),
+        on_architecture(architecture, conformal_mapping.corner_cosines)
     )
 end
 
@@ -55,8 +58,12 @@ function Adapt.adapt_structure(to, conformal_mapping::CubedSphereConformalMappin
         adapt(to, conformal_mapping.ξᶠᵃᵃ),
         adapt(to, conformal_mapping.ηᵃᶠᵃ),
         adapt(to, conformal_mapping.ξᶜᵃᵃ),
-        adapt(to, conformal_mapping.ηᵃᶜᵃ))
+        adapt(to, conformal_mapping.ηᵃᶜᵃ),
+        adapt(to, conformal_mapping.corner_cosines))
 end
+
+# Zeros (orthogonal faces) until `compute_corner_cosines!` is called on the finished grid
+allocate_corner_cosines(FT, Nx, Ny, Hx, Hy) = OffsetArray(zeros(FT, Nx + 2Hx, Ny + 2Hy, 4), -Hx, -Hy, 0)
 
 const ConformalCubedSpherePanelGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} =
     OrthogonalSphericalShellGrid{FT, TX, TY, TZ, CZ, <:CubedSphereConformalMapping, CC, FC, CF, FF, Arch}
@@ -197,10 +204,11 @@ function ConformalCubedSpherePanelGrid(filepath::AbstractString, architecture = 
     ## The vertical coordinates can come out of the regular rectilinear grid!
     Lz, z  = generate_coordinate(FT, topology, (Nξ, Nη, Nz), halo, z,  :z, 3, architecture)
 
-    conformal_mapping = CubedSphereConformalMapping(rotation, ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ)
+    corner_cosines = allocate_corner_cosines(FT, Nξ, Nη, Hx, Hy)
+    conformal_mapping = CubedSphereConformalMapping(rotation, ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ, corner_cosines)
     conformal_mapping = on_architecture(architecture, conformal_mapping)
 
-    return OrthogonalSphericalShellGrid{TX, TY, TZ}(architecture, Nξ, Nη, Nz, Hx, Hy, Hz, Lz,
+    grid = OrthogonalSphericalShellGrid{TX, TY, TZ}(architecture, Nξ, Nη, Nz, Hx, Hy, Hz, Lz,
                                                      λᶜᶜᵃ,  λᶠᶜᵃ,  λᶜᶠᵃ,  λᶠᶠᵃ,
                                                      φᶜᶜᵃ,  φᶠᶜᵃ,  φᶜᶠᵃ,  φᶠᶠᵃ,
                                                      z,
@@ -209,6 +217,10 @@ function ConformalCubedSpherePanelGrid(filepath::AbstractString, architecture = 
                                                     Azᶜᶜᵃ, Azᶠᶜᵃ, Azᶜᶠᵃ, Azᶠᶠᵃ,
                                                     radius,
                                                     conformal_mapping)
+
+    compute_corner_cosines!(grid)
+
+    return grid
 end
 
 function Grids.with_halo(new_halo, old_grid::ConformalCubedSpherePanelGrid; arch=architecture(old_grid), rotation=nothing)
@@ -749,7 +761,8 @@ function ConformalCubedSpherePanelGrid(architecture::AbstractArchitecture = CPU(
                      Δyᶜᶜᵃ, Δyᶠᶜᵃ, Δyᶜᶠᵃ, Δyᶠᶠᵃ,
                      Azᶜᶜᵃ, Azᶠᶜᵃ, Azᶜᶠᵃ, Azᶠᶠᵃ)
 
-    conformal_mapping = CubedSphereConformalMapping(rotation, ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ)
+    corner_cosines = allocate_corner_cosines(FT, Nξ, Nη, Hx, Hy)
+    conformal_mapping = CubedSphereConformalMapping(rotation, ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ, corner_cosines)
 
     # Now we can create the grid.
 
@@ -760,6 +773,7 @@ function ConformalCubedSpherePanelGrid(architecture::AbstractArchitecture = CPU(
                                                     conformal_mapping)
 
     fill_metric_halo_regions!(grid)
+    compute_corner_cosines!(grid)
 
     # Now convert to proper architecture.
 

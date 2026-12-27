@@ -10,7 +10,7 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
 using Oceananigans.MultiRegion: MultiRegionGrids, multiregion_split_explicit_halos, augmented_kernel_size,
                                 augmented_kernel_offsets
 using Oceananigans.OrthogonalSphericalShellGrids: ConformalCubedSpherePanelGrid, CubedSphereConformalMapping,
-                                                  non_uniform_conformal_mapping_coordinates
+                                                  non_uniform_conformal_mapping_coordinates, compute_corner_cosines!
 
 using CubedSphere: GeometricSpacing, conformal_cubed_sphere_mapping
 using CubedSphere.SphericalGeometry: cartesian_to_lat_lon
@@ -361,6 +361,11 @@ function BoundaryConditions.fill_halo_regions!(grid::ConformalCubedSphereGridOfS
 
     ## End code specific to one-region-per panel partitions
     #######################################################
+
+    # The vertex halos are now those of the neighboring panels
+    for region in 1:number_of_regions(grid)
+        compute_corner_cosines!(getregion(grid, region))
+    end
 end
 
 """
