@@ -1,5 +1,6 @@
 using Oceananigans: TendencyCallsite, fields, prognostic_fields
 using Oceananigans.Biogeochemistry: add_biogeochemical_transitions!, update_tendencies!
+using Oceananigans.BuoyancyFormulations: z_dot_g_bᶜᶜᶜ
 using Oceananigans.Models: complete_communication_and_compute_buffer!, interior_tendency_kernel_parameters
 
 """
@@ -26,6 +27,7 @@ function Oceananigans.TimeSteppers.compute_tendencies!(model::NonhydrostaticMode
     kernel_parameters = interior_tendency_kernel_parameters(arch, grid)
 
     compute_interior_tendency_contributions!(model, kernel_parameters)
+    compute_surface_w_tendency!(model, model.free_surface)
     complete_communication_and_compute_buffer!(model, grid, arch)
     compute_biogeochemical_transitions!(model, :xyz)
 
@@ -146,6 +148,23 @@ end
                                                 advection, coriolis, stokes_drift, closure, w_immersed_bc, buoyancy, background_fields,
                                                 velocities, tracers, auxiliary_fields, closure_fields, hydrostatic_pressure, clock, forcing)
 end
+
+compute_surface_w_tendency!(model, ::Nothing) = nothing
+
+function compute_surface_w_tendency!(model, free_surface)
+    launch!(model.architecture, model.grid, :xy, _compute_surface_w_tendency!,
+            model.timestepper.Gⁿ.w, model.grid, model.pressures.pHY′, model.buoyancy, model.tracers)
+    return nothing
+end
+
+# Without `pHY′`, `pNHS` balances the buoyancy, so `w` has to include it at the free surface too
+@kernel function _compute_surface_w_tendency!(Gw, grid, hydrostatic_pressure, buoyancy, tracers)
+    i, j = @index(Global, NTuple)
+    @inbounds Gw[i, j, grid.Nz+1] = surface_z_dot_g_b(i, j, grid, hydrostatic_pressure, buoyancy, tracers)
+end
+
+@inline surface_z_dot_g_b(i, j, grid, hydrostatic_pressure, buoyancy, tracers) = zero(grid)
+@inline surface_z_dot_g_b(i, j, grid, ::Nothing, buoyancy, tracers) = z_dot_g_bᶜᶜᶜ(i, j, grid.Nz, grid, buoyancy, tracers)
 
 #####
 ##### Tracer(s)

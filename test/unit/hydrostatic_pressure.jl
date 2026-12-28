@@ -59,6 +59,20 @@ function energy_drift_and_top_source(arch, FT)
     return abs(total_energy() - E₀), top_source
 end
 
+function run_nonhydrostatic_free_surface(grid, timestepper, hydrostatic_pressure_anomaly)
+    model = NonhydrostaticModel(grid; timestepper, hydrostatic_pressure_anomaly,
+                                free_surface = ImplicitFreeSurface(gravitational_acceleration=1//2),
+                                advection = nothing, buoyancy = BuoyancyTracer(), tracers = :b)
+
+    set!(model, b=(x, z) -> 1e-5 * z + 2e-2 * sin(2π * x / 1e5) * exp(z / 100))
+
+    for _ in 1:10
+        time_step!(model, 20)
+    end
+
+    return Array(interior(model.velocities.u)), Array(interior(model.free_surface.displacement))
+end
+
 @testset "Hydrostatic pressure anomaly" begin
     @info "Testing the hydrostatic pressure anomaly..."
 
@@ -97,5 +111,13 @@ end
         drift, top_source = energy_drift_and_top_source(CPU(), Float64)
         @test top_source > 0
         @test drift < 1e-4 * top_source
+    end
+
+    @testset "Free surface without a hydrostatic pressure anomaly [$(typeof(arch)), $timestepper]" for arch in archs, timestepper in (:QuasiAdamsBashforth2, :RungeKutta3)
+        grid = RectilinearGrid(arch; size=(16, 8), x=(0, 1e5), z=(-100, 0), topology=(Periodic, Flat, Bounded))
+        u, η = run_nonhydrostatic_free_surface(grid, timestepper, CenterField(grid))
+        u′, η′ = run_nonhydrostatic_free_surface(grid, timestepper, nothing)
+        @test u ≈ u′
+        @test η ≈ η′
     end
 end
