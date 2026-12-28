@@ -6,7 +6,7 @@ using Oceananigans.BoundaryConditions: FieldBoundaryConditions, fill_halo_region
 using Oceananigans.BuoyancyFormulations: buoyancy_perturbationᶜᶜᶜ
 using Oceananigans.Fields: Field, set!
 using Oceananigans.Grids: active_cell, inactive_node, peripheral_node, halo_size, topology, Flat,
-                          surface_kernel_parameters, volume_kernel_parameters, horizontally_extended_interior_kernel_parameters
+                          surface_kernel_parameters, volume_kernel_parameters, horizontally_extended_surface_kernel_parameters
 using Oceananigans.Operators: δxᶜᶜᶜ, δyᶜᶜᶜ, δxᶠᶠᶜ, δyᶠᶠᶜ, δxᶠᶜᶜ, δyᶠᶜᶜ, δxᶜᶠᶜ, δyᶜᶠᶜ, Ax_qᶜᶠᶜ, Ay_qᶠᶜᶜ,
                               Δxᶜᶜᶜ, Δyᶜᶜᶜ, Δzᶜᶜᶜ, Δx⁻¹ᶜᶜᶜ, Δy⁻¹ᶜᶜᶜ, Δz⁻¹ᶜᶜᶜ, Δz⁻¹ᶠᶠᶜ, Δx⁻¹ᶠᶜᶜ, Δy⁻¹ᶠᶜᶜ, Δx⁻¹ᶜᶠᶜ, Δy⁻¹ᶜᶠᶜ
 using Oceananigans.Units: day
@@ -152,7 +152,7 @@ function compute_coriolis_auxiliary_fields!(coriolis::OrientedPotentialRotation,
             _compute_circulation_and_divergence!, circulation, divergence, grid, coriolis, u, v)
 
     # The momentum tendencies read Π on 0:Nx, 0:Ny and Ψ on 1:Nx+1, 1:Ny+1
-    launch!(arch, grid, horizontally_extended_interior_kernel_parameters(grid),
+    launch!(arch, grid, horizontally_extended_surface_kernel_parameters(grid),
             _compute_oriented_potentials!, pressure, streamfunction, grid, coriolis, weights, circulation, divergence)
 
     return nothing
@@ -206,17 +206,23 @@ end
 
 const stencil_offsets = Tuple((p, q) for p in -2:1, q in -2:1)
 
-# The corner (i + p + ½, j + q + ½) has the indices (i + p + 1, j + q + 1) of a Face field
+# The corner (i + p + ½, j + q + ½) has the indices (i + p + 1, j + q + 1) of a Face field.
+# Each thread computes a column: the weights do not change along it
 @kernel function _compute_oriented_potentials!(Π, Ψ, grid, coriolis, weights, fΓ, 𝒟)
-    i, j, k = @index(Global, NTuple)
-    Πᵢ = Ψᵢ = zero(grid)
-    @unroll for (p, q) in stencil_offsets
-        Πᵢ += α(i,         j,         weights, p, q) * @inbounds fΓ[i + p + 1, j + q + 1, k]
-        Ψᵢ -= α(i - p - 1, j - q - 1, weights, p, q) * @inbounds  𝒟[i - p - 1, j - q - 1, k]
+    i, j = @index(Global, NTuple)
+    αᶜ = map(@inline(((p, q),) -> α(i,         j,         weights, p, q)), stencil_offsets)
+    αᶠ = map(@inline(((p, q),) -> α(i - p - 1, j - q - 1, weights, p, q)), stencil_offsets)
+    for k in 1:size(grid, 3)
+        Πᵢ = Ψᵢ = zero(grid)
+        @unroll for s in 1:16
+            p, q = stencil_offsets[s]
+            Πᵢ += αᶜ[s] * @inbounds fΓ[i + p + 1, j + q + 1, k]
+            Ψᵢ -= αᶠ[s] * @inbounds  𝒟[i - p - 1, j - q - 1, k]
+        end
+        f = fᶠᶠᵃ(i, j, k, grid, coriolis)
+        @inbounds Π[i, j, k] = ifelse(  active_cell(i, j, k, grid),     Πᵢ * sqrt(Δz⁻¹ᶜᶜᶜ(i, j, k, grid)), zero(grid))
+        @inbounds Ψ[i, j, k] = ifelse(active_corner(i, j, k, grid), f * Ψᵢ * sqrt(Δz⁻¹ᶠᶠᶜ(i, j, k, grid)), zero(grid))
     end
-    f = fᶠᶠᵃ(i, j, k, grid, coriolis)
-    @inbounds Π[i, j, k] = ifelse(  active_cell(i, j, k, grid),     Πᵢ * sqrt(Δz⁻¹ᶜᶜᶜ(i, j, k, grid)), zero(grid))
-    @inbounds Ψ[i, j, k] = ifelse(active_corner(i, j, k, grid), f * Ψᵢ * sqrt(Δz⁻¹ᶠᶠᶜ(i, j, k, grid)), zero(grid))
 end
 
 #####
