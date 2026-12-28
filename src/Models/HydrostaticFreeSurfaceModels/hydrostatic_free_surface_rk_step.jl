@@ -31,8 +31,7 @@ The order of operations for explicit free surfaces is:
 """
 @inline function TimeSteppers.rk_substep!(model, free_surface, grid, Δτ, callbacks)
     @apply_regionally begin
-        narrow = narrow_split_explicit_transport(model.grid, free_surface, model)
-        update_transport_velocities!(model.transport_velocities, model.velocities, free_surface, narrow=narrow)
+        update_transport_velocities!(model, free_surface)
 
         compute_momentum_flux_bcs!(model)
         rk_substep_velocities!(model.velocities, model, Δτ)
@@ -46,8 +45,7 @@ The order of operations for explicit free surfaces is:
     @apply_regionally compute_transport_velocities!(model, free_surface)
 
     u, v, _ = model.velocities
-    defer_halos = defer_velocity_halo_fill(grid, free_surface)
-    !defer_halos && fill_halo_regions!((u, v), model.clock, fields(model); async=true)
+    fill_velocity_halos_before_correction!(u, v, model, grid, free_surface)
 
     @apply_regionally compute_tracer_tendencies!(model)
     execute_tracer_tendency_callbacks!(model, callbacks)
@@ -56,7 +54,7 @@ The order of operations for explicit free surfaces is:
         # The barotropic correction integrates over the column, so it must follow the grid update
         rk_substep_grid!(grid, model, model.vertical_coordinate, Δτ)
 
-        correct_barotropic_mode!(model, Δτ, interior_only=defer_halos)
+        correct_barotropic_mode!(model, Δτ)
 
         # Open boundaries see the corrected velocity, which the interior keeps
         step_boundary_conditions!((u, v), model.clock, fields(model), Δτ)
@@ -66,7 +64,7 @@ The order of operations for explicit free surfaces is:
         rk_substep_tracers!(model.tracers, model, Δτ)
     end
 
-    defer_halos && fill_halo_regions!((u, v), model.clock, fields(model); async=true)
+    fill_velocity_halos_after_correction!(u, v, model, grid, free_surface)
 
     return nothing
 end

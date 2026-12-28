@@ -36,22 +36,6 @@ end
     end
 end
 
-@kernel function _compute_barotropic_u!(U̅, grid, u)
-    i, j = @index(Global, NTuple)
-    @inbounds U̅[i, j, 1] = Δzᶠᶜᶜ(i, j, 1, grid) * u[i, j, 1]
-    for k in 2:grid.Nz
-        @inbounds U̅[i, j, 1] += Δzᶠᶜᶜ(i, j, k, grid) * u[i, j, k]
-    end
-end
-
-@kernel function _compute_barotropic_v!(V̅, grid, v)
-    i, j = @index(Global, NTuple)
-    @inbounds V̅[i, j, 1] = Δzᶜᶠᶜ(i, j, 1, grid) * v[i, j, 1]
-    for k in 2:grid.Nz
-        @inbounds V̅[i, j, 1] += Δzᶜᶠᶜ(i, j, k, grid) * v[i, j, k]
-    end
-end
-
 """
 $(TYPEDSIGNATURES)
 
@@ -67,6 +51,11 @@ function compute_barotropic_mode!(U̅, V̅, grid, u, v; parameters = surface_ker
     return nothing
 end
 
+# Kernel parameters of the barotropic mode and of the corrector. By default both include the halos,
+# so the corrected velocities are consistent in the halos filled before the correction.
+barotropic_split_explicit_corrector_parameters(grid) =
+    (surface_kernel_parameters(grid), barotropic_corrector_kernel_parameters(grid; include_vertical_halos=true))
+
 """
 $(TYPEDSIGNATURES)
 
@@ -74,7 +63,7 @@ Project the baroclinic velocities onto the barotropic transport produced by the 
 
     u = u + (U - ∫u dz) / H
 """
-function barotropic_split_explicit_corrector!(u, v, free_surface, grid; interior_only = false)
+function barotropic_split_explicit_corrector!(u, v, free_surface, grid)
     state = free_surface.filtered_state
     U, V  = free_surface.barotropic_velocities
     U̅, V̅  = state.U̅, state.V̅
@@ -83,14 +72,10 @@ function barotropic_split_explicit_corrector!(u, v, free_surface, grid; interior
     mask_immersed_field!(u)
     mask_immersed_field!(v)
 
-    if interior_only && !(grid isa ActiveInteriorIBG)
-        compute_barotropic_mode!(U̅, V̅, grid, u, v; parameters = :xy)
-        launch!(arch, grid, :xyz, _barotropic_split_explicit_corrector!, u, v, U, V, U̅, V̅, grid)
-    else
-        compute_barotropic_mode!(U̅, V̅, grid, u, v)
-        launch!(arch, grid, barotropic_corrector_kernel_parameters(grid; include_vertical_halos=true),
-                _barotropic_split_explicit_corrector!, u, v, U, V, U̅, V̅, grid)
-    end
+    mode_parameters, corrector_parameters = barotropic_split_explicit_corrector_parameters(grid)
+    compute_barotropic_mode!(U̅, V̅, grid, u, v; parameters = mode_parameters)
+    launch!(arch, grid, corrector_parameters,
+            _barotropic_split_explicit_corrector!, u, v, U, V, U̅, V̅, grid)
 
     return nothing
 end
@@ -152,27 +137,8 @@ free surface evolution.
 After computing horizontal transport velocities, vertical transport velocity `w̃` is computed
 from continuity and halo regions are filled.
 """
-@kernel function _compute_split_explicit_transport_u!(ũ, grid, Ũ, u, U̅)
-    i, j, k = @index(Global, NTuple)
-    Hᶠᶜ = column_depthᶠᶜᵃ(i, j, grid)
-    immersedᶠᶜᶜ = peripheral_or_inactiveᶠᶜᶜ(i, j, k, grid)
-    δuᵢ = @inbounds Ũ[i, j, 1] - U̅[i, j, 1]
-    u_correction = ifelse(Hᶠᶜ == 0, zero(grid), δuᵢ / Hᶠᶜ)
-    @inbounds ũ[i, j, k] = ifelse(immersedᶠᶜᶜ, zero(grid), u[i, j, k] + u_correction)
-end
-
-@kernel function _compute_split_explicit_transport_v!(ṽ, grid, Ṽ, v, V̅)
-    i, j, k = @index(Global, NTuple)
-    Hᶜᶠ = column_depthᶜᶠᵃ(i, j, grid)
-    immersedᶜᶠᶜ = peripheral_or_inactiveᶜᶠᶜ(i, j, k, grid)
-    δvⱼ = @inbounds Ṽ[i, j, 1] - V̅[i, j, 1]
-    v_correction = ifelse(Hᶜᶠ == 0, zero(grid), δvⱼ / Hᶜᶠ)
-    @inbounds ṽ[i, j, k] = ifelse(immersedᶜᶠᶜ, zero(grid), v[i, j, k] + v_correction)
-end
-
 function HydrostaticFreeSurfaceModels.compute_transport_velocities!(model, free_surface::SplitExplicitFreeSurface)
     grid = model.grid
-    arch = architecture(grid)
     # `transport_velocities` holds the pre-step velocities and is also the destination; the kernel adds a
     # depth-uniform correction, so source and destination may alias.
     u = model.transport_velocities.u
@@ -186,19 +152,12 @@ function HydrostaticFreeSurfaceModels.compute_transport_velocities!(model, free_
     synchronize_communication!(Ũ)
     synchronize_communication!(Ṽ)
 
-    if narrow_split_explicit_transport(grid, free_surface, model)
-        launch!(arch, grid, transport_u_surface_kernel_parameters(grid), _compute_barotropic_u!, U̅, grid, u)
-        launch!(arch, grid, transport_v_surface_kernel_parameters(grid), _compute_barotropic_v!, V̅, grid, v)
-        launch!(arch, grid, transport_u_volume_kernel_parameters(grid), _compute_split_explicit_transport_u!, ũ, grid, Ũ, u, U̅)
-        launch!(arch, grid, transport_v_volume_kernel_parameters(grid), _compute_split_explicit_transport_v!, ṽ, grid, Ṽ, v, V̅)
-        update_vertical_velocities!(model.transport_velocities, model.vertical_coordinate, model.grid, model; parameters = :xy)
-    else
-        compute_barotropic_mode!(U̅, V̅, grid, u, v)
-        launch!(arch, grid, barotropic_corrector_kernel_parameters(grid),
-                _compute_split_explicit_transport_velocities!,
-                ũ, ṽ, grid, Ũ, Ṽ, u, v, U̅, V̅)
-        update_vertical_velocities!(model.transport_velocities, model.vertical_coordinate, model.grid, model)
-    end
+    compute_barotropic_mode!(U̅, V̅, grid, u, v)
+    launch!(architecture(grid), grid, barotropic_corrector_kernel_parameters(grid),
+            _compute_split_explicit_transport_velocities!,
+            ũ, ṽ, grid, Ũ, Ṽ, u, v, U̅, V̅)
+
+    update_vertical_velocities!(model.transport_velocities, model.vertical_coordinate, model.grid, model)
 
     return nothing
 end

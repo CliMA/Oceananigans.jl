@@ -1,6 +1,10 @@
 using Oceananigans.Architectures: CPU
 using Oceananigans.Fields: Field
-using Oceananigans.Grids: Grids, AbstractGrid, surface_kernel_parameters, horizontally_extended_interior_kernel_parameters, volume_kernel_parameters
+using Oceananigans.Grids: Grids, AbstractGrid,
+                          surface_kernel_parameters,
+                          horizontally_extended_interior_kernel_parameters,
+                          horizontally_extended_surface_kernel_parameters,
+                          volume_kernel_parameters
 using Oceananigans.Utils: Utils, contiguousrange, worksize
 using KernelAbstractions: @kernel, @index
 
@@ -80,6 +84,12 @@ Grids.volume_kernel_parameters(grid::ActiveInteriorIBG) = parent(Utils.get_activ
 function Grids.horizontally_extended_interior_kernel_parameters(grid::ActiveInteriorIBG)
     interior = Utils.get_active_cells_map(grid, Val(:xyz))
     return SubArray(parent(interior), (1:last(only(parentindices(interior))),))
+end
+
+# The column map is preceded by the active columns that `horizontally_extended_surface_kernel_parameters` adds around it
+function Grids.horizontally_extended_surface_kernel_parameters(grid::ActiveZColumnsIBG)
+    columns = grid.active_z_columns
+    return SubArray(parent(columns), (1:last(only(parentindices(columns))),))
 end
 
 @inline active_cell(i, j, k, grid, ib) = !immersed_cell(i, j, k, grid, ib)
@@ -166,10 +176,14 @@ end
 
 function build_active_z_columns(grid, ib)
     Wx, Wy, _ = worksize(grid)
+    extended_surface = contiguousrange(horizontally_extended_surface_kernel_parameters(grid))
+
+    # Label 1 is the interior, 2 the rest of the extended surface, and 3 the other columns with an active node
     labels = Field{Center, Center, Nothing}(grid, Int8)
-    launch!(architecture(grid), grid, surface_kernel_parameters(grid), _label_active_z_columns!, labels, grid, ib, ((1:Wx, 1:Wy),))
-    columns, lengths = labeled_indices(grid, view(labels.data, :, :, 1), (1, 2))
-    return SubArray(columns, (1:first(lengths),))
+    launch!(architecture(grid), grid, surface_kernel_parameters(grid), _label_active_z_columns!, labels, grid, ib, ((1:Wx, 1:Wy), extended_surface))
+    columns, lengths = labeled_indices(grid, view(labels.data, :, :, 1), (2, 1, 3))
+
+    return SubArray(columns, (lengths[1]+1:lengths[1]+lengths[2],))
 end
 
 function active_cells_per_column(grid, ib)

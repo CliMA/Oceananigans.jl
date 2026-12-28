@@ -392,25 +392,11 @@ copy_velocity(c) = c
 # A generic free surface transports with the stashed pre-step velocity, so there is nothing left to do
 compute_transport_velocities!(model, free_surface) = nothing
 
-@kernel function _copy_transport_velocity!(dst, src)
-    i, j, k = @index(Global, NTuple)
-    @inbounds dst[i, j, k] = src[i, j, k]
-end
-
 # Identity is tested on the data: `===` on large immutable Fields miscompiles on Julia ≥ 1.12 and skips the copy
-function update_transport_velocities!(transport_velocities, velocities, free_surface; narrow=false)
+function update_transport_velocities!(transport_velocities, velocities, free_surface)
     parent(transport_velocities.u) === parent(velocities.u) && return nothing
-    u_src, v_src = velocities.u, velocities.v
-    u_dst, v_dst = transport_velocities.u, transport_velocities.v
-    if narrow && u_src isa Field && v_src isa Field && !(u_src.grid isa ActiveInteriorIBG)
-        grid = u_src.grid
-        arch = architecture(grid)
-        launch!(arch, grid, transport_u_volume_kernel_parameters(grid), _copy_transport_velocity!, u_dst, u_src)
-        launch!(arch, grid, transport_v_volume_kernel_parameters(grid), _copy_transport_velocity!, v_dst, v_src)
-    else
-        update_transport_velocity_data!(u_dst, u_src)
-        update_transport_velocity_data!(v_dst, v_src)
-    end
+    update_transport_velocity_data!(transport_velocities.u, velocities.u)
+    update_transport_velocity_data!(transport_velocities.v, velocities.v)
     stash_vertical_velocity!(transport_velocities, velocities, free_surface)
     return nothing
 end

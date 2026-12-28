@@ -10,15 +10,14 @@ using DocStringExtensions: TYPEDFIELDS
 using KernelAbstractions: @index, @kernel
 
 using Oceananigans: Oceananigans, fields, prognostic_fields
-using Oceananigans.Advection: Advection, BoundsPreservingWENO, FluxFormAdvection, cell_advection_timescale
-using Oceananigans.Architectures: Architectures, ReactantState, architecture, child_architecture, on_architecture
+using Oceananigans.Advection: Advection, cell_advection_timescale
+using Oceananigans.Architectures: Architectures, architecture, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!, step_boundary_conditions!
 using Oceananigans.Coriolis: Coriolis
 using Oceananigans.DistributedComputations: DistributedComputations
 using Oceananigans.Fields: Fields, ZFaceField
-using Oceananigans.Grids: Grids, AbstractGrid, Flat, Open, OrthogonalSphericalShellGrid, Periodic, RectilinearGrid,
-                          StaticVerticalDiscretization, topology
-using Oceananigans.ImmersedBoundaries: ActiveInteriorIBG
+using Oceananigans.Grids: Grids, AbstractGrid, OrthogonalSphericalShellGrid, Periodic, RectilinearGrid,
+                          StaticVerticalDiscretization, surface_kernel_parameters
 using Oceananigans.Models: Models, default_free_surface_boundary_conditions, materialize_free_surface
 using Oceananigans.Operators: Δzᶜᶠᶜ, Δzᶠᶜᶜ
 using Oceananigans.Simulations: Simulations, timestepper
@@ -28,7 +27,7 @@ using Oceananigans.TimeSteppers: TimeSteppers, MultiStageTimeStepper, QuasiAdams
                                  update_lagrangian_particle_state!
 using Oceananigans.TurbulenceClosures: TurbulenceClosures
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: TKEBasedVerticalDiffusivities
-using Oceananigans.Utils: Utils, KernelParameters, @apply_regionally, foreach_name, launch!, SIGNATURES, TYPEDSIGNATURES
+using Oceananigans.Utils: Utils, @apply_regionally, foreach_name, launch!, SIGNATURES, TYPEDSIGNATURES
 
 # The only grid type that can support an FFT implicit free-surface solver
 const XYRegularStaticRG = RectilinearGrid{<:Any, <:Any, <:Any, <:Any, <:StaticVerticalDiscretization, <:Number, <:Any, <:Any, <:Any, <:Number}
@@ -99,42 +98,24 @@ reconcile_free_surface!(free_surface, grid, clock, velocities) = nothing
 # Transport velocity computation
 function compute_transport_velocities! end
 
-# Helpers for avoiding unnecessary halo computation on Reactant with SplitExplicitFreeSurface
-@inline has_bounds_preserving_advection(scheme) = false
-@inline has_bounds_preserving_advection(scheme::FluxFormAdvection) = has_bounds_preserving_advection(scheme.z)
-@inline has_bounds_preserving_advection(scheme::BoundsPreservingWENO) = true
-@inline has_bounds_preserving_advection(advection::NamedTuple) = any(has_bounds_preserving_advection, values(advection))
+#####
+##### Hooks that let an architecture choose where the velocity halos are filled and how far into the halos
+##### the diagnostic and transport velocities are computed. The defaults are the choices for CPUs and GPUs.
+#####
 
-@inline defer_velocity_halo_fill(grid, free_surface) = false
-@inline narrow_split_explicit_transport(grid, free_surface, model) = false
+# By default the horizontal velocity halos are filled before the tracer tendencies, and the barotropic correction
+# keeps them consistent by also correcting the halos.
+fill_velocity_halos_before_correction!(u, v, model, grid, free_surface) =
+    fill_halo_regions!((u, v), model.clock, fields(model); async=true)
 
-@inline function transport_u_surface_kernel_parameters(grid)
-    Nx, Ny, _ = size(grid)
-    Tx, _, _ = topology(grid)
-    ii = ifelse(Tx == Flat, 1:Nx, 1:Nx+1)
-    return KernelParameters(ii, 1:Ny)
-end
+fill_velocity_halos_after_correction!(u, v, model, grid, free_surface) = nothing
 
-@inline function transport_v_surface_kernel_parameters(grid)
-    Nx, Ny, _ = size(grid)
-    _, Ty, _ = topology(grid)
-    jj = ifelse(Ty == Flat, 1:Ny, 1:Ny+1)
-    return KernelParameters(1:Nx, jj)
-end
+# By default `w` is computed over the halos, so its halos need no fill before the closure fields are computed.
+vertical_velocity_kernel_parameters(grid, vertical_coordinate) = surface_kernel_parameters(grid)
+fill_vertical_velocity_halos!(w, grid, vertical_coordinate, model) = nothing
 
-@inline function transport_u_volume_kernel_parameters(grid)
-    Nx, Ny, Nz = size(grid)
-    Tx, _, _ = topology(grid)
-    ii = ifelse(Tx == Flat, 1:Nx, 1:Nx+1)
-    return KernelParameters(ii, 1:Ny, 1:Nz)
-end
-
-@inline function transport_v_volume_kernel_parameters(grid)
-    Nx, Ny, Nz = size(grid)
-    _, Ty, _ = topology(grid)
-    jj = ifelse(Ty == Flat, 1:Ny, 1:Ny+1)
-    return KernelParameters(1:Nx, jj, 1:Nz)
-end
+update_transport_velocities!(model, free_surface) =
+    update_transport_velocities!(model.transport_velocities, model.velocities, free_surface)
 
 # Hook for free surfaces that restrict the boundary conditions the user may pass
 validate_free_surface_boundary_conditions(free_surface, boundary_conditions, grid) = nothing
@@ -152,20 +133,6 @@ include("explicit_free_surface.jl")
 # Split-Explicit free-surface solver functionality
 include("SplitExplicitFreeSurfaces/SplitExplicitFreeSurfaces.jl")
 using .SplitExplicitFreeSurfaces: SplitExplicitFreeSurfaces, SplitExplicitFreeSurface
-
-@inline function defer_velocity_halo_fill(grid, ::SplitExplicitFreeSurface)
-    Tx, Ty, _ = topology(grid)
-    return child_architecture(architecture(grid)) isa ReactantState &&
-           !(grid isa ActiveInteriorIBG) &&
-           Tx != Open && Ty != Open
-end
-
-@inline function narrow_split_explicit_transport(grid, ::SplitExplicitFreeSurface, model)
-    return child_architecture(architecture(grid)) isa ReactantState &&
-           !(grid isa ActiveInteriorIBG) &&
-           !(model.vertical_coordinate isa ZStarCoordinate) &&
-           !has_bounds_preserving_advection(model.advection)
-end
 
 # Implicit free-surface solver functionality
 include("fft_based_implicit_free_surface_solver.jl")

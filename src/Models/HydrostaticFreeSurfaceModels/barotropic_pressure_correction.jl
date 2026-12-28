@@ -56,10 +56,10 @@ Reconcile baroclinic and barotropic velocity modes for split-explicit free surfa
 The depth-averaged baroclinic velocity is corrected to match the barotropic velocity
 from the split-explicit substepping.
 """
-function correct_barotropic_mode!(model, ::SplitExplicitFreeSurface, Δt; interior_only = false)
+function correct_barotropic_mode!(model, ::SplitExplicitFreeSurface, Δt)
     u, v, _ = model.velocities
     grid = model.grid
-    barotropic_split_explicit_corrector!(u, v, model.free_surface, grid; interior_only)
+    barotropic_split_explicit_corrector!(u, v, model.free_surface, grid)
 
     return nothing
 end
