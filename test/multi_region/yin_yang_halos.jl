@@ -99,59 +99,6 @@ end
         @test all(((i, j),) -> !(1 ≤ i ≤ Nx && 1 ≤ j ≤ Ny), receivers)
     end
 
-    @testset "Panel-order independence" begin
-        # Swapping the two panels' initial states swaps the filled halos and dependent nodes identically,
-        # verifying that neither panel's donor reads depend on the other panel's writes
-        Nz = size(grid, 3)
-        A₁ = [1 + 0.3 * sin(0.2 * i) * cos(0.3 * j) + 0.1 * k for i in 1:Nx, j in 1:Ny, k in 1:Nz]
-        A₂ = [-2 + 0.5 * cos(0.15 * i) - 0.4 * sin(0.25 * j) - 0.2 * k for i in 1:Nx, j in 1:Ny, k in 1:Nz]
-
-        c = CenterField(grid)
-        c_swapped = CenterField(grid)
-        fill!(parent(getregion(c, 1)), 999)
-        fill!(parent(getregion(c, 2)), -999)
-        set!(getregion(c, 1), A₁)
-        set!(getregion(c, 2), A₂)
-        set!(getregion(c_swapped, 1), A₂)
-        set!(getregion(c_swapped, 2), A₁)
-        fill_halo_regions!(c)
-        fill_halo_regions!(c_swapped)
-        # Vertical BCs fill 1:Nz plus the adjacent bottom/top halo levels; compare all populated levels including horizontal halos
-        Hz = Oceananigans.Grids.halo_size(grid)[3]
-        populated_z = Hz:(Hz + Nz + 1)
-        @test Array(parent(getregion(c, 1)))[:, :, populated_z] == Array(parent(getregion(c_swapped, 2)))[:, :, populated_z]
-        @test Array(parent(getregion(c, 2)))[:, :, populated_z] == Array(parent(getregion(c_swapped, 1)))[:, :, populated_z]
-
-        fill_dependent_nodes!(c)
-        fill_dependent_nodes!(c_swapped)
-        @test Array(interior(getregion(c, 1))) == Array(interior(getregion(c_swapped, 2)))
-        @test Array(interior(getregion(c, 2))) == Array(interior(getregion(c_swapped, 1)))
-
-        u, v = XFaceField(grid), YFaceField(grid)
-        u_swapped, v_swapped = XFaceField(grid), YFaceField(grid)
-        set!(getregion(u, 1), A₁)
-        set!(getregion(v, 1), A₂)
-        set!(getregion(u, 2), A₂)
-        set!(getregion(v, 2), A₁)
-        set!(getregion(u_swapped, 1), A₂)
-        set!(getregion(v_swapped, 1), A₁)
-        set!(getregion(u_swapped, 2), A₁)
-        set!(getregion(v_swapped, 2), A₂)
-        fill_halo_regions!((u, v))
-        fill_halo_regions!((u_swapped, v_swapped))
-        @test Array(parent(getregion(u, 1))) == Array(parent(getregion(u_swapped, 2)))
-        @test Array(parent(getregion(u, 2))) == Array(parent(getregion(u_swapped, 1)))
-        @test Array(parent(getregion(v, 1))) == Array(parent(getregion(v_swapped, 2)))
-        @test Array(parent(getregion(v, 2))) == Array(parent(getregion(v_swapped, 1)))
-
-        fill_dependent_nodes!((u, v))
-        fill_dependent_nodes!((u_swapped, v_swapped))
-        @test Array(interior(getregion(u, 1))) == Array(interior(getregion(u_swapped, 2)))
-        @test Array(interior(getregion(u, 2))) == Array(interior(getregion(u_swapped, 1)))
-        @test Array(interior(getregion(v, 1))) == Array(interior(getregion(v_swapped, 2)))
-        @test Array(interior(getregion(v, 2))) == Array(interior(getregion(v_swapped, 1)))
-    end
-
     @testset "Scalar halo fills" begin
         errors = [scalar_halo_error(YinYangGrid(arch; size=(3Nφ, Nφ, 1), z=(-1, 0)), Center(), Center())
                   for Nφ in (16, 32)]
@@ -184,6 +131,21 @@ end
         end
     end
 
+    @testset "Halo fill allocations" begin
+        if arch isa CPU
+            # Halo fills allocate no arrays that grow with the number of levels
+            allocations = map((2, 32)) do Nz
+                tall_grid = YinYangGrid(arch; size=(48, 16, Nz), z=(-1, 0))
+                c, u, v = CenterField(tall_grid), XFaceField(tall_grid), YFaceField(tall_grid)
+                uv = (u, v)
+                fill_halo_regions!(c)
+                fill_halo_regions!(uv)
+                return (@allocated(fill_halo_regions!(c)), @allocated(fill_halo_regions!(uv)))
+            end
+            @test all(allocations[2] .< allocations[1] .+ 4096)
+        end
+    end
+
     @testset "Vector halo fills" begin
         @test vector_halo_error(grid, solid_body_velocity) < 1e-5
         @test vector_halo_error(grid, rossby_haurwitz_velocity) < 2e-3
@@ -203,8 +165,16 @@ end
         @test !isempty(receivers)
         @test all(weights[i, j] == 0 for (i, j) in receivers)
         @test all(weights[i, j] > 0 for j in 1:Ny, i in 1:Nx if !((i, j) in receivers))
-        received = Set(receivers)
-        @test !any((i₀ + a, j₀ + b) in received for (i₀, j₀) in zip(table.donors.i, table.donors.j), a in 0:3, b in 0:3)
+        # No table reads a node that the donor panel receives, at the donor's location
+        for (name, donor) in ((:center_center, :center_center), (:face_center, :face_center),
+                              (:center_face, :center_face), (:face_face, :face_face),
+                              (:face_center_from_center_face, :center_face),
+                              (:center_face_from_face_center, :face_center))
+            donors = on_architecture(CPU(), getproperty(interpolation, name)).donors
+            nodes = on_architecture(CPU(), getproperty(interpolation, donor)).receivers
+            dependent = Set(zip(nodes.i, nodes.j))
+            @test !any((i₀ + a, j₀ + b) in dependent for (i₀, j₀) in zip(donors.i, donors.j), a in 0:3, b in 0:3)
+        end
         @test all(1 .≤ table.donors.i .≤ Nx - 3) && all(1 .≤ table.donors.j .≤ Ny - 3)
 
         # Corrupted dependent nodes are restored to the interpolation error, which converges at fourth order

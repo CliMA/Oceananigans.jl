@@ -72,13 +72,22 @@ all_levels(data, field) = axes(data, 3)
 interior_levels(data, field) = 1:size(field, 3)
 
 # Interpolate the receivers of `interpolation` in each panel of `field`, at the vertical indices `levels(data, field)`,
-# from the interior of the other panel. Both panels are interpolated into scratch buffers before either is written,
-# so neither panel's donor reads depend on the other panel's writes.
+# from the interior of the other panel.
 function interpolate_receivers!(field, interpolation, levels, write_mode)
     grid = field.grid
     loc = instantiated_location(field)
     table = interpolation_table(interpolation, loc[1], loc[2])
     length(table) == 0 && return nothing
+
+    if !buffers_receivers(architecture(grid))
+        for r in 1:2
+            data = getregion(field.data, r)
+            panel = getregion(grid, r)
+            launch_yin_yang_interpolation!(panel, levels(data, field), table, _interpolate_yin_yang_scalar!,
+                                           data, getregion(field.data, 3 - r), getregion(grid, 3 - r), loc, table)
+        end
+        return nothing
+    end
 
     buffers = ntuple(2) do r
         donor = 3 - r
@@ -99,6 +108,10 @@ function interpolate_receivers!(field, interpolation, levels, write_mode)
     end
     return nothing
 end
+
+# A tracing compiler cannot tell that one panel's donors are disjoint from the other's receivers: it needs both panels
+# interpolated into scratch buffers before either is written. Elsewhere, the buffers would only be allocations.
+buffers_receivers(arch) = child_architecture(arch) isa ReactantState
 
 # Interpolate the receivers of `table` at the vertical indices `ks` with `kernel!` on `grid`
 function launch_yin_yang_interpolation!(grid, ks, table, kernel!, args::Vararg{Any, N}) where N
@@ -270,13 +283,25 @@ function fill_dependent_nodes!((u, v)::Tuple{YinYangXComponent, YinYangYComponen
     return nothing
 end
 
-# Each component is interpolated from both donor components, at its own location and at the other's.
-# Both components on both panels are interpolated into scratch buffers before any panel is written.
+# Each component is interpolated from both donor components, at its own location and at the other's
 function interpolate_receivers!((u, v)::Tuple, interpolation, levels, write_mode)
     grid = u.grid
     ℓu, ℓv = horizontal_location(u), horizontal_location(v)
     table(ℓ, ℓ′) = interpolation_table(interpolation, ℓ..., ℓ′...)
     uu, uv, vu, vv = table(ℓu, ℓu), table(ℓu, ℓv), table(ℓv, ℓu), table(ℓv, ℓv)
+
+    if !buffers_receivers(architecture(grid))
+        for r in 1:2
+            uʳ, vʳ = getregion(u.data, r), getregion(v.data, r)
+            uᵈ, vᵈ = getregion(u.data, 3 - r), getregion(v.data, 3 - r)
+            panel = getregion(grid, r)
+            launch_yin_yang_interpolation!(panel, levels(uʳ, u), uu, _interpolate_yin_yang_vector_component!,
+                                           uʳ, uᵈ, vᵈ, panel, instantiated_location(u), (uu, uv), Val(1))
+            launch_yin_yang_interpolation!(panel, levels(vʳ, v), vv, _interpolate_yin_yang_vector_component!,
+                                           vʳ, uᵈ, vᵈ, panel, instantiated_location(v), (vu, vv), Val(2))
+        end
+        return nothing
+    end
 
     buffers = ntuple(2) do r
         uʳ, vʳ = getregion(u.data, r), getregion(v.data, r)

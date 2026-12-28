@@ -12,7 +12,8 @@ using KernelAbstractions: @kernel, @index
 using OffsetArrays: OffsetArrays, AbstractOffsetArray
 
 using Oceananigans: Oceananigans
-using Oceananigans.Architectures: AbstractArchitecture, AbstractSerialArchitecture, CPU, GPU, architecture, device
+using Oceananigans.Architectures: AbstractArchitecture, AbstractSerialArchitecture, CPU, GPU, ReactantState,
+                                  architecture, child_architecture, device
 using Oceananigans.BoundaryConditions: BoundaryConditions, East, North, South, SouthAndNorth, West, WestAndEast,
                                        fill_halo_regions!
 using Oceananigans.DistributedComputations: DistributedComputations, insert_connected_topology
