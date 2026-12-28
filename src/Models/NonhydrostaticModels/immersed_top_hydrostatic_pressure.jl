@@ -7,10 +7,10 @@ using Oceananigans.Operators: σⁿ
 ##### Hydrostatic pressure beneath an immersed top, integrated downward from the top
 #####
 
-update_hydrostatic_pressure!(pHY′, arch, ibg::GFBTIBG, buoyancy, tracers, top_pressure; parameters = surface_kernel_parameters(ibg)) =
+update_hydrostatic_pressure!(pHY′, arch, ibg::GFBTIBG, buoyancy, tracers, top_pressure; parameters = horizontally_extended_surface_kernel_parameters(ibg)) =
     launch!(arch, ibg, parameters, _update_immersed_top_hydrostatic_pressure!, pHY′, ibg, buoyancy, tracers, top_pressure)
 
-update_hydrostatic_pressure!(pHY′, arch, ibg::PCBTIBG, buoyancy, tracers, top_pressure; parameters = surface_kernel_parameters(ibg)) =
+update_hydrostatic_pressure!(pHY′, arch, ibg::PCBTIBG, buoyancy, tracers, top_pressure; parameters = horizontally_extended_surface_kernel_parameters(ibg)) =
     launch!(arch, ibg, parameters, _update_immersed_top_hydrostatic_pressure!, pHY′, ibg, buoyancy, tracers, top_pressure)
 
 update_hydrostatic_pressure!(::Nothing, arch, ::GFBTIBG, args...; kw...) = nothing
