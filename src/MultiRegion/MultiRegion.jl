@@ -74,5 +74,7 @@ include("yin_yang_conservation_fixers.jl")
 include("multi_region_output_writers.jl")
 include("cubed_sphere_corner_vorticity.jl")
 export CubedSphereCornerVorticity, update_corner_vorticity!
+include("cubed_sphere_covariant_operators.jl")
+include("cubed_sphere_covariant_shallow_water.jl")
 
 end #module
