@@ -1,5 +1,5 @@
 using Oceananigans.AbstractOperations: ConditionalOperation, evaluate_condition, validate_condition
-using Oceananigans.Fields: AbstractField, OneField
+using Oceananigans.Fields: AbstractField, OneField, condition_operand, conditional_length
 
 #####
 ##### Reduction operations involving tripolar grids exclude the repeated row at the top
@@ -61,9 +61,9 @@ ITG = ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:TripolarGrid}
 const TF = Union{<:AbstractField{<:Any, <:Any, <:Any, <:TripolarGridOfSomeKind},
                  <:AbstractField{<:Any, <:Any, <:Any, <:ITG}}
 
-@inline Fields.conditional_length(c::TF) = sum(conditional_one(c, 0))
-@inline Fields.conditional_length(c::TF, dims::Int) = sum(conditional_one(c, 0); dims)
-@inline Fields.conditional_length(c::TF, dims::Tuple) = sum(conditional_one(c, 0); dims)
+@inline Fields.conditional_length(c::TF) = conditional_length(condition_operand(identity, c, nothing, 0))
+@inline Fields.conditional_length(c::TF, dims::Int) = conditional_length(condition_operand(identity, c, nothing, 0), dims)
+@inline Fields.conditional_length(c::TF, dims::Tuple) = conditional_length(condition_operand(identity, c, nothing, 0), dims)
 
 @inline tripolar_condition_operand(func, op, condition, mask) =
     ConditionalOperation(op; func, condition=PrognosticTripolarCells(condition), mask)

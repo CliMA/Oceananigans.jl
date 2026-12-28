@@ -289,33 +289,10 @@ function Fields.dot!(r, u::DistributedAbstractField, v::DistributedAbstractField
     return r
 end
 
-@inline function _mean(f, c::DistributedAbstractField, ::Colon; condition=nothing, mask=0)
-    operand = condition_operand(f, c, condition, mask)
-
-    global_sum = sum(operand)
-    global_length = conditional_length(operand)
-
-    return global_sum / global_length
-end
-
-@inline function _mean(f, c::DistributedAbstractField, dims; condition=nothing, mask=0)
-    operand = condition_operand(f, c, condition, mask)
-    r = sum(operand; dims)
-    L = conditional_length(operand, dims)
-
-    if L isa Field
-        parent(r) ./= parent(L)
-    else
-        parent(r) ./= L
-    end
-
-    return r
-end
-
 @inline Statistics.mean(f::Function, c::DistributedAbstractField; condition=nothing, dims=:) =
-    _mean(f, c, dims; condition)
+    Statistics._mean(f, c, dims; condition)
 
 @inline Statistics.mean(f::Function, c::DistributedAbstractField, dims; condition=nothing, mask=0) =
-    _mean(f, c, dims; condition, mask)
+    Statistics._mean(f, c, dims; condition, mask)
 
-@inline Statistics.mean(c::DistributedAbstractField; condition=nothing, dims=:) = _mean(identity, c, dims; condition)
+@inline Statistics.mean(c::DistributedAbstractField; condition=nothing, dims=:) = Statistics._mean(identity, c, dims; condition)
