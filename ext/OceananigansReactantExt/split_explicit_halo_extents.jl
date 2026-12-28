@@ -15,7 +15,7 @@ using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.DistributedComputations: synchronize_communication!
 using Oceananigans.Fields: Field
-using Oceananigans.Grids: Center, Face, Flat, Open, TwoSided, column_depthᶜᶠᵃ, column_depthᶠᶜᵃ,
+using Oceananigans.Grids: Center, Face, Flat, Open, Periodic, TwoSided, column_depthᶜᶠᵃ, column_depthᶠᶜᵃ,
                           immersed_inactive_node, immersed_peripheral_node, surface_kernel_parameters, topology
 using Oceananigans.ImmersedBoundaries: ActiveInteriorIBG
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels, SplitExplicitFreeSurface,
@@ -84,14 +84,25 @@ end
 ##### Diagnostic vertical velocity: computed in the interior, and its halos filled for the closures
 #####
 
+# Filling the halos of `w` reproduces the values computed from continuity only in periodic directions.
+# On other sides the boundary conditions set the halos, and momentum advection on boundary faces reads them.
+periodic_or_flat(topology) = false
+periodic_or_flat(::Type{Periodic}) = true
+periodic_or_flat(::Type{Flat}) = true
+
+function computes_vertical_velocity_in_interior(grid)
+    Tx, Ty, _ = topology(grid)
+    return computes_velocities_in_interior(grid) && periodic_or_flat(Tx) && periodic_or_flat(Ty)
+end
+
 HydrostaticFreeSurfaceModels.vertical_velocity_kernel_parameters(grid::SerialOrShardedReactantGrid, vertical_coordinate) =
-    computes_velocities_in_interior(grid) ? :xy : surface_kernel_parameters(grid)
+    computes_vertical_velocity_in_interior(grid) ? :xy : surface_kernel_parameters(grid)
 
 HydrostaticFreeSurfaceModels.vertical_velocity_kernel_parameters(grid::SerialOrShardedReactantGrid, ::ZStarCoordinate) =
     surface_kernel_parameters(grid)
 
 function HydrostaticFreeSurfaceModels.fill_vertical_velocity_halos!(w, grid::SerialOrShardedReactantGrid, vertical_coordinate, model)
-    computes_velocities_in_interior(grid) && fill_halo_regions!(w, model.clock, fields(model); async=true)
+    computes_vertical_velocity_in_interior(grid) && fill_halo_regions!(w, model.clock, fields(model); async=true)
     return nothing
 end
 
