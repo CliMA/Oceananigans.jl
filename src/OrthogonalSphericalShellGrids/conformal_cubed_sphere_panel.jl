@@ -8,13 +8,14 @@ using Oceananigans.ImmersedBoundaries: AbstractGridFittedBottom
 using Oceananigans.Operators: Δx_qᶠᶜᶜ, Δy_qᶜᶠᶜ, δxᶠᶠᶜ, δyᶠᶠᶜ
 using OffsetArrays: OffsetArrays, OffsetArray, AbstractOffsetArray
 
-struct CubedSphereConformalMapping{Rotation, Fξ, Fη, Cξ, Cη, C}
+struct CubedSphereConformalMapping{Rotation, Fξ, Fη, Cξ, Cη, C, V}
     rotation :: Rotation
     ξᶠᵃᵃ :: Fξ
     ηᵃᶠᵃ :: Fη
     ξᶜᵃᵃ :: Cξ
     ηᵃᶜᵃ :: Cη
     corner_cosines :: C # see `compute_corner_cosines!`
+    corner_vorticity_correction :: V # circulation added by `Γᶠᶠᶜ`, zero unless `update_corner_vorticity!` is called
 
     CubedSphereConformalMapping(
         rotation::Rotation,
@@ -22,8 +23,9 @@ struct CubedSphereConformalMapping{Rotation, Fξ, Fη, Cξ, Cη, C}
         ηᵃᶠᵃ::Fη,
         ξᶜᵃᵃ::Cξ,
         ηᵃᶜᵃ::Cη,
-        corner_cosines::C = nothing
-    ) where {Rotation, Fξ, Fη, Cξ, Cη, C} = new{Rotation, Fξ, Fη, Cξ, Cη, C}(rotation, ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ, corner_cosines)
+        corner_cosines::C = nothing,
+        corner_vorticity_correction::V = nothing
+    ) where {Rotation, Fξ, Fη, Cξ, Cη, C, V} = new{Rotation, Fξ, Fη, Cξ, Cη, C, V}(rotation, ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ, corner_cosines, corner_vorticity_correction)
 end
 
 """
@@ -48,7 +50,8 @@ function Architectures.on_architecture(architecture, conformal_mapping::CubedSph
         on_architecture(architecture, conformal_mapping.ηᵃᶠᵃ),
         on_architecture(architecture, conformal_mapping.ξᶜᵃᵃ),
         on_architecture(architecture, conformal_mapping.ηᵃᶜᵃ),
-        on_architecture(architecture, conformal_mapping.corner_cosines)
+        on_architecture(architecture, conformal_mapping.corner_cosines),
+        on_architecture(architecture, conformal_mapping.corner_vorticity_correction)
     )
 end
 
@@ -59,7 +62,8 @@ function Adapt.adapt_structure(to, conformal_mapping::CubedSphereConformalMappin
         adapt(to, conformal_mapping.ηᵃᶠᵃ),
         adapt(to, conformal_mapping.ξᶜᵃᵃ),
         adapt(to, conformal_mapping.ηᵃᶜᵃ),
-        adapt(to, conformal_mapping.corner_cosines))
+        adapt(to, conformal_mapping.corner_cosines),
+        adapt(to, conformal_mapping.corner_vorticity_correction))
 end
 
 # Zeros (orthogonal faces) until `compute_corner_cosines!` is called on the finished grid
@@ -205,7 +209,8 @@ function ConformalCubedSpherePanelGrid(filepath::AbstractString, architecture = 
     Lz, z  = generate_coordinate(FT, topology, (Nξ, Nη, Nz), halo, z,  :z, 3, architecture)
 
     corner_cosines = allocate_corner_cosines(FT, Nξ, Nη, Hx, Hy)
-    conformal_mapping = CubedSphereConformalMapping(rotation, ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ, corner_cosines)
+    vorticity_correction = OffsetArray(zeros(FT, Nξ + 2Hx, Nη + 2Hy, Nz), -Hx, -Hy, 0)
+    conformal_mapping = CubedSphereConformalMapping(rotation, ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ, corner_cosines, vorticity_correction)
     conformal_mapping = on_architecture(architecture, conformal_mapping)
 
     grid = OrthogonalSphericalShellGrid{TX, TY, TZ}(architecture, Nξ, Nη, Nz, Hx, Hy, Hz, Lz,
@@ -762,7 +767,8 @@ function ConformalCubedSpherePanelGrid(architecture::AbstractArchitecture = CPU(
                      Azᶜᶜᵃ, Azᶠᶜᵃ, Azᶜᶠᵃ, Azᶠᶠᵃ)
 
     corner_cosines = allocate_corner_cosines(FT, Nξ, Nη, Hx, Hy)
-    conformal_mapping = CubedSphereConformalMapping(rotation, ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ, corner_cosines)
+    vorticity_correction = OffsetArray(zeros(FT, Nξ + 2Hx, Nη + 2Hy, Nz), -Hx, -Hy, 0)
+    conformal_mapping = CubedSphereConformalMapping(rotation, ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ, corner_cosines, vorticity_correction)
 
     # Now we can create the grid.
 
@@ -949,5 +955,10 @@ The vertical circulation associated with horizontal velocities ``u`` and ``v`` o
                       δxᶠᶠᶜ(ip, jp, k, grid, Δy_qᶜᶠᶜ, v) - δyᶠᶠᶜ(ip, jp, k, grid, Δx_qᶠᶜᶜ, u)
                      )
               )
-    return Γ
+    return Γ + corner_vorticity_correction(i, j, k, grid)
+end
+
+@inline function corner_vorticity_correction(i, j, k, grid)
+    stored = grid.conformal_mapping.corner_vorticity_correction
+    return @inbounds stored[i, j, clamp(k, 1, size(stored, 3))]
 end
