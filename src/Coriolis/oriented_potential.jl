@@ -31,9 +31,20 @@ $(SIGNATURES)
 Energy-conserving Coriolis scheme for the C grid that also rotates grid-scale velocities.
 
 On the C grid, the Coriolis term at a velocity point uses the average of the four surrounding values of the other velocity
-component, as in `EnergyConserving`. This average vanishes for velocities that alternate in sign from cell to cell, which
-therefore feel no Coriolis force. `OrientedPotential` adds to the four-point averages `v̄` and `ū` the gradient of a
-Coriolis pressure `Π` and the rotated gradient of a Coriolis streamfunction `Ψ`:
+component, as in `EnergyConserving`. This average vanishes for velocities that alternate in sign from cell to cell:
+`v = (-1)ⁱ`, `u = (-1)ʲ`, and the checkerboard `(-1)ⁱ⁺ʲ` of either component. These null modes feel no Coriolis force at any
+resolution. Those without divergence do not change the pressure either, so that in the linear equations they
+remain steady without a pressure gradient that balances them.
+
+In the continuous equations, a nondivergent velocity with horizontal wavenumber `κ` and no initial pressure anomaly adjusts to
+geostrophic balance: a fraction `κ²R² / (1 + κ²R²)` of it remains, balanced by pressure, and the rest oscillates as inertia-gravity
+waves. Here `R` is the deformation radius of the vertical mode of the velocity, about `N H / (n π |f|)` for mode `n ≥ 1` in a
+depth `H` with uniform stratification `N`. There is therefore no single deformation radius to resolve: at the grid scale,
+`κ = π / Δ`, the steady null modes are nearly correct for vertical modes with `R` much larger than the spacing `Δ`, and
+spurious for those with `R` smaller than about `Δ / π`.
+
+`OrientedPotential` adds to the four-point averages `v̄` and `ū` the gradient of a Coriolis pressure `Π` and the rotated
+gradient of a Coriolis streamfunction `Ψ`:
 
     x-component:  - f v̄ - (∂x Π - ∂y Ψ)
     y-component:  + f ū - (∂y Π + ∂x Ψ)
@@ -44,9 +55,21 @@ The weights are built from third differences, `(1, -3, 3, -1)`, so that the pote
 mostly at the grid scale. Both potentials use the same weights with opposite signs, so that together they do no work. The scheme
 is also consistent with the potential vorticity (Silvestri et al., 2026).
 
+On a uniform grid with square cells and constant `f`, the Coriolis term rotates the null modes at `f`, and all other waves at
+no more than `f` and, with `:complete_weights`, no less than `0.61f`. The difference from the four-point average decreases as
+`(Δ / λ)⁵` for a wavelength `λ` much longer than `Δ`. The scheme does not depend on the deformation radius: it acts on
+grid-scale velocities in every simulation.
+
 A third difference changes sign when its direction is reversed, so the weights need an orientation: a pair of signs `(ςˣ, ςʸ)` in
-each column, given by the direction of the thermal-wind shear between the surface and the bottom. The orientation follows the
-shear as the flow evolves: new signs are computed on a `schedule`, and the orientation relaxes towards them.
+each column, given by the direction of the thermal-wind shear between the surface and the bottom. In a single layer with
+constant `f`, the orientation does not change the frequency of the waves. In a stratified flow with vertical shear, the
+oriented potentials change the energy that balanced grid-scale waves exchange with the mean flow, and the orientation sets the
+sign of this change. With the signs used here and a shear of uniform direction, the change is a loss for waves whose amplitude
+increases towards the surface, and a gain for waves whose amplitude increases towards the bottom. The signs are the same at
+all depths, so that over a flat bottom the Coriolis term does not exchange energy between vertical modes.
+
+The orientation follows the shear as the flow evolves: new signs are computed on a `schedule`, and the orientation relaxes
+towards them.
 
 Keyword arguments
 =================
