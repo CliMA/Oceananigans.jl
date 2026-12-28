@@ -37,7 +37,8 @@ function TimeSteppers.ssp_substep!(model::HydrostaticFreeSurfaceModel, Δt, a, b
     stage_Δt = ssp_stage_fractions(timestepper.coefficients)[model.clock.stage] * Δt
 
     @apply_regionally begin
-        update_transport_velocities!(model.transport_velocities, model.velocities, free_surface)
+        narrow = narrow_split_explicit_transport(model.grid, free_surface, model)
+        update_transport_velocities!(model.transport_velocities, model.velocities, free_surface, narrow=narrow)
         compute_momentum_flux_bcs!(model)
         ssp_euler_substep_velocities!(model.velocities, model, Δt)
     end
@@ -53,14 +54,15 @@ function TimeSteppers.ssp_substep!(model::HydrostaticFreeSurfaceModel, Δt, a, b
     end
 
     u, v, _ = model.velocities
-    fill_halo_regions!((u, v), model.clock, fields(model); async=true)
+    defer_halos = defer_velocity_halo_fill(grid, free_surface)
+    !defer_halos && fill_halo_regions!((u, v), model.clock, fields(model); async=true)
 
     @apply_regionally compute_tracer_tendencies!(model)
     execute_tracer_tendency_callbacks!(model, callbacks)
 
     @apply_regionally begin
         rk_substep_grid!(grid, model, model.vertical_coordinate, Δt)
-        correct_barotropic_mode!(model, Δt)
+        correct_barotropic_mode!(model, Δt, interior_only=defer_halos)
 
         # The open boundary conditions are treated with a Backward Euler each stage, not an SSP treatment
         step_boundary_conditions!((u, v), model.clock, fields(model), stage_Δt)
@@ -68,6 +70,8 @@ function TimeSteppers.ssp_substep!(model::HydrostaticFreeSurfaceModel, Δt, a, b
         ssp_substep_tracers!(model.tracers, model, Δt, a, b)
         step_boundary_conditions!(model.tracers, model.clock, fields(model), stage_Δt)
     end
+
+    defer_halos && fill_halo_regions!((u, v), model.clock, fields(model); async=true)
 
     return nothing
 end

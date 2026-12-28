@@ -37,7 +37,8 @@ function hydrostatic_ab2_step!(model, free_surface, grid, Δt, callbacks)
     χ  = convert(FT, model.timestepper.χ)
 
     @apply_regionally begin
-        update_transport_velocities!(model.transport_velocities, model.velocities, model.free_surface)
+        narrow = narrow_split_explicit_transport(model.grid, model.free_surface, model)
+        update_transport_velocities!(model.transport_velocities, model.velocities, model.free_surface, narrow=narrow)
 
         compute_momentum_flux_bcs!(model)
         ab2_step_velocities!(model.velocities, model, Δt, χ)
@@ -50,9 +51,12 @@ function hydrostatic_ab2_step!(model, free_surface, grid, Δt, callbacks)
 
     @apply_regionally compute_transport_velocities!(model, model.free_surface)
 
-    # Mask and fill velocity halos
+    # Mask and fill velocity halos. On Reactant with SplitExplicitFreeSurface, defer the
+    # velocity halo fill until after barotropic correction so the corrector runs only on
+    # the interior and XLA can hoist/shrink the trailing velocity halo wrap.
     u, v, _ = model.velocities
-    fill_halo_regions!((u, v), model.clock, fields(model); async=true)
+    defer_halos = defer_velocity_halo_fill(grid, free_surface)
+    !defer_halos && fill_halo_regions!((u, v), model.clock, fields(model); async=true)
 
     # Computing tracer tendencies
     @apply_regionally compute_tracer_tendencies!(model)
@@ -63,7 +67,7 @@ function hydrostatic_ab2_step!(model, free_surface, grid, Δt, callbacks)
         ab2_step_grid!(model.grid, model, model.vertical_coordinate, Δt, χ)
 
         # Correct the barotropic mode and advance tracers
-        correct_barotropic_mode!(model, Δt)
+        correct_barotropic_mode!(model, Δt, interior_only=defer_halos)
 
         # Open boundaries see the corrected velocity, which the interior keeps
         step_boundary_conditions!((u, v), model.clock, fields(model), Δt)
@@ -72,6 +76,8 @@ function hydrostatic_ab2_step!(model, free_surface, grid, Δt, callbacks)
         correct_radiating_boundary_columns!(model, free_surface)
         ab2_step_tracers!(model.tracers, model, Δt, χ)
     end
+
+    defer_halos && fill_halo_regions!((u, v), model.clock, fields(model); async=true)
 
     return nothing
 end

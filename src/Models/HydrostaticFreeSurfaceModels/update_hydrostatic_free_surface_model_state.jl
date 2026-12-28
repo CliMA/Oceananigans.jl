@@ -15,6 +15,9 @@ using Oceananigans.TurbulenceClosures: compute_closure_fields!, step_closure_pro
 
 compute_auxiliary_fields!(auxiliary_fields) = Tuple(compute!(a) for a in auxiliary_fields)
 
+@inline reactant_vertical_velocity_kernel_parameters(grid) = :xy
+@inline reactant_vertical_velocity_kernel_parameters(grid::ActiveInteriorIBG) = surface_kernel_parameters(grid)
+
 # Note: see single_column_model_mode.jl for a "reduced" version of update_state! for
 # single column models.
 
@@ -61,14 +64,32 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
     fill_halo_regions!(tracers, model.clock, fields(model); async=true)
 
     # Compute diagnostic quantities
-    @apply_regionally begin
-        surface_params = surface_kernel_parameters(grid)
-        volume_params = volume_kernel_parameters(grid)
-        κ_params = horizontally_extended_interior_kernel_parameters(grid)
-        compute_buoyancy_gradients!(model.buoyancy, grid, tracers, parameters=volume_params)
-        update_vertical_velocities!(model.velocities, vertical_coordinate, grid, model, parameters=surface_params)
-        update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers, model.pressure.top_pressure, parameters=surface_params)
-        compute_closure_fields!(model.closure_fields, model.closure, model, parameters=κ_params)
+    if child_architecture(arch) isa ReactantState && !(vertical_coordinate isa ZStarCoordinate)
+        @apply_regionally begin
+            surface_params = surface_kernel_parameters(grid)
+            volume_params = volume_kernel_parameters(grid)
+            w_params = reactant_vertical_velocity_kernel_parameters(grid)
+            compute_buoyancy_gradients!(model.buoyancy, grid, tracers, parameters=volume_params)
+            update_vertical_velocities!(model.velocities, vertical_coordinate, grid, model, parameters=w_params)
+            update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers, model.pressure.top_pressure, parameters=surface_params)
+        end
+
+        fill_halo_regions!(model.velocities.w, model.clock, fields(model); async=true)
+
+        @apply_regionally begin
+            κ_params = horizontally_extended_interior_kernel_parameters(grid)
+            compute_closure_fields!(model.closure_fields, model.closure, model, parameters=κ_params)
+        end
+    else
+        @apply_regionally begin
+            surface_params = surface_kernel_parameters(grid)
+            volume_params = volume_kernel_parameters(grid)
+            κ_params = horizontally_extended_interior_kernel_parameters(grid)
+            compute_buoyancy_gradients!(model.buoyancy, grid, tracers, parameters=volume_params)
+            update_vertical_velocities!(model.velocities, vertical_coordinate, grid, model, parameters=surface_params)
+            update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers, model.pressure.top_pressure, parameters=surface_params)
+            compute_closure_fields!(model.closure_fields, model.closure, model, parameters=κ_params)
+        end
     end
 
     # Fill only local halos for diagnostic quantities since the parameters used
