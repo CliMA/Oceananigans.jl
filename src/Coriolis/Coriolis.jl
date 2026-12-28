@@ -35,6 +35,7 @@ const center = Center()
 
 include("no_rotation.jl")
 include("coriolis_schemes.jl")
+include("cubed_sphere_panel_endpoints.jl")
 include("f_plane.jl")
 include("constant_cartesian_coriolis.jl")
 include("beta_plane.jl")
