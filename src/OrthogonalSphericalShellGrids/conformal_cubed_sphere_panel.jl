@@ -8,20 +8,23 @@ using Oceananigans.ImmersedBoundaries: AbstractGridFittedBottom
 using Oceananigans.Operators: Δx_qᶠᶜᶜ, Δy_qᶜᶠᶜ, δxᶠᶠᶜ, δyᶠᶠᶜ
 using OffsetArrays: OffsetArrays, AbstractOffsetArray
 
-struct CubedSphereConformalMapping{Rotation, Fξ, Fη, Cξ, Cη}
+struct CubedSphereConformalMapping{Rotation, Fξ, Fη, Cξ, Cη, O}
     rotation :: Rotation
     ξᶠᵃᵃ :: Fξ
     ηᵃᶠᵃ :: Fη
     ξᶜᵃᵃ :: Cξ
     ηᵃᶜᵃ :: Cη
+    orthogonalization :: O   # `nothing` (the conformal grid) or `Circumcentric()`
 
     CubedSphereConformalMapping(
         rotation::Rotation,
         ξᶠᵃᵃ::Fξ,
         ηᵃᶠᵃ::Fη,
         ξᶜᵃᵃ::Cξ,
-        ηᵃᶜᵃ::Cη
-    ) where {Rotation, Fξ, Fη, Cξ, Cη} = new{Rotation, Fξ, Fη, Cξ, Cη}(rotation, ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ)
+        ηᵃᶜᵃ::Cη,
+        orthogonalization::O = nothing
+    ) where {Rotation, Fξ, Fη, Cξ, Cη, O} =
+        new{Rotation, Fξ, Fη, Cξ, Cη, O}(rotation, ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ, orthogonalization)
 end
 
 """
@@ -45,7 +48,8 @@ function Architectures.on_architecture(architecture, conformal_mapping::CubedSph
         on_architecture(architecture, conformal_mapping.ξᶠᵃᵃ),
         on_architecture(architecture, conformal_mapping.ηᵃᶠᵃ),
         on_architecture(architecture, conformal_mapping.ξᶜᵃᵃ),
-        on_architecture(architecture, conformal_mapping.ηᵃᶜᵃ)
+        on_architecture(architecture, conformal_mapping.ηᵃᶜᵃ),
+        conformal_mapping.orthogonalization
     )
 end
 
@@ -55,7 +59,8 @@ function Adapt.adapt_structure(to, conformal_mapping::CubedSphereConformalMappin
         adapt(to, conformal_mapping.ξᶠᵃᵃ),
         adapt(to, conformal_mapping.ηᵃᶠᵃ),
         adapt(to, conformal_mapping.ξᶜᵃᵃ),
-        adapt(to, conformal_mapping.ηᵃᶜᵃ))
+        adapt(to, conformal_mapping.ηᵃᶜᵃ),
+        conformal_mapping.orthogonalization)
 end
 
 const ConformalCubedSpherePanelGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} =
@@ -69,6 +74,55 @@ const XFlatAGFIBConformalCubedSpherePanelGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF
     ImmersedBoundaryGrid{<:Any, <:Flat, <:Any, <:Any, <:ConformalCubedSpherePanelGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch}, <:AbstractGridFittedBottom}
 const YFlatAGFIBConformalCubedSpherePanelGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} =
     ImmersedBoundaryGrid{<:Any, <:Any, <:Flat, <:Any, <:ConformalCubedSpherePanelGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch}, <:AbstractGridFittedBottom}
+
+const CircumcentricMapping = CubedSphereConformalMapping{<:Any, <:Any, <:Any, <:Any, <:Any, <:Circumcentric}
+
+"""A panel of a cubed sphere grid built with `orthogonalization = Circumcentric()`."""
+const CircumcentricCubedSpherePanelGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} =
+    OrthogonalSphericalShellGrid{FT, TX, TY, TZ, CZ, <:CircumcentricMapping, CC, FC, CF, FF, Arch}
+const CircumcentricCubedSpherePanelGridOfSomeKind{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} =
+    Union{CircumcentricCubedSpherePanelGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch},
+          ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:CircumcentricCubedSpherePanelGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch}}}
+
+orthogonalization(grid::ConformalCubedSpherePanelGrid) = grid.conformal_mapping.orthogonalization
+orthogonalization(grid::ImmersedBoundaryGrid) = orthogonalization(grid.underlying_grid)
+
+const cube_coordinate_names = (:λᶜᶜᵃ, :λᶠᶜᵃ, :λᶜᶠᵃ, :λᶠᶠᵃ, :φᶜᶜᵃ, :φᶠᶜᵃ, :φᶜᶠᵃ, :φᶠᶠᵃ)
+const cube_metric_names = (:Δxᶜᶜᵃ, :Δxᶠᶜᵃ, :Δxᶜᶠᵃ, :Δxᶠᶠᵃ, :Δyᶜᶜᵃ, :Δyᶠᶜᵃ, :Δyᶜᶠᵃ, :Δyᶠᶠᵃ,
+                           :Azᶜᶜᵃ, :Azᶠᶜᵃ, :Azᶜᶠᵃ, :Azᶠᶠᵃ)
+
+# Number of points along x and y that a panel owns plus, for `Face`, the one it shares
+function owned_size(name, N)
+    ℓx, ℓy = collect(string(name))[end-2], collect(string(name))[end-1]
+    return (ℓx == 'ᶠ' ? N+1 : N), (ℓy == 'ᶠ' ? N+1 : N)
+end
+
+# Overwrite the coordinates and metrics of a CPU panel on the points it owns (and shares) with `geometry`
+function set_panel_geometry!(grid, geometry)
+    for name in (cube_coordinate_names..., cube_metric_names...)
+        source = geometry[name]
+        destination = getproperty(grid, name)
+        for j in axes(source, 2), i in axes(source, 1)
+            @inbounds destination[i, j] = source[i, j]
+        end
+    end
+    return nothing
+end
+
+panel_geometry(grid) = NamedTuple(name => [getproperty(grid, name)[i, j] for i in 1:owned_size(name, grid.Nx)[1],
+                                                                          j in 1:owned_size(name, grid.Ny)[2]]
+                                  for name in (cube_coordinate_names..., cube_metric_names...))
+
+# The same grid (sharing arrays) with another orthogonalization recorded in its mapping
+function with_orthogonalization(grid::ConformalCubedSpherePanelGrid{FT, TX, TY, TZ}, method) where {FT, TX, TY, TZ}
+    m = grid.conformal_mapping
+    mapping = CubedSphereConformalMapping(m.rotation, m.ξᶠᵃᵃ, m.ηᵃᶠᵃ, m.ξᶜᵃᵃ, m.ηᵃᶜᵃ, method)
+    arrays = map(name -> getproperty(grid, name), (cube_coordinate_names..., :z, cube_metric_names...))
+
+    return OrthogonalSphericalShellGrid{TX, TY, TZ}(grid.architecture, grid.Nx, grid.Ny, grid.Nz,
+                                                     grid.Hx, grid.Hy, grid.Hz, grid.Lz,
+                                                     arrays..., grid.radius, mapping)
+end
 
 # architecture = CPU() by default, assuming that a DataType positional arg is specifying the floating point type.
 ConformalCubedSpherePanelGrid(FT::DataType; kwargs...) = ConformalCubedSpherePanelGrid(CPU(), FT; kwargs...)
@@ -93,6 +147,10 @@ function ConformalCubedSpherePanelGrid(filepath::AbstractString, architecture = 
     ## Read everything from the file except the z-coordinates.
 
     file = jldopen(filepath, "r")["panel$panel"]
+
+    haskey(file, "halo") && Tuple(file["halo"])[1:2] != Tuple(halo)[1:2] &&
+        throw(ArgumentError("$filepath holds halos of size $(file["halo"]); pass `panel_halo` accordingly"))
+    method = haskey(file, "orthogonalization") ? file["orthogonalization"] : nothing
 
     Nξ, Nη = size(file["λᶠᶠᵃ"])
     Hξ, Hη = halo[1], halo[2]
@@ -150,15 +208,23 @@ function ConformalCubedSpherePanelGrid(filepath::AbstractString, architecture = 
     Tyᶠᶜ = total_length(loc_fc[2](), topology[2](), N[2], H[2])
     Tyᶜᶠ = total_length(loc_cf[2](), topology[2](), N[2], H[2])
 
-    λᶠᶜᵃ = offset_data(zeros(architecture, FT, Txᶠᶜ, Tyᶠᶜ), loc_fc, topology[1:2], N[1:2], H[1:2])
-    λᶜᶠᵃ = offset_data(zeros(architecture, FT, Txᶜᶠ, Tyᶜᶠ), loc_cf, topology[1:2], N[1:2], H[1:2])
-    φᶠᶜᵃ = offset_data(zeros(architecture, FT, Txᶠᶜ, Tyᶠᶜ), loc_fc, topology[1:2], N[1:2], H[1:2])
-    φᶜᶠᵃ = offset_data(zeros(architecture, FT, Txᶜᶠ, Tyᶜᶠ), loc_cf, topology[1:2], N[1:2], H[1:2])
+    # Files written by `save_cubed_sphere_grid` also hold the face points
+    if haskey(file, "λᶠᶜᵃ")
+        λᶠᶜᵃ = load_and_offset_cubed_sphere_data(file, FT, architecture, "λᶠᶜᵃ", loc_fc, topology, N, H)
+        λᶜᶠᵃ = load_and_offset_cubed_sphere_data(file, FT, architecture, "λᶜᶠᵃ", loc_cf, topology, N, H)
+        φᶠᶜᵃ = load_and_offset_cubed_sphere_data(file, FT, architecture, "φᶠᶜᵃ", loc_fc, topology, N, H)
+        φᶜᶠᵃ = load_and_offset_cubed_sphere_data(file, FT, architecture, "φᶜᶠᵃ", loc_cf, topology, N, H)
+    else
+        λᶠᶜᵃ = offset_data(zeros(architecture, FT, Txᶠᶜ, Tyᶠᶜ), loc_fc, topology[1:2], N[1:2], H[1:2])
+        λᶜᶠᵃ = offset_data(zeros(architecture, FT, Txᶜᶠ, Tyᶜᶠ), loc_cf, topology[1:2], N[1:2], H[1:2])
+        φᶠᶜᵃ = offset_data(zeros(architecture, FT, Txᶠᶜ, Tyᶠᶜ), loc_fc, topology[1:2], N[1:2], H[1:2])
+        φᶜᶠᵃ = offset_data(zeros(architecture, FT, Txᶜᶠ, Tyᶜᶠ), loc_cf, topology[1:2], N[1:2], H[1:2])
+    end
 
     ## The vertical coordinates can come out of the regular rectilinear grid!
     Lz, z  = generate_coordinate(FT, topology, (Nξ, Nη, Nz), halo, z,  :z, 3, architecture)
 
-    conformal_mapping = CubedSphereConformalMapping(rotation, ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ)
+    conformal_mapping = CubedSphereConformalMapping(rotation, ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ, method)
     conformal_mapping = on_architecture(architecture, conformal_mapping)
 
     return OrthogonalSphericalShellGrid{TX, TY, TZ}(architecture, Nξ, Nη, Nz, Hx, Hy, Hz, Lz,
@@ -749,6 +815,25 @@ function ConformalCubedSpherePanelGrid(architecture::AbstractArchitecture = CPU(
     return grid
 end
 
+# The circumcentric geometry couples the six panels, so it is not regenerated but copied
+function Grids.with_halo(new_halo, old_grid::CircumcentricCubedSpherePanelGrid; arch=architecture(old_grid), rotation=nothing)
+    cpu_grid = on_architecture(CPU(), old_grid)
+
+    new_grid = ConformalCubedSpherePanelGrid(CPU(), eltype(old_grid);
+                                             size = (old_grid.Nx, old_grid.Ny, old_grid.Nz),
+                                             z = cpu_face_constructor_z(old_grid),
+                                             topology = topology(old_grid),
+                                             radius = old_grid.radius,
+                                             halo = new_halo,
+                                             rotation,
+                                             provided_conformal_mapping = old_grid.conformal_mapping)
+
+    set_panel_geometry!(new_grid, panel_geometry(cpu_grid))
+    fill_metric_halo_regions!(new_grid)
+
+    return on_architecture(arch, with_orthogonalization(new_grid, orthogonalization(old_grid)))
+end
+
 #####
 ##### Support for simulations on conformal cubed sphere panel grids
 #####
@@ -863,13 +948,19 @@ $(TYPEDSIGNATURES)
 
 The vertical circulation associated with horizontal velocities ``u`` and ``v`` on a conformal cubed sphere grid
 """
+# The three-edge circulation around a cube vertex is divided by `Azᶠᶠᵃ`. On the conformal grid `Azᶠᶠᵃ` is four times
+# the corner kite, which is 4/3 of the area enclosed by the three edges; on the circumcentric grid it is that area.
+@inline cube_vertex_circulation_factor(grid::ConformalCubedSpherePanelGridOfSomeKind{FT}) where FT = convert(FT, 4/3)
+@inline cube_vertex_circulation_factor(grid::CircumcentricCubedSpherePanelGridOfSomeKind{FT}) where FT = one(FT)
+
 @inline function Operators.Γᶠᶠᶜ(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind{FT}, u, v) where FT
+    κ = cube_vertex_circulation_factor(grid)
     ip = max(2 - grid.Hx, i)
     jp = max(2 - grid.Hy, j)
     Γ = ifelse(on_south_west_corner(i, j, grid) | on_north_west_corner(i, j, grid),
-               convert(FT, 4/3) * (Δy_qᶜᶠᶜ(ip, jp, k, grid, v) - Δx_qᶠᶜᶜ(ip, jp, k, grid, u) + Δx_qᶠᶜᶜ(ip, jp-1, k, grid, u)),
+               κ * (Δy_qᶜᶠᶜ(ip, jp, k, grid, v) - Δx_qᶠᶜᶜ(ip, jp, k, grid, u) + Δx_qᶠᶜᶜ(ip, jp-1, k, grid, u)),
                ifelse(on_south_east_corner(i, j, grid) | on_north_east_corner(i, j, grid),
-                      convert(FT, 4/3) * (- Δy_qᶜᶠᶜ(ip-1, jp, k, grid, v) + Δx_qᶠᶜᶜ(ip, jp-1, k, grid, u) - Δx_qᶠᶜᶜ(ip, jp, k, grid, u)),
+                      κ * (- Δy_qᶜᶠᶜ(ip-1, jp, k, grid, v) + Δx_qᶠᶜᶜ(ip, jp-1, k, grid, u) - Δx_qᶠᶜᶜ(ip, jp, k, grid, u)),
                       δxᶠᶠᶜ(ip, jp, k, grid, Δy_qᶜᶠᶜ, v) - δyᶠᶠᶜ(ip, jp, k, grid, Δx_qᶠᶜᶜ, u)
                      )
               )
