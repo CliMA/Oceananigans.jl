@@ -1,9 +1,9 @@
 using Oceananigans.Grids: Bounded, Flat, halo_size, open_boundary_range, surface_kernel_parameters, topology, volume_kernel_parameters
 using Oceananigans.ImmersedBoundaries: ActiveInteriorIBG, immersed_inactive_node, immersed_peripheral_node
-using Oceananigans.Utils: KernelParameters
+using Oceananigans.Utils: KernelParameters, worksize
 
 @inline function barotropic_corrector_kernel_parameters(grid; include_vertical_halos::Bool = false)
-    Nx, Ny, Nz = size(grid)
+    Nx, Ny, Nz = worksize(grid)
     Hx, Hy, Hz = halo_size(grid)
     Tx, Ty, Tz = topology(grid)
 
@@ -20,8 +20,7 @@ using Oceananigans.Utils: KernelParameters
     return KernelParameters(ii, jj, kk)
 end
 
-@inline barotropic_corrector_kernel_parameters(grid::ActiveInteriorIBG; include_vertical_halos::Bool = false) =
-    volume_kernel_parameters(grid)
+@inline barotropic_corrector_kernel_parameters(grid::ActiveInteriorIBG; kw...) = volume_kernel_parameters(grid)
 
 # Kernels to compute the vertical integral of the velocities
 @kernel function _compute_barotropic_mode!(U̅, V̅, grid, u, v)
