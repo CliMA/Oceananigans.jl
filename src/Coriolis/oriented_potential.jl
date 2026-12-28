@@ -230,32 +230,28 @@ end
 ##### Oriented potentials Π and Ψ, computed every timestep
 #####
 
-# D₄ (1, -3, 3, -1), A₄ (1, 3, 3, 1) and E₄ (1, -1, -1, 1) at p = -2, -1, 0, 1
-@inline D₄(p) = ifelse( p == -2, 1, ifelse(p == -1, -3, ifelse(p == 0, 3, -1)))
-@inline A₄(p) = ifelse((p == -1) | (p == 0), 3, 1)
-@inline E₄(p) = ifelse((p == -1) | (p == 0), -1, 1)
+const D₄ = (1, -3,  3, -1)
+const A₄ = (1,  3,  3,  1)
+const E₄ = (1, -1, -1,  1)
 
-# Weight α^pq of the pair made of the center (i, j) and its corner (i + p + ½, j + q + ½)
-@inline α(i, j, w, p, q) =
-    @inbounds  D₄(p) * (A₄(q) * w.αx[i, j, 1] + E₄(q) * w.tαx[i, j, 1]) +
-               D₄(q) * (A₄(p) * w.αy[i, j, 1] + E₄(p) * w.tαy[i, j, 1]) -
-               D₄(p) * D₄(q) * w.αxy[i, j, 1] +
-               E₄(p) * E₄(q) * w.αe[i, j, 1]
+# Weight α^mn of the pair made of the center (i, j) and its corner (i + m - 5/2, j + n - 5/2)
+@inline α(i, j, w, m, n) = @inbounds D₄[m] * (A₄[n] * w.αx[i, j, 1] + E₄[n] * w.tαx[i, j, 1]) +
+                                     D₄[n] * (A₄[m] * w.αy[i, j, 1] + E₄[m] * w.tαy[i, j, 1]) -
+                                     D₄[m] *  D₄[n] * w.αxy[i, j, 1] +
+                                     E₄[m] *  E₄[n] * w.αe[i, j, 1]
 
-const stencil_offsets = Tuple((p, q) for p in -2:1, q in -2:1)
+const stencil_indices = Tuple((m, n) for m in 1:4, n in 1:4)
 
-# The corner (i + p + ½, j + q + ½) has the indices (i + p + 1, j + q + 1) of a Face field.
-# Each thread computes a column: the weights do not change along it
 @kernel function _compute_oriented_potentials!(Π, Ψ, grid, coriolis, weights, fΓ, 𝒟)
     i, j = @index(Global, NTuple)
-    αᶜ = map(@inline(((p, q),) -> α(i,         j,         weights, p, q)), stencil_offsets)
-    αᶠ = map(@inline(((p, q),) -> α(i - p - 1, j - q - 1, weights, p, q)), stencil_offsets)
+    αᶜ = map(@inline(((m, n),) -> α(i,         j,         weights, m, n)), stencil_indices)
+    αᶠ = map(@inline(((m, n),) -> α(i - m + 2, j - n + 2, weights, m, n)), stencil_indices)
     for k in 1:size(grid, 3)
         Πᵢ = Ψᵢ = zero(grid)
         @unroll for s in 1:16
-            p, q = stencil_offsets[s]
-            Πᵢ += αᶜ[s] * @inbounds fΓ[i + p + 1, j + q + 1, k]
-            Ψᵢ -= αᶠ[s] * @inbounds  𝒟[i - p - 1, j - q - 1, k]
+            m, n = stencil_indices[s]
+            Πᵢ += αᶜ[s] * @inbounds fΓ[i + m - 2, j + n - 2, k]
+            Ψᵢ -= αᶠ[s] * @inbounds  𝒟[i - m + 2, j - n + 2, k]
         end
         f = fᶠᶠᵃ(i, j, k, grid, coriolis)
         @inbounds Π[i, j, k] = ifelse(  active_cell(i, j, k, grid),     Πᵢ * sqrt(Δz⁻¹ᶜᶜᶜ(i, j, k, grid)), zero(grid))
