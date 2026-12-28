@@ -1,7 +1,7 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
-using Oceananigans.Grids: FaceFolded, surface_kernel_parameters
-using Oceananigans.Models.NonhydrostaticModels: update_hydrostatic_pressure!, hydrostatic_pressure_kernel_parameters
+using Oceananigans.Grids: FaceFolded, horizontally_extended_surface_kernel_parameters, surface_kernel_parameters
+using Oceananigans.Models.NonhydrostaticModels: update_hydrostatic_pressure!
 using Oceananigans.Operators: Δzᶜᶜᶜ
 using Oceananigans.Utils: contiguousrange
 
@@ -105,18 +105,26 @@ end
         for arch in archs
             grid = RectilinearGrid(arch; size=(4, 5, 3), halo=(4, 4, 4), extent=(1, 1, 1),
                                    topology=(Periodic, Periodic, Bounded))
-            @test contiguousrange(hydrostatic_pressure_kernel_parameters(grid)) == (0:5, 0:6)
+            @test contiguousrange(horizontally_extended_surface_kernel_parameters(grid)) == (0:5, 0:6)
 
             flat_x_grid = RectilinearGrid(arch; size=(5, 3), halo=(4, 4), extent=(1, 1),
                                           topology=(Flat, Bounded, Bounded))
-            @test contiguousrange(hydrostatic_pressure_kernel_parameters(flat_x_grid)) == (1:1, 0:6)
+            @test contiguousrange(horizontally_extended_surface_kernel_parameters(flat_x_grid)) == (1:1, 0:6)
 
             tripolar_grid = TripolarGrid(arch; size=(8, 8, 3), halo=(4, 4, 4), z=(-100, 0),
                                          fold_topology=FaceFolded)
-            @test contiguousrange(hydrostatic_pressure_kernel_parameters(tripolar_grid)) == (0:9, 0:10)
+            @test contiguousrange(horizontally_extended_surface_kernel_parameters(tripolar_grid)) == (0:9, 0:10)
 
             ibg_active = ImmersedBoundaryGrid(grid, GridFittedBottom((x, y) -> -0.5); active_cells_map=true)
-            @test hydrostatic_pressure_kernel_parameters(ibg_active) === surface_kernel_parameters(ibg_active)
+            # The active columns of the extended surface come first, so they are a contiguous view
+            # of the column map that contains the interior columns and excludes immersed columns
+            extended_columns = horizontally_extended_surface_kernel_parameters(ibg_active)
+            interior_columns = ibg_active.active_z_columns
+            all_columns = parent(surface_kernel_parameters(ibg_active))
+            extended_set = Set(Tuple.(Array(extended_columns)))
+            @test Set(Tuple.(Array(interior_columns))) ⊆ extended_set
+            @test all(((i, j),) -> 0 ≤ i ≤ 5 && 0 ≤ j ≤ 6, extended_set)
+            @test length(extended_columns) < length(all_columns)
 
             # Verify update_hydrostatic_pressure! populates 0:Nx+1, 0:Ny+1 (plus k=0, Nz+1)
             # and leaves outer horizontal halos untouched.

@@ -6,11 +6,11 @@ using Oceananigans.BuoyancyFormulations: compute_buoyancy_gradients!
 using Oceananigans.Coriolis: compute_coriolis_prognostic_tendencies!, step_coriolis_prognostics!
 using Oceananigans.Fields: compute!
 using Oceananigans.Forcings: compute_forcing!
-using Oceananigans.Grids: horizontally_extended_interior_kernel_parameters, surface_kernel_parameters,
-                          volume_kernel_parameters
+using Oceananigans.Grids: horizontally_extended_interior_kernel_parameters, horizontally_extended_surface_kernel_parameters,
+                          surface_kernel_parameters, volume_kernel_parameters
 using Oceananigans.ImmersedBoundaries: mask_immersed_field!
 using Oceananigans.Models: update_model_field_time_series!
-using Oceananigans.Models.NonhydrostaticModels: update_hydrostatic_pressure!, hydrostatic_pressure_kernel_parameters
+using Oceananigans.Models.NonhydrostaticModels: update_hydrostatic_pressure!
 using Oceananigans.TurbulenceClosures: compute_closure_fields!, step_closure_prognostics!
 
 compute_auxiliary_fields!(auxiliary_fields) = Tuple(compute!(a) for a in auxiliary_fields)
@@ -64,7 +64,7 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
     @apply_regionally begin
         surface_params = surface_kernel_parameters(grid)
         volume_params = volume_kernel_parameters(grid)
-        p_params = hydrostatic_pressure_kernel_parameters(grid)
+        p_params = horizontally_extended_surface_kernel_parameters(grid)
         κ_params = horizontally_extended_interior_kernel_parameters(grid)
         compute_buoyancy_gradients!(model.buoyancy, grid, tracers, parameters=volume_params)
         update_vertical_velocities!(model.velocities, vertical_coordinate, grid, model, parameters=surface_params)

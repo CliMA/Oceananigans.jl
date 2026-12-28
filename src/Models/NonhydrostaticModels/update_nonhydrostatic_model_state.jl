@@ -67,7 +67,7 @@ function TimeSteppers.update_state!(model::NonhydrostaticModel, callbacks=[])
     return nothing
 end
 
-function compute_auxiliaries!(model::NonhydrostaticModel; p_parameters = hydrostatic_pressure_kernel_parameters(model.grid),
+function compute_auxiliaries!(model::NonhydrostaticModel; p_parameters = horizontally_extended_surface_kernel_parameters(model.grid),
                                                           κ_parameters = Val(:xyz))
 
     grid = model.grid

@@ -1,27 +1,7 @@
 using Oceananigans.BuoyancyFormulations: z_dot_g_bᶜᶜᶜ, z_dot_g_bᶜᶜᶠ
-using Oceananigans.Grids: Bounded, Flat, surface_kernel_parameters, topology
-using Oceananigans.ImmersedBoundaries: ActiveZColumnsIBG, ImmersedBoundaryGrid, PartialCellVerticalBoundaries
+using Oceananigans.Grids: Bounded, horizontally_extended_surface_kernel_parameters, topology
+using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, PartialCellVerticalBoundaries
 using Oceananigans.Operators: Δzᶜᶜᶜ, Δzᶜᶜᶠ
-using Oceananigans.Utils: KernelParameters, worksize
-
-"""
-$(TYPEDSIGNATURES)
-
-Return kernel parameters for computing the hydrostatic pressure anomaly `pHY′`
-over the horizontal interior extended by one halo cell in each non-`Flat`
-direction (`0:Wx+1`, `0:Wy+1`).
-"""
-@inline function hydrostatic_pressure_kernel_parameters(grid)
-    Wx, Wy, _ = worksize(grid)
-    Tx, Ty, _ = topology(grid)
-
-    ii = ifelse(Tx == Flat, 1:Wx, 0:Wx+1)
-    jj = ifelse(Ty == Flat, 1:Wy, 0:Wy+1)
-
-    return KernelParameters(ii, jj)
-end
-
-@inline hydrostatic_pressure_kernel_parameters(grid::ActiveZColumnsIBG) = surface_kernel_parameters(grid)
 
 """
 Update the hydrostatic pressure perturbation pHY′. This is done by integrating
@@ -66,11 +46,11 @@ update_hydrostatic_pressure!(grid, model; kwargs...) =
 const PCB = PartialCellVerticalBoundaries
 const PCBIBG = ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:PCB}
 
-update_hydrostatic_pressure!(pHY′, arch, ibg::PCBIBG, buoyancy, tracers, top_pressure; parameters = hydrostatic_pressure_kernel_parameters(ibg.underlying_grid)) =
+update_hydrostatic_pressure!(pHY′, arch, ibg::PCBIBG, buoyancy, tracers, top_pressure; parameters = horizontally_extended_surface_kernel_parameters(ibg.underlying_grid)) =
     update_hydrostatic_pressure!(pHY′, arch, ibg.underlying_grid, buoyancy, tracers, top_pressure; parameters)
 
 # Only a grid with an immersed top carries a `top_pressure`
-update_hydrostatic_pressure!(pHY′, arch, grid, buoyancy, tracers, top_pressure; parameters = hydrostatic_pressure_kernel_parameters(grid)) =
+update_hydrostatic_pressure!(pHY′, arch, grid, buoyancy, tracers, top_pressure; parameters = horizontally_extended_surface_kernel_parameters(grid)) =
     launch!(arch, grid, parameters, _update_hydrostatic_pressure!, pHY′, grid, buoyancy, tracers)
 
 update_hydrostatic_pressure!(::Nothing, arch, grid, args...; kw...) = nothing
