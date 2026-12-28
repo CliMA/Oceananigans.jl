@@ -1,5 +1,5 @@
 using Adapt
-using Oceananigans.Fields: AbstractField, default_indices, location
+using Oceananigans.Fields: AbstractField, default_indices, instantiated_location
 using Oceananigans.Grids: AbstractGrid, rnode, xnode, ynode, znode, λnode, φnode
 using Oceananigans.Operators: Operators, Ax, Ay, Az, RNode, XNode, YNode, ZNode, volume, Δr, Δx, Δy, Δz, Δλ, Δφ, ΛNode,
                               ΦNode
@@ -105,7 +105,7 @@ for (spacings, Δ) in ((:xspacings, :Δx), (:yspacings, :Δy), (:zspacings, :Δz
             return KernelFunctionOperation{LX, LY, LZ}($Δ, grid, ℓx, ℓy, ℓz)
         end
 
-        @inline Grids.$spacings(field::AbstractField) = Grids.$spacings(field.grid, location(field)...)
+        @inline Grids.$spacings(field::AbstractField) = Grids.$spacings(field.grid, instantiated_location(field)...)
 
         # Some defaults for e.g. easy CFL computations.
         @inline Grids.$spacings(grid::AbstractGrid) = Grids.$spacings(grid, Center(), Center(), Center())

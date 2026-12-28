@@ -20,12 +20,12 @@ using Printf: @sprintf
 using OrderedCollections: OrderedDict
 using Statistics: mean
 
-using Oceananigans: Oceananigans, prettytime, pretty_filesize, AbstractModel, initialize!
+using Oceananigans: Oceananigans, prettytime, pretty_filesize, AbstractModel, initialize!, instantiated_location
 using Oceananigans.AbstractOperations: AbstractOperation
 using Oceananigans.Architectures: Architectures, CPU, GPU, architecture, child_architecture, on_architecture
 using Oceananigans.Fields: Fields, AbstractField, Field, data, interior, set!, Reduction, location, indices
 using Oceananigans.Grids:
-    Center, Face, TwoSided, grid, nodes, constructor_arguments,
+    Center, Face, TwoSided, grid, topology, nodes, λnodes, φnodes, rnodes, constructor_arguments,
     generate_coordinate, validate_topology, AbstractVerticalCoordinate, OrthogonalSphericalShellGrid
 using Oceananigans.OrthogonalSphericalShellGrids:
     TripolarGrid, RotatedLatitudeLongitudeGrid,
@@ -80,6 +80,7 @@ using Oceananigans.OutputWriters:
     field_dimensions,
     field_auxiliary_coordinates,
     squeeze_reduced_dimensions,
+    restrict_to_interior,
     inflate_reduced_dimensions,
     materialize_serialized_output,
     materialize_grid_arguments,
