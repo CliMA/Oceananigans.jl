@@ -255,7 +255,7 @@ end
 
 ##### Model interface
 
-const CovariantShallowWaterModel = ShallowWaterModel{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any,
+const CovariantShallowWaterModel = ShallowWaterModel{<:Any, <:AbstractArchitecture, <:Any, <:Any, <:Any, <:Any, <:Any,
                                                      <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any,
                                                      <:CovariantFormulation}
 

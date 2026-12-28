@@ -215,16 +215,16 @@ function hodge_correction(m, d)
 
     rhs = zeros(2Nf)
     for f in 1:Nf, α in 1:2
-        rhs[2f-2+α] = dot₃(U[f][α](m.face_position[f]), m.face_normal[f]) - covariant(f, α, f)
+        rhs[2*f-2+α] = dot₃(U[f][α](m.face_position[f]), m.face_normal[f]) - covariant(f, α, f)
     end
 
     I, J, S = Int[], Int[], Float64[]
     for (p, (f, g, q)) in enumerate(pairs)
         h = sqrt(ΔA[f] * ΔA[g])
         for α in 1:2
-            push!(I, 2f-2+α); push!(J, p); push!(S, h * covariant(f, α, g) / ΔA[f])
+            push!(I, 2*f-2+α); push!(J, p); push!(S, h * covariant(f, α, g) / ΔA[f])
             f == g && continue
-            push!(I, 2g-2+α); push!(J, p); push!(S, h * covariant(g, α, f) / ΔA[g])
+            push!(I, 2*g-2+α); push!(J, p); push!(S, h * covariant(g, α, f) / ΔA[g])
         end
     end
     B = sparse(I, J, S, 2Nf, length(pairs))
@@ -253,19 +253,19 @@ function pairing_correction(m, d, stock)
 
     rhs = zeros(2Nf)
     for f in 1:Nf, α in 1:2
-        rhs[2f-2+α] = dual_edge_cross_mean(m, d, f, U[f][α])
+        rhs[2*f-2+α] = dual_edge_cross_mean(m, d, f, U[f][α])
     end
     for (f, g, q, c) in stock, α in 1:2
-        rhs[2f-2+α] -= c * normal(f, α, g) / ΔA[f]
-        rhs[2g-2+α] += c * normal(g, α, f) / ΔA[g]
+        rhs[2*f-2+α] -= c * normal(f, α, g) / ΔA[f]
+        rhs[2*g-2+α] += c * normal(g, α, f) / ΔA[g]
     end
 
     I, J, S = Int[], Int[], Float64[]
     for (p, (f, g, q)) in enumerate(pairs)
         h = m.face_length[f] * m.face_length[g] / 4
         for α in 1:2
-            push!(I, 2f-2+α); push!(J, p); push!(S,  h * normal(f, α, g) / ΔA[f])
-            push!(I, 2g-2+α); push!(J, p); push!(S, -h * normal(g, α, f) / ΔA[g])
+            push!(I, 2*f-2+α); push!(J, p); push!(S,  h * normal(f, α, g) / ΔA[f])
+            push!(I, 2*g-2+α); push!(J, p); push!(S, -h * normal(g, α, f) / ΔA[g])
         end
     end
     B = sparse(I, J, S, 2Nf, length(pairs))
