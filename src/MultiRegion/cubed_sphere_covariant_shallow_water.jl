@@ -20,11 +20,12 @@ using Oceananigans.Utils: launch!
 
 export CovariantFormulation, set_covariant_velocity!, set_depth!
 
-struct CovariantOperators{M, D, H, P, K, W, I, F}
+struct CovariantOperators{M, D, H, P, A, K, W, I, F}
     mesh :: M
     dual :: D
     δH :: H                 # H - I, sparse (nfaces × nfaces)
-    pairs :: P              # (target, source, vertex, coefficient) of the extra flux pairing
+    pairs :: P              # (target, source, vertex, coefficient) added to the stencils' vorticity flux
+    upwind_pairs :: A       # the whole pairing, stock and extra, which carries the upwind deviations
     kinetic_fit :: K
     fitted_cells :: Vector{Int}
     wet_face :: W           # 1 on wet faces, 0 on faces next to a dry cell
@@ -156,9 +157,73 @@ function CovariantFormulation(grid; metric_correction = true, rings = typemax(In
         end
     end
 
-    operators = CovariantOperators(m, d, δH, entries, fit, fitted_cells, wet_face, index, fields)
+    all_pairs = directed_pairs(m, stock)
+    append!(all_pairs, entries)
+
+    # make the flux of the stencils, as they read the halos near the cube corners, equal the global pairing
+    if metric_correction
+        fix, fixed_faces = stencil_correction(ugrid, m, index, fields, directed_pairs(m, stock))
+        append!(entries, fix)
+        @info "Covariant stencils: corner correction to the stock pairing" faces = fixed_faces entries = length(fix)
+    end
+
+    operators = CovariantOperators(m, d, δH, entries, all_pairs, fit, fitted_cells, wet_face, index, fields)
 
     return CovariantFormulation(operators, Float64(upwind_speed))
+end
+
+##### The stock stencils against the global pairing
+
+# each skew pair as two one-way entries: G[target] += coefficient * z[vertex] * ũ[source]
+function directed_pairs(m, pairs)
+    ΔA = m.dual_length .* m.face_length
+    entries = Tuple{Int, Int, Int, Float64}[]
+    for (f, g, q, c) in pairs
+        push!(entries, (f, g, q, +c / ΔA[f]))
+        push!(entries, (g, f, q, -c / ΔA[g]))
+    end
+    return entries
+end
+
+# Which face, with which sign and metric, does each owned stencil of the energy-conserving flux read? Fill the
+# halos with the global face numbers to find out, and return the difference from the global pairs.
+function stencil_correction(grid, m, index, fields, wanted)
+    ũ, ṽ = fields.ũ, fields.ṽ
+    scatter_faces!(ũ, ṽ, collect(1.0:number_of_faces(m)), index)
+    fill_halo_regions!((ũ, ṽ))
+
+    N = m.N
+    vertex_at = [Dict{Int, Int}() for p in 1:6]
+    H = getregion(grid, 1).Hx
+    for p in 1:6, (point, q) in index.vertex_points[p]
+        vertex_at[p][point] = q
+    end
+    linear(i, j) = (j + H - 1) * (N + 2H) + i + H
+
+    difference = Dict{NTuple{3, Int}, Float64}()
+    add!(f, g, q, c) = (difference[(f, g, q)] = get(difference, (f, g, q), 0.0) + c)
+    for (f, g, q, c) in wanted
+        add!(f, g, q, c)
+    end
+
+    for (f, (p, i, j, d)) in enumerate(m.face_owner)
+        g = getregion(grid, p)
+        read, factor = d == 1 ? (getregion(ṽ, p), +1) : (getregion(ũ, p), -1)
+        for a in 0:1, b in 0:1
+            ii, jj, zi, zj = d == 1 ? (i - 1 + a, j + b, i, j + b) : (i + b, j - 1 + a, i + b, j)
+            value = read[ii, jj, 1]
+            value == 0 && continue
+            metric = d == 1 ? Δxᶜᶠᶜ(ii, jj, 1, g) / Δxᶠᶜᶜ(i, j, 1, g) : Δyᶠᶜᶜ(ii, jj, 1, g) / Δyᶜᶠᶜ(i, j, 1, g)
+            add!(f, round(Int, abs(value)), vertex_at[p][linear(zi, zj)], -factor * sign(value) * metric / 4)
+        end
+    end
+
+    fix = [(f, g, q, c) for ((f, g, q), c) in difference if abs(c) > 1e-10]
+    sort!(fix)
+    fill!.(parent.((getregion(ũ, p).data for p in 1:6)), 0)
+    fill!.(parent.((getregion(ṽ, p).data for p in 1:6)), 0)
+
+    return fix, length(unique(first.(fix)))
 end
 
 ##### gather and scatter between panel fields and global vectors
@@ -235,11 +300,15 @@ end
     set_covariant_velocity!(model, U)
 
 Set `u`, `v` to the mean tangential components along the dual edges of the velocity `U(x)`, a
-Cartesian 3-vector function of the unit position vector `x`.
+Cartesian 3-vector function of the unit position vector `x`. In the stock control
+(`metric_correction = false`) they are the face-normal components at the faces.
 """
 function set_covariant_velocity!(model, U)
     o = model.formulation.operators
-    v = [o.wet_face[f] * dual_edge_mean(o.mesh, o.dual, f, U) for f in 1:number_of_faces(o.mesh)]
+    m = o.mesh
+    stock = isnothing(o.kinetic_fit)
+    v = [o.wet_face[f] * (stock ? dot₃(U(m.face_position[f]), m.face_normal[f]) : dual_edge_mean(m, o.dual, f, U))
+         for f in 1:number_of_faces(m)]
     scatter_faces!(model.solution.u, model.solution.v, v, o.index)
     Oceananigans.TimeSteppers.update_state!(model)
     return nothing
@@ -289,7 +358,7 @@ function update_covariant_state!(model, callbacks)
     N = o.mesh.N
     vertex_parameters = KernelParameters(1:N+1, 1:N+1, 1:1)
     @apply_regionally launch!(arch, ugrid, vertex_parameters, _covariant_vorticity!, ζ, ugrid, u, v, Ad)
-    fill_halo_regions!(ζ)
+    scatter_vertices!(ζ, gather_vertices(ζ, o.index), o.index)
 
     @apply_regionally launch!(arch, ugrid, :xyz, _covariant_kinetic_energy!, K, ugrid, u, v)
     if !isempty(o.fitted_cells)
@@ -303,7 +372,7 @@ function update_covariant_state!(model, callbacks)
 
     momentum = getregion(model.advection.momentum, 1)
     if upwinded(momentum)
-        # the extra pairs' share of the transverse velocity
+        # the added pairs' share of the transverse velocity
         δt = zeros(length(V))
         for (f, g, q, c) in o.pairs
             δt[f] += c * Ũ[g]
@@ -312,7 +381,6 @@ function update_covariant_state!(model, callbacks)
         scheme = momentum.vorticity_scheme
         u₀ = model.formulation.upwind_speed
         @apply_regionally launch!(arch, grid, :xyz, _upwind_deviations!, Φu, Φv, grid, scheme, ζ, ũ, ṽ, δtu, δtv, u₀)
-        fill_halo_regions!((Φu, Φv); signed = false)
     end
 
     foreach(callbacks) do callback
@@ -356,31 +424,24 @@ end
 
 @inline ζf_ℑx_v(i, j, k, grid, ζ, f, v) = @inbounds (ζ[i, j, k] + f[i, j, k]) * ℑxᶠᵃᵃ(i, j, k, grid, Δx_qᶜᶠᶜ, v)
 @inline ζf_ℑy_u(i, j, k, grid, ζ, f, u) = @inbounds (ζ[i, j, k] + f[i, j, k]) * ℑyᵃᶠᵃ(i, j, k, grid, Δy_qᶠᶜᶜ, u)
-@inline Δx_vΦ(i, j, k, grid, v, Φ) = @inbounds Δx_qᶜᶠᶜ(i, j, k, grid, v) * Φ[i, j, k]
-@inline Δy_uΦ(i, j, k, grid, u, Φ) = @inbounds Δy_qᶠᶜᶜ(i, j, k, grid, u) * Φ[i, j, k]
-
 @inline bernoulli(i, j, k, grid, K, h, hB, g) = @inbounds K[i, j, k] + g * (h[i, j, k] + hB[i, j, k])
 
-@kernel function _covariant_u_tendency!(Gu, grid, ζ, f, ũ, ṽ, Φu, Φv, K, h, hB, g)
+@kernel function _covariant_u_tendency!(Gu, grid, ζ, f, ṽ, K, h, hB, g)
     i, j, k = @index(Global, NTuple)
 
     vorticity_flux = ℑyᵃᶜᵃ(i, j, k, grid, ζf_ℑx_v, ζ, f, ṽ)
-    upwinding = @inbounds Φu[i, j, k] * ℑyᵃᶜᵃ(i, j, k, grid, ℑxᶠᵃᵃ, Δx_qᶜᶠᶜ, ṽ) +
-                          ℑyᵃᶜᵃ(i, j, k, grid, ℑxᶠᵃᵃ, Δx_vΦ, ṽ, Φv)
     gradient = δxᶠᵃᵃ(i, j, k, grid, bernoulli, K, h, hB, g)
 
-    @inbounds Gu[i, j, k] = (vorticity_flux + upwinding - gradient) * Δx⁻¹ᶠᶜᶜ(i, j, k, grid)
+    @inbounds Gu[i, j, k] = (vorticity_flux - gradient) * Δx⁻¹ᶠᶜᶜ(i, j, k, grid)
 end
 
-@kernel function _covariant_v_tendency!(Gv, grid, ζ, f, ũ, ṽ, Φu, Φv, K, h, hB, g)
+@kernel function _covariant_v_tendency!(Gv, grid, ζ, f, ũ, K, h, hB, g)
     i, j, k = @index(Global, NTuple)
 
     vorticity_flux = ℑxᶜᵃᵃ(i, j, k, grid, ζf_ℑy_u, ζ, f, ũ)
-    upwinding = @inbounds Φv[i, j, k] * ℑxᶜᵃᵃ(i, j, k, grid, ℑyᵃᶠᵃ, Δy_qᶠᶜᶜ, ũ) +
-                          ℑxᶜᵃᵃ(i, j, k, grid, ℑyᵃᶠᵃ, Δy_uΦ, ũ, Φu)
     gradient = δyᵃᶠᵃ(i, j, k, grid, bernoulli, K, h, hB, g)
 
-    @inbounds Gv[i, j, k] = (- vorticity_flux - upwinding - gradient) * Δy⁻¹ᶜᶠᶜ(i, j, k, grid)
+    @inbounds Gv[i, j, k] = (- vorticity_flux - gradient) * Δy⁻¹ᶜᶠᶜ(i, j, k, grid)
 end
 
 @kernel function _covariant_h_tendency!(Gh, grid, advection, ũ, ṽ, h)
@@ -399,19 +460,22 @@ function Oceananigans.TimeSteppers.compute_tendencies!(model::CovariantShallowWa
     g = model.gravitational_acceleration
     (; ũ, ṽ, ζ, K, Φu, Φv, f) = o.fields
 
-    @apply_regionally launch!(arch, grid, :xyz, _covariant_u_tendency!, Gu, grid, ζ, f, ũ, ṽ, Φu, Φv, K, h, hB, g)
-    @apply_regionally launch!(arch, grid, :xyz, _covariant_v_tendency!, Gv, grid, ζ, f, ũ, ṽ, Φu, Φv, K, h, hB, g)
+    @apply_regionally launch!(arch, grid, :xyz, _covariant_u_tendency!, Gu, grid, ζ, f, ṽ, K, h, hB, g)
+    @apply_regionally launch!(arch, grid, :xyz, _covariant_v_tendency!, Gv, grid, ζ, f, ũ, K, h, hB, g)
     mass_advection = model.advection.mass
     @apply_regionally launch!(arch, grid, :xyz, _covariant_h_tendency!, Gh, grid, mass_advection, ũ, ṽ, h)
 
-    # the extra skew pairs of the flux
+    # the added skew pairs, and the upwind deviations on the whole pairing
     G_global = gather_faces(Gu, Gv, o)
-    if !isempty(o.pairs)
-        Ũ = gather_faces(ũ, ṽ, o)
+    Ũ = gather_faces(ũ, ṽ, o)
+    z = gather_vertices(ζ, o.index) .+ gather_vertices(f, o.index)
+    for (a, b, q, c) in o.pairs
+        G_global[a] += c * z[q] * Ũ[b]
+    end
+    if upwinded(getregion(model.advection.momentum, 1))
         Φ = gather_faces(Φu, Φv, o)
-        z = gather_vertices(ζ, o.index) .+ gather_vertices(f, o.index)
-        for (a, b, q, c) in o.pairs
-            G_global[a] += c * (z[q] + Φ[a] + Φ[b]) * Ũ[b]
+        for (a, b, q, c) in o.upwind_pairs
+            G_global[a] += c * (Φ[a] + Φ[b]) * Ũ[b]
         end
     end
     G_global .*= o.wet_face
