@@ -37,7 +37,7 @@ export
     # Advection schemes
     Centered, UpwindBiased, WENO, MinmodExtrapolation, ContinuedExtrapolation, BottomExtrapolation,
     VectorInvariant, WENOVectorInvariant, FluxFormAdvection,
-    AdaptiveImplicitVerticalAdvection,
+    AdaptiveImplicitVerticalAdvection, BoundsPreservation, FluxLimiter,
 
     # Boundary conditions
     BoundaryCondition,
@@ -95,7 +95,7 @@ export
     ConservativeFormulation, VectorInvariantFormulation,
     PressureField, fields, ZCoordinate, ZStarCoordinate,
     BulkDrag, LinearFormulation, QuadraticFormulation,
-    BoundaryConditionOperation,
+    BoundaryConditionOperation, TopPressure, top_pressure_potential,
 
     # Hydrostatic free surface model stuff
     VectorInvariant, ExplicitFreeSurface, ImplicitFreeSurface, SplitExplicitFreeSurface,

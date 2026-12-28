@@ -1,7 +1,7 @@
 using MPI: MPI
 
 using Oceananigans.DistributedComputations: Distributed, DistributedGrid, field_tag!, halo_tag_slots, mpi_communicator
-using Oceananigans.Grids: Closed, Connected, TwoSided
+using Oceananigans.Grids: Connected, TwoSided
 using Oceananigans.Utils: sync_device!
 
 #####
@@ -31,19 +31,24 @@ using Oceananigans.Utils: sync_device!
 
 rightmost_interface_index(::TwoSided, N) = N + 1
 
-# Particles cross sides that are connected to another rank freely, and then migrate to that rank
-@inline enforce_boundary_conditions(left_bc, right_bc, ::TwoSided{Connected, Connected}, x, xᴸ, xᴿ) = x, false
+# Particles cross sides that are connected to another rank freely, and then migrate to that rank.
+# Other sides (Closed, Open) keep the boundary conditions of the particles.
+@inline crosses_left(::Connected, x, xᴸ) = false
+@inline crosses_left(side, x, xᴸ) = x < xᴸ
 
-@inline function enforce_boundary_conditions(left_bc, right_bc, ::TwoSided{Closed, Connected}, x, xᴸ, xᴿ)
-    crossed_left = x < xᴸ
-    x⁺ = ifelse(crossed_left, left_boundary_position(left_bc, x, xᴸ, xᴿ), x)
-    return x⁺, crossed_left & absorbs(left_bc)
-end
+@inline crosses_right(::Connected, x, xᴿ) = false
+@inline crosses_right(side, x, xᴿ) = x > xᴿ
 
-@inline function enforce_boundary_conditions(left_bc, right_bc, ::TwoSided{Connected, Closed}, x, xᴸ, xᴿ)
-    crossed_right = x > xᴿ
-    x⁺ = ifelse(crossed_right, right_boundary_position(right_bc, x, xᴸ, xᴿ), x)
-    return x⁺, crossed_right & absorbs(right_bc)
+@inline function enforce_boundary_conditions(left_bc, right_bc, ::TwoSided{L, R}, x, xᴸ, xᴿ) where {L, R}
+    crossed_left = crosses_left(L(), x, xᴸ)
+    crossed_right = crosses_right(R(), x, xᴿ)
+
+    x⁺ = ifelse(crossed_right, right_boundary_position(right_bc, x, xᴸ, xᴿ),
+         ifelse(crossed_left,  left_boundary_position(left_bc, x, xᴸ, xᴿ), x))
+
+    absorbed = (crossed_right & absorbs(right_bc)) | (crossed_left & absorbs(left_bc))
+
+    return x⁺, absorbed
 end
 
 #####

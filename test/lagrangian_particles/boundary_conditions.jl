@@ -125,3 +125,22 @@ end
     @test state.label == [2]
     @test state.x ≈ [1.3]
 end
+
+@testset "Particle boundary conditions on the sides of distributed subdomains" begin
+    using Oceananigans.Grids: TwoSided, Connected, Open, Closed
+    using Oceananigans.Models.LagrangianParticleTracking: enforce_boundary_conditions
+
+    absorbing = AbsorbingBoundary()
+    reflecting = ReflectingBoundary()
+
+    for L in (Connected, Open, Closed), R in (Connected, Open, Closed)
+        topology = TwoSided{L, R}()
+
+        # Particles cross Connected sides freely; Open and Closed sides keep the particle boundary conditions
+        expected_left = L === Connected ? (-1//2, false) : (0, true)
+        expected_right = R === Connected ? (3//2, false) : (1//2, false)
+
+        @test enforce_boundary_conditions(absorbing, absorbing, topology, -1//2, 0, 1) == expected_left
+        @test enforce_boundary_conditions(reflecting, reflecting, topology, 3//2, 0, 1) == expected_right
+    end
+end
