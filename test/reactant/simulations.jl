@@ -66,7 +66,7 @@ end
     halo = (7, 7, 7)
     z = (-1, 0)
     rectilinear_kw = (; size=(Nx, Ny, Nz), halo, x=(0, 1), y=(0, 1), z=(0, 1))
-    hydrostatic_model_kw = (; free_surface=ExplicitFreeSurface(gravitational_acceleration=1))
+    hydrostatic_model_kw = (; free_surface=ExplicitFreeSurface(gravitational_acceleration=1), timestepper=:QuasiAdamsBashforth2)
     rungekutta3_kw = merge(hydrostatic_model_kw, (; timestepper=:SplitRungeKutta3))
 
     @info "Testing RectilinearGrid + HydrostaticFreeSurfaceModel Reactant correctness"
