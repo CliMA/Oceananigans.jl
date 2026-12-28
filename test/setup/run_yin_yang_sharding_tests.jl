@@ -276,10 +276,10 @@ end
     end
 
     # Devices in a row: Yang is split in y where the devices divide its 48 rows, and as Yin where they do not divide 54
-    @testset "Yang $(transposed ? "split in y" : "split as Yin") over 4 × 1 devices" for (size, halo, transposed) in
+    @testset "Yang $(transposed ? "split in y" : "split as Yin") over 4 × 1 devices" for (dimensions, halo, transposed) in
             (((96, 32, 6), (5, 5, 4), true), ((102, 34, 6), (5, 6, 4), false))
         arch = Distributed(ReactantState(); partition = Partition(4, 1))
-        kw = (; size, z = (-1000, 0), halo, stencil_width = 2)
+        kw = (; size = dimensions, z = (-1000, 0), halo, stencil_width = 2)
         serial_grid, sharded_grid = YinYangGrid(CPU(); kw...), YinYangGrid(arch; kw..., layout = CheapestLayout())
         @test transposed_yang(sharded_grid) == transposed
         @test !transposed_yang(YinYangGrid(arch; kw...))   # by default both panels are split alike
