@@ -36,6 +36,7 @@ closure = TKEDissipationVerticalDiffusivity()
 
 model = HydrostaticFreeSurfaceModel(grid;
                                     closure,
+                                    timestepper = :QuasiAdamsBashforth2,
                                     coriolis,
                                     tracers = (:b,),
                                     buoyancy = BuoyancyTracer(),

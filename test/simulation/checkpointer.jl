@@ -1240,16 +1240,16 @@ function test_checkpointing_tke_dissipation_closure(arch, FT, timestepper)
                                            tracers = (:T, :S))
     end
 
+    if timestepper == :SplitRungeKutta3
+        # See: https://github.com/CliMA/Oceananigans.jl/issues/5127
+        @test_broken make_model() isa HydrostaticFreeSurfaceModel
+        return nothing
+    end
+
     # Reference run: 10 iterations continuously
     ref_model = make_model()
     set!(ref_model, T=T_init, S=35, u=u_init)
     ref_simulation = Simulation(ref_model; Δt=Δt, stop_iteration=10, verbose=false)
-
-    if timestepper == :SplitRungeKutta3
-        # See: https://github.com/CliMA/Oceananigans.jl/issues/5127
-        @test_broken run!(ref_simulation) |> isnothing
-        return nothing
-    end
 
     @test_nowarn run!(ref_simulation)
 
