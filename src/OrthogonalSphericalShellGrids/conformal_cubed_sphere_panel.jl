@@ -837,6 +837,29 @@ end
               ifelse((i < 1) & (j == grid.Ny+1),       (f(1, grid.Ny-i+1, k, grid, args...) + f(i, grid.Ny, k, grid, args...))/2,
                                                        (f(i, j, k, grid, args...) + f(i, j-1, k, grid, args...))/2))))
 
+# The transports in the energy-conserving vorticity flux, `Δx v` and `Δy u`, live on faces in the direction transverse
+# to the interpolation, so their index `N+1` along that direction is a panel edge and not a halo row or column. The
+# corner branches of `ℑxᶠᵃᵃ` and `ℑyᵃᶠᵃ` above are meant for quantities at centers there (`j > Ny` or `i > Nx`),
+# so at these two endpoints we take the usual two-point average instead.
+
+@inline function Advection.ζ_ℑx_vᶠᶠᵃ(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind, u, v)
+    edge_endpoint = ((i == 1) | (i == grid.Nx+1)) & (j == grid.Ny+1)
+    V = ifelse(edge_endpoint,
+               (Operators.Δx_qᶜᶠᶜ(i, j, k, grid, v) + Operators.Δx_qᶜᶠᶜ(i-1, j, k, grid, v)) / 2,
+               Operators.ℑxᶠᵃᵃ(i, j, k, grid, Operators.Δx_qᶜᶠᶜ, v))
+
+    return Operators.ζ₃ᶠᶠᶜ(i, j, k, grid, u, v) * V
+end
+
+@inline function Advection.ζ_ℑy_uᶠᶠᵃ(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind, u, v)
+    edge_endpoint = (i == grid.Nx+1) & ((j == 1) | (j == grid.Ny+1))
+    U = ifelse(edge_endpoint,
+               (Operators.Δy_qᶠᶜᶜ(i, j, k, grid, u) + Operators.Δy_qᶠᶜᶜ(i, j-1, k, grid, u)) / 2,
+               Operators.ℑyᵃᶠᵃ(i, j, k, grid, Operators.Δy_qᶠᶜᶜ, u))
+
+    return Operators.ζ₃ᶠᶠᶜ(i, j, k, grid, u, v) * U
+end
+
 @inline Operators.δxTᶠᵃᵃ(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind, f::F, args...) where F<:Function =
     @inbounds ifelse((i == 1) & (j < 1),               f(1, j, k, grid, args...)           - f(j, 1, k, grid, args...),
               ifelse((i == grid.Nx+1) & (j < 1),       f(grid.Nx-j+1, 1, k, grid, args...) - f(grid.Nx, j, k, grid, args...),
