@@ -143,6 +143,7 @@ function ConformalCubedSpherePanelGrid(filepath::AbstractString, architecture = 
 
     TX, TY, TZ = topology = validate_topology(topology)
     Hx, Hy, Hz = halo
+    radius = FT(radius) # the grid requires it to have the type of `Lz`
 
     ## Read everything from the file except the z-coordinates.
 
