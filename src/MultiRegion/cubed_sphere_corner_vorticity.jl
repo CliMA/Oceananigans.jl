@@ -55,7 +55,8 @@ Fit the corner vorticity operator of a conformal cubed sphere `grid`. `penalty_p
 the fit coefficients (`h` the dual grid length on the unit sphere): larger is more accurate and amplifies
 grid-scale vorticity more. `operator` converts the sparse matrix for the device (e.g. to a CUDA CSR matrix).
 """
-function CubedSphereCornerVorticity(grid; radius = 2, penalty_power = 6, conserve_circulation = true, operator = identity)
+function CubedSphereCornerVorticity(grid; radius = 2, penalty_power = 6, conserve_circulation = true, operator = identity,
+                                    modify = (K, C, dual_area, cube_vertex) -> K)
     cpu_grid = on_architecture(CPU(), grid)
     R = Float64(getregion(cpu_grid, 1).radius)
     N = getregion(cpu_grid, 1).Nx
@@ -139,7 +140,7 @@ function CubedSphereCornerVorticity(grid; radius = 2, penalty_power = 6, conserv
             push!(I, q); push!(J, p); push!(V, cₚ)
         end
     end
-    E = sparse(I, J, V, Nq, Nq) * C
+    E = modify(sparse(I, J, V, Nq, Nq), C, dual_area, cube_vertex) * C   # sparse(...) is S - I
     correction = E ./ R        # per unit (m s⁻¹) face velocity on radius R
     weights = conserve_circulation ? dual_area ./ sum(dual_area) : zeros(Nq)
 
