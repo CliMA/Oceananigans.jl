@@ -26,23 +26,62 @@ end
 
 # TODO: complete the reference (authors, volume, DOI) once the paper is submitted
 """
-    OrientedPotential(grid; formulation = :simplified, schedule = TimeInterval(1day), filter_width = 6, adjustment_time = 5day)
+$(SIGNATURES)
 
-Coriolis scheme for the C grid that conserves energy, is consistent with the potential vorticity, and rotates the grid-scale
-velocities that the four-point average of `EnergyConserving` does not see. The Coriolis term is the four-point average plus the
-gradient of a Coriolis pressure and the rotated gradient of a Coriolis streamfunction, the oriented potentials, computed from the
-circulation and the divergence with weights oriented by the thermal-wind shear of each column (Silvestri et al., 2026).
+Energy-conserving Coriolis scheme for the C grid that also rotates grid-scale velocities.
+
+On the C grid, the Coriolis term at a velocity point uses the average of the four surrounding values of the other velocity
+component, as in `EnergyConserving`. This average vanishes for velocities that alternate in sign from cell to cell:
+`v = (-1)ⁱ`, `u = (-1)ʲ`, and the checkerboard `(-1)ⁱ⁺ʲ` of either component. These null modes feel no Coriolis force at any
+resolution. Those without divergence do not change the pressure either, so that in the linear equations they
+remain steady without a pressure gradient that balances them.
+
+In the continuous equations, a nondivergent velocity with horizontal wavenumber `κ` and no initial pressure anomaly adjusts to
+geostrophic balance: a fraction `κ²R² / (1 + κ²R²)` of it remains, balanced by pressure, and the rest oscillates as inertia-gravity
+waves. Here `R` is the deformation radius of the vertical mode of the velocity, about `N H / (n π |f|)` for mode `n ≥ 1` in a
+depth `H` with uniform stratification `N`. There is therefore no single deformation radius to resolve: at the grid scale,
+`κ = π / Δ`, the steady null modes are nearly correct for vertical modes with `R` much larger than the spacing `Δ`, and
+spurious for those with `R` smaller than about `Δ / π`.
+
+`OrientedPotential` adds to the four-point averages `v̄` and `ū` the gradient of a Coriolis pressure `Π` and the rotated
+gradient of a Coriolis streamfunction `Ψ`:
+
+    x-component:  - f v̄ - (∂x Π - ∂y Ψ)
+    y-component:  + f ū - (∂y Π + ∂x Ψ)
+
+`Π` is a weighted sum of `f` times the circulation around the 16 nearest cell corners.
+`Ψ` is `f` times a weighted sum of the divergence in the 16 nearest cells.
+The weights are built from third differences, `(1, -3, 3, -1)`, so that the potentials act
+mostly at the grid scale. Both potentials use the same weights with opposite signs, so that together they do no work. The scheme
+is also consistent with the potential vorticity (Silvestri et al., 2026).
+
+On a uniform grid with square cells and constant `f`, the Coriolis term rotates the null modes at `f`, and all other waves at
+no more than `f` and, with `:complete_weights`, no less than `0.61f`. The difference from the four-point average decreases as
+`(Δ / λ)⁵` for a wavelength `λ` much longer than `Δ`. The scheme does not depend on the deformation radius: it acts on
+grid-scale velocities in every simulation.
+
+A third difference changes sign when its direction is reversed, so the weights need an orientation: a pair of signs `(ςˣ, ςʸ)` in
+each column, given by the direction of the thermal-wind shear between the surface and the bottom. In a single layer with
+constant `f`, the orientation does not change the frequency of the waves. In a stratified flow with vertical shear, the
+oriented potentials change the energy that balanced grid-scale waves exchange with the mean flow, and the orientation sets the
+sign of this change. With the signs used here and a shear of uniform direction, the change is a loss for waves whose amplitude
+increases towards the surface, and a gain for waves whose amplitude increases towards the bottom. The signs are the same at
+all depths, so that over a flat bottom the Coriolis term does not exchange energy between vertical modes.
+
+The orientation follows the shear as the flow evolves: new signs are computed on a `schedule`, and the orientation relaxes
+towards them.
 
 Keyword arguments
 =================
 
-- `formulation`: weights of the potentials, `:simplified`, with the profile `(1, 3, 3, 1)` across the lines, or
-  `:complete_weights`, with profiles that depend on the aspect ratio of the cell and an even part. Default: `:simplified`.
-- `schedule`: at which the scheme computes the new signs `(ςˣ, ςʸ)` towards which the orientation relaxes.
-  Default: `TimeInterval(1day)`. A clock in dates needs a `TimeInterval` of a `Dates.Period`. With
-  `schedule = nothing` the orientation is not updated.
-- `filter_width`: standard deviation, in cells, of the filter applied to the shear that sets the signs. Default: 6.
-- `adjustment_time`: e-folding time `τ`, in seconds, of the approach of the orientation to new signs. Default: `5day`.
+- `formulation`: weights of the potentials. `:simplified` uses the profile `(1, 3, 3, 1)` in the direction perpendicular to
+  the third difference. `:complete_weights` uses a profile that depends on the aspect ratio of the cell, and adds a symmetric
+  part to the weights of nearly square cells. Default: `:complete_weights`.
+- `schedule`: when to compute the new signs towards which the orientation relaxes. A clock in dates needs a `TimeInterval` of
+  a `Dates.Period`. With `schedule = nothing` the orientation is not updated. Default: `TimeInterval(1day)`.
+- `filter_width`: standard deviation, in cells, of the horizontal filter applied to the shear before its signs are computed.
+  Default: 6.
+- `adjustment_time`: e-folding time, in seconds, of the relaxation of the orientation towards new signs. Default: `5day`.
 
 The oriented potentials are computed by a `HydrostaticFreeSurfaceModel`. The grid must have two horizontal directions and halos
 of at least three cells along them.
@@ -53,7 +92,7 @@ References
 Silvestri, S., et al. (2026). Oriented potentials: an energy-conserving C-grid Coriolis operator free of null modes. Submitted to the
 Journal of Advances in Modeling Earth Systems.
 """
-function OrientedPotential(grid; formulation = :simplified, schedule = TimeInterval(1day), filter_width = 6, adjustment_time = 5day)
+function OrientedPotential(grid; formulation = :complete_weights, schedule = TimeInterval(1day), filter_width = 6, adjustment_time = 5day)
     validate_oriented_potential_grid(grid)
     formulation ∈ (:simplified, :complete_weights) || throw(ArgumentError("formulation must be :simplified or :complete_weights, not :$formulation."))
 
@@ -129,7 +168,7 @@ end
 end
 
 """
-    compute_coriolis_auxiliary_fields!(coriolis, model)
+$(TYPEDSIGNATURES)
 
 Compute the fields that the Coriolis term reads from the velocities of the current stage, before the momentum tendencies.
 """
@@ -191,8 +230,7 @@ end
 ##### Oriented potentials Π and Ψ, computed every timestep
 #####
 
-# D₄, A₄ and E₄ at p = -2, -1, 0, 1: sin³ θ = (3 sin θ - sin 3θ) / 4, cos³ θ = (3 cos θ + cos 3θ) / 4 and
-# - sin² θ cos θ = (cos 3θ - cos θ) / 4 at the offsets p + ½
+# D₄ (1, -3, 3, -1), A₄ (1, 3, 3, 1) and E₄ (1, -1, -1, 1) at p = -2, -1, 0, 1
 @inline D₄(p) = ifelse( p == -2, 1, ifelse(p == -1, -3, ifelse(p == 0, 3, -1)))
 @inline A₄(p) = ifelse((p == -1) | (p == 0), 3, 1)
 @inline E₄(p) = ifelse((p == -1) | (p == 0), -1, 1)

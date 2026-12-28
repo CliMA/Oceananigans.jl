@@ -37,7 +37,7 @@ export
     # Advection schemes
     Centered, UpwindBiased, WENO, MinmodExtrapolation, ContinuedExtrapolation, BottomExtrapolation,
     VectorInvariant, WENOVectorInvariant, FluxFormAdvection,
-    AdaptiveImplicitVerticalAdvection,
+    AdaptiveImplicitVerticalAdvection, BoundsPreservation, FluxLimiter,
 
     # Boundary conditions
     BoundaryCondition,

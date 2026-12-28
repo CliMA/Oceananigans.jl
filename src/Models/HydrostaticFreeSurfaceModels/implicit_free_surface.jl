@@ -167,7 +167,7 @@ function compute_transport_velocities!(model, free_surface::ImplicitFreeSurface)
     ũ, ṽ, w̃ = model.transport_velocities
 
     launch!(architecture(grid), grid, surface_kernel_parameters(grid), _compute_implicit_transport_velocities!, ũ, ṽ, grid, u, v)
-    update_vertical_velocities!(model.transport_velocities, model.grid, model)
+    update_vertical_velocities!(model.transport_velocities, model.vertical_coordinate, model.grid, model)
 
     return nothing
 end

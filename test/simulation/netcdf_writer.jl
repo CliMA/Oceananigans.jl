@@ -4153,6 +4153,10 @@ end
 
         @testset "Asynchronous output [$A]" begin
             test_asynchronous_output(NetCDFWriter, arch)
+
+            for FT in (Float32, Float64)
+                test_output_buffer_reuse(NetCDFWriter, arch, FT)
+            end
         end
     end
 
