@@ -1,5 +1,5 @@
 using Adapt
-using Oceananigans.Fields: AbstractField, default_indices, location
+using Oceananigans.Fields: AbstractField, default_indices, instantiated_location
 using Oceananigans.Grids: AbstractGrid, rnode, rspacings, xnode, xspacings, ynode, yspacings, znode, zspacings, λnode,
                           λspacings, φnode, φspacings
 using Oceananigans.Operators: Operators, Ax, Ay, Az, RNode, XNode, YNode, ZNode, volume, Δr, Δx, Δy, Δz, Δλ, Δφ, ΛNode,
@@ -134,12 +134,12 @@ function Grids.φspacings(grid, ℓx, ℓy, ℓz)
     return Δφ_op
 end
 
-@inline Grids.xspacings(field::AbstractField) = xspacings(field.grid, location(field)...)
-@inline Grids.yspacings(field::AbstractField) = yspacings(field.grid, location(field)...)
-@inline Grids.zspacings(field::AbstractField) = zspacings(field.grid, location(field)...)
-@inline Grids.λspacings(field::AbstractField) = λspacings(field.grid, location(field)...)
-@inline Grids.φspacings(field::AbstractField) = φspacings(field.grid, location(field)...)
-@inline Grids.rspacings(field::AbstractField) = rspacings(field.grid, location(field)...)
+@inline Grids.xspacings(field::AbstractField) = xspacings(field.grid, instantiated_location(field)...)
+@inline Grids.yspacings(field::AbstractField) = yspacings(field.grid, instantiated_location(field)...)
+@inline Grids.zspacings(field::AbstractField) = zspacings(field.grid, instantiated_location(field)...)
+@inline Grids.λspacings(field::AbstractField) = λspacings(field.grid, instantiated_location(field)...)
+@inline Grids.φspacings(field::AbstractField) = φspacings(field.grid, instantiated_location(field)...)
+@inline Grids.rspacings(field::AbstractField) = rspacings(field.grid, instantiated_location(field)...)
 
 # Some defaults for e.g. easy CFL computations.
 @inline Grids.xspacings(grid::AbstractGrid) = xspacings(grid, Center(), Center(), Center())

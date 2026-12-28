@@ -88,7 +88,7 @@ Architectures.on_architecture(to, free_surface::ImplicitFreeSurface) =
     ImplicitFreeSurface(on_architecture(to, free_surface.displacement),
                         on_architecture(to, free_surface.gravitational_acceleration),
                         on_architecture(to, free_surface.implicit_step_solver),
-                        on_architecture(to, free_surface.solver_methods),
+                        on_architecture(to, free_surface.solver_method),
                         on_architecture(to, free_surface.solver_settings))
 
 # Internal function for HydrostaticFreeSurfaceModel

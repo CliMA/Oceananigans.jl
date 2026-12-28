@@ -3609,6 +3609,89 @@ function test_netcdf_rotated_llg_matches_llg(arch)
     return nothing
 end
 
+# Windowed fields, such as the free-surface displacement, need their own dimensions and their own λ, φ, z
+function test_netcdf_tripolar_windowed_field_output(arch; immersed=false, with_halos=false)
+    Nx, Ny, Nz = 20, 16, 4
+    Hx, Hy, Hz = 3, 3, 3
+    grid = TripolarGrid(arch, size=(Nx, Ny, Nz), halo=(Hx, Hy, Hz), z=(-100, 0))
+    immersed && (grid = ImmersedBoundaryGrid(grid, GridFittedBottom(-60)))
+    model = HydrostaticFreeSurfaceModel(grid; free_surface=ExplicitFreeSurface(), tracers=:T, buoyancy=nothing)
+
+    T = model.tracers.T
+    set!(T, (λ, φ, z) -> cosd(λ) + φ + z)
+    set!(model.free_surface.displacement, (λ, φ, z) -> φ)
+
+    zonal = Field{Nothing, Center, Center}(grid)
+    interior(zonal) .= interior(T, 1:1, :, :)
+
+    outputs = (; T,
+                 η = model.free_surface.displacement,
+                 T_level = view(T, :, :, 2:2),
+                 T_west = view(T, 2:6, :, :),
+                 T_east = view(T, 12:16, :, :),
+                 T_east_again = view(T, 12:16, :, :),
+                 T_box = view(T, 2:6, 3:4, 1:2),
+                 zonal = view(zonal, :, 3:4, :))
+
+    filepath = "test_tripolar_windowed_$(typeof(arch))_$(immersed)_$(with_halos).nc"
+
+    writer = NetCDFWriter(model, outputs; with_halos,
+                          filename = filepath,
+                          schedule = IterationInterval(1),
+                          array_type = Array{Float64},
+                          overwrite_files = true)
+
+    Oceananigans.write_output!(writer, model)
+
+    # The number of points along an axis that is not windowed
+    Mx, My, Mz = with_halos ? (Nx + 2Hx, Ny + 2Hy, Nz + 2Hz) : (Nx, Ny, Nz)
+
+    NCDataset(filepath) do ds
+        for name in keys(outputs)
+            field = outputs[name]
+            written = with_halos ? parent(field) : interior(field)
+            @test vec(Array(ds[name])) == vec(Array(written))
+        end
+
+        @test dimsize(ds["T"])       == (i_caa=Mx,  j_aca=My,  z_aac=Mz,   time=1)
+        @test dimsize(ds["η"])       == (i_caa=Mx,  j_aca=My,  z_aaf_2=1,  time=1)
+        @test dimsize(ds["T_level"]) == (i_caa=Mx,  j_aca=My,  z_aac_3=1,  time=1)
+        @test size(ds["T_west"])     == (5, My, Mz, 1)
+        @test size(ds["T_east"])     == (5, My, Mz, 1)
+        @test size(ds["T_box"])      == (5, 2, 2, 1)
+        @test size(ds["zonal"])      == (2, Mz, 1)
+
+        # Outputs with the same window share their coordinates
+        @test ds["T_east"].attrib["coordinates"] == ds["T_east_again"].attrib["coordinates"]
+
+        # The coordinates of each output are those of its window
+        one_based(nodes) = on_architecture(CPU(), nodes)[UnitRange.(axes(nodes))...]
+        λ = one_based(λnodes(grid, Center(), Center(), Center(); with_halos))
+        φ = one_based(φnodes(grid, Center(), Center(), Center(); with_halos))
+        z = one_based(rnodes(grid, Center(); with_halos))
+        i₀, j₀, k₀ = with_halos ? (Hx, Hy, Hz) : (0, 0, 0)
+
+        for (name, i, j, k) in (("T",       1:Mx,        1:My,       1:Mz),
+                                ("T_level", 1:Mx,        1:My,       k₀ .+ (2:2)),
+                                ("T_west",  i₀ .+ (2:6),   1:My,     1:Mz),
+                                ("T_east",  i₀ .+ (12:16), 1:My,     1:Mz),
+                                ("T_box",   i₀ .+ (2:6),   j₀ .+ (3:4), k₀ .+ (1:2)))
+
+            λ_name, φ_name, z_name = split(ds[name].attrib["coordinates"])
+            @test Array(ds[λ_name]) == λ[i, j]
+            @test Array(ds[φ_name]) == φ[i, j]
+            @test Array(ds[z_name]) == z[k]
+            @test dimnames(ds[λ_name]) == dimnames(ds[φ_name]) == dimnames(ds[name])[1:2]
+            @test ds[λ_name].attrib["standard_name"] == "longitude"
+            @test ds[z_name].attrib["units"] == "m"
+        end
+    end
+
+    rm(filepath)
+
+    return nothing
+end
+
 function test_netcdf_tripolar_field_time_series(arch)
     # Use a generous initial condition that stays well within the dynamic range and
     # `stop_iteration=1` to avoid any chance of numerical instability propagating into
@@ -4136,6 +4219,9 @@ end
 
         @testset "OrthogonalSphericalShellGrid output [$A]" begin
             test_netcdf_tripolar_grid_output(arch)
+            test_netcdf_tripolar_windowed_field_output(arch)
+            test_netcdf_tripolar_windowed_field_output(arch, immersed=true)
+            test_netcdf_tripolar_windowed_field_output(arch, with_halos=true)
             test_netcdf_rotated_llg_matches_llg(arch)
             test_netcdf_tripolar_grid_reconstruction(arch)
             test_netcdf_tripolar_field_time_series(arch)
