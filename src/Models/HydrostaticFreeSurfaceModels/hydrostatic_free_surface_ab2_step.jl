@@ -37,7 +37,7 @@ function hydrostatic_ab2_step!(model, free_surface, grid, Δt, callbacks)
     χ  = convert(FT, model.timestepper.χ)
 
     @apply_regionally begin
-        update_transport_velocities!(model.transport_velocities, model.velocities, model.free_surface)
+        update_transport_velocities!(model, model.free_surface)
 
         compute_momentum_flux_bcs!(model)
         ab2_step_velocities!(model.velocities, model, Δt, χ)
@@ -52,7 +52,7 @@ function hydrostatic_ab2_step!(model, free_surface, grid, Δt, callbacks)
 
     # Mask and fill velocity halos
     u, v, _ = model.velocities
-    fill_halo_regions!((u, v), model.clock, fields(model); async=true)
+    fill_velocity_halos_before_correction!(u, v, model, grid, model.free_surface)
 
     # Computing tracer tendencies
     @apply_regionally compute_tracer_tendencies!(model)
@@ -72,6 +72,8 @@ function hydrostatic_ab2_step!(model, free_surface, grid, Δt, callbacks)
         correct_radiating_boundary_columns!(model, free_surface)
         ab2_step_tracers!(model.tracers, model, Δt, χ)
     end
+
+    fill_velocity_halos_after_correction!(u, v, model, grid, model.free_surface)
 
     return nothing
 end
