@@ -1355,6 +1355,13 @@ end
             end
         end
 
+        @testset "Flat directions on an OrthogonalSphericalShellGrid have no halo" begin
+            grid = OrthogonalSphericalShellGrid(size=(4, 4, 1), z=(0, 1), halo=(2, 2, 2),
+                                                topology=(Bounded, Bounded, Flat))
+            @test halo_size(grid) == (2, 2, 0)
+            @test axes(CenterField(grid).data) == (-1:6, -1:6, 1:1)
+        end
+
         for arch in archs
             for FT in float_types
                 z = (0, 1)
