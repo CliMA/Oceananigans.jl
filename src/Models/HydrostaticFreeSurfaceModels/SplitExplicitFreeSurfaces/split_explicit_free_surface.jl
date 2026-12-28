@@ -226,7 +226,7 @@ end
 # The substeps are calculated dynamically when a cfl without a fixed_Δt is provided
 function split_explicit_substepping(cfl, ::Nothing, ::Nothing, grid, averaging_kernel, gravitational_acceleration)
     cfl = convert(eltype(grid), cfl)
-    return FixedTimeStepSize(grid; cfl, averaging_kernel)
+    return FixedTimeStepSize(grid; cfl, averaging_kernel, gravitational_acceleration)
 end
 
 # The number of substeps are calculated based on the cfl and the fixed_Δt
