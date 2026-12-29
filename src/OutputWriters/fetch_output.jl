@@ -71,7 +71,8 @@ end
 
 function fetch_and_convert_output(output, model, writer)
     fetched = fetch_output(output, model)
-    return convert_output(output, fetched, writer)
+    sliced = slice_fetched_output(fetched, output, writer.indices, writer.with_halos)
+    return convert_output(output, sliced, writer)
 end
 
 fetch_and_convert_output(output::ConstantFields, model, writer) = output[1, 1, 1]
