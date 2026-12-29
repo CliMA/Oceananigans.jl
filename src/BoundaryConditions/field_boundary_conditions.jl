@@ -189,12 +189,7 @@ end
 # An `UnstructuredSurfaceGrid` has no halos
 FieldBoundaryConditions(::UnstructuredSurfaceGrid, loc::Tuple, indices=(:, :, :); kwargs...) = nothing
 
-"""
-$(TYPEDSIGNATURES)
-
-Return the boundary conditions of one horizontal component of a vector located at `location` on `grid`.
-The north fold of a tripolar grid reverses the sign of a vector component.
-"""
+# The boundary conditions of one horizontal component of a vector
 vector_component_boundary_conditions(grid, location) = FieldBoundaryConditions(grid, location)
 
 #####

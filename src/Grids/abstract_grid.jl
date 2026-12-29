@@ -110,13 +110,7 @@ function Base.:(==)(grid1::AbstractGrid, grid2::AbstractGrid)
     @allowscalar return x1 == x2 && y1 == y2 && z1 == z2
 end
 
-"""
-$(TYPEDSIGNATURES)
-
-Return `true` if `grid1` and `grid2` have the same horizontal cells: they are grids of one type with the same
-horizontal topologies, halos and face nodes, whatever their vertical. Their fields are indexed by the same `(i, j)`,
-halos included. Immersed grids have the same horizontal cells only when they are `==`.
-"""
+# Grids whose fields are indexed by the same horizontal `(i, j)`, halos included, whatever their vertical
 function same_horizontal_cells(grid1::AbstractGrid, grid2::AbstractGrid)
     grid2 isa unparameterized_type(typeof(grid1)) || return false
 

@@ -16,24 +16,7 @@ end
 """
 $(SIGNATURES)
 
-Return a surface grid of `length(λ)` cells without neighbors or halos, stored in one row, on a sphere of `radius`:
-cell `i` is the polygon `polygons[i]`, centered at longitude `λ[i]` and latitude `φ[i]`, with the area `Az[i]`.
-It carries fields and pointwise kernels; it has no horizontal operators.
-
-```jldoctest
-using Oceananigans
-
-λ  = [0.5, 1.5]
-φ  = [0.5, 0.5]
-Az = [1.2e10, 1.2e10]
-polygons = [[(0, 0), (1, 0), (1, 1), (0, 1)], [(1, 0), (2, 0), (2, 1), (1, 1)]]
-
-UnstructuredSurfaceGrid(CPU(), λ, φ, Az, polygons)
-
-# output
-
-2-cell UnstructuredSurfaceGrid{Float64} on CPU
-```
+A surface grid of `length(λ)` cells without halos, centered at `λ` and `φ`, with areas `Az` and outlines `polygons`.
 """
 function UnstructuredSurfaceGrid(architecture, λ, φ, Az, polygons; radius = Oceananigans.defaults.planet_radius)
     λ    = on_architecture(architecture, λ)

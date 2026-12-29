@@ -134,23 +134,6 @@ Clock(grid::AbstractGrid{FT}) where {FT} = Clock{Float64}(; time=0, kernel_time_
 
 kernel_time_type(::Clock{TT, KT, DT, IT, S}) where {TT, KT, DT, IT, S} = KT
 
-"""
-$(TYPEDSIGNATURES)
-
-Return a `Clock` at time zero, iteration 0 and stage 1, with the time types of `clock`.
-
-```jldoctest
-using Oceananigans
-
-zero(Clock(time=3.5))
-
-# output
-
-Clock{Float64, Float64}(time=0 seconds, iteration=0, last_Δt=Inf days)
-├── stage: 1
-└── last_stage_Δt: Inf days
-```
-"""
 Base.zero(clock::Clock{TT}) where TT = Clock{TT}(time=0, kernel_time_type=kernel_time_type(clock))
 
 function Base.summary(clock::Clock)

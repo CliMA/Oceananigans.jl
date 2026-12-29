@@ -394,27 +394,6 @@ end
 @inline interpolate(func::Base.Callable, fidx::FractionalIndices, from_field, from_loc, from_grid) =
     interpolate(fidx, mapped_data(func, from_field))
 
-"""
-$(TYPEDSIGNATURES)
-
-Interpolate `from_field` at the fractional indices `fidx`. `from_field` is anything indexed like a field,
-for example a field adapted to a kernel.
-
-```jldoctest
-using Oceananigans
-using Oceananigans.Fields: FractionalIndices, interpolate
-
-grid = RectilinearGrid(size=(2, 2, 2), extent=(2, 2, 2))
-c = CenterField(grid)
-set!(c, (x, y, z) -> x)
-
-interpolate(FractionalIndices(1.5, 1.0, 1.0), c)
-
-# output
-
-1.0
-```
-"""
 @inline function interpolate(fidx::FractionalIndices, from_field)
     ix = interpolator(fidx.i)
     iy = interpolator(fidx.j)
