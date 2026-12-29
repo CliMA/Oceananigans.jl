@@ -39,9 +39,3 @@ materialize_from_zarr(x)                  = x
 zarr_safe_dict(x::OrderedDict) = Dict{String, Any}(x)
 zarr_safe_dict(x::AbstractDict) = Dict{String, Any}(x)
 zarr_safe_dict(x) = x
-
-#####
-##### Extension utilities
-#####
-
-ext(::Type{ZarrWriter}) = ".zarr"

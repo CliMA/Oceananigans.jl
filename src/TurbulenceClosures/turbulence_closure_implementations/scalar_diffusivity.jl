@@ -206,8 +206,6 @@ end
 @inline viscosity(closure::ScalarDiffusivity, K) = closure.ν
 @inline diffusivity(closure::ScalarDiffusivity, K, ::Val{id}) where id = closure.κ[id]
 
-compute_closure_fields!(closure_fields, ::ScalarDiffusivity, args...) = nothing
-
 function Base.summary(closure::ScalarDiffusivity{<:Any, <:Any, <:Any, <:Any, <:Any, O}) where O
     TD = summary(TimeSteppers.time_discretization(closure))
     prefix = replace(summary(formulation(closure)), "Formulation" => "")

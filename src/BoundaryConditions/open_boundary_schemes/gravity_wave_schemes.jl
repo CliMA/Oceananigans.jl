@@ -135,8 +135,6 @@ radiation_storage(c::SurfaceWaveRadiation, buffer) = SurfaceWaveRadiation(c.grav
 
 const IGWVBC = BoundaryCondition{<:Value{<:SurfaceWaveRadiation}}
 
-Base.summary(::SurfaceWaveRadiation{FT}) where FT = "SurfaceWaveRadiation{$FT}"
-
 function Base.show(io::IO, c::SurfaceWaveRadiation)
     print(io, summary(c), '\n')
     print(io, "└── gravitational_acceleration: ", prettysummary(c.gravitational_acceleration))
@@ -188,7 +186,6 @@ at an open boundary. Pair with [`GravityWaveRadiationBoundaryCondition`](@ref) o
 """
 SurfaceWaveRadiationBoundaryCondition(; gravitational_acceleration = defaults.gravitational_acceleration) =
     ValueBoundaryCondition(0; scheme = SurfaceWaveRadiation(; gravitational_acceleration))
-
 
 function validate_gravity_wave_condition(val)
     if val isa Union{Tuple, NamedTuple}

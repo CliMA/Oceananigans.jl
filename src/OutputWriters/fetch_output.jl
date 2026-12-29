@@ -1,10 +1,5 @@
 using Oceananigans.Fields: AbstractField, compute_at!
 
-# TODO: figure out how to support this
-# using Oceananigans.OutputReaders: FieldTimeSeries
-# using Oceananigans.Units: Time
-# fetch_output(fts::FieldTimeSeries, model) = fetch_output(fts[Time(model.clock)])
-
 # Needed to support `fetch_output` with `model::Nothing`.
 time(model) = model.clock.time
 time(::Nothing) = nothing

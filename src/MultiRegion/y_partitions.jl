@@ -32,7 +32,7 @@ end
 function partition_topology(p::YPartition, grid)
     TX, TY, TZ = topology(grid)
 
-    return Tuple((TX, (TY == Periodic ? TwoSided{Connected, Connected} : insert_connected_topology(TY, length(p), i)), TZ) for i in 1:length(p))
+    return Tuple((TX, insert_connected_topology(TY, length(p), i), TZ) for i in 1:length(p))
 end
 
 divide_direction(x::Tuple, p::EqualYPartition) =
@@ -84,23 +84,6 @@ function reconstruct_extent(mrg, p::YPartition)
     return (; x, y, z)
 end
 
-function reconstruct_global_array(ma::ArrayMRO{T, N}, p::EqualYPartition, arch) where {T, N}
-    local_size = size(first(ma.regional_objects))
-    global_Ny  = local_size[2] * length(p)
-    idxs = default_indices(length(local_size))
-    arr_out = zeros(eltype(first(ma.regional_objects)), local_size[1], global_Ny, local_size[3:end]...)
-
-    n = local_size[2]
-
-    for r = 1:length(p)
-        init = Int(n * (r - 1) + 1)
-        fin  = Int(n * r)
-        arr_out[idxs[1], init:fin, idxs[3:end]...] .= on_architecture(CPU(), ma[r])[idxs[1], 1:fin-init+1, idxs[3:end]...]
-    end
-
-    return on_architecture(arch, arr_out)
-end
-
 function compact_data!(global_field, global_grid, data::MultiRegionObject, p::EqualYPartition)
     Ny = size(global_grid)[2]
     n = Ny / length(p)
@@ -114,20 +97,4 @@ function compact_data!(global_field, global_grid, data::MultiRegionObject, p::Eq
     fill_halo_regions!(global_field)
 
     return nothing
-end
-
-#####
-##### Boundary-specific Utils
-#####
-
-const YPartitionConnectivity = Union{RegionalConnectivity{North, South}, RegionalConnectivity{South, North}}
-
-####
-#### Global index flattening
-####
-
-@inline function displaced_xy_index(i, j, grid, region, p::YPartition)
-    j′ = j + grid.Ny * (region - 1)
-    t  = i + (j′ - 1) * grid.Nx
-    return t
 end
