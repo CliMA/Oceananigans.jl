@@ -131,3 +131,86 @@ end
         CUDA.@allowscalar @test average_c[1, 1, 1] ≈ (1 + 2 * 3) / 4
     end
 end
+
+# A uniform flow carrying a surface bump has no pressure gradient to speak of when gravity is tiny, so the velocity
+# must stay uniform. The barotropic transport then changes only because the column thickness does.
+@testset "ZStarCoordinate SplitExplicit keeps a uniform flow uniform" begin
+    z = MutableVerticalDiscretization([-10, -7, -3, 0])
+
+    for arch in zstar_test_architectures()
+        underlying_grid = RectilinearGrid(arch; size = (16, 16, 3), x = (0, 16), y = (0, 16), z,
+                                          halo = (6, 6, 3), topology = (Periodic, Periodic, Bounded))
+
+        # A flat bottom that removes the deepest cell exercises the immersed column depths
+        immersed_grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(-7))
+
+        for grid in (underlying_grid, immersed_grid), timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3, :SSPRungeKutta3)
+            free_surface = SplitExplicitFreeSurface(grid; substeps = 10, gravitational_acceleration = 1e-10)
+
+            model = HydrostaticFreeSurfaceModel(grid; free_surface, timestepper,
+                                                momentum_advection = VectorInvariant(),
+                                                vertical_coordinate = ZStarCoordinate())
+
+            U₀, A = 1, 1//10
+            ηᵢ(x, y, z) = A * sin(2π * x / 16) * sin(2π * y / 16)
+            set!(model, u = U₀, v = U₀, η = ηᵢ)
+            η₀ = Array(interior(model.free_surface.displacement))
+
+            for _ in 1:20
+                time_step!(model, 0.1)
+            end
+
+            # The bottom level of `immersed_grid` is immersed
+            immersed = grid isa ImmersedBoundaryGrid
+            k = immersed ? (2:3) : (1:3)
+            H = immersed ? 7 : 10
+
+            u, v, _ = model.velocities
+            δu = maximum(abs, Array(interior(u))[:, :, k] .- U₀)
+            δv = maximum(abs, Array(interior(v))[:, :, k] .- U₀)
+            Δη = maximum(abs, Array(interior(model.free_surface.displacement)) .- η₀)
+            @root @info "  Uniform flow over $(summary(grid)) with $timestepper" δu δv Δη error_over_bound = max(δu, δv) / (U₀ * Δη / H / 10)
+
+            # Omitting the thickness change leaves an error of order `U₀ Δη / H`
+            @test Δη > A / 4
+            @test max(δu, δv) < U₀ * Δη / H / 10
+        end
+    end
+end
+
+# With rotation, omitting the thickness change amplifies the gravity wave that is transverse to a balanced current, at
+# any current speed: the velocity lost to dilution is turned into convergence. The energy-conserving Coriolis scheme
+# keeps rotation itself from adding a source on the moving grid.
+@testset "ZStarCoordinate SplitExplicit does not amplify a gravity wave across a rotating current" begin
+    for arch in zstar_test_architectures(), timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+        grid = RectilinearGrid(arch; size = (16, 16, 1), x = (0, 16), y = (0, 16),
+                               z = MutableVerticalDiscretization((-1, 0)),
+                               halo = (3, 3, 3), topology = (Periodic, Periodic, Bounded))
+
+        # A uniform current held in balance by a constant forcing that opposes rotation; gH = 1
+        f, U = 0.5, 0.35
+        balance(x, y, z, t, F) = F
+
+        model = HydrostaticFreeSurfaceModel(grid; timestepper,
+                                            momentum_advection = VectorInvariant(),
+                                            coriolis = FPlane(; f, scheme = Oceananigans.Advection.EnergyConserving()),
+                                            free_surface = SplitExplicitFreeSurface(grid; substeps = 10, gravitational_acceleration = 1),
+                                            forcing = (u = Forcing(balance, parameters = -f * U),
+                                                       v = Forcing(balance, parameters = +f * U)))
+
+        ϵ = 1e-6
+        ηᵢ(x, y, z) = ϵ * cos(2π * 2 * (x - y) / 16)
+        set!(model, u = U, v = U, η = ηᵢ)
+
+        for _ in 1:600
+            time_step!(model, 0.1)
+        end
+
+        η = Array(interior(model.free_surface.displacement))
+        amplification = maximum(abs, η) / ϵ
+        @root @info "  Rotating subcritical wave with $timestepper" amplification
+
+        # Without the thickness change the wave grows by more than a factor of 50 over this interval
+        @test amplification < 3
+    end
+end
