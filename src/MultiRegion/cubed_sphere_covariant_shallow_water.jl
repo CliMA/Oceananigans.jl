@@ -45,7 +45,8 @@ underlying(grid::ImmersedBoundaryGrid) = grid.underlying_grid
     CovariantFormulation(grid; metric_correction = true, rings = typemax(Int),
                          coriolis_parameter = x -> 0, upwind_speed = 0.1)
 
-Covariant-velocity formulation of `ShallowWaterModel` on a `ConformalCubedSphereGrid` (or an
+**Experimental, parked prototype** (CPU, one level): vorticity at the cube corners has not been shown to converge
+in model runs. Covariant-velocity formulation of `ShallowWaterModel` on a `ConformalCubedSphereGrid` (or an
 `ImmersedBoundaryGrid` of one). With `metric_correction = false` the stock stencils are used
 (H = I, stored vertex areas, stock pairing and kinetic energy), as a control. `rings` confines the
 corrections to faces within that many edges of a cube vertex. `coriolis_parameter(x)` is evaluated at

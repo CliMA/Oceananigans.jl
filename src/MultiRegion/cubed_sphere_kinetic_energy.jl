@@ -310,7 +310,7 @@ end
 """
 Least-squares, linear-exact velocity at the cell centre.
 
-**Rejected as part of scheme C:** combined with the face-averaged pairing it is unstable.
+**REJECTED (scheme C): numerically unstable** combined with the face-averaged pairing.
 """
 struct LinearExactFit{M}
     meaning :: M

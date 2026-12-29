@@ -51,6 +51,8 @@ end
     CubedSphereCornerVorticity(grid; radius = 2, penalty_power = 6, conserve_circulation = true,
                                operator = identity, array = on_architecture(architecture(grid), x))
 
+**Experimental, opt-in.** A 10-day ocean run with `penalty_power = 6` failed where the stock vorticity passed.
+
 Fit the corner vorticity operator of a conformal cubed sphere `grid`. `penalty_power` sets the penalty `h^p |c|²` on
 the fit coefficients (`h` the dual grid length on the unit sphere): larger is more accurate and amplifies
 grid-scale vorticity more. `operator` converts the sparse matrix for the device (e.g. to a CUDA CSR matrix).

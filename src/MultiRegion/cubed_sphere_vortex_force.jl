@@ -45,14 +45,14 @@ cross2(a, b) = a[1] * b[2] - a[2] * b[1]
 """
 Antisymmetric pairing `σ σ′ (y × y′) / A` with edge midpoints `y`.
 
-**Rejected (scheme C):** found unstable in stability analysis of a prototype; not for production use.
+**REJECTED (scheme C): numerically unstable.** Kept for reference; do not use in simulations.
 """
 struct CellPairing end
 
 """
 As `CellPairing`, with the face (mass flux) points in place of the edge midpoints.
 
-A variant of the rejected scheme C pairing; no stability result of its own.
+**Experimental.** A variant of the REJECTED, numerically unstable scheme C pairing; no stability result of its own.
 """
 struct FluxPointPairing end
 
@@ -164,7 +164,7 @@ cell_pairing(local_::CornerLocal, mesh, c) =
 """
 `q̃ = (q_f + q_g) / 2`, with `q_f` the value (centred or upwinded) at face `f`.
 
-**Rejected (scheme C):** found unstable in stability analysis of a prototype; not for production use.
+**REJECTED (scheme C): numerically unstable.** Kept for reference; do not use in simulations.
 """
 struct AveragedFaceQ end
 
@@ -246,7 +246,7 @@ end
 
 Weights of the antisymmetric cell pairing of the conformal cubed sphere `grid`, and the storage of `q` at faces.
 
-The default `weights = CellPairing()` is the **rejected, unstable** scheme C.
+The default `weights = CellPairing()` is scheme C: **REJECTED, numerically unstable**.
 `scheme` is the upwind-biased reconstruction of `q` (for example `WENO(order = 9)`), or `nothing` for centred.
 """
 function CubedSphereVortexOperator(grid; weights = CellPairing(), scheme = nothing, stencil = VelocityStencil(),
