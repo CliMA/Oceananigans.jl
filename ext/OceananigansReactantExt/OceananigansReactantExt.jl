@@ -26,6 +26,9 @@ using .Grids
 include("Fields.jl")
 using .Fields
 
+include("YinYangHalos.jl")
+using .YinYangHalos
+
 include("TimeSteppers.jl")
 using .TimeSteppers
 
@@ -411,7 +414,7 @@ Base.getindex(array::StaticStridesOffsetArray{T, 1, <:Any, <:Any, <:Reactant.Abs
 # These are additional modules that may need to be Reactantified in the future:
 #
 # include("BoundaryConditions.jl")
-# include("MultiRegion.jl")
+# include("YinYangHalos.jl")
 #
 # using .BoundaryConditions
 # using .MultiRegion

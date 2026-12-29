@@ -62,6 +62,14 @@ function fill_dependent_nodes!(field::YinYangField)
     return nothing
 end
 
+# Receivers are written directly by the interpolation kernels. A tracing compiler cannot tell that one panel's donors
+# are disjoint from the other's receivers, so the Reactant extension interpolates both panels into scratch buffers
+# (`BufferedReceivers`) before writing either; on CPUs and GPUs the buffers would only be allocations.
+struct DirectReceivers end
+struct BufferedReceivers end
+
+receiver_buffering(arch) = DirectReceivers()
+
 # How interpolated receiver values are written back to a panel: four disjoint rectangular halo
 # strips (keeping the store affine) or a flat receiver list (for dependent nodes).
 struct HaloStrips end
@@ -78,40 +86,20 @@ function interpolate_receivers!(field, interpolation, levels, write_mode)
     loc = instantiated_location(field)
     table = interpolation_table(interpolation, loc[1], loc[2])
     length(table) == 0 && return nothing
-
-    if !buffers_receivers(architecture(grid))
-        for r in 1:2
-            data = getregion(field.data, r)
-            panel = getregion(grid, r)
-            launch_yin_yang_interpolation!(panel, levels(data, field), table, _interpolate_yin_yang_scalar!,
-                                           data, getregion(field.data, 3 - r), getregion(grid, 3 - r), loc, table)
-        end
-        return nothing
-    end
-
-    buffers = ntuple(2) do r
-        donor = 3 - r
-        data = getregion(field.data, r)
-        ks = levels(data, field)
-        panel = getregion(grid, r)
-        buf = KA.allocate(device(architecture(panel)), eltype(data), (length(table), length(ks)))
-        launch_yin_yang_interpolation!(panel, ks, table, _compute_yin_yang_scalar!,
-                                       buf, first(ks), getregion(field.data, donor),
-                                       getregion(grid, donor), loc, table)
-        return buf
-    end
-
-    for r in 1:2
-        data = getregion(field.data, r)
-        panel = getregion(grid, r)
-        write_yin_yang_receivers!(write_mode, panel, data, buffers[r], levels(data, field), nothing, loc, table)
-    end
+    interpolate_receivers!(receiver_buffering(architecture(grid)), field, loc, table, levels, write_mode)
     return nothing
 end
 
-# A tracing compiler cannot tell that one panel's donors are disjoint from the other's receivers: it needs both panels
-# interpolated into scratch buffers before either is written. Elsewhere, the buffers would only be allocations.
-buffers_receivers(arch) = child_architecture(arch) isa ReactantState
+function interpolate_receivers!(::DirectReceivers, field, loc, table, levels, write_mode)
+    grid = field.grid
+    for r in 1:2
+        data = getregion(field.data, r)
+        panel = getregion(grid, r)
+        launch_yin_yang_interpolation!(panel, levels(data, field), table, _interpolate_yin_yang_scalar!,
+                                       data, getregion(field.data, 3 - r), getregion(grid, 3 - r), loc, table)
+    end
+    return nothing
+end
 
 # Interpolate the receivers of `table` at the vertical indices `ks` with `kernel!` on `grid`
 function launch_yin_yang_interpolation!(grid, ks, table, kernel!, args::Vararg{Any, N}) where N
@@ -119,69 +107,6 @@ function launch_yin_yang_interpolation!(grid, ks, table, kernel!, args::Vararg{A
     kernel_parameters = KernelParameters((length(table), length(ks)), (0, first(ks) - 1))
     launch!(architecture(grid), grid, kernel_parameters, kernel!, args...)
     return nothing
-end
-
-function write_yin_yang_receivers!(::HaloStrips, panel, data, buf, ks, mask_grid, loc, table)
-    Nx, Ny, _ = size(panel)
-    Hx, Hy, _ = halo_size(panel)
-    k₀ = first(ks)
-    n₀ = 0
-    for (is, js) in halo_strips((Nx, Ny), (Hx, Hy))
-        nx = length(is)
-        ny = length(js)
-        if nx > 0 && ny > 0
-            launch!(architecture(panel), panel, KernelParameters(is, js, ks), _write_yin_yang_halo_strip!,
-                    data, buf, n₀, first(is), first(js), nx, k₀)
-            mask_yin_yang_halo_strip!(panel, data, is, js, ks, mask_grid, loc)
-        end
-        n₀ += nx * ny
-    end
-    return nothing
-end
-
-mask_yin_yang_halo_strip!(panel, data, is, js, ks, mask_grid, loc) = nothing
-
-function mask_yin_yang_halo_strip!(panel, data, is, js, ks, mask_grid::ImmersedBoundaryGrid, loc)
-    is′ = maskable_receiver_index(first(is), loc[1], mask_grid.Hx):last(is)
-    js′ = maskable_receiver_index(first(js), loc[2], mask_grid.Hy):last(js)
-    (isempty(is′) || isempty(js′)) && return nothing
-    launch!(architecture(panel), panel, KernelParameters(is′, js′, ks), _mask_yin_yang_halo_strip!,
-            data, mask_grid, loc)
-    return nothing
-end
-
-function write_yin_yang_receivers!(::FlatReceivers, panel, data, buf, ks, mask_grid, loc, table)
-    launch_yin_yang_interpolation!(panel, ks, table, _write_yin_yang_flat!,
-                                   data, buf, first(ks), mask_grid, loc, table)
-    return nothing
-end
-
-@kernel function _compute_yin_yang_scalar!(buf, k₀, donor, donor_grid, loc, table)
-    n, k = @index(Global, NTuple)
-    @inbounds buf[n, k - k₀ + 1] = interpolate_donor(donor, donor_grid, loc, table, n, k)
-end
-
-@kernel function _write_yin_yang_halo_strip!(c, buf, n₀, i₀, j₀, nx, k₀)
-    i, j, k = @index(Global, NTuple)
-    @inbounds begin
-        n = n₀ + (i - i₀ + 1) + (j - j₀) * nx
-        c[i, j, k] = buf[n, k - k₀ + 1]
-    end
-end
-
-@kernel function _mask_yin_yang_halo_strip!(c, grid, loc)
-    i, j, k = @index(Global, NTuple)
-    @inbounds c[i, j, k] = ifelse(immersed_peripheral_receiver(i, j, k, grid, loc...), zero(c[i, j, k]), c[i, j, k])
-end
-
-@kernel function _write_yin_yang_flat!(c, buf, k₀, mask_grid, loc, table)
-    n, k = @index(Global, NTuple)
-    @inbounds begin
-        i = table.receivers.i[n]
-        j = table.receivers.j[n]
-        value = buf[n, k - k₀ + 1]
-        c[i, j, k] = ifelse(immersed_vector_receiver(i, j, k, mask_grid, loc), zero(value), value)
-    end
 end
 
 @kernel function _interpolate_yin_yang_scalar!(c, donor, donor_grid, loc, table)
@@ -289,62 +214,26 @@ function interpolate_receivers!((u, v)::Tuple, interpolation, levels, write_mode
     ℓu, ℓv = horizontal_location(u), horizontal_location(v)
     table(ℓ, ℓ′) = interpolation_table(interpolation, ℓ..., ℓ′...)
     uu, uv, vu, vv = table(ℓu, ℓu), table(ℓu, ℓv), table(ℓv, ℓu), table(ℓv, ℓv)
+    interpolate_receivers!(receiver_buffering(architecture(grid)), (u, v), (uu, uv, vu, vv), levels, write_mode)
+    return nothing
+end
 
-    if !buffers_receivers(architecture(grid))
-        for r in 1:2
-            uʳ, vʳ = getregion(u.data, r), getregion(v.data, r)
-            uᵈ, vᵈ = getregion(u.data, 3 - r), getregion(v.data, 3 - r)
-            panel = getregion(grid, r)
-            launch_yin_yang_interpolation!(panel, levels(uʳ, u), uu, _interpolate_yin_yang_vector_component!,
-                                           uʳ, uᵈ, vᵈ, panel, instantiated_location(u), (uu, uv), Val(1))
-            launch_yin_yang_interpolation!(panel, levels(vʳ, v), vv, _interpolate_yin_yang_vector_component!,
-                                           vʳ, uᵈ, vᵈ, panel, instantiated_location(v), (vu, vv), Val(2))
-        end
-        return nothing
-    end
-
-    buffers = ntuple(2) do r
+function interpolate_receivers!(::DirectReceivers, (u, v)::Tuple, (uu, uv, vu, vv), levels, write_mode)
+    grid = u.grid
+    for r in 1:2
         uʳ, vʳ = getregion(u.data, r), getregion(v.data, r)
         uᵈ, vᵈ = getregion(u.data, 3 - r), getregion(v.data, 3 - r)
         panel = getregion(grid, r)
-        ks_u, ks_v = levels(uʳ, u), levels(vʳ, v)
-        u_buf = compute_yin_yang_vector_buffer(panel, uʳ, uᵈ, vᵈ, ks_u, (uu, uv), Val(1))
-        v_buf = compute_yin_yang_vector_buffer(panel, vʳ, uᵈ, vᵈ, ks_v, (vu, vv), Val(2))
-        return (u_buf, v_buf)
-    end
-
-    loc_u, loc_v = instantiated_location(u), instantiated_location(v)
-    for r in 1:2
-        uʳ, vʳ = getregion(u.data, r), getregion(v.data, r)
-        panel = getregion(grid, r)
-        u_buf, v_buf = buffers[r]
-        isnothing(u_buf) || write_yin_yang_receivers!(write_mode, panel, uʳ, u_buf, levels(uʳ, u), panel, loc_u, uu)
-        isnothing(v_buf) || write_yin_yang_receivers!(write_mode, panel, vʳ, v_buf, levels(vʳ, v), panel, loc_v, vv)
+        launch_yin_yang_interpolation!(panel, levels(uʳ, u), uu, _interpolate_yin_yang_vector_component!,
+                                       uʳ, uᵈ, vᵈ, panel, instantiated_location(u), (uu, uv), Val(1))
+        launch_yin_yang_interpolation!(panel, levels(vʳ, v), vv, _interpolate_yin_yang_vector_component!,
+                                       vʳ, uᵈ, vᵈ, panel, instantiated_location(v), (vu, vv), Val(2))
     end
     return nothing
 end
 
-function compute_yin_yang_vector_buffer(panel, data, uᵈ, vᵈ, ks, tables, component)
-    u_table = tables[1]
-    length(u_table) == 0 && return nothing
-    buf = KA.allocate(device(architecture(panel)), eltype(data), (length(u_table), length(ks)))
-    launch_yin_yang_interpolation!(panel, ks, u_table, _compute_yin_yang_vector_component!,
-                                   buf, first(ks), uᵈ, vᵈ, tables, component)
-    return buf
-end
-
 @inline rotated_component(::Val{1}, u, v, cosψ, sinψ) = u * cosψ - v * sinψ
 @inline rotated_component(::Val{2}, u, v, cosψ, sinψ) = u * sinψ + v * cosψ
-
-@kernel function _compute_yin_yang_vector_component!(buf, k₀, uᵈ, vᵈ, tables, component)
-    n, k = @index(Global, NTuple)
-    @inbounds begin
-        u_table, v_table = tables
-        ũ = interpolate_donor(uᵈ, u_table, n, k)
-        ṽ = interpolate_donor(vᵈ, v_table, n, k)
-        buf[n, k - k₀ + 1] = rotated_component(component, ũ, ṽ, u_table.rotation.cosψ[n], u_table.rotation.sinψ[n])
-    end
-end
 
 # Component 1 or 2 of the donor vector `(uᵈ, vᵈ)` interpolated with `u_table` and `v_table`, which list the same
 # receivers in the same order, and rotated into the receivers' basis. Receivers on immersed boundaries of `grid`
