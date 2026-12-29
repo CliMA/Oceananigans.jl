@@ -44,12 +44,17 @@ Compute the depth-integrated (barotropic) velocities from baroclinic velocity fi
 The barotropic transport is computed as: `U̅ = ∫ u dz` and `V̅ = ∫ v dz`.
 This function is used both during split-explicit correction and initialization.
 """
-function compute_barotropic_mode!(U̅, V̅, grid, u, v)
-    launch!(architecture(grid), grid, surface_kernel_parameters(grid),
+function compute_barotropic_mode!(U̅, V̅, grid, u, v; parameters = surface_kernel_parameters(grid))
+    launch!(architecture(grid), grid, parameters,
             _compute_barotropic_mode!,
             U̅, V̅, grid, u, v)
     return nothing
 end
+
+# Kernel parameters of the barotropic mode and of the corrector. By default both include the halos,
+# so the corrected velocities are consistent in the halos filled before the correction.
+barotropic_split_explicit_corrector_parameters(grid) =
+    (surface_kernel_parameters(grid), barotropic_corrector_kernel_parameters(grid; include_vertical_halos=true))
 
 """
 $(TYPEDSIGNATURES)
@@ -67,8 +72,9 @@ function barotropic_split_explicit_corrector!(u, v, free_surface, grid)
     mask_immersed_field!(u)
     mask_immersed_field!(v)
 
-    compute_barotropic_mode!(U̅, V̅, grid, u, v)
-    launch!(arch, grid, barotropic_corrector_kernel_parameters(grid; include_vertical_halos=true),
+    mode_parameters, corrector_parameters = barotropic_split_explicit_corrector_parameters(grid)
+    compute_barotropic_mode!(U̅, V̅, grid, u, v; parameters = mode_parameters)
+    launch!(arch, grid, corrector_parameters,
             _barotropic_split_explicit_corrector!, u, v, U, V, U̅, V̅, grid)
 
     return nothing

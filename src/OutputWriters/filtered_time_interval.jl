@@ -192,6 +192,7 @@ end
 Grids.grid(output::TimeFilteredOutput) = grid(output.operand)
 Fields.location(output::TimeFilteredOutput) = location(output.operand)
 Fields.indices(output::TimeFilteredOutput) = indices(output.operand)
+output_field(output::TimeFilteredOutput) = output_field(output.operand)
 
 function time_average_outputs(filter::FilteredTimeInterval, outputs::NamedTuple, model)
     filtered_outputs = NamedTuple(name => TimeFilteredOutput(outputs[name], filter, model) for name in keys(outputs))
