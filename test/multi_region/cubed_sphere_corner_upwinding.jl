@@ -46,11 +46,12 @@ using Oceananigans.Utils: getregion
                 value(t, s) = t(i, j, 1, panel, s, U.u, U.v)
                 expected = near ? value(term, whole) : value(stock, whole)
 
-                @test value(term, limited) == expected
+                # the same up to the roundoff of the branch in the limited kernel
+                @test value(term, limited) ≈ expected rtol=1e-11
                 @test value(term, all_near) == value(term, whole)
 
-                everywhere_differs |= !near && value(term, whole) != value(term, limited)
-                stock_differs      |=  near && value(stock, whole) != value(term, limited)
+                everywhere_differs |= !near && !isapprox(value(term, whole), value(term, limited), rtol=1e-8)
+                stock_differs      |=  near && !isapprox(value(stock, whole), value(term, limited), rtol=1e-8)
             end
         end
 
