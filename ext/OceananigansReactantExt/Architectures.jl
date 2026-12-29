@@ -63,6 +63,15 @@ end
 
 StructureOfArrays{T}(arrays, size::NTuple{N, Int}) where {T, N} = StructureOfArrays{T, N, typeof(arrays)}(arrays, size)
 
+function StructureOfArrays(elements::Array{T}) where T
+    arrays = ()
+    for f in 1:fieldcount(T)
+        array  = fieldtype(T, f) === Nothing ? nothing : getfield.(elements, f)
+        arrays = (arrays..., array)
+    end
+    return StructureOfArrays{T}(arrays, size(elements))
+end
+
 Base.size(structure::StructureOfArrays) = structure.size
 
 @inline field_value(array, I) = @inbounds array[I...]
@@ -90,14 +99,16 @@ Adapt.adapt_structure(to, structure::StructureOfArrays{T}) where T =
 
 Adapt.parent_type(T::Type{<:StructureOfArrays}) = T
 
-function Oceananigans.Architectures.on_architecture(arch::ReactantState, elements::Array{T}) where T <: Union{NTuple{<:Any, <:Integer}, FractionalIndices}
-    arrays = ()
-    for f in 1:fieldcount(T)
-        array  = fieldtype(T, f) === Nothing ? nothing : on_architecture(arch, getfield.(elements, f))
-        arrays = (arrays..., array)
-    end
-    return StructureOfArrays{T}(arrays, size(elements))
+const StructureOfArraysElement = Union{NTuple{<:Any, <:Integer}, FractionalIndices}
+
+function Oceananigans.Architectures.on_architecture(arch::ReactantState, elements::Array{T}) where T <: StructureOfArraysElement
+    structure = StructureOfArrays(elements)
+    return StructureOfArrays{T}(on_architecture(arch, structure.arrays), structure.size)
 end
+
+# An active cells map is a view into an array that also holds the cells around it, so the whole parent moves
+Oceananigans.Architectures.on_architecture(arch::ReactantState, elements::SubArray{<:StructureOfArraysElement, <:Any, <:Array}) =
+    SubArray(on_architecture(arch, parent(elements)), parentindices(elements))
 
 Oceananigans.Architectures.cpu_architecture(arch::ShardedDistributed) = CPU()
 

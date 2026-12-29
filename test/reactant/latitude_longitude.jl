@@ -36,6 +36,13 @@ include(joinpath(@__DIR__, "..", "setup", "reactant_test_utils.jl"))
                                                      hydrostatic_model_kw,
                                                      immersed_boundary_grid=true)
 
+        test_reactant_model_correctness(LatitudeLongitudeGrid,
+                                        HydrostaticFreeSurfaceModel,
+                                        lat_lon_kw,
+                                        hydrostatic_model_kw,
+                                        immersed_boundary_grid=true,
+                                        active_cells_map=true)
+
         @info "    ImmersedBoundaryGrid, SplitRungeKutta3 timestepper:"
         simulation = test_reactant_model_correctness(LatitudeLongitudeGrid,
                                                      HydrostaticFreeSurfaceModel,
