@@ -6,12 +6,12 @@ export tupleit, parenttuple, datatuple, datatuples, named_tuple
 export ordered_dict_show
 export instantiate
 export with_tracers
-export AbstractTimeDiscretization, ExplicitTimeDiscretization, VerticallyImplicitTimeDiscretization, AdaptiveVerticallyImplicitDiscretization
+export AbstractTimeDiscretization, ExplicitTimeDiscretization, IMEXTimeDiscretization, VerticallyImplicitTimeDiscretization, AdaptiveVerticallyImplicitDiscretization
 export versioninfo_with_gpu, oceananigans_versioninfo
-export seconds_to_nanosecond, period_to_seconds, time_difference_seconds, add_time_interval
+export seconds_to_nanosecond, period_to_seconds, time_difference_in_seconds, add_time_interval
 export TimeInterval, IterationInterval, WallTimeInterval, SpecifiedTimes, AndSchedule, OrSchedule, ConsecutiveIterations, PrecedingIterations, TimeOffset
 export apply_regionally!, construct_regionally, @apply_regionally, MultiRegionObject
-export isregional, getregion, _getregion, regions, sync_device!
+export isregional, getregion, _getregion, regions, sync_device!, @regional
 export newton_div, NormalDivision, ConvertingDivision, BackendOptimizedDivision
 export f32_safe_cbrt
 export TabulatedFunction
@@ -19,10 +19,26 @@ export interpolator, _interpolate
 export ϕ₁, ϕ₂, ϕ₃, ϕ₄, ϕ₅, ϕ₆, ϕ₇, ϕ₈
 
 using Adapt: Adapt
-using DocStringExtensions: TYPEDSIGNATURES
+using DocStringExtensions: DocStringExtensions
 using KernelAbstractions: KernelAbstractions
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: Architectures
+
+# Docstring signatures that also show default argument values with DocStringExtensions v0.10, where
+# `MethodSignatures` and `TypedMethodSignatures` take a `defaults` keyword. In v0.9 they are empty structs,
+# so there we fall back to the plain signatures. Modules take `SIGNATURES` and `TYPEDSIGNATURES` from here,
+# not from DocStringExtensions.
+const SIGNATURES = if hasmethod(DocStringExtensions.MethodSignatures, Tuple{}, (:defaults,))
+    DocStringExtensions.MethodSignatures(; defaults = true)
+else
+    DocStringExtensions.SIGNATURES
+end
+
+const TYPEDSIGNATURES = if hasmethod(DocStringExtensions.TypedMethodSignatures, Tuple{}, (:defaults,))
+    DocStringExtensions.TypedMethodSignatures(; defaults = true)
+else
+    DocStringExtensions.TYPEDSIGNATURES
+end
 
 #####
 ##### Misc. small utils
@@ -62,5 +78,6 @@ include("f32_safe_cbrt.jl")
 include("interpolation.jl")
 include("tabulated_function.jl")
 include("static_strides_offset_array.jl")
+include("getvalue.jl")
 
 end # module

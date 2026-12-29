@@ -344,6 +344,9 @@ function Base.summary(grid::OrthogonalSphericalShellGrid)
                   " with ", size_summary(halo_size(grid)), " halo")
 end
 
+flat_halo(H, ::Type{Flat}) = 0
+flat_halo(H, topology) = H
+
 function new_metric(FT, arch, (LX, LY), topo, (Nx, Ny), (Hx, Hy))
     # boost horizontal metrics by 2?
     Nx′ = Nx + 2
@@ -355,13 +358,7 @@ function new_metric(FT, arch, (LX, LY), topo, (Nx, Ny), (Hx, Hy))
 end
 
 """
-    OrthogonalSphericalShellGrid(arch = CPU(), FT = Oceananigans.defaults.FloatType;
-                                 size,
-                                 z,
-                                 radius = Oceananigans.defaults.planet_radius,
-                                 conformal_mapping = nothing,
-                                 halo = (3, 3, 3),
-                                 topology = (Bounded, Bounded, Bounded))
+$(SIGNATURES)
 
 Return an OrthogonalSphericalShellGrid with empty horizontal metrics.
 """
@@ -371,10 +368,11 @@ function OrthogonalSphericalShellGrid(arch::AbstractArchitecture = CPU(),
                                       z,
                                       radius = Oceananigans.defaults.planet_radius,
                                       conformal_mapping = nothing,
-                                      halo = (3, 3, 3), # TODO: support Flat directions
+                                      halo = (3, 3, 3),
                                       topology = (Bounded, Bounded, Bounded))
 
     topology = validate_topology(topology)
+    halo = map(flat_halo, halo, topology)
     h_size = size[1:2]
     h_topo = topology[1:2]
     h_halo = halo[1:2]

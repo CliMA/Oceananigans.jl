@@ -46,6 +46,9 @@ const TDVD{TD} = TKEDissipationVerticalDiffusivity{TD} where TD
 const TDVDArray{TD} = AbstractArray{<:TDVD{TD}} where TD
 const FlavorOfTD{TD} = Union{TDVD{TD}, TDVDArray{TD}} where TD
 
+# The stability functions evaluate N² at several neighboring points
+TurbulenceClosures.materialize_buoyancy_gradients(::FlavorOfTD) = true
+
 @inline Base.eltype(::TKEDissipationVerticalDiffusivity{<:Any, <:Any, <:Any, <:Any, FT}) where FT = FT
 
 # Adapting the parameters lets them be device (or traced) numbers, eg for differentiating with respect to them
@@ -64,19 +67,7 @@ function Adapt.adapt_structure(to, closure::TKEDissipationVerticalDiffusivity{TD
 end
 
 """
-    TKEDissipationVerticalDiffusivity([time_discretization = VerticallyImplicitTimeDiscretization(),
-                                      FT = Oceananigans.defaults.FloatType;]
-                                      tke_dissipation_equations = TKEDissipationEquations(),
-                                      stability_functions = VariableStabilityFunctions(),
-                                      minimum_length_scale = StratifiedDisplacementScale(),
-                                      maximum_tracer_diffusivity = Inf,
-                                      maximum_tke_diffusivity = Inf,
-                                      maximum_dissipation_diffusivity = Inf,
-                                      maximum_viscosity = Inf,
-                                      minimum_tke = 1e-6,
-                                      minimum_stratification_number_safety_factor = 0.73,
-                                      negative_tke_damping_time_scale = 1minute,
-                                      tke_dissipation_time_step = nothing)
+$(SIGNATURES)
 
 Return the `TKEDissipationVerticalDiffusivity` turbulence closure for vertical mixing by
 microscale ocean turbulence based on the prognostic evolution of two variables: the
@@ -304,7 +295,7 @@ function TurbulenceClosures.compute_closure_fields!(closure_fields, closure::Fla
 end
 
 @kernel function compute_TKEDissipation_closure_fields!(closure_fields, grid, closure::FlavorOfTD,
-                                                       velocities, tracers, buoyancy)
+                                                        velocities, tracers, buoyancy)
     i, j, k = @index(Global, NTuple)
 
     # Ensure this works with "ensembles" of closures, in addition to ordinary single closures

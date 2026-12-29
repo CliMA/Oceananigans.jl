@@ -9,10 +9,7 @@ struct BoundaryCondition{C<:AbstractBoundaryConditionClassification, T}
 end
 
 """
-    BoundaryCondition(classification::AbstractBoundaryConditionClassification, condition::Function;
-                      parameters = nothing,
-                      discrete_form = false,
-                      field_dependencies=())
+$(SIGNATURES)
 
 Construct a boundary condition of type `classification` with a function boundary `condition`.
 
@@ -131,11 +128,11 @@ NormalFlowBoundaryCondition(val; scheme = nothing, kwargs...) = BoundaryConditio
 DistributedCommunicationBoundaryCondition(val; kwargs...) = BoundaryCondition(DistributedCommunication(), val; kwargs...)
 
 """
-    FluxBoundaryCondition(flux; time_discretization = ExplicitTimeDiscretization(), kwargs...)
+$(SIGNATURES)
 
 Return a `Flux` `BoundaryCondition` with `flux`.
 
-With an [`IMEXFluxTimeDiscretization`](@ref), the part of the flux linear in the boundary-cell value
+With an [`IMEXTimeDiscretization`](@ref), the part of the flux linear in the boundary-cell value
 is integrated by the vertical tridiagonal solver. This is supported only on `top` and `bottom` boundaries.
 `kwargs` (`parameters`, `discrete_form`, `field_dependencies`) apply to both `flux` and the implicit coefficient.
 """

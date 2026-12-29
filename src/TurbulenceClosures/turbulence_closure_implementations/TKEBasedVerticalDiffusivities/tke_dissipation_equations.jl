@@ -80,13 +80,13 @@ function time_step_tke_dissipation_equations!(model, Δt)
                        model.closure_fields, Val(e_index),
                        model.clock,
                        fields(model),
-                       Δτ)
+                       Δτ, model.advection.e, tracer_advecting_velocities(model, Val(:e)), nothing, model.forcing.e)
 
         implicit_step!(ϵ, implicit_solver, closure,
                        model.closure_fields, Val(ϵ_index),
                        model.clock,
                        fields(model),
-                       Δτ)
+                       Δτ, model.advection.ϵ, tracer_advecting_velocities(model, Val(:ϵ)), nothing, model.forcing.ϵ)
     end
 
     return nothing
@@ -94,7 +94,7 @@ end
 
 # Compute TKE and dissipation closure_fields
 @kernel function compute_tke_dissipation_closure_fields!(κe, κϵ, grid, closure,
-                                                        velocities, tracers, buoyancy)
+                                                         velocities, tracers, buoyancy)
     i, j, k = @index(Global, NTuple)
     closure_ij = getclosure(i, j, closure)
     κe★ = κeᶜᶜᶠ(i, j, k, grid, closure_ij, velocities, tracers, buoyancy)

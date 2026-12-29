@@ -4,16 +4,16 @@ using Oceananigans.Grids: halo_size,
                           grid_name,
                           nodes,
                           validate_topology
+using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
+using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: SplitExplicitFreeSurfaces,
+                                                                                  FixedSubstepNumber, ConnectedTopology
+using Oceananigans.MultiRegion: MultiRegionGrids, multiregion_split_explicit_halos, augmented_kernel_size,
+                                augmented_kernel_offsets
+using Oceananigans.OrthogonalSphericalShellGrids: ConformalCubedSpherePanelGrid, CubedSphereConformalMapping,
+                                                  non_uniform_conformal_mapping_coordinates
 
 using CubedSphere: GeometricSpacing, conformal_cubed_sphere_mapping
 using CubedSphere.SphericalGeometry: cartesian_to_lat_lon
-using Oceananigans.OrthogonalSphericalShellGrids: ConformalCubedSpherePanelGrid, CubedSphereConformalMapping,
-                                                  non_uniform_conformal_mapping_coordinates
-using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
-using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: SplitExplicitFreeSurfaces,
-    FixedSubstepNumber, ConnectedTopology
-using Oceananigans.MultiRegion: MultiRegionGrids, multiregion_split_explicit_halos, augmented_kernel_size,
-    augmented_kernel_offsets
 
 const ConformalCubedSphereGrid{FT, TX, TY, TZ, CZ} = MultiRegionGrid{FT, TX, TY, TZ, CZ, <:CubedSpherePartition}
 
@@ -24,18 +24,7 @@ const ConformalCubedSphereGridOfSomeKind{FT, TX, TY, TZ, CZ} =
     Union{ConformalCubedSphereGrid{FT, TX, TY, TZ, CZ}, ImmersedConformalCubedSphereGrid{FT, TX, TY, TZ, CZ}}
 
 """
-    ConformalCubedSphereGrid(arch=CPU(), FT=Float64;
-                             panel_size,
-                             z,
-                             horizontal_direction_halo = 3,
-                             z_halo = horizontal_direction_halo,
-                             horizontal_topology = Connected,
-                             z_topology = Bounded,
-                             radius = Oceananigans.defaults.planet_radius,
-                             non_uniform_conformal_mapping = false,
-                             spacing = GeometricSpacing(),
-                             provided_conformal_mapping = nothing,
-                             partition = CubedSpherePartition(; R = 1))
+$(SIGNATURES)
 
 Return a `ConformalCubedSphereGrid` that comprises of six [`ConformalCubedSpherePanelGrid`](@ref)s; we refer to each
 of these grids as a "panel". Each panel corresponds to a face of the cube.
@@ -374,12 +363,7 @@ function BoundaryConditions.fill_halo_regions!(grid::ConformalCubedSphereGridOfS
 end
 
 """
-    ConformalCubedSphereGrid(filepath::AbstractString, arch::AbstractArchitecture=CPU(), FT=Float64;
-                             Nz,
-                             z,
-                             panel_halo = (4, 4, 4),
-                             panel_topology = (Connected, Connected, Bounded),
-                             radius = Oceananigans.defaults.planet_radius)
+$(SIGNATURES)
 
 Load a `ConformalCubedSphereGrid` from `filepath`.
 """
@@ -466,12 +450,12 @@ radius(mrg::ConformalCubedSphereGridOfSomeKind) = first(mrg).radius
 
 Grids.grid_name(mrg::ConformalCubedSphereGridOfSomeKind) = "ConformalCubedSphereGrid"
 
-function SplitExplicitFreeSurfaces.maybe_extend_halos(TX, TY, grid::ConformalCubedSphereGridOfSomeKind, substepping::FixedSubstepNumber)
+function SplitExplicitFreeSurfaces.maybe_extend_halos(TX, TY, grid::ConformalCubedSphereGridOfSomeKind, substepping::FixedSubstepNumber; stages = 1)
     old_halos = halo_size(grid)
-    Nsubsteps = length(substepping.averaging_weights)
+    step_halo = stages * length(substepping.averaging_weights) + 2
 
-    Hx = TX() isa ConnectedTopology ? max(Nsubsteps+2, old_halos[1]) : old_halos[1]
-    Hy = TY() isa ConnectedTopology ? max(Nsubsteps+2, old_halos[2]) : old_halos[2]
+    Hx = TX() isa ConnectedTopology ? max(step_halo, old_halos[1]) : old_halos[1]
+    Hy = TY() isa ConnectedTopology ? max(step_halo, old_halos[2]) : old_halos[2]
 
     new_halos = (Hx, Hy, old_halos[3])
 

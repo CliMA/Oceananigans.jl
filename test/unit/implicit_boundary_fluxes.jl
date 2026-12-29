@@ -26,9 +26,9 @@ using Oceananigans.Grids: Center, Face
 
 function drag_bc(implicit, λ, c★; continuous=false)
     if implicit && continuous
-        return FluxBoundaryCondition(continuous_drag_explicit_part; time_discretization=IMEXFluxTimeDiscretization(continuous_drag_coefficient), parameters=(; λ, c★))
+        return FluxBoundaryCondition(continuous_drag_explicit_part; time_discretization=IMEXTimeDiscretization(continuous_drag_coefficient), parameters=(; λ, c★))
     elseif implicit
-        return FluxBoundaryCondition(drag_explicit_part; time_discretization=IMEXFluxTimeDiscretization(drag_coefficient), discrete_form=true, parameters=(; λ, c★))
+        return FluxBoundaryCondition(drag_explicit_part; time_discretization=IMEXTimeDiscretization(drag_coefficient), discrete_form=true, parameters=(; λ, c★))
     else
         return FluxBoundaryCondition(drag_flux; discrete_form=true, parameters=(; λ, c★))
     end
@@ -67,7 +67,7 @@ function catke_drag_column(arch, Δt, nsteps; implicit, λ=0.05, u₀=1.0)
         u_top = FluxBoundaryCondition(mom_drag_u; discrete_form=true, parameters=(; λ))
         v_top = FluxBoundaryCondition(mom_drag_v; discrete_form=true, parameters=(; λ))
     end
-    model = HydrostaticFreeSurfaceModel(grid; closure=CATKEVerticalDiffusivity(),
+    model = HydrostaticFreeSurfaceModel(grid; closure=CATKEVerticalDiffusivity(), timestepper=:QuasiAdamsBashforth2,
         buoyancy=BuoyancyTracer(), tracers=(:b,), coriolis=nothing, momentum_advection=nothing,
         boundary_conditions=(u=FieldBoundaryConditions(top=u_top), v=FieldBoundaryConditions(top=v_top)))
     set!(model, u=u₀, v=u₀)

@@ -43,8 +43,7 @@ Oceananigans.initialize!(func, sim) = nothing
 finalize!(func, sim) = nothing
 
 """
-    Callback(func, schedule=IterationInterval(1);
-             parameters=nothing, callsite=TimeStepCallsite())
+$(SIGNATURES)
 
 Return `Callback` that executes `func` on `schedule`
 at the `callsite` with optional `parameters`. By default,
@@ -87,7 +86,7 @@ function Callback(wta::WindowedTimeAverage)
         advance_time_average!(wta, model)
         return nothing
     end
-    return Callback(func, wta.schedule, nothing)
+    return Callback(func, wta.schedule)
 end
 
 Callback(wta::WindowedTimeAverage, schedule; kw...) =
@@ -97,7 +96,7 @@ Callback(wta::WindowedTimeAverage, schedule; kw...) =
 const TimeDerivativeCallback = Callback{<:Any, <:TimeDerivative}
 
 """
-    TimeDerivativeCallback(operand, model=nothing; schedule=IterationInterval(1))
+$(SIGNATURES)
 
 Return a [`Callback`](@ref) that updates a [`TimeDerivative`](@ref) of `operand` on
 `schedule`, so that the derivative is differenced over the interval between actuations.

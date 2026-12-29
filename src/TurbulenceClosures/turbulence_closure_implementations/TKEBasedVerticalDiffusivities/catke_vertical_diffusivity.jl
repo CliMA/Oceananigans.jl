@@ -59,20 +59,13 @@ const CATKEVD{TD} = CATKEVerticalDiffusivity{TD} where TD
 const CATKEVDArray{TD} = AbstractArray{<:CATKEVD{TD}} where TD
 const FlavorOfCATKE{TD} = Union{CATKEVD{TD}, CATKEVDArray{TD}} where TD
 
+# The mixing length and stability functions evaluate N² at several neighboring points
+TurbulenceClosures.materialize_buoyancy_gradients(::FlavorOfCATKE) = true
+
 TurbulenceClosures.with_penetrative_radiation(closures::CATKEVDArray, radiation) = map(closure -> with_penetrative_radiation(closure, radiation), closures)
 
 """
-    CATKEVerticalDiffusivity([time_discretization = VerticallyImplicitTimeDiscretization(),
-                             FT = Float64;]
-                             mixing_length = CATKEMixingLength(),
-                             turbulent_kinetic_energy_equation = CATKEEquation(),
-                             maximum_tracer_diffusivity = Inf,
-                             maximum_tke_diffusivity = Inf,
-                             maximum_viscosity = Inf,
-                             minimum_tke = 1e-9,
-                             minimum_convective_buoyancy_flux = 1e-11,
-                             negative_tke_damping_time_scale = 1minute,
-                             tke_time_step = nothing)
+$(SIGNATURES)
 
 Return the `CATKEVerticalDiffusivity` turbulence closure for vertical mixing by
 small-scale ocean turbulence based on the prognostic evolution of subgrid
@@ -335,8 +328,13 @@ end
     Jᵇᵢⱼ = @inbounds Jᵇ[i, j, 1]
     Jʳᵢⱼ = @inbounds Jʳ[i, j, 1]
     Jᵇ⁺ = max(Jᵇᵋ, Jᵇᵢⱼ - Jʳᵢⱼ, Jᵇ★ - Jʳ★) # selects fastest (dominant) time-scale
-    t★ = f32_safe_cbrt(ℓᴰ^2 / Jᵇ⁺)
-    ϵ = Δt / t★
+
+    # The averaged fluxes are not updated in inactive columns, where ℓᴰ = 0.
+    # The `ifelse` avoids dividing by zero there, which gives NaN gradients.
+    inactive = immersed_inactive_node(i, j, k, grid, c, c, c)
+    ℓ★ = ifelse(inactive, one(ℓᴰ), ℓᴰ)
+    t★ = f32_safe_cbrt(ℓ★^2 / Jᵇ⁺)
+    ϵ = (Δt / t★) * !inactive
 
     @inbounds begin
         Jᵇ[i, j, 1] = (Jᵇᵢⱼ + ϵ * Jᵇ★) / (1 + ϵ)
