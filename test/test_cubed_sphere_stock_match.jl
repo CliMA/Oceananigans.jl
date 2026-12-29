@@ -1,7 +1,7 @@
 using Test, Random
 using KernelAbstractions: @kernel, @index
 using Oceananigans
-using Oceananigans.Advection: materialize_advection, update_momentum_advection!, U_dot_∇u, U_dot_∇v
+using Oceananigans.Advection: materialize_advection, update_momentum_advection!, U_dot_∇u, U_dot_∇v, EnergyConserving
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.MultiRegion: CubedSphereVectorInvariant, StockPairing, CornerLocal, CellPairing, FaceMeanSquare
 using Oceananigans.Utils: getregion, launch!
