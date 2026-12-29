@@ -14,7 +14,7 @@ export
     Closed, Open, CenterFolded, FaceFolded,
     slice,
     RectilinearGrid, LatitudeLongitudeGrid, OrthogonalSphericalShellGrid,
-    TripolarGrid, RotatedLatitudeLongitudeGrid, ConformalConicGrid, ConformalConic, UnstructuredSurfaceGrid,
+    TripolarGrid, RotatedLatitudeLongitudeGrid, ConformalConicGrid, ConformalConic, UnstructuredGrid,
     geographic_to_conformal_conic, conformal_conic_to_geographic, conformal_conic_scale_factor, conformal_conic_rotation_angle,
     MutableVerticalDiscretization,
     ExponentialDiscretization, ReferenceToStretchedDiscretization, PowerLawStretching, LinearStretching,

@@ -35,6 +35,12 @@ default_auxiliary_bc(grid, ::Val{:north},  loc) = _default_auxiliary_bc(topology
 default_auxiliary_bc(grid, ::Val{:bottom}, loc) = _default_auxiliary_bc(topology(grid, 3)(), loc[3])
 default_auxiliary_bc(grid, ::Val{:top},    loc) = _default_auxiliary_bc(topology(grid, 3)(), loc[3])
 
+# An `UnstructuredGrid` has no horizontal halos
+default_auxiliary_bc(::UnstructuredGrid, ::Val{:west},  loc) = nothing
+default_auxiliary_bc(::UnstructuredGrid, ::Val{:east},  loc) = nothing
+default_auxiliary_bc(::UnstructuredGrid, ::Val{:south}, loc) = nothing
+default_auxiliary_bc(::UnstructuredGrid, ::Val{:north}, loc) = nothing
+
 #####
 ##### Field boundary conditions
 #####
@@ -185,9 +191,6 @@ function FieldBoundaryConditions(grid::AbstractGrid, loc::Tuple, indices=(:, :, 
     bcs = FieldBoundaryConditions(indices, west, east, south, north, bottom, top, immersed)
     return regularize_field_boundary_conditions(bcs, grid, loc)
 end
-
-# An `UnstructuredSurfaceGrid` has no halos
-FieldBoundaryConditions(::UnstructuredSurfaceGrid, loc::Tuple, indices=(:, :, :); kwargs...) = nothing
 
 # The boundary conditions of one horizontal component of a vector
 vector_component_boundary_conditions(grid, location) = FieldBoundaryConditions(grid, location)

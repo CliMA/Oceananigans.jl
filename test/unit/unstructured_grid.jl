@@ -8,14 +8,14 @@ using Oceananigans.Grids: ξnode, ηnode, surface_kernel_parameters
     @inbounds φ[i, j, 1] = ηnode(i, j, 1, grid, Center(), Center(), nothing)
 end
 
-@testset "UnstructuredSurfaceGrid [$(summary(arch))]" for arch in archs
+@testset "UnstructuredGrid [$(summary(arch))]" for arch in archs
     longitudes = [10.0, 20.0, 30.0]
     latitudes  = [-5.0, 0.0, 5.0]
     areas      = [1.0, 2.0, 3.0]
     polygons   = [[(λ - 5, φ - 5), (λ + 5, φ - 5), (λ + 5, φ + 5), (λ - 5, φ + 5)] for (λ, φ) in zip(longitudes, latitudes)]
 
-    grid = UnstructuredSurfaceGrid(arch, longitudes, latitudes, areas, polygons)
-    @test summary(grid) == "3-cell UnstructuredSurfaceGrid{Float64} on $(summary(arch))"
+    grid = UnstructuredGrid(arch, longitudes, latitudes, areas, polygons)
+    @test summary(grid) == "3-cell UnstructuredGrid{Float64} on $(summary(arch))"
 
     field = Field{Center, Center, Nothing}(grid)
     set!(field, on_architecture(arch, reshape(areas, 3, 1, 1)))
@@ -26,4 +26,15 @@ end
     launch!(arch, grid, surface_kernel_parameters(grid), store_cell_centers!, λ, φ, grid)
     @test Array(interior(λ, :, 1, 1)) == longitudes
     @test Array(interior(φ, :, 1, 1)) == latitudes
+
+    grid = UnstructuredGrid(arch, longitudes, latitudes, areas, polygons; z = (-1, 0), size = 4)
+    @test summary(grid) == "3-cell × 4-level UnstructuredGrid{Float64} on $(summary(arch))"
+    @test Array(znodes(grid, Center())) == [-7, -5, -3, -1] / 8
+
+    c = CenterField(grid)
+    set!(c, (λ, φ, z) -> z)
+    fill_halo_regions!(c)
+    @test Array(c.data[:, 1, 0]) == Array(c.data[:, 1, 1])
+    @test Array(c.data[:, 1, 5]) == Array(c.data[:, 1, 4])
+    @test Array(interior(Field(Integral(c, dims=3)))) ≈ fill(-1/2, 3, 1, 1)
 end

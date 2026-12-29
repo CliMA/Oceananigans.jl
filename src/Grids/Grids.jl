@@ -13,7 +13,7 @@ export XFlatGrid, YFlatGrid, ZFlatGrid
 export XRegularRG, YRegularRG, ZRegularRG, XYRegularRG, XYZRegularRG
 export LatitudeLongitudeGrid, XRegularLLG, YRegularLLG, ZRegularLLG
 export OrthogonalSphericalShellGrid, ZRegOrthogonalSphericalShellGrid
-export UnstructuredSurfaceGrid
+export UnstructuredGrid
 export MutableVerticalDiscretization
 export ExponentialDiscretization, ReferenceToStretchedDiscretization, PowerLawStretching, LinearStretching
 export node, nodes
@@ -191,7 +191,7 @@ include("grid_generation.jl")
 include("rectilinear_grid.jl")
 include("orthogonal_spherical_shell_grid.jl")
 include("latitude_longitude_grid.jl")
-include("unstructured_surface_grid.jl")
+include("unstructured_grid.jl")
 include("coordinate_transformations.jl")
 
 end # module
