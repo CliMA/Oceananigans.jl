@@ -228,7 +228,8 @@ function Oceananigans.prognostic_state(::ZStarCoordinate, grid)
             σᶠᶜⁿ = prognostic_state(z.σᶠᶜⁿ),
             σᶜᶠⁿ = prognostic_state(z.σᶜᶠⁿ),
             σᶠᶠⁿ = prognostic_state(z.σᶠᶠⁿ),
-            σᶜᶜ⁻ = prognostic_state(z.σᶜᶜ⁻))
+            σᶜᶜ⁻ = prognostic_state(z.σᶜᶜ⁻),
+            ∂t_σ = prognostic_state(z.∂t_σ))
 end
 
 function Oceananigans.restore_prognostic_state!(::ZStarCoordinate, grid, from)
@@ -239,6 +240,7 @@ function Oceananigans.restore_prognostic_state!(::ZStarCoordinate, grid, from)
     restore_prognostic_state!(z.σᶜᶠⁿ, from.σᶜᶠⁿ)
     restore_prognostic_state!(z.σᶠᶠⁿ, from.σᶠᶠⁿ)
     restore_prognostic_state!(z.σᶜᶜ⁻, from.σᶜᶜ⁻)
+    restore_prognostic_state!(z.∂t_σ, from.∂t_σ)
     parent(z.σ⁻¹ᶜᶜⁿ) .= 1 ./ parent(z.σᶜᶜⁿ)
     parent(z.σ⁻¹ᶠᶜⁿ) .= 1 ./ parent(z.σᶠᶜⁿ)
     parent(z.σ⁻¹ᶜᶠⁿ) .= 1 ./ parent(z.σᶜᶠⁿ)
