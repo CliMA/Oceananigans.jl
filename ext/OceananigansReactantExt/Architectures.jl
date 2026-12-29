@@ -55,8 +55,6 @@ Oceananigans.Architectures.on_architecture(::ReactantState, a::Union{Array{Union
 # `Base.ReshapedArray` around one, which kernels cannot take (EnzymeAD/Reactant.jl#3204)
 Oceananigans.Architectures.on_architecture(arch::ReactantState, a::ReshapedHostArray{<:Union{Missing, Real}}) = on_architecture(arch, collect(a))
 
-# Reactant traces arrays of numbers only, so on ReactantState an array of index tuples (an active cells map) or of
-# fractional indices holds one array of numbers per field, `nothing` for a field of type Nothing
 struct StructureOfArrays{T, N, S <: Tuple} <: AbstractArray{T, N}
     arrays :: S
     size   :: NTuple{N, Int}
