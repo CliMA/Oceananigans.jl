@@ -356,6 +356,7 @@ function Fields.Field(loc::Tuple{<:LX, <:LY, <:LZ}, grid::MPITripolarGridOfSomeK
     validate_field_data(loc, data, grid, indices)
     validate_boundary_conditions(loc, grid, global_bcs)
     local_bcs = inject_halo_communication_boundary_conditions(global_bcs, loc, grid)
+    local_bcs = FieldBoundaryConditions(indices, local_bcs) # window bcs if necessary
     buffers = communication_buffers(grid, data, local_bcs, (LX(), LY(), LZ()))
     return Field{LX, LY, LZ}(grid, data, local_bcs, indices, op, status, buffers)
 end

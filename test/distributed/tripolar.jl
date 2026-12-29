@@ -254,6 +254,28 @@ tripolar_immersed_on_architecture_script(fold_topology, pivot) = """
     run_mpi_script(tripolar_immersed_on_architecture_script(fold_topology, pivot), 4)
 end
 
+tripolar_windowed_field_script(fold_topology, pivot, Rx, Ry) = """
+    using MPI
+    MPI.Init(threadlevel=:multiple)
+    using Test
+
+    include($(repr(distributed_tests_utils)))
+
+    arch = Distributed(CPU(), partition=Partition($Rx, $Ry))
+    grid = TripolarGrid(arch; size = (12, 20, 1), z = (-1000, 0), halo = (2, 2, 2), fold_topology = $fold_topology, pivot = $pivot)
+
+    c = CenterField(grid)
+    set!(c, (λ, φ, z) -> λ + φ)
+
+    windowed_field = Field(2c; indices = (1:3, 1:3, :))
+    @test interior(windowed_field) == 2 .* view(interior(c), 1:3, 1:3, :)
+"""
+
+@testset "Test windowed fields on a distributed TripolarGrid $fold_topology..." for (fold_topology, pivot) in fold_topologies
+    run_mpi_script(tripolar_windowed_field_script(fold_topology, pivot, 1, 4), 4)
+    run_mpi_script(tripolar_windowed_field_script(fold_topology, pivot, 2, 2), 4)
+end
+
 # Every rank must create the same fields in a reduction, also the rank of the fold, otherwise the next halo
 # exchange never completes.
 tripolar_immersed_reduction_script(fold_topology, pivot) = """
