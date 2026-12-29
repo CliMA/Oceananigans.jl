@@ -132,20 +132,25 @@ end
     end
 end
 
+using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: ForwardBackwardScheme, RungeKutta3Scheme
+
 # A uniform flow carrying a surface bump has no pressure gradient to speak of when gravity is tiny, so the velocity
 # must stay uniform. The barotropic transport then changes only because the column thickness does.
 @testset "ZStarCoordinate SplitExplicit keeps a uniform flow uniform" begin
     z = MutableVerticalDiscretization([-10, -7, -3, 0])
 
-    for arch in zstar_test_architectures()
+    for arch in archs
         underlying_grid = RectilinearGrid(arch; size = (16, 16, 3), x = (0, 16), y = (0, 16), z,
                                           halo = (6, 6, 3), topology = (Periodic, Periodic, Bounded))
 
         # A flat bottom that removes the deepest cell exercises the immersed column depths
         immersed_grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(-7))
 
-        for grid in (underlying_grid, immersed_grid), timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3, :SSPRungeKutta3)
-            free_surface = SplitExplicitFreeSurface(grid; substeps = 10, gravitational_acceleration = 1e-10)
+        for grid in (underlying_grid, immersed_grid), timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3, :SSPRungeKutta3),
+            substepper in (ForwardBackwardScheme(), RungeKutta3Scheme()), extend_halos in (true, false)
+
+            free_surface = SplitExplicitFreeSurface(grid; substeps = 10, gravitational_acceleration = 1e-10,
+                                                    timestepper = substepper, extend_halos)
 
             model = HydrostaticFreeSurfaceModel(grid; free_surface, timestepper,
                                                 momentum_advection = VectorInvariant(),
@@ -169,11 +174,11 @@ end
             δu = maximum(abs, Array(interior(u))[:, :, k] .- U₀)
             δv = maximum(abs, Array(interior(v))[:, :, k] .- U₀)
             Δη = maximum(abs, Array(interior(model.free_surface.displacement)) .- η₀)
-            @root @info "  Uniform flow over $(summary(grid)) with $timestepper" δu δv Δη error_over_bound = max(δu, δv) / (U₀ * Δη / H / 10)
+            @root @info "  Uniform flow over $(summary(grid)) with $timestepper, $(nameof(typeof(substepper))), extend_halos=$extend_halos" δu δv Δη error_over_bound = max(δu, δv) / (U₀ * Δη / H / 100)
 
             # Omitting the thickness change leaves an error of order `U₀ Δη / H`
             @test Δη > A / 4
-            @test max(δu, δv) < U₀ * Δη / H / 10
+            @test max(δu, δv) < U₀ * Δη / H / 100
         end
     end
 end
@@ -182,7 +187,9 @@ end
 # any current speed: the velocity lost to dilution is turned into convergence. The energy-conserving Coriolis scheme
 # keeps rotation itself from adding a source on the moving grid.
 @testset "ZStarCoordinate SplitExplicit does not amplify a gravity wave across a rotating current" begin
-    for arch in zstar_test_architectures(), timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+    for arch in archs, timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3),
+        substepper in (ForwardBackwardScheme(), RungeKutta3Scheme())
+
         grid = RectilinearGrid(arch; size = (16, 16, 1), x = (0, 16), y = (0, 16),
                                z = MutableVerticalDiscretization((-1, 0)),
                                halo = (3, 3, 3), topology = (Periodic, Periodic, Bounded))
@@ -194,7 +201,8 @@ end
         model = HydrostaticFreeSurfaceModel(grid; timestepper,
                                             momentum_advection = VectorInvariant(),
                                             coriolis = FPlane(; f, scheme = Oceananigans.Advection.EnergyConserving()),
-                                            free_surface = SplitExplicitFreeSurface(grid; substeps = 10, gravitational_acceleration = 1),
+                                            free_surface = SplitExplicitFreeSurface(grid; substeps = 10, gravitational_acceleration = 1,
+                                                                    timestepper = substepper),
                                             forcing = (u = Forcing(balance, parameters = -f * U),
                                                        v = Forcing(balance, parameters = +f * U)))
 
@@ -208,7 +216,7 @@ end
 
         η = Array(interior(model.free_surface.displacement))
         amplification = maximum(abs, η) / ϵ
-        @root @info "  Rotating subcritical wave with $timestepper" amplification
+        @root @info "  Rotating subcritical wave with $timestepper, $(nameof(typeof(substepper)))" amplification
 
         # Without the thickness change the wave grows by more than a factor of 50 over this interval
         @test amplification < 3

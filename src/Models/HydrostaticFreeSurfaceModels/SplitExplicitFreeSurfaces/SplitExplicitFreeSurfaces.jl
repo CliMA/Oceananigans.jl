@@ -21,10 +21,11 @@ using Oceananigans.ImmersedBoundaries: IBG, MutableGridOfSomeKind, MutableImmers
 using Oceananigans.Models: update_model_field_time_series!
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels,
                                                         AbstractFreeSurface,
+                                                        ZStarCoordinate,
                                                         free_surface_displacement_field,
                                                         update_vertical_velocities!
 using Oceananigans.Operators: Az⁻¹ᶜᶜᶠ, Δx_qᶜᶠᶠ, Δxᶜᶠᵃ, Δy_qᶠᶜᶠ, Δyᶠᶜᵃ, Δzᶜᶠᶜ, Δzᶠᶜᶜ, δxTᶜᵃᵃ, δxᶜᵃᵃ, δyTᵃᶜᵃ, δyᵃᶜᵃ,
-                              ∂xᵣTᶠᶜᶠ, ∂xᵣᶠᶜᶠ, ∂yᵣTᶜᶠᶠ, ∂yᵣᶜᶠᶠ, ∂t_σ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ
+                              ∂xᵣTᶠᶜᶠ, ∂xᵣᶠᶜᶠ, ∂yᵣTᶜᶠᶠ, ∂yᵣᶜᶠᶠ, δxTᶠᵃᵃ, δyTᵃᶠᵃ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ
 using Oceananigans.Units: Time
 using Oceananigans.Utils: Utils, @apply_regionally, KernelParameters, add_time_interval, configure_kernel, launch!, SIGNATURES, TYPEDSIGNATURES
 
@@ -34,6 +35,7 @@ include("split_explicit_averaging_kernels.jl")
 include("split_explicit_free_surface.jl")
 include("distributed_split_explicit_free_surface.jl")
 include("initialize_split_explicit_substepping.jl")
+include("barotropic_thickness_advection.jl")
 include("compute_slow_tendencies.jl")
 include("barotropic_targeted_transport.jl")
 include("step_split_explicit_free_surface.jl")

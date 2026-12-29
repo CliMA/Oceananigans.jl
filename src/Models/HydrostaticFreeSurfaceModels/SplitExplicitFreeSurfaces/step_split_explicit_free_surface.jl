@@ -50,7 +50,7 @@ end
 #
 # The free surface field η and its average η̄ are located on `Face`s at the surface (grid.Nz +1). All other intermediate
 # variables (U, V, Ū, V̄) are barotropic fields (`ReducedField`) for which a k index is not defined.
-@kernel function _split_explicit_barotropic_velocity!(averaging_weight, sᵐ, grid, filled_halos, Δτ, η, U, V, Gᵁ, Gⱽ, Gᵁᶜ, Gⱽᶜ, w, g, U̅, V̅, timestepper)
+@kernel function _split_explicit_barotropic_velocity!(averaging_weight, sᵐ, grid, filled_halos, Δτ, η, U, V, Gᵁ, Gⱽ, Gᵁᶜ, Gⱽᶜ, w, g, U̅, V̅, timestepper, ta)
     i, j = @index(Global, NTuple)
     k_top = grid.Nz+1
 
@@ -75,9 +75,11 @@ end
         U̅[i, j, 1] += averaging_weight * Uᵐ⁺¹
         V̅[i, j, 1] += averaging_weight * Vᵐ⁺¹
     end
+
+    store_thickness_advection!(ta, i, j, grid, filled_halos, η)
 end
 
-@kernel function _split_explicit_free_surface!(averaging_weight, transport_weight, grid, filled_halos, Δτ, η, U, V, F, clock, η̅, Ũ, Ṽ, timestepper)
+@kernel function _split_explicit_free_surface!(averaging_weight, transport_weight, grid, filled_halos, Δτ, η, U, V, F, clock, η̅, Ũ, Ṽ, timestepper, ta)
     i, j = @index(Global, NTuple)
     k_top = grid.Nz+1
 
@@ -86,8 +88,10 @@ end
     δx = x_difference_operator(filled_halos)
     δy = y_difference_operator(filled_halos)
 
-    δh_U = (δx(i, j, grid.Nz, grid, Δy_qᶠᶜᶠ, U★, timestepper, U) +
-            δy(i, j, grid.Nz, grid, Δx_qᶜᶠᶠ, V★, timestepper, V)) * Az⁻¹ᶜᶜᶠ(i, j, k_top, grid)
+    δh_U = (δx(i, j, grid.Nz, grid, Δy_qᶠᶜᶠ, advancing_Uᶠᶜ, ta, timestepper, U) +
+            δy(i, j, grid.Nz, grid, Δx_qᶜᶠᶠ, advancing_Vᶜᶠ, ta, timestepper, V)) * Az⁻¹ᶜᶜᶠ(i, j, k_top, grid)
+
+    cache_thickness_free_surface!(ta, i, j, k_top, η)
 
     @inbounds begin
         Fᵐ⁺¹ = F(i, j, k_top, grid, clock, (; η, U, V))
@@ -97,30 +101,30 @@ end
         η̅[i, j, k_top] += averaging_weight * ηᵐ⁺¹
 
         # Averaging the transport that advanced η, so that the filtered transport is consistent with η̅
-        Ũ[i, j, 1] += transport_weight * U★(i, j, 1, grid, timestepper, U)
-        Ṽ[i, j, 1] += transport_weight * V★(i, j, 1, grid, timestepper, V)
+        Ũ[i, j, 1] += transport_weight * advancing_Uᶠᶜ(i, j, 1, grid, ta, timestepper, U)
+        Ṽ[i, j, 1] += transport_weight * advancing_Vᶜᶠ(i, j, 1, grid, ta, timestepper, V)
     end
 
     TX, TY, _ = topology(grid)
     Nx, Ny, _ = size(grid)
-    accumulate_edge_U_transport!(TX(), i, j, Nx, transport_weight, Ũ, timestepper, grid, U)
-    accumulate_edge_V_transport!(TY(), i, j, Ny, transport_weight, Ṽ, timestepper, grid, V)
+    accumulate_edge_U_transport!(TX(), i, j, Nx, transport_weight, Ũ, ta, timestepper, grid, U)
+    accumulate_edge_V_transport!(TY(), i, j, Ny, transport_weight, Ṽ, ta, timestepper, grid, V)
 end
 
 # Fallback...
 @inline accumulate_edge_U_transport!(TX, i, j, args...) = nothing
 @inline accumulate_edge_V_transport!(TY, i, j, args...) = nothing
 
-@inline function accumulate_edge_U_transport!(::TwoSided{<:Any, Open}, i, j, Nx, transport_weight, Ũ, timestepper, grid, U)
+@inline function accumulate_edge_U_transport!(::TwoSided{<:Any, Open}, i, j, Nx, transport_weight, Ũ, ta, timestepper, grid, U)
     if i == Nx
-        @inbounds Ũ[i+1, j, 1] += transport_weight * U★(i+1, j, 1, grid, timestepper, U)
+        @inbounds Ũ[i+1, j, 1] += transport_weight * advancing_Uᶠᶜ(i+1, j, 1, grid, ta, timestepper, U)
     end
     return nothing
 end
 
-@inline function accumulate_edge_V_transport!(::TwoSided{<:Any, Open}, i, j, Ny, transport_weight, Ṽ, timestepper, grid, V)
+@inline function accumulate_edge_V_transport!(::TwoSided{<:Any, Open}, i, j, Ny, transport_weight, Ṽ, ta, timestepper, grid, V)
     if j == Ny
-        @inbounds Ṽ[i, j+1, 1] += transport_weight * V★(i, j+1, 1, grid, timestepper, V)
+        @inbounds Ṽ[i, j+1, 1] += transport_weight * advancing_Vᶜᶠ(i, j+1, 1, grid, ta, timestepper, V)
     end
     return nothing
 end
@@ -132,7 +136,7 @@ end
 ##### its own buffer. The final stage writes back into the substep-start state and alone accumulates the averages.
 
 # ∂τ(U) = - gH ∇η + G and ∂τ(η) = - ∇⋅U, both evaluated at `previous_state` and applied from `substep_state`.
-@inline function barotropic_stage_tendencies(i, j, grid, filled_halos, ηᵖ, Uᵖ, Vᵖ, slow_forcings, g, F, clock, sᵐ)
+@inline function barotropic_stage_tendencies(i, j, grid, filled_halos, ηᵖ, Uᵖ, Vᵖ, slow_forcings, g, F, clock, sᵐ, ta)
     k_top = grid.Nz + 1
 
     Gᵁ, Gⱽ, Gᵁᶜ, Gⱽᶜ, w = slow_forcings
@@ -147,8 +151,8 @@ end
     Gᵁˢ = slow_forcing(i, j, Gᵁ, Gᵁᶜ, w, sᵐ)
     Gⱽˢ = slow_forcing(i, j, Gⱽ, Gⱽᶜ, w, sᵐ)
 
-    δh_U = (δx(i, j, grid.Nz, grid, Δy_qᶠᶜᶠ, Uᵖ) +
-            δy(i, j, grid.Nz, grid, Δx_qᶜᶠᶠ, Vᵖ)) * Az⁻¹ᶜᶜᶠ(i, j, k_top, grid)
+    δh_U = (δx(i, j, grid.Nz, grid, Δy_qᶠᶜᶠ, stage_Uᶠᶜ, grid, ta, filled_halos, Uᵖ, ηᵖ) +
+            δy(i, j, grid.Nz, grid, Δx_qᶜᶠᶠ, stage_Vᶜᶠ, grid, ta, filled_halos, Vᵖ, ηᵖ)) * Az⁻¹ᶜᶜᶠ(i, j, k_top, grid)
 
     Gη = F(i, j, k_top, grid, clock, (; η = ηᵖ, U = Uᵖ, V = Vᵖ)) - δh_U
     GU = - g * Hᶠᶜ * ∂xᵣ(i, j, k_top, grid, ηᵖ) + Gᵁˢ
@@ -158,7 +162,7 @@ end
 end
 
 @kernel function _barotropic_stage!(averaging_weight, transport_weight, sᵐ, Δτ, grid, filled_halos,
-                                    substep_state, previous_state, stage_state, slow_forcings, g, F, clock, averages)
+                                    substep_state, previous_state, stage_state, slow_forcings, g, F, clock, averages, ta)
 
     i, j = @index(Global, NTuple)
     k_top = grid.Nz + 1
@@ -167,7 +171,7 @@ end
     ηᵖ, Uᵖ, Vᵖ = previous_state
     η,  U,  V  = stage_state
 
-    Gη, GU, GV = barotropic_stage_tendencies(i, j, grid, filled_halos, ηᵖ, Uᵖ, Vᵖ, slow_forcings, g, F, clock, sᵐ)
+    Gη, GU, GV = barotropic_stage_tendencies(i, j, grid, filled_halos, ηᵖ, Uᵖ, Vᵖ, slow_forcings, g, F, clock, sᵐ, ta)
 
     @inbounds begin
         ηᵐ⁺¹ = ηⁿ[i, j, k_top] + Δτ * Gη
@@ -179,13 +183,14 @@ end
         V[i, j, 1]     = Vᵐ⁺¹
     end
 
-    accumulate_barotropic_averages!(averages, i, j, grid, averaging_weight, transport_weight, ηᵐ⁺¹, Uᵐ⁺¹, Vᵐ⁺¹, Uᵖ, Vᵖ)
+    accumulate_barotropic_averages!(averages, i, j, grid, averaging_weight, transport_weight, ηᵐ⁺¹, Uᵐ⁺¹, Vᵐ⁺¹, ηᵖ, Uᵖ, Vᵖ, ta, filled_halos)
 end
 
 # Only the last stage, which writes back into the substep-start state, accumulates the time averages
-@inline accumulate_barotropic_averages!(::Nothing, i, j, grid, averaging_weight, transport_weight, ηᵐ⁺¹, Uᵐ⁺¹, Vᵐ⁺¹, Uᵖ, Vᵖ) = nothing
+@inline accumulate_barotropic_averages!(::Nothing, i, j, grid, args...) = nothing
 
-@inline function accumulate_barotropic_averages!(averages, i, j, grid, averaging_weight, transport_weight, ηᵐ⁺¹, Uᵐ⁺¹, Vᵐ⁺¹, Uᵖ, Vᵖ)
+@inline function accumulate_barotropic_averages!(averages, i, j, grid, averaging_weight, transport_weight, ηᵐ⁺¹, Uᵐ⁺¹, Vᵐ⁺¹,
+                                                 ηᵖ, Uᵖ, Vᵖ, ta, filled_halos)
     η̅, U̅, V̅, Ũ, Ṽ = averages
     k_top = grid.Nz + 1
 
@@ -195,14 +200,15 @@ end
         V̅[i, j, 1]     += averaging_weight * Vᵐ⁺¹
 
         # The transport in the tracer-continuity average is the flux that advanced η, i.e. the previous stage.
-        Ũ[i, j, 1] += transport_weight * Uᵖ[i, j, 1]
-        Ṽ[i, j, 1] += transport_weight * Vᵖ[i, j, 1]
+        Ũ[i, j, 1] += transport_weight * stage_Uᶠᶜ(i, j, 1, grid, grid, ta, filled_halos, Uᵖ, ηᵖ)
+        Ṽ[i, j, 1] += transport_weight * stage_Vᶜᶠ(i, j, 1, grid, grid, ta, filled_halos, Vᵖ, ηᵖ)
     end
 
     TX, TY, _ = topology(grid)
     Nx, Ny, _ = size(grid)
-    accumulate_edge_U_transport!(TX(), i, j, Nx, transport_weight, Ũ, RungeKutta3Scheme(), grid, Uᵖ)
-    accumulate_edge_V_transport!(TY(), i, j, Ny, transport_weight, Ṽ, RungeKutta3Scheme(), grid, Vᵖ)
+    # Open boundary faces carry no column velocity
+    accumulate_edge_U_transport!(TX(), i, j, Nx, transport_weight, Ũ, nothing, RungeKutta3Scheme(), grid, Uᵖ)
+    accumulate_edge_V_transport!(TY(), i, j, Ny, transport_weight, Ṽ, nothing, RungeKutta3Scheme(), grid, Vᵖ)
 
     return nothing
 end
@@ -239,6 +245,8 @@ end
 function exchange_extended_halos!(free_surface::SplitExplicitFreeSurface{ExtendedHalos}, halo_exchange)
     U, V = free_surface.barotropic_velocities
     halo_exchange && fill_halo_regions!((U, V, free_surface.displacement))
+    ta = thickness_advection_fields(free_surface.filtered_state)
+    halo_exchange && !isnothing(ta) && fill_halo_regions!(ta.η⁻)
     return nothing
 end
 
@@ -259,6 +267,12 @@ end
 @inline substep_filled_halos(::SplitExplicitFreeSurface{ExtendedHalos}) = Val(false)
 @inline substep_filled_halos(::FillHaloSplitExplicit)                   = Val(true)
 
+# Fields whose halos are filled along with the velocities and with the free surface
+@inline thickness_velocity_halos(::Nothing, U, V) = (U, V)
+@inline thickness_velocity_halos(ta, U, V) = (U, V, ta.Aˣ, ta.Aʸ)
+@inline thickness_surface_halos(::Nothing, η) = (η,)
+@inline thickness_surface_halos(ta, η) = (η, ta.η⁻)
+
 #####
 ##### Barotropic substeppers
 #####
@@ -277,6 +291,7 @@ function barotropic_substepper(timestepper::ForwardBackwardScheme, free_surface,
     Ũ, Ṽ    = state.Ũ, state.Ṽ
 
     (; Δτᴮ, clock, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w) = substep_arguments
+    ta = thickness_advection_fields(state)
 
     filled_halos = substep_filled_halos(free_surface)
 
@@ -284,16 +299,16 @@ function barotropic_substepper(timestepper::ForwardBackwardScheme, free_surface,
     @apply_regionally velocity_kernel!, _     = configure_kernel(arch, grid, workspec, _split_explicit_barotropic_velocity!)
     @apply_regionally free_surface_kernel!, _ = configure_kernel(arch, grid, workspec, _split_explicit_free_surface!)
 
-    U_args = (grid, filled_halos, Δτᴮ, η, U, V, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w, g, U̅, V̅, timestepper)
-    η_args = (grid, filled_halos, Δτᴮ, η, U, V, F, clock, η̅, Ũ, Ṽ, timestepper)
+    U_args = (grid, filled_halos, Δτᴮ, η, U, V, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w, g, U̅, V̅, timestepper, ta)
+    η_args = (grid, filled_halos, Δτᴮ, η, U, V, F, clock, η̅, Ũ, Ṽ, timestepper, ta)
 
     @apply_regionally converted_U_args = convert_to_device(arch, U_args)
     @apply_regionally converted_η_args = convert_to_device(arch, η_args)
 
     barotropic_model_fields = (; U, V, η)
 
-    velocity_halos     = barotropic_halo_arguments(free_surface, arch, grid, barotropic_model_fields, (U, V))
-    free_surface_halos = barotropic_halo_arguments(free_surface, arch, grid, barotropic_model_fields, (η, ))
+    velocity_halos     = barotropic_halo_arguments(free_surface, arch, grid, barotropic_model_fields, thickness_velocity_halos(ta, U, V))
+    free_surface_halos = barotropic_halo_arguments(free_surface, arch, grid, barotropic_model_fields, thickness_surface_halos(ta, η))
 
     face_pins = configure_face_pins(arch, grid, U, V, free_surface.boundary_transport)
 
@@ -317,6 +332,7 @@ function barotropic_substepper(timestepper::RungeKutta3Scheme, free_surface, arc
     Ũ, Ṽ    = state.Ũ, state.Ṽ
 
     (; Δτᴮ, clock, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w) = substep_arguments
+    ta = thickness_advection_fields(state)
 
     filled_halos = substep_filled_halos(free_surface)
 
@@ -339,7 +355,7 @@ function barotropic_substepper(timestepper::RungeKutta3Scheme, free_surface, arc
 
     stage_args = ntuple(Val(Nstages)) do stage
         args = (stages_Δτ[stage], grid, filled_halos, substep_state, previous_state[stage], stage_state[stage],
-                slow_forcings, g, F, clock, stage_averages[stage])
+                slow_forcings, g, F, clock, stage_averages[stage], ta)
 
         @apply_regionally converted_args = convert_to_device(arch, args)
         converted_args
@@ -445,6 +461,9 @@ function iterate_split_explicit!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, Δt,
     substep_arguments = (; Δτᴮ, clock, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w)
     substepper = barotropic_substepper(timestepper, free_surface, arch, grid, parameters, substep_arguments)
 
+    ta = thickness_advection_fields(free_surface.filtered_state)
+    @apply_regionally initialize_thickness_advection!(ta, free_surface.displacement)
+
     exchange_interval = halo_exchange_interval(free_surface, grid, Nsubsteps)
 
     # The substepper holds device values that do not root the fields they point into.
@@ -535,6 +554,7 @@ function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExpl
 
     # Update eta and velocities for the next timestep. The halos are updated in the `update_state!` function.
     @apply_regionally launch!(architecture(free_surface_grid), free_surface_grid, :xy, _update_split_explicit_state!, η, U, V, free_surface_grid, filtered_state)
+    add_thickness_advection!(thickness_advection_fields(filtered_state), U, V, free_surface_grid, filtered_state.η̅)
     @apply_regionally HydrostaticFreeSurfaceModels.blend_free_surface!(free_surface, baroclinic_timestepper, model.clock.stage)
 
     # Fill all the barotropic state. Ũ and Ṽ accumulate their boundary faces, so their normal-flow sides stay in place.
