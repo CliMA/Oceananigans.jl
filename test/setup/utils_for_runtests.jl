@@ -1,5 +1,6 @@
 using Oceananigans.TimeSteppers: QuasiAdamsBashforth2TimeStepper, RungeKutta3TimeStepper, update_state!
 using Oceananigans.DistributedComputations: Distributed, Partition, child_architecture, Fractional, Equal
+using Oceananigans.OutputWriters: fetch_and_convert_output
 using Statistics: mean, std
 
 # Are the test running on the GPUs?
@@ -223,6 +224,58 @@ function field_time_series_bc(C, FT=Float64, ArrayType=Array)
     fts = FieldTimeSeries{Center, Center, Nothing}(grid, times)
     set!(fts, (x, y, t) -> FT(π))
     return BoundaryCondition(C, fts)
+end
+
+function test_output_buffer_reuse(Writer, arch, FT)
+    dir = mktempdir()
+    grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
+    model = NonhydrostaticModel(grid; tracers=(:c, :b))
+    c, b = model.tracers
+    writer = Writer(model, model.tracers; dir, filename="buffer_reuse", schedule=IterationInterval(1), array_type=Array{FT})
+
+    set!(model, c=1/3, b=2)
+    first_c = fetch_and_convert_output(c, model, writer)
+    first_b = fetch_and_convert_output(b, model, writer)
+    @test first_c isa Array{FT, 3}
+    @test first_c == Array{FT}(Array(parent(c)))
+    @test first_b == Array{FT}(Array(parent(b)))
+
+    set!(model, c=2/3)
+    second_c = fetch_and_convert_output(c, model, writer)
+    @test second_c == Array{FT}(Array(parent(c)))
+    @test (second_c === first_c) == (arch isa GPU)
+    @test first_b == Array{FT}(Array(parent(b)))
+
+    rm(dir; recursive=true)
+    return nothing
+end
+
+function test_asynchronous_output(Writer, arch)
+    dir = mktempdir()
+
+    filepaths = map((false, true)) do asynchronous
+        grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
+        model = NonhydrostaticModel(grid; tracers=:c)
+        set!(model, u=(x, y, z) -> sin(2π * x) * cos(2π * y), v=(x, y, z) -> -cos(2π * x) * sin(2π * y), c=(x, y, z) -> sin(2π * x))
+        simulation = Simulation(model, Δt=0.01, stop_iteration=5, verbose=false)
+
+        # Output with the model eltype, so that only a copy of the model state keeps earlier iterations intact
+        writer = Writer(model, merge(model.velocities, model.tracers); dir, filename="asynchronous_$asynchronous",
+                        schedule=IterationInterval(1), array_type=Array{Float64}, asynchronous)
+
+        simulation.output_writers[:writer] = writer
+        run!(simulation)
+        return writer.filepath
+    end
+
+    for name in ("u", "c")
+        synchronous_series, asynchronous_series = (@test_logs(min_level=Logging.Error, FieldTimeSeries(filepath, name)) for filepath in filepaths)
+        @test synchronous_series.times == asynchronous_series.times
+        @test parent(synchronous_series) == parent(asynchronous_series)
+    end
+
+    rm(dir; recursive=true)
+    return nothing
 end
 
 # ParallelTestRunner.jl spawns new jobs with `@async` (via Malt.jl), which uses a smaller task

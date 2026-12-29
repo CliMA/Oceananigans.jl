@@ -30,7 +30,7 @@ for advective and diffusive Courant-Friedrichs-Lewy (CFL) numbers (`cfl` and `di
 subject to the limits
 
 ```julia
-max(min_Δt, min_change * last_Δt) ≤ new_Δt ≤ min(max_Δt, max_change * last_Δt)
+max(min_Δt, min_change * simulation.Δt) ≤ new_Δt ≤ min(max_Δt, max_change * simulation.Δt)
 ```
 
 where `new_Δt` is the new time step calculated by the `TimeStepWizard`.
