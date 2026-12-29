@@ -270,51 +270,29 @@ const DistributedImmersedField = Field{<:Any, <:Any, <:Any, <:Any, <:Distributed
     return sqrt(n²)
 end
 
-# The column sums of the fused conjugate-gradient iteration: each rank reduces
-# its own, then the ranks' sums are added on the host and copied back into `sums`
+# The column sums of the fused conjugate-gradient iteration: each rank reduces its own,
+# then the ranks' sums are added in place
 function Solvers.reduce_partial_sums!(sums, partial_sums, arch::Distributed)
     reduce_partial_sums!(sums, partial_sums, child_architecture(arch))
-    host_sums = Array(sums)
-    all_reduce!(+, host_sums, arch)
-    return copyto!(sums, host_sums)
+    synchronize_before_reduction!(arch)
+    all_reduce!(+, sums, arch)
+    return sums
 end
 
-# Distributed dot product: the local dot products are summed across ranks on the host,
-# so the result is copied back into `r`. `LinearAlgebra.dot` is built on `dot!`.
+# Distributed dot product: the local dot products are summed across ranks in place, so with
+# NCCL the result stays on the device. `LinearAlgebra.dot` is built on `dot!`.
 function Fields.dot!(r, u::DistributedAbstractField, v::DistributedAbstractField; condition=nothing)
-    local_dot!(r, u, v; condition)
-    dot_local = @allowscalar r[1]
     arch = architecture(u)
-    return fill!(r, all_reduce(+, dot_local, arch))
-end
-
-@inline function _mean(f, c::DistributedAbstractField, ::Colon; condition=nothing, mask=0)
-    operand = condition_operand(f, c, condition, mask)
-
-    global_sum = sum(operand)
-    global_length = conditional_length(operand)
-
-    return global_sum / global_length
-end
-
-@inline function _mean(f, c::DistributedAbstractField, dims; condition=nothing, mask=0)
-    operand = condition_operand(f, c, condition, mask)
-    r = sum(operand; dims)
-    L = conditional_length(operand, dims)
-
-    if L isa Field
-        parent(r) ./= parent(L)
-    else
-        parent(r) ./= L
-    end
-
+    local_dot!(r, u, v; condition)
+    synchronize_before_reduction!(arch)
+    all_reduce!(+, r, arch)
     return r
 end
 
 @inline Statistics.mean(f::Function, c::DistributedAbstractField; condition=nothing, dims=:) =
-    _mean(f, c, dims; condition)
+    Statistics._mean(f, c, dims; condition)
 
 @inline Statistics.mean(f::Function, c::DistributedAbstractField, dims; condition=nothing, mask=0) =
-    _mean(f, c, dims; condition, mask)
+    Statistics._mean(f, c, dims; condition, mask)
 
-@inline Statistics.mean(c::DistributedAbstractField; condition=nothing, dims=:) = _mean(identity, c, dims; condition)
+@inline Statistics.mean(c::DistributedAbstractField; condition=nothing, dims=:) = Statistics._mean(identity, c, dims; condition)

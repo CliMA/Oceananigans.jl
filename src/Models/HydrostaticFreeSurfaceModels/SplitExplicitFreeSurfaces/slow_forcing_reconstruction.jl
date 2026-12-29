@@ -3,7 +3,7 @@ using StaticArrays: SMatrix
 using Oceananigans.Grids: Face, Center
 using Oceananigans.Operators: ∂xᶠᶜᶜ, ∂yᶜᶠᶜ
 using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper,
-                                 MultiStageTimeStepper, number_of_stages, ssp_stage_fractions
+                                 MultiStageTimeStepper, clock_convert, number_of_stages, ssp_stage_fractions
 
 #####
 ##### Time reconstruction of the slow forcing across the barotropic sub-cycle
@@ -115,7 +115,7 @@ stage_reconstruction(slow_forcing, timestepper, stage, Δτ) = (nothing, nothing
 
 function stage_reconstruction(sf::ProgressiveSlowForcing, timestepper::MultiStageTimeStepper, stage, Δτ)
     w₀, w₁, w₂ = sf.weights[stage]
-    Δt = convert(eltype(w₀), reconstruction_timestep(timestepper, stage, Δτ))
+    Δt = clock_convert(eltype(w₀), reconstruction_timestep(timestepper, stage, Δτ))
     w = (w₀, w₁ ./ Δt, w₂ ./ Δt^2)
 
     if isnothing(sf.pressure_gradient)
