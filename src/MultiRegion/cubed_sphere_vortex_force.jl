@@ -118,12 +118,9 @@ cell_pairing(mesh, c) = cell_pairing(CellPairing(), mesh, c)
 
 """
 The energy-conserving weights: exactly ±1/4 for two faces of a cell that share a vertex, zero for opposite faces.
-With `SharedVertexQ` this is intended to reproduce the vortex force of
-`VectorInvariant(vorticity_scheme = EnergyConserving())`. (`FaceMeanSquare` is not the stock kinetic energy on the
-cubed sphere, which accounts for the angle between the faces; leave the kinetic weights at their default for that.)
-
-**Known defect:** it does not match the stock scheme near the panel corners (the cube vertices), where the
-difference is of order one. It agrees wherever `i` or `j` is at least three points from the panel edges.
+With `SharedVertexQ` this reproduces the vortex force of `VectorInvariant(vorticity_scheme = EnergyConserving())`
+on grids whose Δz does not vary horizontally. (`FaceMeanSquare` is not the stock kinetic energy on the cubed sphere,
+which accounts for the angle between the faces; leave the kinetic weights at their default for that.)
 """
 struct StockPairing end
 
