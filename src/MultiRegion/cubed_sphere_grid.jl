@@ -10,10 +10,15 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
 using Oceananigans.MultiRegion: MultiRegionGrids, multiregion_split_explicit_halos, augmented_kernel_size,
                                 augmented_kernel_offsets
 using Oceananigans.OrthogonalSphericalShellGrids: ConformalCubedSpherePanelGrid, CubedSphereConformalMapping,
-                                                  non_uniform_conformal_mapping_coordinates, compute_corner_cosines!
+                                                  non_uniform_conformal_mapping_coordinates, compute_corner_cosines!,
+                                                  Circumcentric, circumcentric_cube_geometry,
+                                                  set_panel_geometry!, panel_geometry, with_orthogonalization
+import Oceananigans.OrthogonalSphericalShellGrids: orthogonalization
 
 using CubedSphere: GeometricSpacing, conformal_cubed_sphere_mapping
-using CubedSphere.SphericalGeometry: cartesian_to_lat_lon
+using CubedSphere.SphericalGeometry: cartesian_to_lat_lon, lat_lon_to_cartesian
+using JLD2: jldopen
+using Oceananigans.Grids: fill_metric_halo_regions!
 
 const ConformalCubedSphereGrid{FT, TX, TY, TZ, CZ} = MultiRegionGrid{FT, TX, TY, TZ, CZ, <:CubedSpherePartition}
 
@@ -187,6 +192,7 @@ function ConformalCubedSphereGrid(arch::AbstractArchitecture=CPU(),
                                   non_uniform_conformal_mapping = false,
                                   spacing = GeometricSpacing(),
                                   provided_conformal_mapping = nothing,
+                                  orthogonalization = nothing,
                                   partition = CubedSpherePartition(; R = 1))
 
     Nx, Ny, _ = panel_size
@@ -253,6 +259,14 @@ function ConformalCubedSphereGrid(arch::AbstractArchitecture=CPU(),
 
     fill_halo_regions!(grid)
 
+    if !isnothing(orthogonalization)
+        # The starting points of the solve are computed in Float64 whatever `FT` is
+        conformal_grid = FT == Float64 ? grid :
+            ConformalCubedSphereGrid(CPU(), Float64; panel_size, z = (0, 1), radius, horizontal_direction_halo,
+                                     z_halo, non_uniform_conformal_mapping, spacing, partition)
+        grid = orthogonalize(grid, conformal_grid, orthogonalization)
+    end
+
     # Now convert to user-prescribed architecture.
     region_grids = grid.region_grids
     @apply_regionally new_region_grids = on_architecture(arch, region_grids)
@@ -264,6 +278,84 @@ function ConformalCubedSphereGrid(arch::AbstractArchitecture=CPU(),
                                                            new_region_grids)
 
     return new_grid
+end
+
+"""
+    orthogonalization(grid)
+
+Return the orthogonalization of a cubed sphere grid: `nothing` for the conformal grid, or `Circumcentric()`.
+"""
+orthogonalization(grid::ConformalCubedSphereGridOfSomeKind) = orthogonalization(getregion(grid, 1))
+
+# Cell centres and vertices of the panels on the unit sphere
+function unit_sphere_points(grid, λ_name, φ_name, Nx)
+    return [[lat_lon_to_cartesian(Float64(getproperty(getregion(grid, p), φ_name)[i, j]),
+                                  Float64(getproperty(getregion(grid, p), λ_name)[i, j])) |> Tuple
+             for i in 1:Nx, j in 1:Nx] for p in 1:6]
+end
+
+# The vertices at the panel corners: each is a cube vertex, and two of them are owned by no panel, so the halo
+# exchange does not determine them
+function set_cube_vertices!(grid, geometry)
+    for p in 1:6
+        panel = getregion(grid, p)
+        N = panel.Nx
+        for name in (:λᶠᶠᵃ, :φᶠᶠᵃ, :Δxᶠᶠᵃ, :Δyᶠᶠᵃ, :Azᶠᶠᵃ), j in (1, N+1), i in (1, N+1)
+            getproperty(panel, name)[i, j] = geometry[p][name][i, j]
+        end
+    end
+    return nothing
+end
+
+# Replace the geometry of a CPU conformal cube (halos filled) by the orthogonalized one
+function orthogonalize(grid, conformal_grid, method::Circumcentric)
+    number_of_regions(grid) == 6 || throw(ArgumentError("orthogonalization requires one region per panel"))
+    N = size(getregion(grid, 1), 1)
+
+    centers = unit_sphere_points(conformal_grid, :λᶜᶜᵃ, :φᶜᶜᵃ, N)
+    vertices = unit_sphere_points(conformal_grid, :λᶠᶠᵃ, :φᶠᶠᵃ, N+1)
+    geometry = circumcentric_cube_geometry(method, centers, vertices, Float64(getregion(grid, 1).radius))
+
+    for p in 1:6
+        set_panel_geometry!(getregion(grid, p), geometry[p])
+        fill_metric_halo_regions!(getregion(grid, p))
+    end
+
+    fill_halo_regions!(grid)
+    set_cube_vertices!(grid, geometry)
+
+    region_grids = MultiRegionObject(Tuple(with_orthogonalization(getregion(grid, p), method) for p in 1:6))
+
+    return MultiRegionGrid{eltype(grid), topology(grid)..., typeof(getregion(region_grids, 1).z)}(CPU(), grid.partition,
+                                                                                                grid.connectivity,
+                                                                                                region_grids)
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Save the coordinates and metrics of the cubed sphere `grid`, halos included, to `filepath`, from which
+`ConformalCubedSphereGrid(filepath; Nz, z, panel_halo)` restores them. `panel_halo` must equal the halo of `grid`.
+"""
+function save_cubed_sphere_grid(filepath::AbstractString, grid::ConformalCubedSphereGridOfSomeKind)
+    number_of_regions(grid) == 6 || throw(ArgumentError("saving requires one region per panel"))
+    underlying = grid isa ImmersedBoundaryGrid ? grid.underlying_grid : grid
+    method = orthogonalization(underlying)
+
+    jldopen(filepath, "w") do file
+        for p in 1:6
+            panel = getregion(underlying, p)
+            for name in (:λᶜᶜᵃ, :λᶠᶜᵃ, :λᶜᶠᵃ, :λᶠᶠᵃ, :φᶜᶜᵃ, :φᶠᶜᵃ, :φᶜᶠᵃ, :φᶠᶠᵃ,
+                         :Δxᶜᶜᵃ, :Δxᶠᶜᵃ, :Δxᶜᶠᵃ, :Δxᶠᶠᵃ, :Δyᶜᶜᵃ, :Δyᶠᶜᵃ, :Δyᶜᶠᵃ, :Δyᶠᶠᵃ,
+                         :Azᶜᶜᵃ, :Azᶠᶜᵃ, :Azᶜᶠᵃ, :Azᶠᶠᵃ)
+                file["panel$p/$name"] = Array(parent(getproperty(panel, name)))
+            end
+            file["panel$p/halo"] = halo_size(panel)
+            isnothing(method) || (file["panel$p/orthogonalization"] = method)
+        end
+    end
+
+    return filepath
 end
 
 function BoundaryConditions.fill_halo_regions!(grid::ConformalCubedSphereGridOfSomeKind{FT, TX, TY, TZ}) where {FT, TX, TY, TZ}
@@ -426,6 +518,11 @@ function Grids.with_halo(new_halo, csg::ConformalCubedSphereGrid{FT, TX, TY, TZ}
                                                region_grids)
 
     fill_halo_regions!(grid)
+
+    if !isnothing(orthogonalization(csg))
+        geometry = [panel_geometry(on_architecture(CPU(), getregion(csg, p))) for p in 1:6]
+        set_cube_vertices!(grid, geometry)
+    end
 
     # Now convert to user-prescribed architecture
     region_grids = grid.region_grids
