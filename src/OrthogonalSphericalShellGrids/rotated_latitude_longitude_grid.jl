@@ -160,7 +160,7 @@ geographic pole, then maps the rotated point back to geographic coordinates.
 """
 function rotate_coordinates(λ′, φ′, λ₀, φ₀)
     FT = typeof(float(λ′))
-    λ′, φ′, dλ, φ₀ = map(x -> deg2rad(convert(FT, x)), (λ′, φ′, λ₀, φ₀))
+    λ′, φ′, dλ, φ₀ = deg2rad(convert(FT, λ′)), deg2rad(convert(FT, φ′)), deg2rad(convert(FT, λ₀)), deg2rad(convert(FT, φ₀))
     dφ = convert(FT, π) / 2 - φ₀
     X′ = SVector(spherical_to_cartesian(φ′, λ′; check_latitude_bounds = false)...)
     X = z_rotation_matrix(dλ) * y_rotation_matrix(dφ) * X′
@@ -172,7 +172,7 @@ end
 # pole is at `(λ₀, φ₀)` (degrees), with the convention of `Operators.rotation_angle`: the bearing of the frame's pole.
 @inline function rotated_basis_angle(λ, φ, λ₀, φ₀)
     FT = typeof(deg2rad(λ))
-    λ, φ, λ₀, φ₀ = map(x -> deg2rad(convert(FT, x)), (λ, φ, λ₀, φ₀))
+    λ, φ, λ₀, φ₀ = deg2rad(convert(FT, λ)), deg2rad(convert(FT, φ)), deg2rad(convert(FT, λ₀)), deg2rad(convert(FT, φ₀))
     sinθ = cos(φ₀) * sin(λ₀ - λ)
     cosθ = cos(φ) * sin(φ₀) - sin(φ) * cos(φ₀) * cos(λ - λ₀)
     return atan(sinθ, cosθ)

@@ -128,7 +128,7 @@ function HydrostaticFreeSurfaceModels.compute_transport_velocities!(model, free_
             _compute_split_explicit_transport_velocities!,
             ũ, ṽ, grid, Ũ, Ṽ, u, v, U̅, V̅)
 
-    update_vertical_velocities!(model.transport_velocities, model.grid, model)
+    update_vertical_velocities!(model.transport_velocities, model.vertical_coordinate, model.grid, model)
 
     return nothing
 end

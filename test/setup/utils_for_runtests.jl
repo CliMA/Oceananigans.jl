@@ -1,5 +1,6 @@
 using Oceananigans.TimeSteppers: QuasiAdamsBashforth2TimeStepper, RungeKutta3TimeStepper, update_state!
 using Oceananigans.DistributedComputations: Distributed, Partition, child_architecture, Fractional, Equal
+using Oceananigans.OutputWriters: fetch_and_convert_output
 using Statistics: mean, std
 
 # Are the test running on the GPUs?
@@ -223,6 +224,30 @@ function field_time_series_bc(C, FT=Float64, ArrayType=Array)
     fts = FieldTimeSeries{Center, Center, Nothing}(grid, times)
     set!(fts, (x, y, t) -> FT(π))
     return BoundaryCondition(C, fts)
+end
+
+function test_output_buffer_reuse(Writer, arch, FT)
+    dir = mktempdir()
+    grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
+    model = NonhydrostaticModel(grid; tracers=(:c, :b))
+    c, b = model.tracers
+    writer = Writer(model, model.tracers; dir, filename="buffer_reuse", schedule=IterationInterval(1), array_type=Array{FT})
+
+    set!(model, c=1/3, b=2)
+    first_c = fetch_and_convert_output(c, model, writer)
+    first_b = fetch_and_convert_output(b, model, writer)
+    @test first_c isa Array{FT, 3}
+    @test first_c == Array{FT}(Array(parent(c)))
+    @test first_b == Array{FT}(Array(parent(b)))
+
+    set!(model, c=2/3)
+    second_c = fetch_and_convert_output(c, model, writer)
+    @test second_c == Array{FT}(Array(parent(c)))
+    @test (second_c === first_c) == (arch isa GPU)
+    @test first_b == Array{FT}(Array(parent(b)))
+
+    rm(dir; recursive=true)
+    return nothing
 end
 
 function test_asynchronous_output(Writer, arch)

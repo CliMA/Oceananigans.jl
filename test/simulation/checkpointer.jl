@@ -206,23 +206,60 @@ function test_minimal_restore(arch, FT, model_type)
     return nothing
 end
 
-function test_checkpointer_cleanup(arch)
+function test_checkpointer_cleanup(arch; asynchronous=false)
     grid = RectilinearGrid(arch, size=(1, 1, 1), extent=(1, 1, 1))
     model = NonhydrostaticModel(grid; buoyancy=SeawaterBuoyancy(), tracers=(:T, :S))
     simulation = Simulation(model; Δt=0.2, stop_iteration=10, verbose=false)
 
-    prefix = "checkpointer_cleanup_$(typeof(arch))"
+    prefix = "checkpointer_cleanup_$(typeof(arch))_$(asynchronous)"
     simulation.output_writers[:checkpointer] = Checkpointer(model;
                                                             schedule = IterationInterval(3),
                                                             prefix = prefix,
-                                                            cleanup = true)
+                                                            cleanup = true,
+                                                            asynchronous)
 
     @test_nowarn run!(simulation)
 
     [@test !isfile("$(prefix)_iteration$i.jld2") for i in 1:10 if i != 9]
     @test isfile("$(prefix)_iteration9.jld2")
+    @test isempty(glob("$(prefix)_iteration*.partial"))
 
     rm("$(prefix)_iteration9.jld2", force=true)
+
+    return nothing
+end
+
+# The model keeps stepping while the checkpoint is written, so this checks the file holds the state at the write
+function test_asynchronous_checkpoint_restart(arch)
+    grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
+    bubble(x, y, z) = exp(-10 * ((x - 1/2)^2 + (y - 1/2)^2 + (z + 1/2)^2))
+
+    model = NonhydrostaticModel(grid; buoyancy=SeawaterBuoyancy(), tracers=(:T, :S))
+    set!(model, T=bubble, S=bubble, u=0.1)
+    simulation = Simulation(model; Δt=0.01, stop_iteration=10, verbose=false)
+
+    prefix = "asynchronous_checkpoint_$(typeof(arch))"
+    simulation.output_writers[:checkpointer] = Checkpointer(model;
+                                                            schedule = IterationInterval(5),
+                                                            prefix = prefix,
+                                                            asynchronous = true)
+
+    @test_nowarn run!(simulation)
+    @test isfile("$(prefix)_iteration5.jld2")
+    @test isempty(glob("$(prefix)_iteration*.partial"))
+
+    restored_model = NonhydrostaticModel(grid; buoyancy=SeawaterBuoyancy(), tracers=(:T, :S))
+    restored_simulation = Simulation(restored_model; Δt=0.01, stop_iteration=10, verbose=false)
+    @test_logs pickup_log set!(restored_simulation; checkpoint="$(prefix)_iteration5.jld2")
+    @test iteration(restored_simulation) == 5
+
+    run!(restored_simulation)
+
+    for name in keys(prognostic_fields(model))
+        @test Array(interior(prognostic_fields(model)[name])) ≈ Array(interior(prognostic_fields(restored_model)[name]))
+    end
+
+    rm.(glob("$(prefix)_iteration*.jld2"), force=true)
 
     return nothing
 end
@@ -1253,6 +1290,72 @@ function test_checkpointing_tke_dissipation_closure(arch, FT, timestepper)
     # fields can have tiny differences due to floating-point ordering with RK3 I think.
     atol = timestepper == :SplitRungeKutta3 ? 1e-16 : 0
     test_model_equality(new_model, ref_model; atol)
+
+    rm.(glob("$(prefix)_iteration*.jld2"), force=true)
+
+    return nothing
+end
+
+@inline field_free_surface_forcing(i, j, k, grid, clock, fields, Fη) = @inbounds Fη[i, j, 1]
+
+function test_zstar_restart_with_externally_updated_free_surface_forcing(arch, timestepper)
+    Nx, Ny, Nz = 8, 8, 4
+    Lx, Ly, Lz = 1000, 1000, 100
+    Δt = 1
+
+    # Mimics a coupled model that updates the free-surface forcing after each ocean step
+    function update_forcing!(Fη, model)
+        n = model.clock.iteration
+        F₀ = 1e-4
+        set!(Fη, (x, y) -> F₀ * cos(n / 2) * sin(2π * x / Lx) * cos(2π * y / Ly))
+        return nothing
+    end
+
+    function make_simulation(stop_iteration)
+        grid = RectilinearGrid(arch, size=(Nx, Ny, Nz), x=(0, Lx), y=(0, Ly),
+                               z=MutableVerticalDiscretization((-Lz, 0)))
+
+        Fη = Field{Center, Center, Nothing}(grid)
+        forcing = (; η = Forcing(field_free_surface_forcing; discrete_form=true, parameters=Fη))
+        free_surface = SplitExplicitFreeSurface(grid; substeps=10)
+
+        model = HydrostaticFreeSurfaceModel(grid; timestepper, free_surface, forcing,
+                                            buoyancy = SeawaterBuoyancy(),
+                                            tracers = (:T, :S))
+
+        set!(model, T=(x, y, z) -> 20 + 0.01z, S=35)
+
+        simulation = Simulation(model; Δt, stop_iteration, verbose=false)
+        simulation.callbacks[:forcing] = Callback(sim -> update_forcing!(Fη, sim.model))
+
+        return simulation, Fη
+    end
+
+    ref_simulation, _ = make_simulation(10)
+    run!(ref_simulation)
+
+    prefix = "zstar_forced_restart_$(typeof(arch))_$(timestepper)"
+    simulation, _ = make_simulation(5)
+    simulation.output_writers[:checkpointer] = Checkpointer(simulation.model; schedule=IterationInterval(5), prefix)
+    run!(simulation)
+
+    new_simulation, new_Fη = make_simulation(10)
+    new_simulation.output_writers[:checkpointer] = Checkpointer(new_simulation.model; schedule=IterationInterval(5), prefix)
+    set!(new_simulation; checkpoint=:latest)
+
+    # The coupled model restores its own state, including the forcing computed after the last step
+    update_forcing!(new_Fη, new_simulation.model)
+    run!(new_simulation)
+
+    ref_model = ref_simulation.model
+    new_model = new_simulation.model
+
+    @test iteration(new_simulation) == iteration(ref_simulation) == 10
+    @test maximum(abs, interior(ref_model.free_surface.displacement)) > 0
+
+    test_model_equality(new_model, ref_model)
+    @test Array(parent(new_model.grid.z.∂t_σ)) == Array(parent(ref_model.grid.z.∂t_σ))
+    @test Array(parent(new_model.grid.z.ηⁿ)) == Array(parent(ref_model.grid.z.ηⁿ))
 
     rm.(glob("$(prefix)_iteration*.jld2"), force=true)
 
@@ -2509,8 +2612,14 @@ for arch in archs
         test_minimal_restore(arch, Float64, model_type)
     end
 
-    @testset "Checkpointer cleanup [$(typeof(arch))]" begin
-        test_checkpointer_cleanup(arch)
+    for asynchronous in (false, true)
+        @testset "Checkpointer cleanup [$(typeof(arch)), asynchronous=$asynchronous]" begin
+            test_checkpointer_cleanup(arch; asynchronous)
+        end
+    end
+
+    @testset "Asynchronous checkpoint restart [$(typeof(arch))]" begin
+        test_asynchronous_checkpoint_restart(arch)
     end
 
     for model_type in (:nonhydrostatic, :hydrostatic)
@@ -2544,6 +2653,12 @@ for arch in archs
     for timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
         @testset "ZStarCoordinate checkpointing [$(typeof(arch)), $timestepper]" begin
             test_checkpointing_zstar_coordinate(arch, timestepper)
+        end
+    end
+
+    for timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+        @testset "ZStarCoordinate restart with externally updated forcing [$(typeof(arch)), $timestepper]" begin
+            test_zstar_restart_with_externally_updated_free_surface_forcing(arch, timestepper)
         end
     end
 
