@@ -63,7 +63,7 @@ relative(a, b) = maximum(abs, a .- b) / maximum(abs, b)
             inner = 4:N-3
             @test maximum(error[inner, :, :, :]) < 1e-12
             @test maximum(error[:, inner, :, :]) < 1e-12
-            @test_broken maximum(error) < 1e-12 # StockPairing does not match stock near the cube vertices
+            @test maximum(error) < 1e-12
         end
     end
 
