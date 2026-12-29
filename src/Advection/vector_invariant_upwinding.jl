@@ -1,12 +1,13 @@
 """Upwinding treatment of Kinetic Energy Gradient and Divergence fluxes for the Vector Invariant formulation"""
 abstract type AbstractUpwindingTreatment end
 
-struct OnlySelfUpwinding{A, U, V, U2, V2} <: AbstractUpwindingTreatment
-    cross_scheme    :: A  # advection scheme for cross-reconstructed terms (in both divergence flux and KE gradient)
-    δU_stencil      :: U  # stencil used for assessing U-x-difference smoothness
-    δV_stencil      :: V  # stencil used for assessing V-y-difference smoothness
-    δu²_stencil     :: U2 # stencil used for assessing u²-x-difference smoothness
-    δv²_stencil     :: V2 # stencil used for assessing v²-y-difference smoothness
+struct OnlySelfUpwinding{A, U, V, U2, V2, C} <: AbstractUpwindingTreatment
+    cross_scheme      :: A  # advection scheme for cross-reconstructed terms (in both divergence flux and KE gradient)
+    δU_stencil        :: U  # stencil used for assessing U-x-difference smoothness
+    δV_stencil        :: V  # stencil used for assessing V-y-difference smoothness
+    δu²_stencil       :: U2 # stencil used for assessing u²-x-difference smoothness
+    δv²_stencil       :: V2 # stencil used for assessing v²-y-difference smoothness
+    cube_corner_cells :: C  # reach of the cube-corner treatment on the conformal cubed sphere (`nothing`: every cell)
 end
 
 struct CrossAndSelfUpwinding{A, D, U, V} <: AbstractUpwindingTreatment
@@ -47,13 +48,20 @@ Keyword arguments
                  Defaults to `FunctionStencil(u_smoothness)`
 - `δv²_stencil`: Same as `δu²_stencil` but for the smoothness of `δy_v²`
                  Defaults to `FunctionStencil(v_smoothness)`
+- `cube_corner_cells`: Only affects the conformal cubed sphere. With the default, `nothing`, every cell of a panel
+                       takes the gradient of the whole kinetic energy and upwinds the total divergence, which stays
+                       accurate at the cube corners. With an integer, only velocity faces at most that many cells
+                       from a cube vertex in both directions do so, and the other faces are self-upwinded as on any
+                       other grid. Panels must not be partitioned.
 """
 OnlySelfUpwinding(; cross_scheme = Centered(),
                     δU_stencil   = FunctionStencil(divergence_smoothness),
                     δV_stencil   = FunctionStencil(divergence_smoothness),
                     δu²_stencil  = FunctionStencil(u_smoothness),
                     δv²_stencil  = FunctionStencil(v_smoothness),
-                    ) = OnlySelfUpwinding(extract_centered_scheme(cross_scheme), δU_stencil, δV_stencil, δu²_stencil, δv²_stencil)
+                    cube_corner_cells = nothing,
+                    ) = OnlySelfUpwinding(extract_centered_scheme(cross_scheme), δU_stencil, δV_stencil, δu²_stencil, δv²_stencil,
+                                          cube_corner_cells)
 
 """
 $(SIGNATURES)
@@ -92,14 +100,16 @@ Base.show(io::IO, a::OnlySelfUpwinding) =
             " ├── smoothness δU: $(a.δU_stencil)", "\n",
             " ├── smoothness δV: $(a.δV_stencil)", "\n",
             " ├── smoothness δu²: $(a.δu²_stencil)", "\n",
-            " └── smoothness δv²: $(a.δv²_stencil)")
+            " └── smoothness δv²: $(a.δv²_stencil)",
+            isnothing(a.cube_corner_cells) ? "" : "\n Cube corner treatment within $(a.cube_corner_cells) cells of a vertex")
 
 Adapt.adapt_structure(to, scheme::OnlySelfUpwinding) =
     OnlySelfUpwinding(Adapt.adapt(to, scheme.cross_scheme),
                       Adapt.adapt(to, scheme.δU_stencil),
                       Adapt.adapt(to, scheme.δV_stencil),
                       Adapt.adapt(to, scheme.δu²_stencil),
-                      Adapt.adapt(to, scheme.δv²_stencil))
+                      Adapt.adapt(to, scheme.δv²_stencil),
+                      scheme.cube_corner_cells)
 
 Base.show(io::IO, a::CrossAndSelfUpwinding) =
     print(io, summary(a), " \n",

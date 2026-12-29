@@ -74,30 +74,71 @@ end
 end
 
 # The self-upwinded kinetic energy gradient interpolates the differences of u² and v² separately. Each of them is
-# singular at a cube corner, so their interpolation errors there grow like 1/h: on the cubed sphere the gradient of
-# the whole kinetic energy is taken, which has nothing to upwind.
-@inline Advection.bernoulli_head_U(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind, ::VectorInvariantKineticEnergyUpwinding, u, v) =
-    δxᶠᶜᶜ(i, j, k, grid, Advection.Khᶜᶜᶜ, u, v) * Δx⁻¹ᶠᶜᶜ(i, j, k, grid)
+# singular at a cube corner, so their interpolation errors there grow like 1/h: near a corner the gradient of the
+# whole kinetic energy is taken, which has nothing to upwind. Likewise, the two halves of the divergence are large
+# near a corner and cancel only if they are interpolated alike, so the whole divergence is upwinded: the flux then
+# vanishes with the discrete divergence. By default both are done everywhere on a panel; `cube_corner_cells` limits
+# them to the faces around the vertices.
 
-@inline Advection.bernoulli_head_V(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind, ::VectorInvariantKineticEnergyUpwinding, u, v) =
-    δyᶜᶠᶜ(i, j, k, grid, Advection.Khᶜᶜᶜ, u, v) * Δy⁻¹ᶜᶠᶜ(i, j, k, grid)
-
-# Likewise, the two halves of the divergence are large near a corner and cancel only if they are interpolated
-# alike, so the whole divergence is upwinded: the flux then vanishes with the discrete divergence.
 @inline total_divergence(i, j, k, grid, u, v) = Advection.divergence_smoothness(i, j, k, grid, u, v) + Az_Δr_∂t_σ(i, j, k, grid)
 
-@inline function Advection.upwinded_divergence_flux_Uᶠᶜᶜ(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind,
-                                                         scheme::VectorInvariantSelfVerticalUpwinding, u, v)
+@inline cube_corner_cells(upwinding) = nothing
+@inline cube_corner_cells(upwinding::OnlySelfUpwinding) = upwinding.cube_corner_cells
+
+# Is the face within `cells` cells of a vertex of its panel in both directions? A u face sits on a grid line in x,
+# numbered 1 to Nx+1, and in a cell in y, numbered 1 to Ny; a v face the other way around.
+@inline near_cube_vertexᶠᶜ(i, j, grid, cells) = (min(i - 1, grid.Nx + 1 - i) <= cells) & (min(j - 1, grid.Ny - j) <= cells)
+@inline near_cube_vertexᶜᶠ(i, j, grid, cells) = (min(i - 1, grid.Nx - i) <= cells) & (min(j - 1, grid.Ny + 1 - j) <= cells)
+
+@inline whole_bernoulli_head_U(i, j, k, grid, u, v) = δxᶠᶜᶜ(i, j, k, grid, Advection.Khᶜᶜᶜ, u, v) * Δx⁻¹ᶠᶜᶜ(i, j, k, grid)
+@inline whole_bernoulli_head_V(i, j, k, grid, u, v) = δyᶜᶠᶜ(i, j, k, grid, Advection.Khᶜᶜᶜ, u, v) * Δy⁻¹ᶜᶠᶜ(i, j, k, grid)
+
+@inline function total_divergence_flux_Uᶠᶜᶜ(i, j, k, grid, scheme, u, v)
     @inbounds û = u[i, j, k]
     δᴿ = biased_interpolate_xᶠᶜᶜ(i, j, k, grid, scheme.divergence_scheme, bias(û), total_divergence,
                                   scheme.upwinding.δU_stencil, u, v)
     return û * δᴿ
 end
 
-@inline function Advection.upwinded_divergence_flux_Vᶜᶠᶜ(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind,
-                                                         scheme::VectorInvariantSelfVerticalUpwinding, u, v)
+@inline function total_divergence_flux_Vᶜᶠᶜ(i, j, k, grid, scheme, u, v)
     @inbounds v̂ = v[i, j, k]
     δᴿ = biased_interpolate_yᶜᶠᶜ(i, j, k, grid, scheme.divergence_scheme, bias(v̂), total_divergence,
                                   scheme.upwinding.δV_stencil, u, v)
     return v̂ * δᴿ
 end
+
+@inline Advection.bernoulli_head_U(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind, scheme::VectorInvariantKineticEnergyUpwinding, u, v) =
+    corner_bernoulli_head_U(i, j, k, grid, cube_corner_cells(scheme.upwinding), scheme, u, v)
+
+@inline corner_bernoulli_head_U(i, j, k, grid, ::Nothing, scheme, u, v) = whole_bernoulli_head_U(i, j, k, grid, u, v)
+
+@inline corner_bernoulli_head_U(i, j, k, grid, cells, scheme, u, v) =
+    ifelse(near_cube_vertexᶠᶜ(i, j, grid, cells), whole_bernoulli_head_U(i, j, k, grid, u, v),
+           Advection.self_bernoulli_head_U(i, j, k, grid, scheme, u, v))
+
+@inline Advection.bernoulli_head_V(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind, scheme::VectorInvariantKineticEnergyUpwinding, u, v) =
+    corner_bernoulli_head_V(i, j, k, grid, cube_corner_cells(scheme.upwinding), scheme, u, v)
+
+@inline corner_bernoulli_head_V(i, j, k, grid, ::Nothing, scheme, u, v) = whole_bernoulli_head_V(i, j, k, grid, u, v)
+
+@inline corner_bernoulli_head_V(i, j, k, grid, cells, scheme, u, v) =
+    ifelse(near_cube_vertexᶜᶠ(i, j, grid, cells), whole_bernoulli_head_V(i, j, k, grid, u, v),
+           Advection.self_bernoulli_head_V(i, j, k, grid, scheme, u, v))
+
+@inline Advection.upwinded_divergence_flux_Uᶠᶜᶜ(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind, scheme::VectorInvariantSelfVerticalUpwinding, u, v) =
+    corner_upwinded_divergence_flux_Uᶠᶜᶜ(i, j, k, grid, cube_corner_cells(scheme.upwinding), scheme, u, v)
+
+@inline corner_upwinded_divergence_flux_Uᶠᶜᶜ(i, j, k, grid, ::Nothing, scheme, u, v) = total_divergence_flux_Uᶠᶜᶜ(i, j, k, grid, scheme, u, v)
+
+@inline corner_upwinded_divergence_flux_Uᶠᶜᶜ(i, j, k, grid, cells, scheme, u, v) =
+    ifelse(near_cube_vertexᶠᶜ(i, j, grid, cells), total_divergence_flux_Uᶠᶜᶜ(i, j, k, grid, scheme, u, v),
+           Advection.self_upwinded_divergence_flux_Uᶠᶜᶜ(i, j, k, grid, scheme, u, v))
+
+@inline Advection.upwinded_divergence_flux_Vᶜᶠᶜ(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind, scheme::VectorInvariantSelfVerticalUpwinding, u, v) =
+    corner_upwinded_divergence_flux_Vᶜᶠᶜ(i, j, k, grid, cube_corner_cells(scheme.upwinding), scheme, u, v)
+
+@inline corner_upwinded_divergence_flux_Vᶜᶠᶜ(i, j, k, grid, ::Nothing, scheme, u, v) = total_divergence_flux_Vᶜᶠᶜ(i, j, k, grid, scheme, u, v)
+
+@inline corner_upwinded_divergence_flux_Vᶜᶠᶜ(i, j, k, grid, cells, scheme, u, v) =
+    ifelse(near_cube_vertexᶜᶠ(i, j, grid, cells), total_divergence_flux_Vᶜᶠᶜ(i, j, k, grid, scheme, u, v),
+           Advection.self_upwinded_divergence_flux_Vᶜᶠᶜ(i, j, k, grid, scheme, u, v))
