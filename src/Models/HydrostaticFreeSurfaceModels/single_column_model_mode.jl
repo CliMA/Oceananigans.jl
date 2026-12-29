@@ -50,10 +50,6 @@ compute_w_from_continuity!(::PrescribedVelocityFields, ::SingleColumnGrid, args.
 ##### Time-step optimizations
 #####
 
-# Disambiguation
-compute_free_surface_tendency!(::SingleColumnGrid, model, ::ExplicitFreeSurface, Δt)      = nothing
-compute_free_surface_tendency!(::SingleColumnGrid, model, ::SplitExplicitFreeSurface, Δt) = nothing
-
 # Fast state update and halo filling
 
 function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid::SingleColumnGrid, callbacks; kw...)
