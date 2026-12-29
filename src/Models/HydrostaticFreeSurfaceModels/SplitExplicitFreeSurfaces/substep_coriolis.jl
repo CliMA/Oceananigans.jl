@@ -139,16 +139,16 @@ end
 end
 
 @inline x_f_cross_δU(i, j, k, grid, coriolis::TS, V, Vʳ, H) =
-    - Δx⁻¹ᶠᶜᶠ(i, j, k, grid) / 12 * (𝒯⁺⁺(i-1, j, k, grid, coriolis) * Δx_δVᶜᶠᶠ(i-1, j+1, k, grid, V, Vʳ) +
-                                      𝒯⁻⁻(i,   j, k, grid, coriolis) * Δx_δVᶜᶠᶠ(i,   j,   k, grid, V, Vʳ) +
-                                      𝒯⁺⁻(i-1, j, k, grid, coriolis) * Δx_δVᶜᶠᶠ(i-1, j,   k, grid, V, Vʳ) +
-                                      𝒯⁻⁺(i,   j, k, grid, coriolis) * Δx_δVᶜᶠᶠ(i,   j+1, k, grid, V, Vʳ))
+    - Δx⁻¹ᶠᶜᶠ(i, j, k, grid) / 12 * (𝒯⁺⁺(i-1, j, k, grid, fᶠᶠᵃ, coriolis) * Δx_δVᶜᶠᶠ(i-1, j+1, k, grid, V, Vʳ) +
+                                      𝒯⁻⁻(i,   j, k, grid, fᶠᶠᵃ, coriolis) * Δx_δVᶜᶠᶠ(i,   j,   k, grid, V, Vʳ) +
+                                      𝒯⁺⁻(i-1, j, k, grid, fᶠᶠᵃ, coriolis) * Δx_δVᶜᶠᶠ(i-1, j,   k, grid, V, Vʳ) +
+                                      𝒯⁻⁺(i,   j, k, grid, fᶠᶠᵃ, coriolis) * Δx_δVᶜᶠᶠ(i,   j+1, k, grid, V, Vʳ))
 
 @inline y_f_cross_δU(i, j, k, grid, coriolis::TS, U, Uʳ, H) =
-    + Δy⁻¹ᶜᶠᶠ(i, j, k, grid) / 12 * (𝒯⁻⁻(i, j,   k, grid, coriolis) * Δy_δUᶠᶜᶠ(i,   j,   k, grid, U, Uʳ) +
-                                      𝒯⁺⁺(i, j-1, k, grid, coriolis) * Δy_δUᶠᶜᶠ(i+1, j-1, k, grid, U, Uʳ) +
-                                      𝒯⁻⁺(i, j-1, k, grid, coriolis) * Δy_δUᶠᶜᶠ(i,   j-1, k, grid, U, Uʳ) +
-                                      𝒯⁺⁻(i, j,   k, grid, coriolis) * Δy_δUᶠᶜᶠ(i+1, j,   k, grid, U, Uʳ))
+    + Δy⁻¹ᶜᶠᶠ(i, j, k, grid) / 12 * (𝒯⁻⁻(i, j,   k, grid, fᶠᶠᵃ, coriolis) * Δy_δUᶠᶜᶠ(i,   j,   k, grid, U, Uʳ) +
+                                      𝒯⁺⁺(i, j-1, k, grid, fᶠᶠᵃ, coriolis) * Δy_δUᶠᶜᶠ(i+1, j-1, k, grid, U, Uʳ) +
+                                      𝒯⁻⁺(i, j-1, k, grid, fᶠᶠᵃ, coriolis) * Δy_δUᶠᶜᶠ(i,   j-1, k, grid, U, Uʳ) +
+                                      𝒯⁺⁻(i, j,   k, grid, fᶠᶠᵃ, coriolis) * Δy_δUᶠᶜᶠ(i+1, j,   k, grid, U, Uʳ))
 
 @inline function barotropic_x_coriolis(i, j, k, grid, coriolis, V, Vʳ, H)
     active = !horizontal_peripheral_node(i, j, grid, Face(), Center()) & (H > 0)
