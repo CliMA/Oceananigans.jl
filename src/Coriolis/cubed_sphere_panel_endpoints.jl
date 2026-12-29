@@ -1,4 +1,4 @@
-# Panel endpoint fixes of the Coriolis stencils (cs-cgrid notes 12 and 15).
+# Panel endpoint fixes of the Coriolis stencils on the cubed sphere.
 using Oceananigans.OrthogonalSphericalShellGrids: ConformalCubedSpherePanelGridOfSomeKind
 using Oceananigans.Operators: Operators, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ, ℑyᵃᶜᵃ
 
