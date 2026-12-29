@@ -99,7 +99,10 @@ Return `particles` with per-particle storage for advancing them with `timesteppe
 (see `particle_time_stepper_state`), and with a workspace for migrating them between the ranks
 of `grid` if it is distributed (see `migrate_lagrangian_particles!`). Called by model constructors.
 """
-function TimeSteppers.materialize_lagrangian_particles(particles::LagrangianParticles, timestepper, grid)
+TimeSteppers.materialize_lagrangian_particles(particles::LagrangianParticles, timestepper, grid) =
+    materialize_migrating_particles(particles, timestepper, grid)
+
+function materialize_migrating_particles(particles, timestepper, grid)
     state = particle_time_stepper_state(timestepper, particles.properties.x)
     migration = particle_migration(architecture(grid), grid, particles, state)
     return with_storage(particles, state, migration)

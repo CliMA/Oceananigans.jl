@@ -90,6 +90,12 @@ end
 ##### NetCDFWriter constructor
 #####
 
+# The `particle_id` dimension is sized once, but the number of particles on a rank changes as they migrate
+validate_netcdf_output(output, grid) = nothing
+validate_netcdf_output(::LagrangianParticles, ::DistributedGrid) =
+    throw(ArgumentError("NetCDFWriter does not support LagrangianParticles on distributed grids, " *
+                        "because the number of particles on each rank changes. Use JLD2Writer instead."))
+
 function OutputWriters.NetCDFWriter(model::AbstractModel, outputs;
                                     filename,
                                     schedule,
@@ -125,6 +131,7 @@ function OutputWriters.NetCDFWriter(model::AbstractModel, outputs;
     update_file_splitting_schedule!(file_splitting, filepath)
 
     outputs = OrderedDict(string(name) => construct_output(outputs[name], indices, with_halos) for name in output_names(outputs))
+    foreach(output -> validate_netcdf_output(output, grid(model)), values(outputs))
 
     # Extract grids from outputs, falling back to model grid for non-field outputs
     output_grids = OrderedDict(name => something((try grid(output) catch; nothing end), grid(model)) for (name, output) in outputs)

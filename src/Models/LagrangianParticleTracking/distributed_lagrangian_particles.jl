@@ -1,5 +1,6 @@
 using MPI: MPI
 
+using Oceananigans.Architectures: CPU, on_architecture
 using Oceananigans.DistributedComputations: Distributed, DistributedGrid, field_tag!, halo_tag_slots, mpi_communicator
 using Oceananigans.Grids: Connected, TwoSided
 using Oceananigans.Utils: sync_device!
@@ -225,6 +226,14 @@ end
     return store_particle_record!(Base.tail(arrays), p, Base.tail(record))
 end
 
+# Only `LagrangianParticles` migrate between ranks, so other particle types are not supported on distributed grids
+TimeSteppers.materialize_lagrangian_particles(particles::AbstractLagrangianParticles, timestepper, grid::DistributedGrid) =
+    throw(ArgumentError("$(typeof(particles).name.wrapper) cannot migrate between the ranks of a distributed grid. " *
+                        "Only LagrangianParticles are supported on distributed grids."))
+
+TimeSteppers.materialize_lagrangian_particles(particles::LagrangianParticles, timestepper, grid::DistributedGrid) =
+    materialize_migrating_particles(particles, timestepper, grid)
+
 particle_migration(arch, grid, particles, state) = nothing
 
 particle_migration(arch::Distributed, grid, particles, state) =
@@ -247,6 +256,12 @@ function particle_migration(arch::Distributed, grid::DistributedGrid, particles,
 
     x = MigrationInterval(grid, 1)
     y = MigrationInterval(grid, 2)
+
+    # Every rank checks, so that every rank throws when any particle starts on the wrong rank
+    Nmisplaced = MPI.Allreduce(count_misplaced_particles(properties, x, y), +, mpi_communicator(arch.communicator))
+    Nmisplaced == 0 ||
+        throw(ArgumentError("$Nmisplaced particles lie outside the subdomain of the rank that holds them. " *
+                            "On a distributed grid, give each rank only the particles inside its subdomain."))
 
     neighbors = map(migration_sides) do side
         side_migrates(side, x, y) ? getproperty(arch.connectivity, side) : nothing
@@ -275,6 +290,14 @@ function particle_migration(arch::Distributed, grid::DistributedGrid, particles,
 end
 
 Base.summary(::ParticleMigration) = "ParticleMigration"
+
+# The number of particles that `migrate_coordinate` would send to another rank
+function count_misplaced_particles(properties, x_interval, y_interval)
+    xs = on_architecture(CPU(), properties.x)
+    ys = on_architecture(CPU(), properties.y)
+    departs(xᵖ, yᵖ) = (last(migrate_coordinate(xᵖ, x_interval)) != 0) | (last(migrate_coordinate(yᵖ, y_interval)) != 0)
+    return count(departs.(xs, ys))
+end
 
 #####
 ##### Finding and packing the particles that depart

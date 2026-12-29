@@ -8,6 +8,8 @@ using StructArrays
 using Oceananigans.Architectures: on_architecture
 using Oceananigans.DistributedComputations: Distributed, Partition
 using Oceananigans.Models.LagrangianParticleTracking: ParticleMigration
+using Oceananigans.TimeSteppers: AbstractLagrangianParticles, materialize_lagrangian_particles
+using NCDatasets
 
 # # Distributed Lagrangian particle tests
 #
@@ -20,6 +22,15 @@ struct TaggedParticle{T}
     z :: T
     id :: Int
     mass :: T
+end
+
+struct NonmigratingParticles <: AbstractLagrangianParticles end
+
+struct TrackingParticle{T}
+    x :: T
+    y :: T
+    z :: T
+    c :: T
 end
 
 const particle_Lx = 1.0
@@ -211,4 +222,39 @@ end
             test_distributed_particles(Partition(2, 2), :QuasiAdamsBashforth2, sheared; topology, boundary_conditions)
         end
     end
+end
+
+@testset "Distributed Lagrangian particles: invalid setups and ranks without particles" begin
+    @info "  Testing invalid setups and ranks without particles..."
+    arch = Distributed(CPU(); partition=Partition(2, 2))
+    grid = particle_grid(arch, (Periodic, Periodic, Bounded))
+    positions = global_particle_positions(0, 2)
+
+    # A particle near the origin and one near the opposite corner leave two ranks without particles.
+    # Interpolating a tracked field must still work on those ranks.
+    c = CenterField(grid)
+    set!(c, (x, y, z) -> x + y)
+    xᴸ, xᴿ, yᴸ, yᴿ = @allowscalar subdomain(grid)
+    owned = findall(p -> (xᴸ ≤ positions[1][p] < xᴿ) & (yᴸ ≤ positions[2][p] < yᴿ), eachindex(positions[1]))
+    tracking = map(a -> a[owned], (positions..., zeros(length(positions[1]))))
+    properties = StructArray{TrackingParticle{Float64}}(tracking)
+    particles = LagrangianParticles(properties; tracked_fields=(; c))
+    model = NonhydrostaticModel(grid; particles, timestepper=:RungeKutta3, advection=nothing, background_fields=uniform)
+    time_step!(model, 1e-3)
+    @test MPI.Allreduce(length(model.particles), +, arch.communicator) == 2
+
+    # Every rank given every particle: most particles are on the wrong rank
+    x, y, z = positions
+    properties = StructArray{TaggedParticle{Float64}}((x, y, z, collect(eachindex(x)), ones(length(x))))
+    @test_throws ArgumentError NonhydrostaticModel(grid; particles=LagrangianParticles(properties), advection=nothing)
+
+    # NetCDFWriter sizes the particle dimension once
+    particles = local_particles(grid, positions)
+    model = NonhydrostaticModel(grid; particles, advection=nothing)
+    filename = "distributed_particles_$(arch.local_rank).nc"
+    @test_throws ArgumentError NetCDFWriter(model, (; particles=model.particles); filename, schedule=IterationInterval(1))
+    rm(filename; force=true)
+
+    # Only LagrangianParticles migrate between ranks
+    @test_throws ArgumentError materialize_lagrangian_particles(NonmigratingParticles(), nothing, grid)
 end
