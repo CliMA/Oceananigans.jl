@@ -324,10 +324,10 @@ for side in (:south, :north)
     pole = Symbol(side, :_pole)
     @eval begin
         default_prognostic_bc(grid::LatitudeLongitudeGrid, ::$S, (ℓx, ℓy, ℓz), default) =
-            polar_or(default_prognostic_bc(topology(grid, 2)(), ℓy, default), grid.$pole, grid, $(QuoteNode(side)), ℓy, ℓz)
+            polar_or(default_prognostic_bc(topology(grid, 2)(), ℓy, default), grid.$pole, grid, $S(), ℓy, ℓz)
 
         default_auxiliary_bc(grid::LatitudeLongitudeGrid, ::$S, (ℓx, ℓy, ℓz)) =
-            polar_or(_default_auxiliary_bc(topology(grid, 2)(), ℓy), grid.$pole, grid, $(QuoteNode(side)), ℓy, ℓz)
+            polar_or(_default_auxiliary_bc(topology(grid, 2)(), ℓy), grid.$pole, grid, $S(), ℓy, ℓz)
 
         default_prognostic_bc(::LatitudeLongitudeGrid{<:Any, <:Any, Flat}, ::$S, loc, default) = default
         default_auxiliary_bc(::LatitudeLongitudeGrid{<:Any, <:Any, Flat}, ::$S, loc) = nothing
