@@ -3,7 +3,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 using Statistics
 
 using Oceananigans.Fields: CenterField, ReducedField, has_velocities
-using Oceananigans.Fields: VelocityFields, TracerFields, interpolate, interpolate!
+using Oceananigans.Fields: VelocityFields, TracerFields, horizontal_view, interpolate, interpolate!
 using Oceananigans.Fields: reduced_location
 using Oceananigans.Fields: FractionalIndices, interpolator, instantiate
 using Oceananigans.Fields: convert_to_0_360, convert_to_λ₀_λ₀_plus360
@@ -1134,6 +1134,9 @@ end
             node = convert.(FT, (0.5, 0.4))
             @test @allowscalar interpolate(node, xy_field) ≈ node[1] + node[2]
 
+            # The data of a field, without its location and grid, at fractional indices (x, y) = (0.5, 0.25)
+            @test @allowscalar interpolate(FractionalIndices(FT(1.5), FT(1), nothing), xy_field.data) ≈ FT(0.75)
+
             # Test 2D interpolation on xz-field
             xz_field = Field{Center, Nothing, Center}(grid)
             set!(xz_field, (x, z) -> x + z)
@@ -1189,8 +1192,8 @@ end
                 @test all(interior(interpolated_field) .≈ interior(reference_field))
             end
 
-            # 3D source → 1D column target: interpolate! requires matching Flat-ness,
-            # so interpolating from a non-Flat source to a Flat destination must throw.
+            # 3D source → 1D column target: the column's specified (x, y) drive the
+            # horizontal sampling of the source; a column without them cannot sample it.
             source_3d_grid = RectilinearGrid(arch, FT; size=(4, 4, 4), x=(0,1), y=(0,1), z=(0,1))
             source_3d = CenterField(source_3d_grid)
             set!(source_3d, (x, y, z) -> x + 2y + 3z)
@@ -1200,7 +1203,23 @@ end
                                           topology=(Flat, Flat, Bounded),
                                           x=x_col, y=y_col, z=(0,1))
             column = CenterField(column_grid)
-            @test_throws ArgumentError interpolate!(column, source_3d)
+            interpolate!(column, source_3d)
+            expected = [x_col + 2y_col + 3z for z in znodes(column)]
+            @test all(Array(interior(column))[1, 1, :] .≈ expected)
+
+            unlocated_column_grid = RectilinearGrid(arch, FT; size=4, topology=(Flat, Flat, Bounded), z=(0,1))
+            @test_throws ArgumentError interpolate!(CenterField(unlocated_column_grid), source_3d)
+
+            source_sphere = LatitudeLongitudeGrid(arch, FT; size=(4, 4, 4), longitude=(0, 40), latitude=(0, 40), z=(0, 1))
+            source_spherical = CenterField(source_sphere)
+            set!(source_spherical, (λ, φ, z) -> λ + 2φ + 3z)
+
+            spherical_column_grid = LatitudeLongitudeGrid(arch, FT; size=4, topology=(Flat, Flat, Bounded),
+                                                          longitude=FT(13), latitude=FT(27), z=(0, 1))
+            spherical_column = CenterField(spherical_column_grid)
+            interpolate!(spherical_column, source_spherical)
+            expected = [13 + 2 * 27 + 3z for z in znodes(spherical_column)]
+            @test all(Array(interior(spherical_column))[1, 1, :] .≈ expected)
 
             grid = RectilinearGrid(arch, FT; size=(), topology=(Flat, Flat, Flat))
             for ℓ in (nothing, Center(), Face())
@@ -1261,6 +1280,14 @@ end
                 run_similar_field_tests(f)
             end
         end
+    end
+
+    @testset "horizontal_view shares the memory of a level [$(summary(arch))]" for arch in archs
+        grid = RectilinearGrid(arch, size=(2, 3, 4), extent=(1, 1, 1))
+        c = CenterField(grid)
+        set!(horizontal_view(c, 2), 7)
+        @test Array(interior(c, :, :, 2)) == fill(7, 2, 3)
+        @test all(Array(interior(c, :, :, 3)) .== 0)
     end
 
     @testset "Views of field views" begin

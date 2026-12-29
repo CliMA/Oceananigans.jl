@@ -25,4 +25,5 @@ f(i, j, k, grid, a) = a * k
 @inline getvalue(a::Number,        i, j, k, grid, args...) = a
 @inline getvalue(a,                i, j, k, grid, args...) = @inbounds a[i, j, k]
 @inline getvalue(a::F,             i, j, k, grid, args...) where F<:Function = a(i, j, k, grid, args...)
-@inline getvalue(a::Union{Tuple, NamedTuple}, i, j, k, grid, args...) = map(x -> getvalue(x, i, j, k, grid, args...), a)
+@inline getvalue(a::Tuple, i, j, k, grid, args...) = ntuple(@inline(n -> getvalue(a[n], i, j, k, grid, args...)), Val(length(a)))
+@inline getvalue(a::NamedTuple{names}, i, j, k, grid, args...) where names = NamedTuple{names}(getvalue(Tuple(a), i, j, k, grid, args...))

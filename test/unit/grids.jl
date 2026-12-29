@@ -2,7 +2,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 include(joinpath(@__DIR__, "..", "setup", "data_dependencies.jl"))
 
 using Oceananigans: fully_supported_float_types
-using Oceananigans.Grids: total_extent, with_halo, ColumnEnsembleSize, inactive_cell,
+using Oceananigans.Grids: total_extent, with_halo, ColumnEnsembleSize, inactive_cell, same_horizontal_cells,
                           xspacings, yspacings, zspacings,
                           xnode, ynode, znode, λnode, φnode,
                           λspacings, φspacings
@@ -1026,6 +1026,20 @@ end
             if CUDA.has_cuda()
                 test_grid_equality_over_architectures()
             end
+        end
+
+        @testset "Grids with the same horizontal cells [$(summary(arch))]" for arch in archs
+            grid = RectilinearGrid(arch, size=(4, 4, 4), x=(0, 1), y=(0, 1), z=(-1, 0))
+            deeper_grid = RectilinearGrid(arch, size=(4, 4, 8), x=(0, 1), y=(0, 1), z=(-2, 0))
+            wider_halo_grid = RectilinearGrid(arch, size=(4, 4, 4), x=(0, 1), y=(0, 1), z=(-1, 0), halo=(4, 4, 3))
+            wider_grid = RectilinearGrid(arch, size=(4, 4, 4), x=(0, 2), y=(0, 1), z=(-1, 0))
+            immersed_grid = ImmersedBoundaryGrid(grid, GridFittedBottom(-1/2))
+
+            @test same_horizontal_cells(grid, deeper_grid)
+            @test !same_horizontal_cells(grid, wider_halo_grid)
+            @test !same_horizontal_cells(grid, wider_grid)
+            @test same_horizontal_cells(immersed_grid, immersed_grid)
+            @test !same_horizontal_cells(immersed_grid, grid)
         end
 
         # Testing show function

@@ -26,6 +26,9 @@ const CF = Union{ConstantField, ZeroField, OneField}
 
 Grids.grid(::CF) = nothing
 
+# A constant field has no grid, so it broadcasts as the number it holds
+Base.Broadcast.broadcastable(field::CF) = field[1, 1, 1]
+
 BoundaryConditions.fill_halo_regions!(::ZeroField, args...; kw...) = nothing
 BoundaryConditions.fill_halo_regions!(::ConstantField, args...; kw...) = nothing
 

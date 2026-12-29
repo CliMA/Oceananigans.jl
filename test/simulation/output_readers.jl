@@ -4,7 +4,7 @@ using Oceananigans.Units: Time
 using Oceananigans.Utils: getvalue
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: indices, interpolate, interpolate!
-using Oceananigans.OutputReaders: Cyclical, Clamp, Linear, SplitFilePath, cpu_interpolating_time_indices,
+using Oceananigans.OutputReaders: Cyclical, Clamp, Linear, SplitFilePath, TimeSeriesInterpolation, cpu_interpolating_time_indices,
                                   extract_field_time_series, has_field_time_series,
                                   update_field_time_series!, time_indices
 
@@ -1141,6 +1141,24 @@ end
 
         @testset "getvalue reads a FieldTimeSeries at a clock's time [$(typeof(arch))]" begin
             test_getvalue_field_time_series(arch)
+        end
+
+        @testset "A series reduced along x or y has one value along it [$(typeof(arch))]" begin
+            grid = RectilinearGrid(arch, size=(3, 3, 1), extent=(1, 1, 1))
+            x_reduced = FieldTimeSeries{Nothing, Center, Center}(grid, [0, 1])
+            y_reduced = FieldTimeSeries{Center, Nothing, Center}(grid, [0, 1])
+            set!(x_reduced[2], 2)
+            set!(y_reduced[2], 2)
+
+            @test @allowscalar x_reduced[3, 2, 1, Time(0.5)] == 1
+            @test @allowscalar y_reduced[2, 3, 1, Time(0.5)] == 1
+        end
+
+        @testset "Summary of a TimeSeriesInterpolation [$(typeof(arch))]" begin
+            grid = RectilinearGrid(arch, size=(3, 3, 1), extent=(1, 1, 1))
+            fts = FieldTimeSeries{Center, Center, Center}(grid, [0, 1])
+            interpolation = TimeSeriesInterpolation(fts, grid; clock=Clock(time=0))
+            @test summary(interpolation) == "TimeSeriesInterpolation at (Center, Center, Center)"
         end
     end
 

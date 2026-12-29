@@ -43,6 +43,15 @@ _intrinsic_ coordinate systems are equivalent. However, for other grids (e.g., f
 @inline extrinsic_vector(i, j, k, grid::AbstractGrid, uᵢ, vᵢ) =
     getvalue(uᵢ, i, j, k, grid), getvalue(vᵢ, i, j, k, grid)
 
+"""
+$(TYPEDSIGNATURES)
+
+Return `true` if the intrinsic directions of `grid` are its extrinsic ones (east and north, or `x` and `y`),
+so that `intrinsic_vector` and `extrinsic_vector` return the vector unchanged on it.
+"""
+intrinsic_frame_is_extrinsic(grid) = true
+intrinsic_frame_is_extrinsic(::OrthogonalSphericalShellGrid) = false
+
 
 # `R cos θ` and `R sin θ`, where `θ` is the `rotation_angle` and `R` is positive, or zero in a degenerate cell
 @inline function scaled_rotation_cosine_and_sine(i, j, grid::OrthogonalSphericalShellGrid)

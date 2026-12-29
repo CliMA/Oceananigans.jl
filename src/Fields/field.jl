@@ -358,6 +358,41 @@ Base.view(f::Field, I::Vararg{Colon}) = f
 Base.view(f::Field, i) = view(f, i, :, :)
 Base.view(f::Field, i, j) = view(f, i, j, :)
 
+"""
+$(TYPEDSIGNATURES)
+
+Return the level `k` of `field` as a two-dimensional field, located at `Nothing` in `z`,
+that shares the memory of `field`.
+
+```jldoctest
+using Oceananigans
+using Oceananigans.Fields: horizontal_view
+
+grid = RectilinearGrid(size=(2, 2, 3), extent=(1, 1, 3))
+c = CenterField(grid)
+set!(c, (x, y, z) -> z)
+
+horizontal_view(c, 3)
+
+# output
+
+2×2×1 Field{Center, Center, Nothing} reduced over dims = (3,) on RectilinearGrid on CPU
+├── grid: 2×2×3 RectilinearGrid{Float64, Periodic, Periodic, Bounded} on CPU with 2×2×3 halo
+├── boundary conditions: Nothing
+└── data: 6×6×1 StaticStridesOffsetArray(view(::Array{Float64, 3}, :, :, 6:6), -1:4, -1:4, 1:1) with eltype Float64 with indices -1:4×-1:4×1:1
+    └── max=-0.5, min=-0.5, mean=-0.5
+```
+"""
+function horizontal_view(field::Field, k)
+    LX, LY, _ = location(field)
+    offset_x  = first(axes(field.data, 1)) - 1
+    offset_y  = first(axes(field.data, 2)) - 1
+    offset_z  = first(axes(field.data, 3)) - 1
+    level     = view(parent(field.data), :, :, k - offset_z:k - offset_z)
+    data      = StaticStridesOffsetArray(level, offset_x, offset_y, 0)
+    return Field{LX, LY, Nothing}(field.grid; data, boundary_conditions = nothing)
+end
+
 Oceananigans.boundary_conditions(not_field) = nothing
 
 @inline Oceananigans.boundary_conditions(f::Field) = f.boundary_conditions

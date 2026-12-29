@@ -45,6 +45,9 @@ insert_location!(anything, location) = nothing
 
 interpolate_operation(L, x) = x
 
+# A field without a location has the same value at every location
+interpolate_operation(L, x::AbstractField{Nothing, Nothing, Nothing}) = x
+
 function interpolate_operation(L, x::AbstractField)
     if L == instantiated_location(x) || L == location(x)
         return x # Don't interpolate unnecessarily

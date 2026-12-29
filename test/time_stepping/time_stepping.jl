@@ -487,6 +487,12 @@ end
         @test !(clock1 ≈ clock7)
     end
 
+    @testset "zero(clock) starts at time zero with the time types of clock" begin
+        clock = Clock{Float64}(time=3.5, last_Δt=1.0, iteration=4, stage=2, kernel_time_type=Float32)
+        @test zero(clock) == Clock{Float64}(time=0)
+        @test Oceananigans.TimeSteppers.kernel_time_type(zero(clock)) == Float32
+    end
+
     @testset "Clock(grid) accumulates in Float64 and adapts to grid eltype" begin
         for arch in archs, FT in float_types
             grid = RectilinearGrid(arch, FT; size=(1, 1, 1), extent=(1, 1, 1))

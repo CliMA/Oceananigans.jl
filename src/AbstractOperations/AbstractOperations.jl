@@ -98,6 +98,8 @@ include("show_abstract_operations.jl")
 @binary Base.atan
 @binary Base.atand
 @binary Base.mod
+@binary Base.min
+@binary Base.max
 
 # Base defines matrix powers `^(::AbstractMatrix, ::Integer)`, `^(::AbstractMatrix, ::Real)` and
 # `^(::Irrational{:ℯ}, ::AbstractMatrix)`, which two-dimensional fields also match

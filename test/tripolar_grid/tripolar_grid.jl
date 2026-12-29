@@ -1,6 +1,6 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
-using Oceananigans.BoundaryConditions: Zipper, FPivot, UPivot, TPivot, pivot_shift
+using Oceananigans.BoundaryConditions: Zipper, FPivot, UPivot, TPivot, pivot_shift, vector_component_boundary_conditions
 using Oceananigans.Grids: get_cartesian_nodes_and_vertices, inactive_cell, peripheral_node
 using Oceananigans.ImmersedBoundaries: immersed_cell
 using Oceananigans.Utils: KernelParameters
@@ -286,6 +286,12 @@ isrot180antisymmetric(arr) = arr == -rot180(arr)
                 @test FF.boundary_conditions.north.condition == 1
                 @test u.boundary_conditions.north.condition == -1
                 @test v.boundary_conditions.north.condition == -1
+            end
+
+            @testset "Vector component boundary conditions reverse the sign across the fold" begin
+                bcs = vector_component_boundary_conditions(grid, (Face(), Center(), nothing))
+                uₑ = Field{Face, Center, Nothing}(grid; boundary_conditions=bcs)
+                @test uₑ.boundary_conditions.north.condition == -1
             end
 
             # set! random values then fill halos

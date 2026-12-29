@@ -25,6 +25,9 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
         c .= a .+ b .+ 1
         @test @allowscalar all(c .== 4)
 
+        c .= a .+ ZeroField() .+ ConstantField(3)
+        @test @allowscalar all(c .== 4)
+
         # Halo regions
         fill_halo_regions!(c) # Does not happen by default in broadcasting now
 

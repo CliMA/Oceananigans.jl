@@ -391,11 +391,35 @@ interpolation. `func = identity` reproduces `interpolate(at_node, from_field, â€
     return interpolate(func, fidx, from_field, from_loc, from_grid)
 end
 
-@inline function interpolate(func::Base.Callable, fidx::FractionalIndices, from_field, from_loc, from_grid)
+@inline interpolate(func::Base.Callable, fidx::FractionalIndices, from_field, from_loc, from_grid) =
+    interpolate(fidx, mapped_data(func, from_field))
+
+"""
+$(TYPEDSIGNATURES)
+
+Interpolate `from_field` at the fractional indices `fidx`. `from_field` is anything indexed like a field,
+for example a field adapted to a kernel.
+
+```jldoctest
+using Oceananigans
+using Oceananigans.Fields: FractionalIndices, interpolate
+
+grid = RectilinearGrid(size=(2, 2, 2), extent=(2, 2, 2))
+c = CenterField(grid)
+set!(c, (x, y, z) -> x)
+
+interpolate(FractionalIndices(1.5, 1.0, 1.0), c)
+
+# output
+
+1.0
+```
+"""
+@inline function interpolate(fidx::FractionalIndices, from_field)
     ix = interpolator(fidx.i)
     iy = interpolator(fidx.j)
     iz = interpolator(fidx.k)
-    return _interpolate(mapped_data(func, from_field), ix, iy, iz)
+    return _interpolate(from_field, ix, iy, iz)
 end
 
 """
@@ -449,11 +473,11 @@ end
     @inbounds to_field[i, j, k] = interpolate(to_node, from_field, from_location, from_grid)
 end
 
-# Interpolation to a Flat dimension is supported only from a Flat dimension
-validate_flat_interpolation(to_topology, from_topology, dim) = nothing
-validate_flat_interpolation(::Type{Flat}, ::Type{Flat}, dim) = nothing
-validate_flat_interpolation(::Type{Flat}, from_topology, dim) =
-    throw(ArgumentError("Cannot interpolate! to a grid that is Flat in dimension $dim " *
+# Interpolation to a Flat dimension is supported only from a Flat dimension, or at the node of a located Flat dimension
+validate_flat_interpolation(to_topology, from_topology, to_nodes, dim) = nothing
+validate_flat_interpolation(::Type{Flat}, ::Type{Flat}, ::Nothing, dim) = nothing
+validate_flat_interpolation(::Type{Flat}, from_topology, ::Nothing, dim) =
+    throw(ArgumentError("Cannot interpolate! to a grid that is Flat without a node in dimension $dim " *
                         "from a grid that is $from_topology in dimension $dim."))
 
 """
@@ -484,7 +508,7 @@ function interpolate!(to_field::Field, from_field::AbstractField, args...)
     from_location = Tuple(L() for L in location(from_field))
     to_location   = Tuple(L() for L in location(to_field))
 
-    map(validate_flat_interpolation, topology(to_grid), topology(from_grid), (1, 2, 3))
+    map(validate_flat_interpolation, topology(to_grid), topology(from_grid), nodes(to_grid, to_location...), (1, 2, 3))
 
     params = KernelParameters(interior_indices(to_field))
 

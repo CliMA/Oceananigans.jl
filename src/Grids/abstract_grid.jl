@@ -113,6 +113,27 @@ end
 """
 $(TYPEDSIGNATURES)
 
+Return `true` if `grid1` and `grid2` have the same horizontal cells: they are grids of one type with the same
+horizontal topologies, halos and face nodes, whatever their vertical. Their fields are indexed by the same `(i, j)`,
+halos included. Immersed grids have the same horizontal cells only when they are `==`.
+"""
+function same_horizontal_cells(grid1::AbstractGrid, grid2::AbstractGrid)
+    grid2 isa unparameterized_type(typeof(grid1)) || return false
+
+    topology(grid1, 1) === topology(grid2, 1) && topology(grid1, 2) === topology(grid2, 2) || return false
+    halo_size(grid1)[1:2] == halo_size(grid2)[1:2] || return false
+
+    x1, y1, _ = nodes(grid1, (Face(), Face(), Face()))
+    x2, y2, _ = nodes(grid2, (Face(), Face(), Face()))
+
+    @allowscalar return x1 == x2 && y1 == y2
+end
+
+same_horizontal_cells(grid1, grid2) = grid1 == grid2
+
+"""
+$(TYPEDSIGNATURES)
+
 Return a 3-tuple with the number of halo cells on either side of the
 domain in (x, y, z).
 """

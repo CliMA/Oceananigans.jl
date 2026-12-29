@@ -101,6 +101,17 @@ reduced_z_advection_log = (:info, "Using the advection scheme UpwindBiased(order
         end
     end
 
+    @testset "SplitExplicitFreeSurface on a $topo_1d grid" begin
+        for arch in archs
+            grid = RectilinearGrid(arch, topology=topo_1d, size=4, extent=1)
+            model = HydrostaticFreeSurfaceModel(grid; free_surface=SplitExplicitFreeSurface(substeps=10))
+            @test model.free_surface isa SplitExplicitFreeSurface
+
+            time_step!(model, 1)
+            @test model.clock.iteration == 1
+        end
+    end
+
     @testset "reset! for $topo_1d models" begin
         for arch in archs, (closure, timestepper) in ((nothing, :SplitRungeKutta3),
                                                       (CATKEVerticalDiffusivity(), :SplitRungeKutta3),
