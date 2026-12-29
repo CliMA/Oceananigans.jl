@@ -2,7 +2,8 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 include(joinpath(@__DIR__, "..", "setup", "yin_yang_test_utils.jl"))
 
 using Oceananigans.MultiRegion: YinYangInterpolationTable, yin_yang_interpolation, interpolation_table,
-                                stencil_start, lagrange_weight, fill_dependent_nodes!, dependent_node_interpolation, owned_weights
+                                stencil_start, lagrange_weight, fill_dependent_nodes!, dependent_node_interpolation,
+                                owned_weights, halo_strips
 
 # Geographic velocity of a wavenumber-4 Rossby-Haurwitz wave
 rossby_haurwitz_velocity(λ, φ; R = 4) = (cosd(φ) + cosd(φ)^(R-1) * (R * sind(φ)^2 - cosd(φ)^2) * cosd(R * λ),
@@ -87,6 +88,15 @@ end
         @test interpolation_table(interpolation, Center(), Center()) === interpolation.center_center
         @test interpolation_table(interpolation, Face(), Center(), Center(), Face()) === interpolation.face_center_from_center_face
         @test eltype(yin_yang_interpolation(typed_grid).face_center.weights.x) == Float32
+
+        # Halo nodes are ordered strip by strip (south, north, west, east), disjoint and covering all horizontal halos
+        Hx, Hy, _ = Oceananigans.Grids.halo_size(grid)
+        strips = halo_strips((Nx, Ny), (Hx, Hy))
+        @test length(strips) == 4
+        strip_nodes = [(i, j) for (is, js) in strips for j in js for i in is]
+        @test receivers == strip_nodes
+        @test length(unique(receivers)) == length(receivers) == (Nx + 2Hx) * (Ny + 2Hy) - Nx * Ny
+        @test all(((i, j),) -> !(1 ≤ i ≤ Nx && 1 ≤ j ≤ Ny), receivers)
     end
 
     @testset "Scalar halo fills" begin
@@ -121,6 +131,21 @@ end
         end
     end
 
+    @testset "Halo fill allocations" begin
+        if arch isa CPU
+            # Halo fills allocate no arrays that grow with the number of levels
+            allocations = map((2, 32)) do Nz
+                tall_grid = YinYangGrid(arch; size=(48, 16, Nz), z=(-1, 0))
+                c, u, v = CenterField(tall_grid), XFaceField(tall_grid), YFaceField(tall_grid)
+                uv = (u, v)
+                fill_halo_regions!(c)
+                fill_halo_regions!(uv)
+                return (@allocated(fill_halo_regions!(c)), @allocated(fill_halo_regions!(uv)))
+            end
+            @test all(allocations[2] .< allocations[1] .+ 4096)
+        end
+    end
+
     @testset "Vector halo fills" begin
         @test vector_halo_error(grid, solid_body_velocity) < 1e-5
         @test vector_halo_error(grid, rossby_haurwitz_velocity) < 2e-3
@@ -140,8 +165,16 @@ end
         @test !isempty(receivers)
         @test all(weights[i, j] == 0 for (i, j) in receivers)
         @test all(weights[i, j] > 0 for j in 1:Ny, i in 1:Nx if !((i, j) in receivers))
-        received = Set(receivers)
-        @test !any((i₀ + a, j₀ + b) in received for (i₀, j₀) in zip(table.donors.i, table.donors.j), a in 0:3, b in 0:3)
+        # No table reads a node that the donor panel receives, at the donor's location
+        for (name, donor) in ((:center_center, :center_center), (:face_center, :face_center),
+                              (:center_face, :center_face), (:face_face, :face_face),
+                              (:face_center_from_center_face, :center_face),
+                              (:center_face_from_face_center, :face_center))
+            donors = on_architecture(CPU(), getproperty(interpolation, name)).donors
+            nodes = on_architecture(CPU(), getproperty(interpolation, donor)).receivers
+            dependent = Set(zip(nodes.i, nodes.j))
+            @test !any((i₀ + a, j₀ + b) in dependent for (i₀, j₀) in zip(donors.i, donors.j), a in 0:3, b in 0:3)
+        end
         @test all(1 .≤ table.donors.i .≤ Nx - 3) && all(1 .≤ table.donors.j .≤ Ny - 3)
 
         # Corrupted dependent nodes are restored to the interpolation error, which converges at fourth order
