@@ -37,8 +37,13 @@ mutable struct Field{LX, LY, LZ, O, G, I, D, T, B, S, F} <: AbstractField{LX, LY
     end
 end
 
-# What is left of a `Field` that reaches a kernel with its location, because it is reduced or because it is a
-# boundary condition windowed to a plane. It is immutable, as the arguments of a GPU kernel have to be.
+"""
+    KernelField{LX, LY, LZ}(data, indices=nothing)
+
+What is left of a `Field` that reaches a kernel with its location, because it is reduced or because it is a
+boundary condition windowed to a plane. It is immutable, as the arguments of a GPU kernel have to be.
+Any other `Field` reaches a kernel as its `data`.
+"""
 struct KernelField{LX, LY, LZ, I, D, T} <: AbstractField{LX, LY, LZ, Nothing, T, 3}
     grid :: Nothing # as for any adapted field
     data :: D
@@ -387,7 +392,6 @@ Oceananigans.boundary_conditions(not_field) = nothing
 
 immersed_boundary_condition(f::Field) = f.boundary_conditions.immersed
 data(field::Field) = field.data
-data(field::KernelField) = field.data
 
 instantiate(T::Type) = T()
 instantiate(t) = t

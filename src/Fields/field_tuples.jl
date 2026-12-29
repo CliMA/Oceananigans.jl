@@ -41,10 +41,8 @@ end
 end
 
 @inline is_contained(value, ::Tuple{}) = false
-# Identity by type (folded at compile time) and `objectid`: `===` on large immutable Fields miscompiles on Julia ≥ 1.12
-@inline is_contained(value, accumulated::Tuple) =
-    (typeof(value) === typeof(first(accumulated)) && objectid(value) == objectid(first(accumulated))) ||
-    is_contained(value, Base.tail(accumulated))
+# `is_contained` verifies if an object is duplicated in the tuple, thus needing the equality `===` operator.
+@inline is_contained(value, accumulated::Tuple) = value === first(accumulated) || is_contained(value, Base.tail(accumulated))
 
 # Utility for extracting values from nested NamedTuples and Tuples.
 @inline tuplify(a::NamedTuple) = map(tuplify, values(a))
