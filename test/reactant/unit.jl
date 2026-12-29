@@ -3,6 +3,7 @@ include(joinpath(@__DIR__, "..", "setup", "reactant_test_utils.jl"))
 using CUDA
 using KernelAbstractions: get_backend
 using Statistics: mean
+using Oceananigans.Fields: FractionalIndices
 using Oceananigans.OutputReaders: cpu_interpolating_time_indices, Clamp, Cyclical, update_field_time_series!, InMemory,
                                   TimeSeriesInterpolation
 using Oceananigans.Units: Time
@@ -605,6 +606,36 @@ end
         @test size(device) == size(host)
         @test isequal(Array(device), expected)
     end
+end
+
+@kernel function _shift_fractional_indices!(shifted, fractional_indices, cells)
+    i, j = @index(Global, NTuple)
+    δi, δj = cells[i]
+    fi = fractional_indices[i, j]
+    @inbounds shifted[i, j] = FractionalIndices(fi.i + δi, fi.j + δj, fi.k)
+end
+
+shift_fractional_indices!(arch, shifted, fractional_indices, cells) =
+    _shift_fractional_indices!(device(arch), 16)(shifted, fractional_indices, cells; ndrange=size(shifted))
+
+@testset "on_architecture of index tuples and fractional indices" begin
+    cells = [(Int16(i), Int16(2i)) for i in 1:4]
+    fractional_indices = [FractionalIndices(i + 0.5, j / 4, nothing) for i in 1:4, j in 1:3]
+    shifted = similar(fractional_indices)
+    shift_fractional_indices!(CPU(), shifted, fractional_indices, cells)
+
+    reactant_cells = on_architecture(arch, cells)
+    reactant_fractional_indices = on_architecture(arch, fractional_indices)
+    reactant_shifted = on_architecture(arch, similar(fractional_indices))
+
+    @allowscalar begin
+        @test collect(reactant_cells) == cells
+        @test collect(reactant_fractional_indices) == fractional_indices
+    end
+
+    compiled_shift! = @compile compile_options=reactant_compile_options() shift_fractional_indices!(arch, reactant_shifted, reactant_fractional_indices, reactant_cells)
+    compiled_shift!(arch, reactant_shifted, reactant_fractional_indices, reactant_cells)
+    @test @allowscalar collect(reactant_shifted) == shifted
 end
 
 # Without host copies, reducing or broadcasting over a node view reads device arrays element by element: a

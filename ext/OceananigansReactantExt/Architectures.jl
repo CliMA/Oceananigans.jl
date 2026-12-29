@@ -7,6 +7,7 @@ using Reactant: Reactant, ConcreteRArray, Sharding
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: CPU, ReactantState, ReshapedHostArray, child_architecture, on_architecture
 using Oceananigans.DistributedComputations: DistributedComputations, Distributed, OneDBuffer, TwoDBuffer, CornerBuffer
+using Oceananigans.Fields: FractionalIndices
 using Oceananigans.Grids: LatitudeLongitudeGrid, topology
 using Oceananigans.OrthogonalSphericalShellGrids: TripolarXBuffer, TwoDZipperBuffer, ZipperCornerBuffer
 
@@ -52,6 +53,52 @@ Oceananigans.Architectures.on_architecture(::ReactantState, a::Union{Array{Union
 # Reshaped host data is collected on the host, so it arrives as a device array of its own shape rather than as a
 # `Base.ReshapedArray` around one, which kernels cannot take (EnzymeAD/Reactant.jl#3204)
 Oceananigans.Architectures.on_architecture(arch::ReactantState, a::ReshapedHostArray{<:Union{Missing, Real}}) = on_architecture(arch, collect(a))
+
+# Reactant traces arrays of numbers only, so on ReactantState an array of index tuples (an active cells map) or of
+# fractional indices holds one array of numbers per field, `nothing` for a field of type Nothing
+struct StructureOfArrays{T, N, S <: Tuple} <: AbstractArray{T, N}
+    arrays :: S
+    size   :: NTuple{N, Int}
+end
+
+StructureOfArrays{T}(arrays, size::NTuple{N, Int}) where {T, N} = StructureOfArrays{T, N, typeof(arrays)}(arrays, size)
+
+Base.size(structure::StructureOfArrays) = structure.size
+
+@inline field_value(array, I) = @inbounds array[I...]
+@inline field_value(::Nothing, I) = nothing
+
+@inline set_field_value!(array, value, I) = @inbounds array[I...] = value
+@inline set_field_value!(::Nothing, value, I) = nothing
+
+@inline element_fields(element::Tuple) = element
+@inline element_fields(element::FractionalIndices) = (element.i, element.j, element.k)
+
+@inline assemble(::Type{<:Tuple}, fields) = fields
+@inline assemble(::Type{<:FractionalIndices}, (i, j, k)) = FractionalIndices(i, j, k)
+
+@inline Base.getindex(structure::StructureOfArrays{T, N}, I::Vararg{Int, N}) where {T, N} =
+    assemble(T, field_value.(structure.arrays, Ref(I)))
+
+@inline function Base.setindex!(structure::StructureOfArrays{T, N}, element, I::Vararg{Int, N}) where {T, N}
+    set_field_value!.(structure.arrays, element_fields(element), Ref(I))
+    return structure
+end
+
+Adapt.adapt_structure(to, structure::StructureOfArrays{T}) where T =
+    StructureOfArrays{T}(Adapt.adapt(to, structure.arrays), structure.size)
+
+Adapt.parent_type(T::Type{<:StructureOfArrays}) = T
+
+function Oceananigans.Architectures.on_architecture(arch::ReactantState, elements::Array{T}) where T <: Union{NTuple{<:Any, <:Integer}, FractionalIndices}
+    arrays = ()
+    for f in 1:fieldcount(T)
+        array  = fieldtype(T, f) === Nothing ? nothing : on_architecture(arch, getfield.(elements, f))
+        arrays = (arrays..., array)
+    end
+    return StructureOfArrays{T}(arrays, size(elements))
+end
+
 Oceananigans.Architectures.cpu_architecture(arch::ShardedDistributed) = CPU()
 
 Oceananigans.Architectures.unified_array(::ReactantState, a) = a
