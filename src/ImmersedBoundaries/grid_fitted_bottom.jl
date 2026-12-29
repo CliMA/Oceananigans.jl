@@ -1,6 +1,6 @@
 using Oceananigans.BoundaryConditions: FBC
 using Oceananigans.Fields: Field, fill_halo_regions!, interior
-using Oceananigans.Grids: Grids, constructor_arguments, rnode
+using Oceananigans.Grids: Grids, constructor_arguments, rnode, x_face_columns, y_face_columns
 using Oceananigans.Utils: KernelParameters
 using OffsetArrays: AbstractOffsetArray
 
@@ -247,8 +247,13 @@ function materialize_height(grid, height)
     height_field = Field{Center, Center, Nothing}(grid)
     set_bottom_height!(height_field, height)
     fill_halo_regions!(height_field)
+    @apply_regionally fill_ownerless_corner_columns!(height_field, grid)
     return height_field
 end
+
+# Halo columns that no neighbor fills (the corners of a cubed sphere panel) are given the data of a real column,
+# so that they are not mistaken for land
+fill_ownerless_corner_columns!(field, grid) = nothing
 
 # A missing bottom or top is the bottom or top of the domain
 @inline height_value(i, j, height,    missing_height) = @inbounds height[i, j, 1]
@@ -381,8 +386,15 @@ end
 #####
 
 @inline Grids.static_column_depthᶜᶜᵃ(i, j, ibg::AGFBIBG) = top_height(i, j, ibg) - bottom_height(i, j, ibg)
-@inline Grids.static_column_depthᶜᶠᵃ(i, j, ibg::AGFBIBG) = face_column_depth(i, j, i, j-1, ibg)
-@inline Grids.static_column_depthᶠᶜᵃ(i, j, ibg::AGFBIBG) = face_column_depth(i, j, i-1, j, ibg)
+@inline function Grids.static_column_depthᶜᶠᵃ(i, j, ibg::AGFBIBG)
+    i⁻, j⁻, i⁺, j⁺ = y_face_columns(i, j, ibg)
+    return face_column_depth(i⁺, j⁺, i⁻, j⁻, ibg)
+end
+
+@inline function Grids.static_column_depthᶠᶜᵃ(i, j, ibg::AGFBIBG)
+    i⁻, j⁻, i⁺, j⁺ = x_face_columns(i, j, ibg)
+    return face_column_depth(i⁺, j⁺, i⁻, j⁻, ibg)
+end
 @inline Grids.static_column_depthᶠᶠᵃ(i, j, ibg::AGFBIBG) = min(static_column_depthᶠᶜᵃ(i, j-1, ibg), static_column_depthᶠᶜᵃ(i, j, ibg))
 
 # A face is open over the overlap of its two columns' tops and bottoms; without a top,

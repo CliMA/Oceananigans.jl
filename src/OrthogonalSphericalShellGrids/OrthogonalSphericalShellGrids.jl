@@ -28,6 +28,7 @@ include("rotated_latitude_longitude_grid.jl")
 include("conformal_conic_grid.jl")
 include("conformal_conic_interpolation.jl")
 include("conformal_cubed_sphere_panel.jl")
+include("cubed_sphere_immersed_corners.jl")
 
 # Distributed computations on a tripolar grid
 include("distributed_tripolar_grid.jl")
