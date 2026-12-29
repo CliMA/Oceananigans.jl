@@ -16,7 +16,7 @@ using Oceananigans.Grids: Grids, Grids, add_halos, fill_metric_halo_regions!, ge
                           total_length
 using Oceananigans.Operators: Operators, δxᶠᶜᶜ, δyᶜᶠᶜ, Δx⁻¹ᶠᶜᶜ, Δy⁻¹ᶜᶠᶜ
 using Oceananigans.Advection: Advection, VectorInvariantKineticEnergyUpwinding, VectorInvariantSelfVerticalUpwinding,
-                              biased_interpolate_xᶠᶜᶜ, biased_interpolate_yᶜᶠᶜ, bias, Az_Δr_∂t_σ
+                              OnlySelfUpwinding, biased_interpolate_xᶠᶜᶜ, biased_interpolate_yᶜᶠᶜ, bias, Az_Δr_∂t_σ
 using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 using Adapt: Adapt, adapt

@@ -22,7 +22,8 @@ materialize_advection(advection::FluxFormAdvection, grid) = FluxFormAdvection(
 
 # Upwinding treatments hold a cross_scheme that may contain deferred WENO weight computation
 materialize_advection(u::OnlySelfUpwinding, grid) = OnlySelfUpwinding(materialize_advection(u.cross_scheme, grid),
-                                                                      u.δU_stencil, u.δV_stencil, u.δu²_stencil, u.δv²_stencil)
+                                                                      u.δU_stencil, u.δV_stencil, u.δu²_stencil, u.δv²_stencil,
+                                                                      u.cube_corner_cells)
 
 materialize_advection(u::CrossAndSelfUpwinding, grid) = CrossAndSelfUpwinding(materialize_advection(u.cross_scheme, grid),
                                                                               u.divergence_stencil, u.δu²_stencil, u.δv²_stencil)

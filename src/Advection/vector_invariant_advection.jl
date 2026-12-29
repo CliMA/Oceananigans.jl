@@ -188,6 +188,8 @@ $(SIGNATURES)
 
 Return a vector-invariant weighted essentially non-oscillatory (WENO) scheme.
 See [`VectorInvariant`](@ref) and [`WENO`](@ref) for kwargs definitions; `boundary_extrapolation` defaults to `ContinuedExtrapolation()`.
+On the conformal cubed sphere, `cube_corner_cells` limits the cube-corner treatment of the upwinding to the faces
+near the cube vertices; see [`OnlySelfUpwinding`](@ref). The default, `nothing`, applies it to every cell.
 
 Example
 =======
@@ -215,6 +217,7 @@ function WENOVectorInvariant(FT::DataType = Oceananigans.defaults.FloatType;
                              kinetic_energy_gradient_order = nothing,
                              time_discretization = ExplicitTimeDiscretization(),
                              boundary_extrapolation = ContinuedExtrapolation(),
+                             cube_corner_cells = nothing,
                              weno_kw...)
 
     if isnothing(order) # apply global defaults
@@ -234,7 +237,10 @@ function WENOVectorInvariant(FT::DataType = Oceananigans.defaults.FloatType;
     kinetic_energy_gradient_scheme = WENO(FT; order=kinetic_energy_gradient_order, boundary_extrapolation, weno_kw...)
     divergence_scheme              = WENO(FT; order=divergence_order, boundary_extrapolation, weno_kw...)
 
-    default_upwinding = OnlySelfUpwinding(cross_scheme = divergence_scheme)
+    isnothing(upwinding) || isnothing(cube_corner_cells) ||
+        throw(ArgumentError("set `cube_corner_cells` in the `upwinding` treatment when one is given"))
+
+    default_upwinding = OnlySelfUpwinding(; cross_scheme = divergence_scheme, cube_corner_cells)
     upwinding = nothing_to_default(upwinding; default = default_upwinding)
 
     schemes = (vorticity_scheme, vertical_advection_scheme, kinetic_energy_gradient_scheme, divergence_scheme)
