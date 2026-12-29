@@ -1,6 +1,6 @@
 module TimeSteppers
 
-using ..Architectures: ReactantState
+using ..Architectures: ReactantState, ShardedDistributed
 using ..Grids: ReactantGrid
 
 using Reactant: Reactant, ConcreteRNumber, Sharding
@@ -8,6 +8,7 @@ using Oceananigans: Oceananigans
 using Oceananigans: AbstractModel, Distributed, initialize!
 using Oceananigans.BoundaryConditions: cache_boundary_conditions!, initialize_boundary_conditions!
 using Oceananigans.Architectures: architecture
+using Oceananigans.Utils: kernel_time_step
 using Oceananigans.TimeSteppers:
     TimeSteppers as OceananigansTimeSteppers,
     update_state!,
@@ -31,7 +32,7 @@ function Oceananigans.TimeSteppers.Clock(grid::ReactantGrid)
     FT = eltype(grid)
     arch = architecture(grid)
 
-    sharding = if arch isa Distributed
+    sharding = if arch isa ShardedDistributed
         Sharding.Replicated(arch.connectivity)
     else
         Sharding.NoSharding()
@@ -70,7 +71,7 @@ const TracedReactantClock = Oceananigans.TimeSteppers.Clock{<:Reactant.TracedRNu
 # for a composite type parameter.
 function Oceananigans.TimeSteppers.convert_time(grid, clock::TracedReactantClock)
     FT  = eltype(grid)
-    new_time = convert(FT, clock.time)   # promote_to(TracedRNumber{FT}, clock.time)
+    new_time = OceananigansTimeSteppers.clock_convert(FT, clock.time)
     return Clock(; time          = new_time,
                    last_Δt       = clock.last_Δt,
                    last_stage_Δt = clock.last_stage_Δt,
@@ -122,6 +123,8 @@ end
 const QAB2TS{FT} = QuasiAdamsBashforth2TimeStepper{FT}
 
 function Oceananigans.TimeSteppers.time_step!(model::ReactantModel{<:QAB2TS{FT}}, Δt; callbacks=[], euler=false) where FT
+    kernel_Δt = kernel_time_step(architecture(model.grid), model.grid, Δt)
+
     # If euler, then set χ = -0.5
     minus_point_five = convert(FT, -0.5)
     ab2_timestepper = model.timestepper
@@ -130,13 +133,13 @@ function Oceananigans.TimeSteppers.time_step!(model::ReactantModel{<:QAB2TS{FT}}
     ab2_timestepper.χ = χ
 
     cache_boundary_conditions!(model)
-    substep_lagrangian_particles!(model, Δt, 1)
-    ab2_step!(model, Δt, callbacks)
+    substep_lagrangian_particles!(model, kernel_Δt, 1)
+    ab2_step!(model, kernel_Δt, callbacks)
     cache_previous_tendencies!(model)
 
     tick!(model.clock, Δt)
 
-    step_closure_prognostics!(model, Δt)
+    step_closure_prognostics!(model, kernel_Δt)
     update_state!(model, callbacks)
 
     # Return χ to initial value

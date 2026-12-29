@@ -16,7 +16,8 @@ using Oceananigans.BuoyancyFormulations: BuoyancyForce, BuoyancyTracer, Salinity
 using Oceananigans.Fields: CenterField, XFaceField, YFaceField, ZFaceField, ZeroField
 using Oceananigans.Forcings: surface_radiative_buoyancy_flux, transmitted_fraction, transmitted_fraction_derivative,
                              transmitted_thickness
-using Oceananigans.Grids: Center, Face, immersed_inactive_node, inactive_cell, inactive_node, peripheral_node,
+using Oceananigans.Grids: Center, Face, immersed_inactive_node, immersed_peripheral_node,
+                          inactive_cell, inactive_node, peripheral_node,
                           static_column_depthᶜᶜᵃ
 using Oceananigans.Operators: Δzᶜᶜᶜ, Δzᶜᶠᶠ, Δzᶠᶜᶠ, Δz⁻¹ᶜᶜᶜ, Δz⁻¹ᶜᶠᶜ, Δz⁻¹ᶠᶜᶜ, ℑxᶜᵃᵃ, ℑxᶠᵃᵃ, ℑyᵃᶜᵃ, ℑyᵃᶠᵃ, ℑzᵃᵃᶜ, ℑzᵃᵃᶠ,
                               ∂zᶜᶠᶠ, ∂zᶠᶜᶠ
@@ -33,16 +34,24 @@ const VITD = VerticallyImplicitTimeDiscretization
 
 @inline ϕ²(i, j, k, grid, ϕ, args...) = ϕ(i, j, k, grid, args...)^2
 
+# Exclude differences involving a velocity node masked at an immersed boundary.
+# Unlike an inactive-node check, this also excludes a zero normal velocity on a step wall.
+@inline ∂z_u²ᶠᶜᶠ(i, j, k, grid, u) = ifelse(immersed_peripheral_node(i, j, k, grid, f, c, f),
+                                              zero(grid), ∂zᶠᶜᶠ(i, j, k, grid, u)^2)
+
+@inline ∂z_v²ᶜᶠᶠ(i, j, k, grid, v) = ifelse(immersed_peripheral_node(i, j, k, grid, c, f, f),
+                                              zero(grid), ∂zᶜᶠᶠ(i, j, k, grid, v)^2)
+
 @inline function shearᶜᶜᶠ(i, j, k, grid, u, v)
-    ∂z_u² = ℑxᶜᵃᵃ(i, j, k, grid, ϕ², ∂zᶠᶜᶠ, u)
-    ∂z_v² = ℑyᵃᶜᵃ(i, j, k, grid, ϕ², ∂zᶜᶠᶠ, v)
+    ∂z_u² = ℑxᶜᵃᵃ(i, j, k, grid, ∂z_u²ᶠᶜᶠ, u)
+    ∂z_v² = ℑyᵃᶜᵃ(i, j, k, grid, ∂z_v²ᶜᶠᶠ, v)
     S² = ∂z_u² + ∂z_v²
     return S²
 end
 
 @inline function shearᶜᶜᶜ(i, j, k, grid, u, v)
-    ∂z_u² = ℑxᶜᵃᵃ(i, j, k, grid, ℑbzᵃᵃᶜ, ϕ², ∂zᶠᶜᶠ, u)
-    ∂z_v² = ℑyᵃᶜᵃ(i, j, k, grid, ℑbzᵃᵃᶜ, ϕ², ∂zᶜᶠᶠ, v)
+    ∂z_u² = ℑxᶜᵃᵃ(i, j, k, grid, ℑbzᵃᵃᶜ, ∂z_u²ᶠᶜᶠ, u)
+    ∂z_v² = ℑyᵃᶜᵃ(i, j, k, grid, ℑbzᵃᵃᶜ, ∂z_v²ᶜᶠᶠ, v)
     S² = ∂z_u² + ∂z_v²
     return S²
 end

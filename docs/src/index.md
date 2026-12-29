@@ -137,6 +137,8 @@ the features they describe! Also, if you have developed a new feature in Oceanan
 
 If you have work using Oceananigans that you would like to have listed here, please open a pull request to add it or let us know!
 
+1. Uchida, T., Deremble, B., Constantinou, N. C., Lo Piccolo, A., Silvestri, S., and Zolina, O. G. (2026). [Effect of thickness-weighted average on wavenumber spectra of mesoscale eddy variability](https://doi.org/10.31223/X5X25C), _EarthArXiv preprint_. DOI: [10.31223/X5X25C](https://doi.org/10.31223/X5X25C)
+
 1. Ostiguy, J., Stokes, I., Peacock, T., and Musgrave, R. (2026). [Vertical mixing matters for marine carbon dioxide removal: Insights from 1D model simulations of ocean alkalinity enhancement](https://doi.org/10.70212/cdrxiv.2026607.v1), _CDRXIV preprint_. DOI: [10.70212/cdrxiv.2026607.v1](https://doi.org/10.70212/cdrxiv.2026607.v1)
 
 1. Zhou, X., Taylor, J. R., and Caulfield, C. P. (2026). [Lagrangian inference of turbulent diffusivity in stratified shear flows](https://doi.org/10.1017/jfm.2026.12115), _Journal of Fluid Mechanics_, **1047**, A29. DOI: [10.1017/jfm.2026.12115](https://doi.org/10.1017/jfm.2026.12115)

@@ -3,7 +3,16 @@ include(joinpath(@__DIR__, "..", "setup", "data_dependencies.jl"))
 
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Grids: φnode, λnode, halo_size
-using Oceananigans.MultiRegion: number_of_regions
+using Oceananigans.MultiRegion:
+    CubedSphereConnectivity,
+    CubedSphereRegionalConnectivity,
+    East,
+    North,
+    South,
+    West,
+    number_of_regions,
+    ↺,
+    ↻
 using Oceananigans.OrthogonalSphericalShellGrids: ConformalCubedSpherePanelGrid
 using Oceananigans.Utils: Iterate, getregion
 using Random
@@ -216,6 +225,41 @@ end
     for n = 1:4
         @test length(CubedSpherePartition(; R=n)) == 6n^2
     end
+end
+
+@testset "Uniform CubedSphereRegionalConnectivity and panel types" begin
+    c1 = CubedSphereRegionalConnectivity(1, 2, East(), West())
+    c2 = CubedSphereRegionalConnectivity(1, 3, North(), East(), ↺())
+    c3 = CubedSphereRegionalConnectivity(2, 4, South(), West(), ↻())
+
+    @test isbits(c1) && isbits(c2) && isbits(c3)
+    @test typeof(c1) === typeof(c2) === typeof(c3) === CubedSphereRegionalConnectivity
+    @test c1.rank === 1 && c1.from_rank === 2
+    @test c1.side === East() && c1.from_side === West() && c1.rotation === nothing
+    @test c2.side === North() && c2.from_side === East() && c2.rotation === ↺()
+    @test c3.side === South() && c3.from_side === West() && c3.rotation === ↻()
+    @test propertynames(c1) == (:rank, :from_rank, :side, :from_side, :rotation)
+    @test occursin("no rotation", repr(c1))
+    @test occursin("counter-clockwise rotation ↺", repr(c2))
+    @test occursin("clockwise rotation ↻", repr(c3))
+
+    for R in (1, 2)
+        conn = CubedSphereConnectivity(CubedSpherePartition(; R))
+        @test allequal(typeof, conn.connections.regional_objects)
+        @test allequal(typeof, conn.rotations.regional_objects)
+    end
+
+    grid = ConformalCubedSphereGrid(CPU(), Float64; panel_size=(8, 8, 2), z=(0, 1), horizontal_direction_halo=2, z_halo=2)
+    @test allequal(typeof, grid.region_grids.regional_objects)
+    @test allequal(typeof, grid.connectivity.connections.regional_objects)
+    @test allequal(typeof, grid.connectivity.rotations.regional_objects)
+
+    c = CenterField(grid)
+    u = XFaceField(grid)
+    @test allequal(typeof, c.boundary_conditions.regional_objects)
+    @test allequal(typeof, u.boundary_conditions.regional_objects)
+    @test length(Base.uniontypes(only(Base.return_types(getregion, (typeof(c), Int))))) == 1
+    @test length(Base.uniontypes(only(Base.return_types(getregion, (typeof(u), Int))))) == 1
 end
 
 @testset "Testing conformal cubed sphere grid from file" begin

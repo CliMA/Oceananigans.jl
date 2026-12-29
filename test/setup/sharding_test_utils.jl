@@ -21,7 +21,9 @@ function sharding_test_model(arch)
                                  z=(-1000, 0),
                                  halo=(5, 5, 5))
 
+    # SplitRungeKutta3 gives NaN with `transpose_propagate=:down`: https://github.com/CliMA/Oceananigans.jl/issues/6866
     model = HydrostaticFreeSurfaceModel(grid;
+                timestepper = :QuasiAdamsBashforth2,
                 free_surface = SplitExplicitFreeSurface(grid; substeps = 20),
                 tracers = :c,
                 tracer_advection = WENO(),

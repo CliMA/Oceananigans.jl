@@ -218,7 +218,7 @@ function relaxed_time_stepping_in_column(arch, mask_type; mask_kwargs...)
     forcing = Relaxation(; rate=1, mask, target)
 
     grid = RectilinearGrid(arch, size=4, z=(0, 1), topology=(Flat, Flat, Bounded))
-    model = HydrostaticFreeSurfaceModel(grid; tracers=:c, forcing=(; c=forcing))
+    model = HydrostaticFreeSurfaceModel(grid; timestepper=:QuasiAdamsBashforth2, tracers=:c, forcing=(; c=forcing))
     Δt = 0.1
     time_step!(model, Δt)
 
@@ -425,9 +425,9 @@ function test_hydrostatic_continuous_discrete_forcing_consistency(arch)
     discrete_T_forcing = Forcing(discrete_T_forcing_func, discrete_form=true)
 
     model_c = HydrostaticFreeSurfaceModel(grid; forcing=(; T=continuous_T_forcing),
-                                          tracers=:T, buoyancy=nothing)
+                                          timestepper=:QuasiAdamsBashforth2, tracers=:T, buoyancy=nothing)
     model_d = HydrostaticFreeSurfaceModel(grid; forcing=(; T=discrete_T_forcing),
-                                          tracers=:T, buoyancy=nothing)
+                                          timestepper=:QuasiAdamsBashforth2, tracers=:T, buoyancy=nothing)
 
     set!(model_c, T=3.0)
     set!(model_d, T=3.0)

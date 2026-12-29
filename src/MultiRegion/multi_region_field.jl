@@ -20,6 +20,9 @@ const GriddedMultiRegionField = Union{MultiRegionField, MultiRegionFunctionField
 const GriddedMultiRegionFieldTuple{N, T} = NTuple{N, T} where {N, T<:GriddedMultiRegionField}
 const GriddedMultiRegionFieldNamedTuple{S, N} = NamedTuple{S, N} where {S, N<:GriddedMultiRegionFieldTuple}
 
+# A multi-region field holds one buffer per region rather than wrapping a single one, so it is its own ancestor
+Adapt.parent_type(T::Type{<:MultiRegionField}) = T
+
 # Utils
 Base.size(f::GriddedMultiRegionField) = size(getregion(f, 1))
 Fields.axes_indices(f::AbstractField{<:Any, <:Any, <:Any, <:MultiRegionGrids}) = getregion(something(indices(f), (:, :, :)), 1)

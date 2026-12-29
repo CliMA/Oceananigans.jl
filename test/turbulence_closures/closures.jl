@@ -226,6 +226,7 @@ function run_catke_tke_substepping_tests(arch, closure)
                                         momentum_advection = nothing,
                                         tracer_advection = nothing,
                                         closure,
+                                        timestepper = :QuasiAdamsBashforth2,
                                         buoyancy = BuoyancyTracer(),
                                         tracers = (:b))
 
@@ -270,7 +271,7 @@ function run_time_step_with_catke_tests(arch, closure, timestepper)
     # Supplying closure tracers explicitly should error
     @test_throws ArgumentError HydrostaticFreeSurfaceModel(grid; closure, buoyancy, tracers = (:b, :c, :e))
 
-    model = HydrostaticFreeSurfaceModel(grid; closure, buoyancy, tracers = (:b, :c))
+    model = HydrostaticFreeSurfaceModel(grid; closure, timestepper, buoyancy, tracers = (:b, :c))
 
     # Default boundary condition is Flux, Nothing... with CATKE this has to change.
     @test !(model.tracers.e.boundary_conditions.top.condition isa BoundaryCondition{Flux, Nothing})
@@ -723,7 +724,7 @@ end
                 @test model_acm isa HydrostaticFreeSurfaceModel
             end
 
-            @testset "CATKE surface buoyancy fluxes without an active cells map [$(typeof(arch))]" begin
+            @testset "CATKE surface buoyancy fluxes in inactive columns without active_cells_map [$(typeof(arch))]" begin
                 underlying_grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 2, 3))
                 bottom(x, y) = ifelse(x < 1/2, 1, -3)
                 grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(bottom), active_cells_map=false)
@@ -732,11 +733,11 @@ end
                                                     tracers=:b, boundary_conditions=(; b=b_bcs))
                 time_step!(model, 1)
 
-                Jᵇ = on_architecture(CPU(), interior(model.closure_fields.Jᵇ))
-                Jʳ = on_architecture(CPU(), interior(model.closure_fields.Jʳ))
-                @test all(iszero, Jᵇ[1:2, :, 1])
-                @test all(>(0), Jᵇ[3:4, :, 1])
-                @test all(iszero, Jʳ)
+                Jᵇ = Array(interior(model.closure_fields.Jᵇ))
+                Jʳ = Array(interior(model.closure_fields.Jʳ))
+                @test all(Jᵇ[1:2, :, 1] .== 0)
+                @test all(Jᵇ[3:4, :, 1] .> 0)
+                @test all(Jʳ .== 0)
             end
         end
     end
@@ -779,6 +780,7 @@ end
 
         model = HydrostaticFreeSurfaceModel(grid;
                                             free_surface = SplitExplicitFreeSurface(grid; substeps=5),
+                                            timestepper = :QuasiAdamsBashforth2,
                                             closure = TKEDissipationVerticalDiffusivity())
 
         @test Oceananigans.Diagnostics.cell_diffusion_timescale(model) == Inf
@@ -802,6 +804,7 @@ end
 
         model = HydrostaticFreeSurfaceModel(grid;
                                             free_surface = SplitExplicitFreeSurface(grid; substeps=5),
+                                            timestepper = :QuasiAdamsBashforth2,
                                             closure = TKEDissipationVerticalDiffusivity(ExplicitTimeDiscretization()))
 
         @test Oceananigans.Diagnostics.cell_diffusion_timescale(model) isa Number
