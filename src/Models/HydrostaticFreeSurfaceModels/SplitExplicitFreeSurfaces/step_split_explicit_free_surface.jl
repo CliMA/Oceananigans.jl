@@ -267,11 +267,20 @@ end
 @inline substep_filled_halos(::SplitExplicitFreeSurface{ExtendedHalos}) = Val(false)
 @inline substep_filled_halos(::FillHaloSplitExplicit)                   = Val(true)
 
-# Fields whose halos are filled along with the velocities and with the free surface
-@inline thickness_velocity_halos(::Nothing, U, V) = (U, V)
-@inline thickness_velocity_halos(ta, U, V) = (U, V, ta.Aˣ, ta.Aʸ)
-@inline thickness_surface_halos(::Nothing, η) = (η,)
-@inline thickness_surface_halos(ta, η) = (η, ta.η⁻)
+# Fields whose halos are filled along with the velocities and with the free surface. Panelled grids fill each group
+# together, so a pair of vector components forms its own group and two scalars do not share one.
+@inline thickness_velocity_halos(::Nothing, U, V) = ((U, V),)
+@inline thickness_velocity_halos(ta, U, V) = ((U, V), (ta.Aˣ, ta.Aʸ))
+@inline thickness_surface_halos(::Nothing, η) = ((η,),)
+@inline thickness_surface_halos(ta, η) = ((η,), (ta.η⁻,))
+
+@inline grouped_halo_arguments(free_surface, arch, grid, ref_fields, ::Tuple{}) = ()
+
+@inline function grouped_halo_arguments(free_surface, arch, grid, ref_fields, groups::Tuple)
+    halo_args = barotropic_halo_arguments(free_surface, arch, grid, ref_fields, first(groups))
+    remaining = grouped_halo_arguments(free_surface, arch, grid, ref_fields, Base.tail(groups))
+    return (halo_args..., remaining...)
+end
 
 #####
 ##### Barotropic substeppers
@@ -307,8 +316,8 @@ function barotropic_substepper(timestepper::ForwardBackwardScheme, free_surface,
 
     barotropic_model_fields = (; U, V, η)
 
-    velocity_halos     = barotropic_halo_arguments(free_surface, arch, grid, barotropic_model_fields, thickness_velocity_halos(ta, U, V))
-    free_surface_halos = barotropic_halo_arguments(free_surface, arch, grid, barotropic_model_fields, thickness_surface_halos(ta, η))
+    velocity_halos     = grouped_halo_arguments(free_surface, arch, grid, barotropic_model_fields, thickness_velocity_halos(ta, U, V))
+    free_surface_halos = grouped_halo_arguments(free_surface, arch, grid, barotropic_model_fields, thickness_surface_halos(ta, η))
 
     face_pins = configure_face_pins(arch, grid, U, V, free_surface.boundary_transport)
 
