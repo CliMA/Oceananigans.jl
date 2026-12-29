@@ -362,14 +362,9 @@ field_1, multiregion_field_1, field_2, multiregion_field_2, region, connections,
 end
 
 @inline function fill_cubed_sphere_field_vertical_halo_event!(grid, field_1, field_2)
-    for field in (field_1, field_2)
-        loc = instantiated_location(field)
-        kernels!, bcs = get_boundary_kernels(field.boundary_conditions, field.data, grid, loc, field.indices)
-        kernel! = kernels!.bottom_and_top
-        bc = bcs.bottom_and_top
-
-        fill_halo_event!(field.data, kernel!, bc, loc, grid)
-    end
+    fill_cubed_sphere_field_vertical_halo_event!(grid, field_1)
+    fill_cubed_sphere_field_vertical_halo_event!(grid, field_2)
+    return nothing
 end
 
 function BoundaryConditions.fill_halo_regions!(field_1::CubedSphereField{<:Face, <:Center},

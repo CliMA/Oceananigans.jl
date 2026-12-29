@@ -1,4 +1,4 @@
-using Oceananigans.Operators: δxᶠᶜᶜ, δyᶜᶠᶜ, ζ₃ᶠᶠᶜ, ∂zᶜᶠᶠ, ∂zᶠᶜᶠ
+using Oceananigans.Operators: δxᶠᶜᶜ, δyᶜᶠᶜ, δzᵃᵃᶠ, ζ₃ᶠᶠᶜ
 
 # These are also used in Coriolis/hydrostatic_spherical_coriolis.jl
 struct EnergyConserving{FT}    <: AbstractAdvectionScheme{1, FT, ExplicitTimeDiscretization} end
@@ -181,8 +181,6 @@ end
 ##### Convenience for WENO Vector Invariant
 #####
 
-nothing_to_default(user_value; default=nothing) = isnothing(user_value) ? default : user_value
-
 """
 $(SIGNATURES)
 
@@ -217,25 +215,18 @@ function WENOVectorInvariant(FT::DataType = Oceananigans.defaults.FloatType;
                              boundary_extrapolation = ContinuedExtrapolation(),
                              weno_kw...)
 
-    if isnothing(order) # apply global defaults
-        vorticity_order               = nothing_to_default(vorticity_order,  default = 9)
-        vertical_order                = nothing_to_default(vertical_order,   default = 5)
-        divergence_order              = nothing_to_default(divergence_order, default = 5)
-        kinetic_energy_gradient_order = nothing_to_default(kinetic_energy_gradient_order, default = 5)
-    else # apply user supplied `order` unless overridden by more specific value
-        vorticity_order               = nothing_to_default(vorticity_order,  default = order)
-        vertical_order                = nothing_to_default(vertical_order,   default = order)
-        divergence_order              = nothing_to_default(divergence_order, default = order)
-        kinetic_energy_gradient_order = nothing_to_default(kinetic_energy_gradient_order, default = order)
-    end
+    # `order` overrides the defaults, and is itself overridden by more specific values
+    vorticity_order               = something(vorticity_order, order, 9)
+    vertical_order                = something(vertical_order, order, 5)
+    divergence_order              = something(divergence_order, order, 5)
+    kinetic_energy_gradient_order = something(kinetic_energy_gradient_order, order, 5)
 
     vorticity_scheme               = WENO(FT; order=vorticity_order, boundary_extrapolation, weno_kw...)
     vertical_advection_scheme      = WENO(FT; order=vertical_order, time_discretization, boundary_extrapolation, weno_kw...)
     kinetic_energy_gradient_scheme = WENO(FT; order=kinetic_energy_gradient_order, boundary_extrapolation, weno_kw...)
     divergence_scheme              = WENO(FT; order=divergence_order, boundary_extrapolation, weno_kw...)
 
-    default_upwinding = OnlySelfUpwinding(cross_scheme = divergence_scheme)
-    upwinding = nothing_to_default(upwinding; default = default_upwinding)
+    upwinding = something(upwinding, OnlySelfUpwinding(cross_scheme = divergence_scheme))
 
     schemes = (vorticity_scheme, vertical_advection_scheme, kinetic_energy_gradient_scheme, divergence_scheme)
     NX = maximum(required_halo_size_x(s) for s in schemes)
@@ -318,11 +309,12 @@ end
 ##### Follows https://mitgcm.readthedocs.io/en/latest/algorithm/algorithm.html#vector-invariant-momentum-equations
 #####
 
-@inbounds ζ₂wᶠᶜᶠ(i, j, k, grid, u, w) = ℑxᶠᵃᵃ(i, j, k, grid, Az_qᶜᶜᶠ, w) * ∂zᶠᶜᶠ(i, j, k, grid, u)
-@inbounds ζ₁wᶜᶠᶠ(i, j, k, grid, v, w) = ℑyᵃᶠᵃ(i, j, k, grid, Az_qᶜᶜᶠ, w) * ∂zᶜᶠᶠ(i, j, k, grid, v)
+@inline Az_w_δz_uᶠᶜᶠ(i, j, k, grid, u, w) = ℑxᶠᵃᵃ(i, j, k, grid, Az_qᶜᶜᶠ, w) * δzᵃᵃᶠ(i, j, k, grid, u)
+@inline Az_w_δz_vᶜᶠᶠ(i, j, k, grid, v, w) = ℑyᵃᶠᵃ(i, j, k, grid, Az_qᶜᶜᶠ, w) * δzᵃᵃᶠ(i, j, k, grid, v)
 
-@inline vertical_advection_U(i, j, k, grid, ::VectorInvariantVerticalEnergyConserving, U) = ℑzᵃᵃᶜ(i, j, k, grid, ζ₂wᶠᶜᶠ, U.u, U.w) * Az⁻¹ᶠᶜᶜ(i, j, k, grid)
-@inline vertical_advection_V(i, j, k, grid, ::VectorInvariantVerticalEnergyConserving, U) = ℑzᵃᵃᶜ(i, j, k, grid, ζ₁wᶜᶠᶠ, U.v, U.w) * Az⁻¹ᶜᶠᶜ(i, j, k, grid)
+# Dividing by Δx Ax instead of V to conserve energy
+@inline vertical_advection_U(i, j, k, grid, ::VectorInvariantVerticalEnergyConserving, U) = ℑzᵃᵃᶜ(i, j, k, grid, Az_w_δz_uᶠᶜᶠ, U.u, U.w) * Δx⁻¹ᶠᶜᶜ(i, j, k, grid) * Ax⁻¹ᶠᶜᶜ(i, j, k, grid)
+@inline vertical_advection_V(i, j, k, grid, ::VectorInvariantVerticalEnergyConserving, U) = ℑzᵃᵃᶜ(i, j, k, grid, Az_w_δz_vᶜᶠᶠ, U.v, U.w) * Δy⁻¹ᶜᶠᶜ(i, j, k, grid) * Ay⁻¹ᶜᶠᶜ(i, j, k, grid)
 
 #####
 ##### Upwinding vertical advection (2. and 3.)

@@ -296,6 +296,7 @@ makedocs(; sitename = "Oceananigans.jl",
              r"jstor\.org",
              r"^https://github\.com/.*?/blob/",
              r"https://clima\.caltech\.edu/?",
+             r"^https://iris\.sissa\.it/",
          ],
          draft = false,        # set to true to speed things up
          doctest = false,      # doctests run in test/doctests/doctests.jl

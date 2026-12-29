@@ -3,6 +3,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: VectorInvariant, PrescribedVelocityFields
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: ExplicitFreeSurface, ImplicitFreeSurface
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: SingleColumnGrid
+using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: ProgressiveSlowForcing, RungeKutta3Scheme
 using Oceananigans.Models: reset!
 using Oceananigans.Advection: EnergyConserving, EnstrophyConserving, FluxFormAdvection, CrossAndSelfUpwinding, EnergyConservingUpwinding
 using Oceananigans.TurbulenceClosures
@@ -101,15 +102,19 @@ reduced_z_advection_log = (:info, "Using the advection scheme UpwindBiased(order
     end
 
     @testset "reset! for $topo_1d models" begin
-        for arch in archs, closure in (nothing, CATKEVerticalDiffusivity(), TKEDissipationVerticalDiffusivity())
+        for arch in archs, (closure, timestepper) in ((nothing, :SplitRungeKutta3),
+                                                      (CATKEVerticalDiffusivity(), :SplitRungeKutta3),
+                                                      (CATKEVerticalDiffusivity(), :QuasiAdamsBashforth2),
+                                                      (TKEDissipationVerticalDiffusivity(), :QuasiAdamsBashforth2))
             grid = RectilinearGrid(arch, topology=topo_1d, size=4, extent=1)
-            model = HydrostaticFreeSurfaceModel(grid; closure, tracers=:b, buoyancy=BuoyancyTracer())
+            model = HydrostaticFreeSurfaceModel(grid; closure, timestepper, tracers=:b, buoyancy=BuoyancyTracer())
             set!(model, u=1, b=1)
             time_step!(model, 1)
             reset!(model)
             @test maximum(abs, model.velocities.u) == 0
             @test maximum(abs, model.tracers.b) == 0
-            @test maximum(abs, model.timestepper.G⁻.b) == 0
+            @test maximum(abs, model.timestepper.Gⁿ.b) == 0
+            timestepper == :QuasiAdamsBashforth2 && @test maximum(abs, model.timestepper.G⁻.b) == 0
 
             if !isnothing(closure)
                 u⁻, v⁻ = model.closure_fields.previous_velocities
@@ -147,6 +152,13 @@ reduced_z_advection_log = (:info, "Using the advection scheme UpwindBiased(order
                 @test model isa HydrostaticFreeSurfaceModel
             end
         end
+    end
+
+    @testset "TKEDissipationVerticalDiffusivity requires QuasiAdamsBashforth2" begin
+        grid = RectilinearGrid(topology=(Flat, Flat, Bounded), size=4, extent=1)
+        closure = TKEDissipationVerticalDiffusivity()
+        @test_throws "QuasiAdamsBashforth2" HydrostaticFreeSurfaceModel(grid; closure)
+        @test HydrostaticFreeSurfaceModel(grid; closure, timestepper=:QuasiAdamsBashforth2) isa HydrostaticFreeSurfaceModel
     end
 
     @testset "Halo size check in model constructor" begin
@@ -417,6 +429,32 @@ reduced_z_advection_log = (:info, "Using the advection scheme UpwindBiased(order
             end
 
             rm(dir; recursive=true)
+        end
+
+        @testset "Moving free surfaces between architectures [$arch]" begin
+            grid = RectilinearGrid(arch, size=(4, 4, 2), extent=(1, 1, 1))
+            split_explicit = SplitExplicitFreeSurface(grid; substeps=10, timestepper=RungeKutta3Scheme(),
+                                                      slow_forcing=ProgressiveSlowForcing())
+
+            for free_surface in (ExplicitFreeSurface(), ImplicitFreeSurface(), split_explicit)
+                model = HydrostaticFreeSurfaceModel(grid; free_surface, timestepper=:SplitRungeKutta3)
+                set!(model, η=(x, y, z) -> x)
+                moved = on_architecture(CPU(), model.free_surface)
+
+                @test nameof(typeof(moved)) == nameof(typeof(free_surface))
+                @test parent(moved.displacement) isa Array
+                @test parent(moved.displacement) == Array(parent(model.free_surface.displacement))
+
+                if moved isa SplitExplicitFreeSurface
+                    @test parent(moved.barotropic_velocities.U) isa Array
+                    @test parent(moved.timestepper.U¹) isa Array
+                    @test parent(moved.slow_forcing.Gᵁ[1]) isa Array
+                    @test moved.substepping.averaging_weights == model.free_surface.substepping.averaging_weights
+                end
+            end
+
+            substepping = SplitExplicitFreeSurface(grid; cfl=0.7).substepping
+            @test on_architecture(CPU(), substepping).Δt_barotropic == substepping.Δt_barotropic
         end
 
         @testset "HydrostaticFreeSurfaceModel with tracers and forcings [$arch]" begin
