@@ -35,9 +35,6 @@ The defaults are intended to be exactly `vector_invariant`: its own horizontal, 
 called. `CellPairing` with `LinearExactFit` (scheme C) is **rejected as unstable**. No option here has a
 stability result showing it is safe.
 
-**Known defect:** with the default `vortex_weights = StockVorticity()` and no `planetary_vorticity`,
-`update_momentum_advection!` throws an ambiguity `MethodError`, so the default does not run yet.
-
 - `vortex_weights`: `StockVorticity()`, or a provider of a [`CubedSphereVortexOperator`](@ref) (`StockPairing`,
   `CornerLocal`, `CellPairing`, ...). The operator replaces the whole vorticity term. `StockPairing` and
   `CornerLocal` use the shared-vertex `q`, centred; the others average two face values, reconstructed by the
@@ -164,6 +161,7 @@ update_kinetic_energy!(::StockKineticEnergy, operator, u, v) = nothing
 update_kinetic_energy!(K, operator, u, v) = compute_kinetic_energy!(K, operator, u, v)
 
 update_vorticity!(::StockVorticity, planetary_vorticity, u, v) = nothing
+update_vorticity!(::StockVorticity, ::Nothing, u, v) = nothing
 update_vorticity!(operator, ::Nothing, u, v) = compute_face_vorticity!(operator, u, v)
 # (a no-op for a shared-vertex operator, which reads `AbsoluteVorticity` in the kernel)
 update_vorticity!(operator, coriolis, u, v) =

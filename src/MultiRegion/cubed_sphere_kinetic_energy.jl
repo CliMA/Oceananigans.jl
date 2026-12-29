@@ -322,6 +322,7 @@ LinearExactFit() = LinearExactFit(DualArcMean())
 struct FaceMeanSquare end
 
 cell_kinetic_fit(fit::LinearExactFit, mesh, c) = cell_velocity_fit(mesh, c, fit.meaning)
+cell_kinetic_fit(meaning::Union{ControlVolumeAverage, DualArcMean}, mesh, c) = cell_velocity_fit(mesh, c, meaning)
 cell_kinetic_fit(::FaceMeanSquare, mesh, c) =
     (collect(mesh.cell_faces[c]), [i == j ? sqrt(1/2) : 0.0 for i in 1:4, j in 1:4], 0.0)
 
