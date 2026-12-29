@@ -98,8 +98,6 @@ end
 #### Fill halo configured kernels
 ####
 
-const NoBC = Union{Nothing, Missing}
-
 @inline fill_halo_kernel(value, bc::NoBC, args...) = nothing
 
 @inline kernel_parameters(size, offset) = KernelParameters(size, offset)

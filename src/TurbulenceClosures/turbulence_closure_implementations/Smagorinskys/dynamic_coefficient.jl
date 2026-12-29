@@ -278,15 +278,6 @@ end
     end
 end
 
-@kernel function _compute_Σ̄!(Σ̄, grid, ū, v̄, w̄)
-    i, j, k = @index(Global, NTuple)
-
-    @inbounds begin
-        Σ̄sq = Σ̄ᵢⱼΣ̄ᵢⱼᶜᶜᶜ(i, j, k, grid, ū, v̄, w̄)
-        Σ̄[i, j, k] = sqrt(2Σ̄sq)
-    end
-end
-
 @kernel function _compute_test_filtered!(f̄, grid, filter, f)
     i, j, k = @index(Global, NTuple)
     @inbounds f̄[i, j, k] = filter(i, j, k, grid, f)
@@ -352,7 +343,7 @@ function compute_coefficient_fields!(closure_fields, closure::DirectionallyAvera
         launch!(arch, grid, volume_kernel_parameters(grid), _compute_Σ!, Σ, grid, velocities...)
         compute_test_filtered_velocities!(closure_fields, velocities...)
         ū, v̄, w̄ = closure_fields.ū, closure_fields.v̄, closure_fields.w̄
-        launch!(arch, grid, :xyz, _compute_Σ̄!, Σ̄, grid, ū, v̄, w̄)
+        launch!(arch, grid, :xyz, _compute_Σ!, Σ̄, grid, ū, v̄, w̄)
 
         LM = closure_fields.LM
         MM = closure_fields.MM
@@ -458,7 +449,7 @@ function TurbulenceClosures.initialize_closure_fields!(closure_fields, closure::
     launch!(arch, grid, volume_kernel_parameters(grid), _compute_Σ!, Σ, grid, u, v, w)
     compute_test_filtered_velocities!(closure_fields, u, v, w)
     ū, v̄, w̄ = closure_fields.ū, closure_fields.v̄, closure_fields.w̄
-    launch!(arch, grid, :xyz, _compute_Σ̄!, Σ̄, grid, ū, v̄, w̄)
+    launch!(arch, grid, :xyz, _compute_Σ!, Σ̄, grid, ū, v̄, w̄)
 
     𝒥ᴸᴹ  = closure_fields.𝒥ᴸᴹ
     𝒥ᴹᴹ  = closure_fields.𝒥ᴹᴹ
@@ -494,7 +485,7 @@ function TurbulenceClosures.step_closure_prognostics!(closure_fields, closure::L
         launch!(arch, grid, volume_kernel_parameters(grid), _compute_Σ!, Σ, grid, u, v, w)
         compute_test_filtered_velocities!(closure_fields, u, v, w)
         ū, v̄, w̄ = closure_fields.ū, closure_fields.v̄, closure_fields.w̄
-        launch!(arch, grid, :xyz, _compute_Σ̄!, Σ̄, grid, ū, v̄, w̄)
+        launch!(arch, grid, :xyz, _compute_Σ!, Σ̄, grid, ū, v̄, w̄)
 
         parent(closure_fields.𝒥ᴸᴹ⁻) .= parent(closure_fields.𝒥ᴸᴹ)
         parent(closure_fields.𝒥ᴹᴹ⁻) .= parent(closure_fields.𝒥ᴹᴹ)
@@ -515,9 +506,6 @@ function TurbulenceClosures.step_closure_prognostics!(closure_fields, closure::L
 
     return nothing
 end
-
-# Lagrangian-averaged coefficients are now stepped via step_closure_prognostics!
-compute_coefficient_fields!(closure_fields, closure::LagrangianAveragedDynamicSmagorinsky, model; parameters) = nothing
 
 function allocate_coefficient_fields(closure::LagrangianAveragedDynamicSmagorinsky, grid, clock)
     𝒥ᴸᴹ⁻ = CenterField(grid)
