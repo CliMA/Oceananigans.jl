@@ -31,7 +31,7 @@ The order of operations for explicit free surfaces is:
 """
 @inline function TimeSteppers.rk_substep!(model, free_surface, grid, Δτ, callbacks)
     @apply_regionally begin
-        update_transport_velocities!(model.transport_velocities, model.velocities, free_surface)
+        update_transport_velocities!(model, free_surface)
 
         compute_momentum_flux_bcs!(model)
         rk_substep_velocities!(model.velocities, model, Δτ)
@@ -45,7 +45,7 @@ The order of operations for explicit free surfaces is:
     @apply_regionally compute_transport_velocities!(model, free_surface)
 
     u, v, _ = model.velocities
-    fill_halo_regions!((u, v), model.clock, fields(model); async=true)
+    fill_velocity_halos_before_correction!(u, v, model, grid, free_surface)
 
     @apply_regionally compute_tracer_tendencies!(model)
     execute_tracer_tendency_callbacks!(model, callbacks)
@@ -63,6 +63,8 @@ The order of operations for explicit free surfaces is:
         correct_radiating_boundary_columns!(model, free_surface)
         rk_substep_tracers!(model.tracers, model, Δτ)
     end
+
+    fill_velocity_halos_after_correction!(u, v, model, grid, free_surface)
 
     return nothing
 end

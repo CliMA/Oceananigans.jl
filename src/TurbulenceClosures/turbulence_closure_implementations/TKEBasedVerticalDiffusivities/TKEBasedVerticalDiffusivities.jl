@@ -68,8 +68,6 @@ end
     return ifelse(N² == 0, zero(grid), Ri)
 end
 
-# @inline ℑbzᵃᵃᶜ(i, j, k, grid, fᵃᵃᶠ, args...) = ℑzᵃᵃᶜ(i, j, k, grid, fᵃᵃᶠ, args...)
-
 # A particular kind of reconstruction that ignores peripheral nodes
 @inline function ℑbzᵃᵃᶜ(i, j, k, grid, fᵃᵃᶠ, args...)
     k⁺ = k + 1

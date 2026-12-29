@@ -10,14 +10,7 @@ end
 
 Architectures.architecture(solver::FFTBasedPoissonSolver) = architecture(solver.grid)
 
-transform_str(transform) = string(nameof(typeof(transform)), ", ")
-
-function transform_list_str(transform_list)
-    transform_strs = (transform_str(t) for t in transform_list)
-    list = string(transform_strs...)
-    list = list[1:end-2]
-    return list
-end
+transform_list_str(transforms) = join((nameof(typeof(t)) for t in transforms), ", ")
 
 Base.summary(solver::FFTBasedPoissonSolver) = "FFTBasedPoissonSolver"
 
