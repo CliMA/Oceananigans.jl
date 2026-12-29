@@ -65,6 +65,8 @@ using Oceananigans.OutputWriters:
     NoFileSplitting,
     update_file_splitting_schedule!,
     construct_output,
+    written_output,
+    slice_fetched_output,
     output_names,
     time_average_outputs,
     has_initial_output,
@@ -91,9 +93,6 @@ using Oceananigans.OutputWriters:
 using Oceananigans.Utils:
     materialize_schedule, versioninfo_with_gpu, oceananigans_versioninfo, prettykeys,
     time_difference_in_seconds
-
-const c = Center()
-const f = Face()
 
 #####
 ##### Include scripts

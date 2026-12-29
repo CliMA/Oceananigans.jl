@@ -186,8 +186,3 @@ function ZarrWriter(model, outputs; kw...)
       julia> using Pkg; Pkg.add("Zarr")
     """)
 end
-
-# Hooks implemented by OceananigansZarrExt.
-function initialize_zarr_store! end
-function write_zarr_grid_reconstruction! end
-function reconstruct_zarr_grid end

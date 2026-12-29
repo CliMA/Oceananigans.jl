@@ -94,14 +94,12 @@ end
 function Statistics._mean(f, c::FTS, ::Colon; condition=nothing)
     condition == nothing || error("condition_operand for FieldTimeSeries not implemented")
     # TODO: implement condition_operand for FieldTimeSeries?
-    # operator = condition_operand(f, c, condition, mask)
     return sum(f, c) / conditional_length(c)
 end
 
 function Statistics._mean(f, c::FTS, dims; condition=nothing)
     condition == nothing || error("condition_operand for FieldTimeSeries not implemented")
     # TODO: implement condition_operand for FieldTimeSeries?
-    # operand = condition_operand(f, c, condition, mask)
     r = sum(f, c; dims)
     dims = tupleit(dims)
     spatial_dims = filter(d -> d != 4, dims)

@@ -56,8 +56,6 @@ function OutputReaders.FieldTimeSeries(typed_path::NetCDFPath, name::String;
     return time_series
 end
 
-iterations_from_file(file::NCDataset) = 1:length(keys(file["time"][:]))
-
 function find_time_index(t, file_times, Δt)
     # Find the index in file_times that is closest to t
     for (i, file_time) in enumerate(file_times)
@@ -70,7 +68,6 @@ end
 
 function OutputReaders.set_from_netcdf!(fts::InMemoryFTS, path::String, name; warn_missing_data=true)
     file = NCDataset(path)
-    file_iterations = iterations_from_file(file)
     file_times = collect(file["time"])
 
     # A timescale for comparisons, in seconds so a calendar axis works too
@@ -97,10 +94,8 @@ function OutputReaders.set_from_netcdf!(fts::InMemoryFTS, path::String, name; wa
                 @warn msg
             end
         else
-            file_iter = file_iterations[file_index]
-
             # Load field data on the appropriate architecture
-            field_n = Field(instantiated_location(fts), file, name, file_iter;
+            field_n = Field(instantiated_location(fts), file, name, file_index;
                             grid,
                             architecture = arch,
                             fts.indices,
@@ -133,13 +128,7 @@ function Fields.Field(location, file::NCDataset, name::String, iter;
                       reader_kw = NamedTuple())
 
     # Default to CPU if neither architecture nor grid is specified
-    if isnothing(architecture)
-        if isnothing(grid)
-            architecture = CPU()
-        else
-            architecture = Architectures.architecture(grid)
-        end
-    end
+    isnothing(architecture) && (architecture = isnothing(grid) ? CPU() : Architectures.architecture(grid))
 
     grid_index = try file[name].attrib["grid_index"] catch; 1 end
     isnothing(grid) && (grid = reconstruct_grid(file; grid_index, architecture))
