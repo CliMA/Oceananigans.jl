@@ -550,13 +550,7 @@ const XYReducedField = Field{Nothing, Nothing, <:Any}
 
 const XYZReducedField = Field{Nothing, Nothing, Nothing}
 
-const ReducedField = Union{XReducedField,
-                           YReducedField,
-                           ZReducedField,
-                           YZReducedField,
-                           XZReducedField,
-                           XYReducedField,
-                           XYZReducedField}
+const ReducedField = Union{XReducedField, YReducedField, ZReducedField}
 
 @propagate_inbounds Base.getindex(r::XReducedField, i, j, k) = getindex(r.data, 1, j, k)
 @propagate_inbounds Base.getindex(r::YReducedField, i, j, k) = getindex(r.data, i, 1, k)
@@ -688,23 +682,7 @@ end
 ##### Field reductions
 #####
 
-const XReducedAbstractField = AbstractField{Nothing}
-const YReducedAbstractField = AbstractField{<:Any, Nothing}
-const ZReducedAbstractField = AbstractField{<:Any, <:Any, Nothing}
-
-const YZReducedAbstractField = AbstractField{<:Any, Nothing, Nothing}
-const XZReducedAbstractField = AbstractField{Nothing, <:Any, Nothing}
-const XYReducedAbstractField = AbstractField{Nothing, Nothing, <:Any}
-
-const XYZReducedAbstractField = AbstractField{Nothing, Nothing, Nothing}
-
-const ReducedAbstractField = Union{XReducedAbstractField,
-                                   YReducedAbstractField,
-                                   ZReducedAbstractField,
-                                   YZReducedAbstractField,
-                                   XZReducedAbstractField,
-                                   XYReducedAbstractField,
-                                   XYZReducedAbstractField}
+const ReducedAbstractField = Union{XReducedAF, YReducedAF, ZReducedAF}
 
 """
 $(SIGNATURES)
@@ -788,14 +766,6 @@ function reduced_location(loc::Tuple{<:PossibleLocs, <:PossibleLocs, <:PossibleL
     else
         return Tuple(i ∈ dims ? nothing : loc[i] for i in 1:3)
     end
-end
-
-function reduced_dimension(loc)
-    dims = ()
-    for i in 1:3
-        loc[i] == Nothing ? dims = (dims..., i) : dims
-    end
-    return dims
 end
 
 get_neutral_mask(::AllReduction) = true
@@ -976,6 +946,9 @@ Base.findmin(c::AbstractField; kwargs...) = findmin(identity, c; kwargs...)
 Base.argmax(c::AbstractField; kwargs...) = last(findmax(c; kwargs...))
 Base.argmin(c::AbstractField; kwargs...) = last(findmin(c; kwargs...))
 
+divide_by_length!(r, L) = parent(r) ./= L
+divide_by_length!(r, L::Field) = parent(r) ./= parent(L)
+
 function Statistics._mean(f, c::AbstractField, ::Colon; condition = nothing, mask = 0)
     mask = convert_mask(mapped_eltype(f, c), mask)
     operator = condition_operand(f, c, condition, mask)
@@ -987,11 +960,7 @@ function Statistics._mean(f, c::AbstractField, dims; condition = nothing, mask =
     operand = condition_operand(f, c, condition, mask)
     r = sum(operand; dims)
     L = conditional_length(operand, dims)
-    if L isa Field
-        parent(r) ./= parent(L)
-    else
-        parent(r) ./= L
-    end
+    divide_by_length!(r, L)
     return r
 end
 
@@ -1001,13 +970,8 @@ Statistics.mean(c::AbstractField; condition = nothing, dims=:) = Statistics._mea
 function Statistics.mean!(f::Function, r::ReducedAbstractField, a::AbstractField; condition = nothing, mask = 0)
     mask = convert_mask(mapped_eltype(f, a), mask)
     sum!(f, r, a; condition, mask, init=true)
-    dims = reduced_dimension(location(r))
-    L = conditional_length(condition_operand(f, a, condition, mask), dims)
-    if L isa Field
-        parent(r) ./= parent(L)
-    else
-        parent(r) ./= L
-    end
+    L = conditional_length(condition_operand(f, a, condition, mask), reduced_dimensions(r))
+    divide_by_length!(r, L)
     return r
 end
 
