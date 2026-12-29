@@ -1,6 +1,7 @@
 using Oceananigans: UpdateStateCallsite
 using Oceananigans.Advection: update_adaptive_timesteps!, update_bounds_preserving_limiters!
 using Oceananigans.Biogeochemistry: update_biogeochemical_state!
+using Oceananigans.Advection: update_momentum_advection!
 using Oceananigans.BoundaryConditions: fill_halo_regions!, update_boundary_conditions!
 using Oceananigans.BuoyancyFormulations: compute_buoyancy_gradients!
 using Oceananigans.Coriolis: compute_coriolis_prognostic_tendencies!, step_coriolis_prognostics!
@@ -78,6 +79,9 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
     [callback(model) for callback in callbacks if callback.callsite isa UpdateStateCallsite]
 
     update_biogeochemical_state!(model.biogeochemistry, model)
+
+    # Exchanges halos between regions, so it runs outside `@apply_regionally`
+    update_momentum_advection!(model.advection.momentum, model.velocities)
 
     @apply_regionally begin
         update_adaptive_timesteps!(model.advection, model)

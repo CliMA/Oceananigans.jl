@@ -77,5 +77,8 @@ include("cubed_sphere_corner_vorticity.jl")
 export CubedSphereCornerVorticity, update_corner_vorticity!
 include("cubed_sphere_covariant_operators.jl")
 include("cubed_sphere_covariant_shallow_water.jl")
+include("cubed_sphere_kinetic_energy.jl")
+include("cubed_sphere_vortex_force.jl")
+include("cubed_sphere_vector_invariant.jl")
 
 end #module
