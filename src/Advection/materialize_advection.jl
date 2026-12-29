@@ -9,7 +9,6 @@ For example it allows to set per-backend defaults for WENO weight computation
 setting.
 """
 materialize_advection(advection, grid) = advection
-materialize_advection(::Nothing, grid) = nothing
 
 # These defer nothing but where their time discretization keeps its state
 materialize_advection(advection::Union{Centered, UpwindBiased}, grid) = on_architecture(architecture(grid), advection)
@@ -27,8 +26,6 @@ materialize_advection(u::OnlySelfUpwinding, grid) = OnlySelfUpwinding(materializ
 
 materialize_advection(u::CrossAndSelfUpwinding, grid) = CrossAndSelfUpwinding(materialize_advection(u.cross_scheme, grid),
                                                                               u.divergence_stencil, u.δu²_stencil, u.δv²_stencil)
-
-materialize_advection(u::VelocityUpwinding, grid) = VelocityUpwinding(materialize_advection(u.cross_scheme, grid))
 
 materialize_advection(a::EnergyConservingUpwinding{N, FT, TD}, grid) where {N, FT, TD} =
     EnergyConservingUpwinding{N, FT, TD}(materialize_advection(a.scheme, grid))

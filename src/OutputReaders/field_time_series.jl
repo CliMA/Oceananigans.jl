@@ -845,13 +845,7 @@ function FieldTimeSeries(file::JLD2.JLDFile, name::String;
         (:, :, :)
     end
 
-    if isnothing(architecture) # determine architecture
-        if isnothing(grid) # go to default
-            architecture = CPU()
-        else # there's a grid, use that architecture
-            architecture = Architectures.architecture(grid)
-        end
-    end
+    isnothing(architecture) && (architecture = isnothing(grid) ? CPU() : Architectures.architecture(grid))
 
     if isnothing(grid)
         grid = load_serialized_grid(handle, name)
@@ -892,44 +886,26 @@ function FieldTimeSeries(file::JLD2.JLDFile, name::String;
         isnothing(times) && (times = [handle["timeseries/t/$i"] for i in iterations])
         close(handle)
     else
-        all_iterations = []
-        all_times = []
-        iterations_per_part = Int[]
-        part_iterations = parse.(Int, keys(handle["timeseries/t"]))
-        part_times = [handle["timeseries/t/$i"] for i in part_iterations]
-        push!(all_iterations, part_iterations)
-        push!(all_times, part_times)
-        push!(iterations_per_part, length(part_iterations))
         close(handle)
 
-        for part in 2:Nparts
-            path = part_paths[part]
-            local handle = jldopen(path; reader_kw...)
-            part_iterations = parse.(Int, keys(handle["timeseries/t"]))
-            part_times = [handle["timeseries/t/$i"] for i in part_iterations]
-            push!(all_iterations, part_iterations)
-            push!(all_times, part_times)
-            push!(iterations_per_part, length(part_iterations))
-            close(handle)
+        times_per_part = map(part_paths) do part_path
+            jldopen(part_path; reader_kw...) do part
+                [part["timeseries/t/$i"] for i in keys(part["timeseries/t"])]
+            end
         end
 
-        iterations = vcat(all_iterations...)
-        times = vcat(all_times...)
+        times = vcat(times_per_part...)
     end
 
     Nt = time_indices_length(backend, times)
     @apply_regionally data = new_data(eltype(grid), grid, loc, indices, Nt)
 
-    fts_path = isnothing(Nparts) ? path : SplitFilePath(part_paths, cumsum(iterations_per_part))
+    fts_path = isnothing(Nparts) ? path : SplitFilePath(part_paths, cumsum(length.(times_per_part)))
 
     time_series = FieldTimeSeries{LX, LY, LZ}(data, grid, backend, boundary_conditions, indices,
                                               times, fts_path, name, time_indexing, reader_kw)
 
-    if isnothing(Nparts)
-        set!(time_series, path, name)
-    else
-        set!(time_series, fts_path, name)
-    end
+    set!(time_series, fts_path, name)
 
     return time_series
 end
@@ -1031,13 +1007,7 @@ function Fields.Field(location, file::JLD2.JLDFile, name::String, iter;
                       reader_kw = NamedTuple())
 
     # Default to CPU if neither architecture nor grid is specified
-    if isnothing(architecture)
-        if isnothing(grid)
-            architecture = CPU()
-        else
-            architecture = Architectures.architecture(grid)
-        end
-    end
+    isnothing(architecture) && (architecture = isnothing(grid) ? CPU() : Architectures.architecture(grid))
 
     isnothing(grid) && (grid = load_serialized_grid(file, name))
     raw_data = file["timeseries/$name/$iter"]

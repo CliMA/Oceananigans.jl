@@ -256,11 +256,9 @@ function fill_metric_halo_regions!(grid)
     Hx, Hy, _ = halo_size(grid)
     TX, TY, _ = topology(grid)
 
-    Δxᶜᶜᵃ, Δxᶠᶜᵃ, Δxᶜᶠᵃ, Δxᶠᶠᵃ = grid.Δxᶜᶜᵃ, grid.Δxᶠᶜᵃ, grid.Δxᶜᶠᵃ, grid.Δxᶠᶠᵃ
-    Δyᶜᶜᵃ, Δyᶜᶠᵃ, Δyᶠᶜᵃ, Δyᶠᶠᵃ = grid.Δyᶜᶜᵃ, grid.Δyᶜᶠᵃ, grid.Δyᶠᶜᵃ, grid.Δyᶠᶠᵃ
-    Azᶜᶜᵃ, Azᶠᶜᵃ, Azᶜᶠᵃ, Azᶠᶠᵃ = grid.Azᶜᶜᵃ, grid.Azᶠᶜᵃ, grid.Azᶜᶠᵃ, grid.Azᶠᶠᵃ
-
-    metric_arrays = (Δxᶜᶜᵃ,  Δxᶠᶜᵃ,  Δxᶜᶠᵃ,  Δxᶠᶠᵃ, Δyᶜᶜᵃ,  Δyᶜᶠᵃ,  Δyᶠᶜᵃ,  Δyᶠᶠᵃ, Azᶜᶜᵃ,  Azᶠᶜᵃ,  Azᶜᶠᵃ,  Azᶠᶠᵃ)
+    metric_arrays = (grid.Δxᶜᶜᵃ, grid.Δxᶠᶜᵃ, grid.Δxᶜᶠᵃ, grid.Δxᶠᶠᵃ,
+                     grid.Δyᶜᶜᵃ, grid.Δyᶜᶠᵃ, grid.Δyᶠᶜᵃ, grid.Δyᶠᶠᵃ,
+                     grid.Azᶜᶜᵃ, grid.Azᶠᶜᵃ, grid.Azᶜᶠᵃ, grid.Azᶠᶠᵃ)
     LXs           = (Center, Face,   Center, Face,  Center, Center, Face,   Face,  Center, Face,   Center, Face)
     LYs           = (Center, Center, Face,   Face,  Center, Face,   Center, Face,  Center, Center, Face,   Face)
 
@@ -274,33 +272,14 @@ function fill_metric_halo_regions!(grid)
 end
 
 function Architectures.on_architecture(arch::AbstractSerialArchitecture, grid::OrthogonalSphericalShellGrid)
-    coordinates = (:λᶜᶜᵃ,
-                   :λᶠᶜᵃ,
-                   :λᶜᶠᵃ,
-                   :λᶠᶠᵃ,
-                   :φᶜᶜᵃ,
-                   :φᶠᶜᵃ,
-                   :φᶜᶠᵃ,
-                   :φᶠᶠᵃ,
-                   :z)
+    names = (:λᶜᶜᵃ, :λᶠᶜᵃ, :λᶜᶠᵃ, :λᶠᶠᵃ,
+             :φᶜᶜᵃ, :φᶠᶜᵃ, :φᶜᶠᵃ, :φᶠᶠᵃ,
+             :z,
+             :Δxᶜᶜᵃ, :Δxᶠᶜᵃ, :Δxᶜᶠᵃ, :Δxᶠᶠᵃ,
+             :Δyᶜᶜᵃ, :Δyᶠᶜᵃ, :Δyᶜᶠᵃ, :Δyᶠᶠᵃ,
+             :Azᶜᶜᵃ, :Azᶠᶜᵃ, :Azᶜᶠᵃ, :Azᶠᶠᵃ)
 
-    grid_spacings = (:Δxᶜᶜᵃ,
-                     :Δxᶠᶜᵃ,
-                     :Δxᶜᶠᵃ,
-                     :Δxᶠᶠᵃ,
-                     :Δyᶜᶜᵃ,
-                     :Δyᶠᶜᵃ,
-                     :Δyᶜᶠᵃ,
-                     :Δyᶠᶠᵃ)
-
-    horizontal_areas = (:Azᶜᶜᵃ,
-                        :Azᶠᶜᵃ,
-                        :Azᶜᶠᵃ,
-                        :Azᶠᶠᵃ)
-
-    coordinate_data = Tuple(on_architecture(arch, getproperty(grid, name)) for name in coordinates)
-    grid_spacing_data = Tuple(on_architecture(arch, getproperty(grid, name)) for name in grid_spacings)
-    horizontal_area_data = Tuple(on_architecture(arch, getproperty(grid, name)) for name in horizontal_areas)
+    data = Tuple(on_architecture(arch, getproperty(grid, name)) for name in names)
     conformal_mapping = on_architecture(arch, grid.conformal_mapping)
 
     TX, TY, TZ = topology(grid)
@@ -309,9 +288,7 @@ function Architectures.on_architecture(arch::AbstractSerialArchitecture, grid::O
                                                         grid.Nx, grid.Ny, grid.Nz,
                                                         grid.Hx, grid.Hy, grid.Hz,
                                                         grid.Lz,
-                                                        coordinate_data...,
-                                                        grid_spacing_data...,
-                                                        horizontal_area_data...,
+                                                        data...,
                                                         grid.radius,
                                                         conformal_mapping)
 
