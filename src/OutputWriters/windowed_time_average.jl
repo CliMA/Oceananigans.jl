@@ -4,7 +4,6 @@ using Oceananigans: Oceananigans, prognostic_state, restore_prognostic_state!
 using Oceananigans.Diagnostics: AbstractDiagnostic
 using Oceananigans.Fields: Fields, set!, indices, location
 using Oceananigans.Grids: Grids, grid
-using Oceananigans.OutputWriters: fetch_output
 using Oceananigans.TimeSteppers: Clock
 using Oceananigans.Utils: Utils, AbstractSchedule, prettytime, period_type, time_type,
                           TimeInterval, initialize_actuations!
@@ -126,7 +125,6 @@ function Utils.initialize_actuations!(schedule::AveragedTimeInterval, first_actu
 end
 
 outside_window(sch::AveragedTimeInterval, clock) = clock.time <= next_actuation_time(sch) - sch.window
-initialize_schedule!(sch::AveragedTimeInterval, clock) = nothing
 
 # Accumulated clock time from repeated Δt additions may fall just short of target times
 # due to floating point arithmetic. For example, 10 iterations of Δt=0.1 yields
@@ -182,10 +180,8 @@ mutable struct WindowedTimeAverage{OP, R, T, S} <: AbstractDiagnostic
 end
 
 const IntervalWindowedTimeAverage = WindowedTimeAverage{<:Any, <:Any, <:Any, <:AveragedTimeInterval}
-const SpecifiedWindowedTimeAverage = WindowedTimeAverage{<:Any, <:Any, <:Any, <:AveragedSpecifiedTimes}
 
-stride(wta::IntervalWindowedTimeAverage) = wta.schedule.stride
-stride(wta::SpecifiedWindowedTimeAverage) = wta.schedule.stride
+stride(wta::WindowedTimeAverage) = wta.schedule.stride
 
 """
 $(SIGNATURES)
@@ -271,39 +267,10 @@ set_average!(result, value) = result .= value
 accumulate_average!(result, integrand, previous_weight, integrand_weight) =
     @. result = result * previous_weight + integrand * integrand_weight
 
+count_actuation!(schedule::AveragedTimeInterval) = schedule.actuations += 1
+count_actuation!(schedule::AveragedSpecifiedTimes) = schedule.specified_times.previous_actuation += 1
+
 function advance_time_average!(wta::WindowedTimeAverage, model)
-
-    unscheduled = model.clock.iteration == 0 || outside_window(wta.schedule, model.clock)
-    if !(unscheduled)
-        if !(wta.schedule.collecting)
-            # Zero out result to begin new accumulation window
-            set_average!(wta.result, 0)
-
-            # Begin collecting window-averaged increments
-            wta.schedule.collecting = true
-
-            wta.window_start_time = next_actuation_time(wta.schedule) - wta.schedule.window
-            wta.previous_collection_time = wta.window_start_time
-            wta.window_start_iteration = model.clock.iteration - 1
-        end
-
-        if end_of_window(wta.schedule, model.clock)
-            accumulate_result!(wta, model)
-            # Save averaging start time and the initial data collection time
-            wta.schedule.collecting = false
-            wta.schedule.actuations += 1
-
-        elseif mod(model.clock.iteration - wta.window_start_iteration, stride(wta)) == 0
-            accumulate_result!(wta, model)
-        else
-            # Off stride, so do nothing.
-        end
-
-    end
-    return nothing
-end
-
-function advance_time_average!(wta::SpecifiedWindowedTimeAverage, model)
 
     unscheduled = model.clock.iteration == 0 || outside_window(wta.schedule, model.clock)
     if !(unscheduled)
@@ -323,7 +290,7 @@ function advance_time_average!(wta::SpecifiedWindowedTimeAverage, model)
             accumulate_result!(wta, model)
             # Save averaging start time and the initial data collection time
             wta.schedule.collecting = false
-            wta.schedule.specified_times.previous_actuation += 1
+            count_actuation!(wta.schedule)
 
         elseif mod(model.clock.iteration - wta.window_start_iteration, stride(wta)) == 0
             accumulate_result!(wta, model)
@@ -334,7 +301,6 @@ function advance_time_average!(wta::SpecifiedWindowedTimeAverage, model)
     end
     return nothing
 end
-
 
 # So it can be used as a Diagnostic
 Oceananigans.run_diagnostic!(wta::WindowedTimeAverage, model) = advance_time_average!(wta, model)

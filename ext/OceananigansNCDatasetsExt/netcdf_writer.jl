@@ -28,14 +28,10 @@ Base.@nospecializeinfer function CommonDataModel.defVar(ds::AbstractDataset, fie
                                                         kwargs...)
 
     # effective_dim_names are the dimensions that will be used to write the field data (excludes reduced and dimensions where location is Nothing)
-    effective_dim_names = create_field_dimensions!(ds, fd, dimension_name_generator; time_dependent, with_halos, array_type, dimension_type, grid_index)
+    effective_dim_names = create_field_dimensions!(ds, fd, dimension_name_generator; time_dependent, with_halos, dimension_type, grid_index)
 
     # Add location to attributes
-    if :attrib ∈ keys(kwargs)
-        attrib = add_location_attribute!(kwargs[:attrib], fd)
-    else
-        attrib = add_location_attribute!(Dict(), fd)
-    end
+    attrib = add_location_attribute!(get(kwargs, :attrib, Dict()), fd)
 
     # CF: for OSSG fields, add `coordinates = "λ_** φ_** z_aac"` so xarray/ncview/Panoply
     # find the 2D auxiliary lat/lon. No-op for grids whose horizontal coordinates are 1D.

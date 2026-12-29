@@ -349,30 +349,3 @@ end
     L = K._tupled_implicit_linear_coefficients[id]
     return @inbounds L[i, j, k]
 end
-
-#=
-using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: FlavorOfCATKE
-
-@inline tracer_tendency_kernel_function(model::HFSM, name, c, K)                     = compute_hydrostatic_free_surface_Gc!, c, K
-@inline tracer_tendency_kernel_function(model::HFSM, ::Val{:e}, c::FlavorOfCATKE, K) = compute_hydrostatic_free_surface_Ge!, c, K
-
-function tracer_tendency_kernel_function(model::HFSM, ::Val{:e}, closures::Tuple, closure_fields::Tuple)
-    catke_index = findfirst(c -> c isa FlavorOfCATKE, closures)
-
-    if isnothing(catke_index)
-        return compute_hydrostatic_free_surface_Gc!, closures, closure_fields
-    else
-        catke_closure = closures[catke_index]
-        catke_closure_fields = closure_fields[catke_index]
-        return compute_hydrostatic_free_surface_Ge!, catke_closure, catke_closure_fields
-    end
-end
-
-@inline function top_tracer_boundary_conditions(grid, tracers)
-    names = propertynames(tracers)
-    values = Tuple(tracers[c].boundary_conditions.top for c in names)
-
-    # Some shenanigans for type stability?
-    return NamedTuple{tuple(names...)}(tuple(values...))
-end
-=#

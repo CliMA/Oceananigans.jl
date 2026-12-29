@@ -1,6 +1,3 @@
-using Oceananigans.Grids: Center, Face
-using Oceananigans.Utils: KernelParameters, launch!
-
 """
     FPivotZipperBoundaryCondition(sign = 1)
 
@@ -105,11 +102,6 @@ end
 
     return nothing
 end
-
-const CCLocation = Tuple{<:Center, <:Center, <:Any}
-const FCLocation = Tuple{<:Face, <:Center, <:Any}
-const CFLocation = Tuple{<:Center, <:Face, <:Any}
-const FFLocation = Tuple{<:Face, <:Face, <:Any}
 
 # tracers or similar fields
 @inline _fill_north_halo!(i, k, grid, c, bc::FZBC, ::CCLocation, args...) =

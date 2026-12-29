@@ -175,7 +175,7 @@ function reconstruct_immersed_boundary(grid_group, ::Union{Val{:PartialCellBotto
     return PartialCellBottom(bottom_height, minimum_fractional_cell_height)
 end
 
-reconstruct_immersed_boundary(grid_group, immersed_boundary_type, prefix) = error("Unsupported immersed boundary type: $immersed_boundary_type")
+reconstruct_immersed_boundary(grid_group, immersed_boundary_type) = error("Unsupported immersed boundary type: $immersed_boundary_type")
 
 function reconstruct_immersed_boundary(grid_group)
     grid_reconstruction_metadata = grid_group.attrs["grid_reconstruction_metadata"]
