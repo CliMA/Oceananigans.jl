@@ -73,10 +73,7 @@ end
 
 surface_kernel_parameters(grid::UnstructuredGrid) = KernelParameters(1:grid.Nx, 1:1)
 
-Base.summary(grid::UnstructuredGrid) =
-    string(grid.Nx, "-cell UnstructuredGrid{", eltype(grid), "} on ", summary(architecture(grid)))
-
-Base.summary(grid::UnstructuredGrid{<:Any, Bounded}) =
-    string(grid.Nx, "-cell × ", grid.Nz, "-level UnstructuredGrid{", eltype(grid), "} on ", summary(architecture(grid)))
+Base.summary(grid::UnstructuredGrid) = string(grid.Nx, "-cell UnstructuredGrid{", eltype(grid), "} on ", summary(architecture(grid)))
+Base.summary(grid::UnstructuredGrid{<:Any, Bounded}) = string(grid.Nx, "-cell × ", grid.Nz, "-level UnstructuredGrid{", eltype(grid), "} on ", summary(architecture(grid)))
 
 Base.show(io::IO, grid::UnstructuredGrid) = print(io, summary(grid))
