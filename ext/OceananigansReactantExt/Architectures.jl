@@ -1,6 +1,7 @@
 module Architectures
 
 using Adapt: Adapt
+using ConstructionBase: ConstructionBase
 using MPI: MPI
 using Reactant: Reactant, ConcreteRArray, Sharding
 
@@ -80,17 +81,11 @@ Base.size(structure::StructureOfArrays) = structure.size
 @inline set_field_value!(array, value, I) = @inbounds array[I...] = value
 @inline set_field_value!(::Nothing, value, I) = nothing
 
-@inline element_fields(element::Tuple) = element
-@inline element_fields(element::FractionalIndices) = (element.i, element.j, element.k)
-
-@inline assemble(::Type{<:Tuple}, fields) = fields
-@inline assemble(::Type{<:FractionalIndices}, (i, j, k)) = FractionalIndices(i, j, k)
-
 @inline Base.getindex(structure::StructureOfArrays{T, N}, I::Vararg{Int, N}) where {T, N} =
-    assemble(T, field_value.(structure.arrays, Ref(I)))
+    ConstructionBase.constructorof(T)(field_value.(structure.arrays, Ref(I))...)
 
 @inline function Base.setindex!(structure::StructureOfArrays{T, N}, element, I::Vararg{Int, N}) where {T, N}
-    set_field_value!.(structure.arrays, element_fields(element), Ref(I))
+    set_field_value!.(structure.arrays, values(ConstructionBase.getfields(element)), Ref(I))
     return structure
 end
 
