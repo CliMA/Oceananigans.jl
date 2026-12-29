@@ -30,7 +30,6 @@ mutable struct JLD2Writer{O, T, D, I, IF, IN, FS, KW} <: AbstractOutputWriter
 end
 
 noinit(args...) = nothing
-ext(::Type{JLD2Writer}) = ".jld2"
 
 """
 $(SIGNATURES)

@@ -107,9 +107,7 @@ biogeochemical drift velocity, the closure's auxiliary velocity and any advectiv
     return with_advective_forcing(forcing, total_velocities)
 end
 
-Advection.tracer_transport_velocities(model::HydrostaticFreeSurfaceModel, val_tracer_name::Val{name}) where name =
-    tracer_advecting_velocities(model.transport_velocities, model.biogeochemistry, model.closure,
-                                model.closure_fields, model.forcing[name], val_tracer_name)
+Advection.tracer_transport_velocities(model::HydrostaticFreeSurfaceModel, val_tracer_name::Val) = tracer_advecting_velocities(model, val_tracer_name)
 
 """
 Return the tendency for a tracer field with index `tracer_index`
