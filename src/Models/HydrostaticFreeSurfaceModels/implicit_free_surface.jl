@@ -88,7 +88,7 @@ Architectures.on_architecture(to, free_surface::ImplicitFreeSurface) =
     ImplicitFreeSurface(on_architecture(to, free_surface.displacement),
                         on_architecture(to, free_surface.gravitational_acceleration),
                         on_architecture(to, free_surface.implicit_step_solver),
-                        on_architecture(to, free_surface.solver_methods),
+                        on_architecture(to, free_surface.solver_method),
                         on_architecture(to, free_surface.solver_settings))
 
 # Internal function for HydrostaticFreeSurfaceModel
@@ -167,7 +167,7 @@ function compute_transport_velocities!(model, free_surface::ImplicitFreeSurface)
     ũ, ṽ, w̃ = model.transport_velocities
 
     launch!(architecture(grid), grid, surface_kernel_parameters(grid), _compute_implicit_transport_velocities!, ũ, ṽ, grid, u, v)
-    update_vertical_velocities!(model.transport_velocities, model.grid, model)
+    update_vertical_velocities!(model.transport_velocities, model.vertical_coordinate, model.grid, model)
 
     return nothing
 end

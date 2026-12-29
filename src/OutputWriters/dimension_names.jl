@@ -5,7 +5,6 @@ using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrid
 # Short aliases for compact dispatch in name-generator method tables.
 const OSSG = OrthogonalSphericalShellGrid
 const SVD  = StaticVerticalDiscretization
-const MVD  = MutableVerticalDiscretization
 
 #####
 ##### Vertical coordinate naming
@@ -21,7 +20,6 @@ const MVD  = MutableVerticalDiscretization
 #
 
 vertical_coordinate_name(::SVD) = "z"
-vertical_coordinate_name(::MVD) = "r"
 vertical_coordinate_name(::AbstractVerticalCoordinate) = "r"
 vertical_coordinate_name(grid::AbstractGrid) = vertical_coordinate_name(grid.z)
 vertical_coordinate_name(grid::ImmersedBoundaryGrid) = vertical_coordinate_name(grid.underlying_grid)
@@ -56,16 +54,9 @@ end
 
 suffixed_dim_name_generator(var_name, ::AbstractVerticalCoordinate, LX, LY, LZ, dim::Val{:z}; connector="_", location_letters) = var_name * connector * location_letters
 
-loc2letter(::Face, full=true) = "f"
-loc2letter(::Center, full=true) = "c"
-loc2letter(::Nothing, full=true) = full ? "a" : ""
-
-minimal_location_string(::RectilinearGrid, LX, LY, LZ, ::Val{:x}) = loc2letter(LX, false)
-minimal_location_string(::RectilinearGrid, LX, LY, LZ, ::Val{:y}) = loc2letter(LY, false)
-
-minimal_dim_name(var_name, grid, LX, LY, LZ, dim) =
-    suffixed_dim_name_generator(var_name, grid, LX, LY, LZ, dim; connector="_", location_letters=minimal_location_string(grid, LX, LY, LZ, dim))
-minimal_dim_name(var_name, grid::ImmersedBoundaryGrid, args...) = minimal_dim_name(var_name, grid.underlying_grid, args...)
+loc2letter(::Face) = "f"
+loc2letter(::Center) = "c"
+loc2letter(::Nothing) = "a"
 
 trilocation_location_string(::RectilinearGrid, LX, LY, LZ, ::Val{:x}) = loc2letter(LX) * "aa"
 trilocation_location_string(::RectilinearGrid, LX, LY, LZ, ::Val{:y}) = "a" * loc2letter(LY) * "a"

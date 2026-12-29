@@ -4,17 +4,6 @@ using Oceananigans.Architectures: cpu_architecture, GPU, CPU, ReactantState
 using Oceananigans.Grids: node_names
 
 #####
-##### Utilities
-#####
-
-function tuple_string(tup::Tuple)
-    str = prod(string(t, ", ") for t in tup)
-    return str[1:end-2] # remove trailing ", "
-end
-
-tuple_string(tup::Tuple{}) = ""
-
-#####
 ##### set!
 #####
 
@@ -108,9 +97,9 @@ function set_to_function!(u, f, clock=nothing)
     catch err
         u_loc = Tuple(L() for L in location(u))
 
-        arg_str  = tuple_string(node_names(u.grid, u_loc...))
-        loc_str  = tuple_string(location(u))
-        topo_str = tuple_string(topology(u.grid))
+        arg_str  = join(node_names(u.grid, u_loc...), ", ")
+        loc_str  = join(location(u), ", ")
+        topo_str = join(topology(u.grid), ", ")
 
         msg = string("An error was encountered within set! while setting the field", '\n', '\n',
                      "    ", prettysummary(u), '\n', '\n',

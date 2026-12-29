@@ -20,6 +20,7 @@ function allocation_grid(arch, FT=Float64; immersed_mode, size, extent=(1, 1, 1)
 end
 
 hydrostatic_allocation_model(grid) = HydrostaticFreeSurfaceModel(grid;
+                                                                 timestepper        = :QuasiAdamsBashforth2,
                                                                  momentum_advection = WENOVectorInvariant(),
                                                                  tracer_advection   = WENO(),
                                                                  buoyancy           = SeawaterBuoyancy(),
