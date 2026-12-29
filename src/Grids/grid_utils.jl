@@ -632,3 +632,19 @@ without requiring (possibly costly) halo exchanges.
 
     return KernelParameters(ii, jj, kk)
 end
+
+"""
+$(TYPEDSIGNATURES)
+
+Return kernel parameters for computing 2D variables in the interior plus one extra cell in the horizontal directions
+(indices `0:Nx+1` and `0:Ny+1`, or `1:Nx` and `1:Ny` in `Flat` directions).
+"""
+@inline function horizontally_extended_surface_kernel_parameters(grid)
+    Wx, Wy, _ = worksize(grid)
+    Tx, Ty, _ = topology(grid)
+
+    ii = ifelse(Tx == Flat, 1:Wx, 0:Wx+1)
+    jj = ifelse(Ty == Flat, 1:Wy, 0:Wy+1)
+
+    return KernelParameters(ii, jj)
+end
