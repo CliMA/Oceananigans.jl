@@ -222,3 +222,35 @@ end
         @test amplification < 3
     end
 end
+
+# Extended halos use topology-aware operators in place of halo filling, so the two must agree
+@testset "ZStarCoordinate SplitExplicit extended halos agree with halo filling over bathymetry" begin
+    for arch in archs, substepper in (ForwardBackwardScheme(), RungeKutta3Scheme())
+        function free_surface_after_steps(extend_halos)
+            grid = RectilinearGrid(arch; size = (32, 32, 3), x = (0, 32), y = (0, 32),
+                                   z = MutableVerticalDiscretization([-10, -7, -3, 0]),
+                                   halo = (6, 6, 3), topology = (Periodic, Periodic, Bounded))
+
+            bottom(x, y) = ifelse((8 < x < 20) & (12 < y < 24), -7, -10)
+            grid = ImmersedBoundaryGrid(grid, GridFittedBottom(bottom))
+
+            free_surface = SplitExplicitFreeSurface(grid; substeps = 10, gravitational_acceleration = 1,
+                                                    timestepper = substepper, extend_halos)
+
+            model = HydrostaticFreeSurfaceModel(grid; free_surface, momentum_advection = VectorInvariant(),
+                                                timestepper = :QuasiAdamsBashforth2,
+                                                vertical_coordinate = ZStarCoordinate())
+
+            ηᵢ(x, y, z) = exp(-((x - 15)^2 + (y - 17)^2) / 20) / 2
+            set!(model, u = 1, v = 1//2, η = ηᵢ)
+
+            for _ in 1:30
+                time_step!(model, 0.2)
+            end
+
+            return Array(interior(model.free_surface.displacement))
+        end
+
+        @test free_surface_after_steps(true) ≈ free_surface_after_steps(false) rtol = 1e-10
+    end
+end

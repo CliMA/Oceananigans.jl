@@ -67,11 +67,20 @@ end
 ##### Change of the column depth at velocity points
 #####
 
-# Interpolation to faces; topology-aware when the halos are not filled between substeps
-@inline x_face_mean(i, j, k, grid, ::Val{true},  f, args...) = ℑxᶠᵃᵃ(i, j, k, grid, f, args...)
-@inline y_face_mean(i, j, k, grid, ::Val{true},  f, args...) = ℑyᵃᶠᵃ(i, j, k, grid, f, args...)
-@inline x_face_mean(i, j, k, grid, ::Val{false}, f, args...) = f(i, j, k, grid, args...) - δxTᶠᵃᵃ(i, j, k, grid, f, args...) / 2
-@inline y_face_mean(i, j, k, grid, ::Val{false}, f, args...) = f(i, j, k, grid, args...) - δyTᵃᶠᵃ(i, j, k, grid, f, args...) / 2
+# Interpolation to faces; topology-aware when the halos are not filled between substeps. The topology-aware differences
+# are defined on underlying grids only (an immersed grid would fall back to reading the halos), while `f` needs `grid`.
+@inline topology_grid(grid) = grid
+@inline topology_grid(ibg::IBG) = ibg.underlying_grid
+@inline evaluate_on(i, j, k, _grid, grid, f, args...) = f(i, j, k, grid, args...)
+
+@inline x_face_mean(i, j, k, grid, ::Val{true}, f, args...) = ℑxᶠᵃᵃ(i, j, k, grid, f, args...)
+@inline y_face_mean(i, j, k, grid, ::Val{true}, f, args...) = ℑyᵃᶠᵃ(i, j, k, grid, f, args...)
+
+@inline x_face_mean(i, j, k, grid, ::Val{false}, f, args...) =
+    f(i, j, k, grid, args...) - δxTᶠᵃᵃ(i, j, k, topology_grid(grid), evaluate_on, grid, f, args...) / 2
+
+@inline y_face_mean(i, j, k, grid, ::Val{false}, f, args...) =
+    f(i, j, k, grid, args...) - δyTᵃᶠᵃ(i, j, k, topology_grid(grid), evaluate_on, grid, f, args...) / 2
 
 # Free surface change since the start of the sub-cycle, and its value extrapolated half a substep ahead,
 # which centres the advection of the forward-backward scheme
