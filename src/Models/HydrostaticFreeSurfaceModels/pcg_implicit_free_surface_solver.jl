@@ -80,10 +80,6 @@ build_implicit_step_solver(::Val{:PreconditionedConjugateGradient}, grid, settin
 #####
 
 function Solvers.solve!(η, implicit_free_surface_solver::PCGImplicitFreeSurfaceSolver, rhs, g, Δt)
-    # Take explicit step first? We haven't found improvement from this yet, but perhaps it will
-    # help eventually.
-    #explicit_ab2_step_free_surface!(free_surface, model, Δt, χ)
-
     ∫ᶻA = implicit_free_surface_solver.vertically_integrated_lateral_areas
     solver = implicit_free_surface_solver.preconditioned_conjugate_gradient_solver
 
@@ -182,7 +178,7 @@ vertically-integrated face areas `∫ᶻ_Axᶠᶜᶜ` and `∫ᶻ_Ayᶜᶠᶜ`.
 #####
 
 """
-Add  `- H⁻¹ ∇H ⋅ ∇ηⁿ` to the right-hand-side.
+Precondition with an FFT-based solve that assumes the constant depth `Lz`.
 """
 @inline function Solvers.precondition!(P_r, preconditioner::FFTImplicitFreeSurfaceSolver, r, ∫ᶻ_Axᶠᶜᶜ, ∫ᶻ_Ayᶜᶠᶜ, g, Δt)
     poisson_solver = preconditioner.fft_poisson_solver
@@ -202,31 +198,6 @@ end
     i, j = @index(Global, NTuple)
     @inbounds fft_rhs[i, j, 1] = pcg_rhs[i, j, grid.Nz+1] * Az⁻¹ / Lz
 end
-
-# TODO: make it so adding this term:
-#
-#   - ∇H_∇η(i, j, 1, grid, η) / H
-#
-# speeds up the convergence.
-#=
-@inline ∇H_∇η(i, j, k, grid, η) = zero(grid) # fallback
-@inline depth(i, j, k, grid) = grid.Lz
-
-const GFBIBG = ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:GridFittedVerticalBoundaries}
-
-# Assumes surface is z=0:
-@inline depth(i, j, k, ibg::GFBIBG) = @inbounds max(zero(eltype(ibg)), min(ibg.Lz, -ibg.immersed_boundary.bottom[i, j]))
-@inline ∂x_H_∂x_η(i, j, k, ibg, η) = ∂xᶠᶜᶜ(i, j, k, ibg, depth) * ∂xᶠᶜᶜ(i, j, k, ibg, η)
-@inline ∂y_H_∂y_η(i, j, k, ibg, η) = ∂yᶜᶠᶜ(i, j, k, ibg, depth) * ∂yᶜᶠᶜ(i, j, k, ibg, η)
-@inline ∇H_∇η(i, j, k, ibg::GFBIBG, η) = ℑxᶜᵃᵃ(i, j, k, ibg, ∂x_H_∂x_η, η) + ℑyᵃᶜᵃ(i, j, k, ibg, ∂y_H_∂y_η, η)
-
-@inline function H⁻¹_∇H_∇η(i, j, k, ibg::GFBIBG, η)
-    H = depth(i, j, k, ibg)
-    return ifelse(H == 0, zero(eltype(ibg)), ∇H_∇η(i, j, k, ibg, η) / H)
-end
-
-# The rhs below becomes pcg_rhs[i, j, 1] / (H * Az) - ∇H_∇η(i, j, 1, grid, η) / H
-=#
 
 #####
 ##### "Asymptotically diagonally-dominant" preconditioner

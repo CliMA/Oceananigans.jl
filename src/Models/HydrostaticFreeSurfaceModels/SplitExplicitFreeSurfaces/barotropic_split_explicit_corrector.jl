@@ -1,5 +1,27 @@
-using Oceananigans.Grids: halo_size, open_boundary_range, surface_kernel_parameters, volume_kernel_parameters
-using Oceananigans.ImmersedBoundaries: immersed_inactive_node, immersed_peripheral_node
+using Oceananigans.Grids: Bounded, Flat, halo_size, open_boundary_range, surface_kernel_parameters, topology, volume_kernel_parameters
+using Oceananigans.ImmersedBoundaries: ActiveInteriorIBG, immersed_inactive_node, immersed_peripheral_node
+using Oceananigans.Utils: KernelParameters
+
+@inline function barotropic_corrector_kernel_parameters(grid; include_vertical_halos::Bool = false)
+    Nx, Ny, Nz = size(grid)
+    Hx, Hy, Hz = halo_size(grid)
+    Tx, Ty, Tz = topology(grid)
+
+    ii = ifelse(Tx == Flat, 1:Nx, -Hx+2:Nx+Hx-1)
+    jj = ifelse(Ty == Flat, 1:Ny, -Hy+2:Ny+Hy-1)
+    kk = if !include_vertical_halos || Tz == Flat
+        1:Nz
+    elseif Tz == Bounded
+        clamp(2 - Hz, 0, 1):clamp(Nz + Hz - 1, Nz, Nz + 1)
+    else
+        -Hz+2:Nz+Hz-1
+    end
+
+    return KernelParameters(ii, jj, kk)
+end
+
+@inline barotropic_corrector_kernel_parameters(grid::ActiveInteriorIBG; include_vertical_halos::Bool = false) =
+    volume_kernel_parameters(grid)
 
 # Kernels to compute the vertical integral of the velocities
 @kernel function _compute_barotropic_mode!(U̅, V̅, grid, u, v)
@@ -22,12 +44,17 @@ Compute the depth-integrated (barotropic) velocities from baroclinic velocity fi
 The barotropic transport is computed as: `U̅ = ∫ u dz` and `V̅ = ∫ v dz`.
 This function is used both during split-explicit correction and initialization.
 """
-function compute_barotropic_mode!(U̅, V̅, grid, u, v)
-    launch!(architecture(grid), grid, surface_kernel_parameters(grid),
+function compute_barotropic_mode!(U̅, V̅, grid, u, v; parameters = surface_kernel_parameters(grid))
+    launch!(architecture(grid), grid, parameters,
             _compute_barotropic_mode!,
             U̅, V̅, grid, u, v)
     return nothing
 end
+
+# Kernel parameters of the barotropic mode and of the corrector. By default both include the halos,
+# so the corrected velocities are consistent in the halos filled before the correction.
+barotropic_split_explicit_corrector_parameters(grid) =
+    (surface_kernel_parameters(grid), barotropic_corrector_kernel_parameters(grid; include_vertical_halos=true))
 
 """
 $(TYPEDSIGNATURES)
@@ -45,8 +72,10 @@ function barotropic_split_explicit_corrector!(u, v, free_surface, grid)
     mask_immersed_field!(u)
     mask_immersed_field!(v)
 
-    compute_barotropic_mode!(U̅, V̅, grid, u, v)
-    launch!(arch, grid, volume_kernel_parameters(grid), _barotropic_split_explicit_corrector!, u, v, U, V, U̅, V̅, grid)
+    mode_parameters, corrector_parameters = barotropic_split_explicit_corrector_parameters(grid)
+    compute_barotropic_mode!(U̅, V̅, grid, u, v; parameters = mode_parameters)
+    launch!(arch, grid, corrector_parameters,
+            _barotropic_split_explicit_corrector!, u, v, U, V, U̅, V̅, grid)
 
     return nothing
 end
@@ -69,29 +98,6 @@ end
     @inbounds v[i, j, k] = ifelse(immersedᶜᶠᶜ, zero(grid), v[i, j, k] + v_correction)
 end
 
-@kernel function _compute_split_explicit_transport_velocities!(ũ, ṽ, grid, Ũ, Ṽ, u, v, U̅, V̅)
-    i, j, k = @index(Global, NTuple)
-    Hᶠᶜ = column_depthᶠᶜᵃ(i, j, grid)
-    Hᶜᶠ = column_depthᶜᶠᵃ(i, j, grid)
-
-    immersedᶜᶠᶜ = immersed_peripheral_node(i, j, k, grid, Center(), Face(), Center()) | immersed_inactive_node(i, j, k, grid, Center(), Face(), Center())
-    immersedᶠᶜᶜ = immersed_peripheral_node(i, j, k, grid, Face(), Center(), Center()) | immersed_inactive_node(i, j, k, grid, Face(), Center(), Center())
-
-    δuᵢ = @inbounds Ũ[i, j, 1] - U̅[i, j, 1]
-    δvⱼ = @inbounds Ṽ[i, j, 1] - V̅[i, j, 1]
-
-    u_correction = ifelse(Hᶠᶜ == 0, zero(grid), δuᵢ / Hᶠᶜ)
-    v_correction = ifelse(Hᶜᶠ == 0, zero(grid), δvⱼ / Hᶜᶠ)
-
-    @inbounds begin
-        ũ⁺ = u[i, j, k] + u_correction
-        ṽ⁺ = v[i, j, k] + v_correction
-
-        ũ[i, j, k] = ifelse(immersedᶠᶜᶜ, zero(grid), ũ⁺)
-        ṽ[i, j, k] = ifelse(immersedᶜᶠᶜ, zero(grid), ṽ⁺)
-    end
-end
-
 """
 $(TYPEDSIGNATURES)
 
@@ -110,11 +116,8 @@ from continuity and halo regions are filled.
 """
 function HydrostaticFreeSurfaceModels.compute_transport_velocities!(model, free_surface::SplitExplicitFreeSurface)
     grid = model.grid
-    # `transport_velocities` holds the pre-step velocities and is also the destination; the kernel adds a
-    # depth-uniform correction, so source and destination may alias.
-    u = model.transport_velocities.u
-    v = model.transport_velocities.v
-    ũ, ṽ, w̃ = model.transport_velocities
+    # `transport_velocities` holds the pre-step velocities and is corrected in place
+    ũ, ṽ, w̃ = model.transport_velocities
     Ũ = free_surface.filtered_state.Ũ
     Ṽ = free_surface.filtered_state.Ṽ
     U̅ = free_surface.filtered_state.U̅
@@ -123,10 +126,10 @@ function HydrostaticFreeSurfaceModels.compute_transport_velocities!(model, free_
     synchronize_communication!(Ũ)
     synchronize_communication!(Ṽ)
 
-    compute_barotropic_mode!(U̅, V̅, grid, u, v)
-    launch!(architecture(grid), grid, volume_kernel_parameters(grid),
-            _compute_split_explicit_transport_velocities!,
-            ũ, ṽ, grid, Ũ, Ṽ, u, v, U̅, V̅)
+    compute_barotropic_mode!(U̅, V̅, grid, ũ, ṽ)
+    launch!(architecture(grid), grid, barotropic_corrector_kernel_parameters(grid),
+            _barotropic_split_explicit_corrector!,
+            ũ, ṽ, Ũ, Ṽ, U̅, V̅, grid)
 
     update_vertical_velocities!(model.transport_velocities, model.vertical_coordinate, model.grid, model)
 

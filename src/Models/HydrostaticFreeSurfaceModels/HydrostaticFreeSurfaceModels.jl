@@ -17,7 +17,7 @@ using Oceananigans.Coriolis: Coriolis
 using Oceananigans.DistributedComputations: DistributedComputations
 using Oceananigans.Fields: Fields, ZFaceField
 using Oceananigans.Grids: Grids, AbstractGrid, OrthogonalSphericalShellGrid, Periodic, RectilinearGrid,
-                          StaticVerticalDiscretization
+                          StaticVerticalDiscretization, surface_kernel_parameters
 using Oceananigans.Models: Models, default_free_surface_boundary_conditions, materialize_free_surface
 using Oceananigans.Operators: Δzᶜᶠᶜ, Δzᶠᶜᶜ
 using Oceananigans.Simulations: Simulations, timestepper
@@ -39,9 +39,6 @@ struct ZStarCoordinate end
 
 Base.summary(::ZStarCoordinate) = "ZStarCoordinate"
 Base.show(io::IO, c::ZStarCoordinate) = print(io, summary(c))
-
-# This is only used by the cubed sphere for now.
-fill_horizontal_velocity_halos!(args...) = nothing
 
 #####
 ##### Utilities to compute the vertically integrated ``barotropic'' velocities
@@ -98,6 +95,25 @@ reconcile_free_surface!(free_surface, grid, clock, velocities) = nothing
 # Transport velocity computation
 function compute_transport_velocities! end
 
+#####
+##### Hooks that let an architecture choose where the velocity halos are filled and how far into the halos
+##### the diagnostic and transport velocities are computed. The defaults are the choices for CPUs and GPUs.
+#####
+
+# By default the horizontal velocity halos are filled before the tracer tendencies, and the barotropic correction
+# keeps them consistent by also correcting the halos.
+fill_velocity_halos_before_correction!(u, v, model, grid, free_surface) =
+    fill_halo_regions!((u, v), model.clock, fields(model); async=true)
+
+fill_velocity_halos_after_correction!(u, v, model, grid, free_surface) = nothing
+
+# By default `w` is computed over the halos, so its halos need no fill before the closure fields are computed.
+vertical_velocity_kernel_parameters(grid, vertical_coordinate) = surface_kernel_parameters(grid)
+fill_vertical_velocity_halos!(w, grid, vertical_coordinate, model) = nothing
+
+update_transport_velocities!(model, free_surface) =
+    update_transport_velocities!(model.transport_velocities, model.velocities, free_surface)
+
 # Hook for free surfaces that restrict the boundary conditions the user may pass
 validate_free_surface_boundary_conditions(free_surface, boundary_conditions, grid) = nothing
 
@@ -145,10 +161,8 @@ Return a flattened `NamedTuple` of the fields in `model.velocities`, `model.free
           model.auxiliary_fields,
           biogeochemical_auxiliary_fields(model.biogeochemistry))
 
-velocity_names(user_velocities) = (:u, :v, :w)
-
 Base.@constprop :aggressive constructor_field_names(user_velocities, user_tracers, user_free_surface, auxiliary_fields, biogeochemistry, grid) =
-    tuple(velocity_names(user_velocities)...,
+    tuple(:u, :v, :w,
           tracernames(user_tracers)...,
           free_surface_names(user_free_surface, user_velocities, grid)...,
           keys(auxiliary_fields)...,

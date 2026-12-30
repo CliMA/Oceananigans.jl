@@ -46,8 +46,6 @@ end
     (typeof(value) === typeof(first(accumulated)) && objectid(value) == objectid(first(accumulated))) ||
     is_contained(value, Base.tail(accumulated))
 
-const FullField = Field{<:Any, <:Any, <:Any, <:Any, <:Any, <:Tuple{<:Colon, <:Colon, <:Colon}}
-
 # Utility for extracting values from nested NamedTuples and Tuples.
 @inline tuplify(a::NamedTuple) = map(tuplify, values(a))
 @inline tuplify(a::Tuple)      = map(tuplify, a)
