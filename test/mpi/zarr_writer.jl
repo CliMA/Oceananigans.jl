@@ -15,7 +15,7 @@ MPI.Initialized() || MPI.Init(threadlevel=:multiple)
     for fold_topology in (CenterFolded, FaceFolded), (Rx, Ry) in ((1, 4), (2, 2))
         @info "  Testing ZarrWriter on a $fold_topology TripolarGrid with Partition($Rx, $Ry) [$(typeof(child_arch))]..."
         arch = Distributed(child_arch; partition=Partition(Rx, Ry))
-        kw = (size=(16, 12, 4), z=(-1, 0), fold_topology)
+        kw = (size=(16, 20, 4), z=(-1, 0), fold_topology)
 
         # Connected (distributed) grids need a fixed number of free-surface substeps
         grid = TripolarGrid(arch; kw...)
@@ -36,7 +36,7 @@ MPI.Initialized() || MPI.Init(threadlevel=:multiple)
             store = Zarr.zopen(path)
             @test store["u"][:, :, :, 1] == Float32.(interior(serial.velocities.u))
             @test store["c"][:, :, :, 1] == Float32.(interior(serial.tracers.c))
-            @test size(FieldTimeSeries(path, "c").grid) == (16, 12, 4)
+            @test size(FieldTimeSeries(path, "c").grid) == (16, 20, 4)
 
             rm(path; recursive=true, force=true)
         end
