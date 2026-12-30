@@ -4,6 +4,7 @@ using Oceananigans.BoundaryConditions:
     BoundaryCondition,
     ContinuousBoundaryFunction,
     DiscreteBoundaryFunction,
+    IMEXFlux,
     fill_halo_event!,
     needs_implicit_solver,
     MultiRegionFillHalo,
@@ -192,7 +193,7 @@ end
                                     fc.kernels,
                                     getregion(fc.ordered_bcs, i))
 
-@regional BoundaryCondition, XZReducedCondition{D}, ContinuousBoundaryFunction{X, Y, Z, I}, DiscreteBoundaryFunction
+@regional BoundaryCondition, XZReducedCondition{D}, ContinuousBoundaryFunction{X, Y, Z, I}, DiscreteBoundaryFunction, IMEXFlux
 
  inject_west_boundary(connectivity, global_bc) = connectivity.west  === nothing ? global_bc : MultiRegionCommunicationBoundaryCondition(connectivity.west)
  inject_east_boundary(connectivity, global_bc) = connectivity.east  === nothing ? global_bc : MultiRegionCommunicationBoundaryCondition(connectivity.east)

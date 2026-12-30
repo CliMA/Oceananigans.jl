@@ -1051,3 +1051,125 @@ end
         end
     end
 end
+
+@testset "Cubed-sphere signed (Face, Face) halos, vertical args, Float32 interpolation, and regional types" begin
+    for arch in archs
+        Nc, Hc = 6, 3
+        grid = ConformalCubedSphereGrid(arch, Float64;
+                                        panel_size = (Nc, Nc, 2), z = (-100, 0),
+                                        horizontal_direction_halo = Hc, z_halo = 1,
+                                        non_uniform_conformal_mapping = true)
+
+        # Cubed-sphere fields do not allocate communication buffers
+        c = CenterField(grid)
+        @test isnothing(c.communication_buffers)
+
+        # Wrapping MultiRegionObject data back into a MultiRegionField
+        c_wrapped = Oceananigans.Fields.field((Center, Center, Center), c.data, grid)
+        @test c_wrapped isa Field
+        @test c_wrapped.data === c.data
+
+        # Signed (Face, Face) halo fill matches rank-1 outer product b₁ * b₂ of a vector pair
+        b₁ = Field{Face, Face, Nothing}(grid)
+        b₂ = Field{Face, Face, Nothing}(grid)
+        σ₁₂ = Field{Face, Face, Nothing}(grid)
+        for r in 1:6
+            b1_arr = [0.7 - 0.11 * i + 0.29 * j + 0.5 * r for i in 1:Nc, j in 1:Nc, k in 1:1]
+            b2_arr = [1.3 + 0.31 * i - 0.07 * j - 0.6 * r for i in 1:Nc, j in 1:Nc, k in 1:1]
+            set!(getregion(b₁, r), b1_arr)
+            set!(getregion(b₂, r), b2_arr)
+            set!(getregion(σ₁₂, r), b1_arr .* b2_arr)
+        end
+
+        fill_halo_regions!(b₁, b₂; signed = true)
+        fill_halo_regions!(σ₁₂; signed = true)
+
+        CUDA.@allowscalar begin
+            for r in 1:6
+                b1r = getregion(b₁, r)
+                b2r = getregion(b₂, r)
+                sr  = getregion(σ₁₂, r)
+                for i in vcat(1-Hc:0, Nc+1:Nc+Hc), j in 1:Nc+1
+                    iseven(r) && i == Nc + 1 && j == 1 && continue
+                    @test sr[i, j, 1] ≈ b1r[i, j, 1] * b2r[i, j, 1] atol=1e-13
+                end
+                for i in 1:Nc+1, j in vcat(1-Hc:0, Nc+1:Nc+Hc)
+                    isodd(r) && i == 1 && j == Nc + 1 && continue
+                    @test sr[i, j, 1] ≈ b1r[i, j, 1] * b2r[i, j, 1] atol=1e-13
+                end
+            end
+        end
+
+        # Vertical halo fill forwards trailing (clock, fields) arguments to DiscreteBoundaryFunction
+        @inline timed_top_bc(i, j, grid, clock, fields) = clock.time
+        top_bc = ValueBoundaryCondition(timed_top_bc, discrete_form=true)
+        c_bc = CenterField(grid; boundary_conditions = FieldBoundaryConditions(grid, (Center(), Center(), Center()); top = top_bc))
+        set!(c_bc, 0)
+        clock = Clock(time = 3.5)
+        fill_halo_regions!(c_bc, clock, (; c = c_bc))
+        CUDA.@allowscalar begin
+            for r in 1:6
+                @test getregion(c_bc, r)[1, 1, 3] ≈ 7.0
+            end
+        end
+
+        # MultiRegionField as a top boundary condition regularizes via axes_indices
+        top_flux = Field{Center, Center, Nothing}(grid)
+        for r in 1:6
+            set!(getregion(top_flux, r), Float64(r))
+        end
+        reg_bcs = Oceananigans.BoundaryConditions.regularize_field_boundary_conditions(
+            FieldBoundaryConditions(top = FluxBoundaryCondition(top_flux)), grid, :c)
+        c_flux = CenterField(grid; boundary_conditions = reg_bcs)
+
+        # Regional slicing of IMEXFlux, forcings, and turbulence closures
+        imex = Oceananigans.BoundaryConditions.IMEXFlux(top_flux, top_flux)
+
+        @inline dummy_forcing(i, j, k, grid, clock, fields, p) = @inbounds p[i, j, 1]
+        df = Forcing(dummy_forcing; discrete_form=true, parameters=top_flux)
+        mf = Oceananigans.Forcings.MultipleForcings((df, df))
+
+        catke = Oceananigans.TurbulenceClosures.with_penetrative_radiation(
+            Oceananigans.TurbulenceClosures.CATKEVerticalDiffusivity(), top_flux)
+
+        tked = Oceananigans.TurbulenceClosures.TKEDissipationVerticalDiffusivity()
+        @test getregion(tked, 1) === tked
+
+        sd = Oceananigans.TurbulenceClosures.ScalarDiffusivity(ν = top_flux, κ = top_flux)
+        @test Oceananigans.TurbulenceClosures.stencil_order(getregion(sd, 1)) === Val(2)
+
+        ddf = Oceananigans.TurbulenceClosures.ScalarDiffusivity(ν = dummy_forcing, discrete_form = true, parameters = top_flux).ν
+
+        for r in 1:6
+            panel_fluxes = (getregion(c_flux.boundary_conditions, r).top.condition,
+                            getregion(imex, r).explicit_flux,
+                            getregion(imex, r).implicit_coefficient,
+                            getregion(df, r).parameters,
+                            getregion(mf, r).forcings[1].parameters,
+                            getregion(mf, r).forcings[2].parameters,
+                            getregion(catke, r).penetrative_radiation,
+                            getregion(sd, r).ν,
+                            getregion(sd, r).κ,
+                            getregion(ddf, r).parameters)
+            for flux in panel_fluxes
+                @test all(==(r), Array(interior(flux)))
+            end
+        end
+
+        # Float32 panel interpolation preserves Float32 on Bool-valued functions (e.g. active_weighted_ℑxy*)
+        grid32 = ConformalCubedSphereGrid(arch, Float32;
+                                          panel_size = (4, 4, 2), z = (-100, 0),
+                                          horizontal_direction_halo = 2, z_halo = 1)
+        ibg32 = ImmersedBoundaryGrid(grid32, GridFittedBottom((λ, φ) -> -50.0f0))
+        panel32 = getregion(ibg32, 1)
+        c32 = CenterField(ibg32)
+        set!(c32, 1.0f0)
+        p_c32 = getregion(c32, 1)
+        CUDA.@allowscalar begin
+            @test typeof(Oceananigans.Operators.ℑxᶠᵃᵃ(2, 2, 1, panel32, Oceananigans.Grids.peripheral_node, Center(), Center(), Center())) === Float32
+            @test typeof(Oceananigans.Operators.ℑyᵃᶠᵃ(2, 2, 1, panel32, Oceananigans.Grids.peripheral_node, Center(), Center(), Center())) === Float32
+            @test typeof(Oceananigans.Operators.active_weighted_ℑxyᶠᶜᶜ(2, 2, 1, panel32, p_c32)) === Float32
+            @test typeof(Oceananigans.Operators.active_weighted_ℑxyᶜᶠᶜ(2, 2, 1, panel32, p_c32)) === Float32
+        end
+    end
+end
