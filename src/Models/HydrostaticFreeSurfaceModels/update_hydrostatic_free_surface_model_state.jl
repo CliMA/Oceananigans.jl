@@ -11,6 +11,7 @@ using Oceananigans.Grids: horizontally_extended_interior_kernel_parameters, hori
 using Oceananigans.ImmersedBoundaries: mask_immersed_field!
 using Oceananigans.Models: update_model_field_time_series!
 using Oceananigans.Models.NonhydrostaticModels: update_hydrostatic_pressure!
+using Oceananigans.StokesDrifts: compute_stokes_drift!
 using Oceananigans.TurbulenceClosures: compute_closure_fields!, step_closure_prognostics!
 
 compute_auxiliary_fields!(auxiliary_fields) = Tuple(compute!(a) for a in auxiliary_fields)
@@ -55,6 +56,9 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
 
     tracers = model.tracers
 
+    # Diagnostic Stokes drift fields (wˢ and ∂t wˢ of a FieldStokesDrift); no-op otherwise
+    compute_stokes_drift!(model.stokes_drift, grid)
+
     # Fill the halos of the prognostic fields. Note that the halos of the
     # free-surface variables and the horizontal velocities
     # are filled within the time-stepping after the state evolution.
@@ -69,7 +73,7 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
         w_params = vertical_velocity_kernel_parameters(grid, vertical_coordinate)
         update_vertical_velocities!(model.velocities, vertical_coordinate, grid, model, parameters=w_params)
         fill_vertical_velocity_halos!(model.velocities.w, grid, vertical_coordinate, model)
-        update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers, model.pressure.top_pressure, parameters=p_params)
+        update_hydrostatic_pressure_with_stokes_drift!(model, arch, grid, parameters=p_params)
         compute_closure_fields!(model.closure_fields, model.closure, model, parameters=κ_params)
     end
 

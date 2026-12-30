@@ -156,6 +156,7 @@ function compute_hydrostatic_momentum_tendencies!(model, velocities, kernel_para
             compute_hydrostatic_free_surface_Gu!, model.timestepper.Gⁿ.u, grid,
             model.advection.momentum,
             model.coriolis,
+            model.stokes_drift,
             model.closure,
             u_immersed_bc,
             velocities,
@@ -173,6 +174,7 @@ function compute_hydrostatic_momentum_tendencies!(model, velocities, kernel_para
             compute_hydrostatic_free_surface_Gv!, model.timestepper.Gⁿ.v, grid,
             model.advection.momentum,
             model.coriolis,
+            model.stokes_drift,
             model.closure,
             v_immersed_bc,
             velocities,
@@ -204,13 +206,13 @@ end
 
 """ Calculate the right-hand-side of the u-velocity equation. """
 @kernel function compute_hydrostatic_free_surface_Gu!(Gu, grid,
-                                                      advection, coriolis, closure, u_immersed_bc,
+                                                      advection, coriolis, stokes_drift, closure, u_immersed_bc,
                                                       velocities, free_surface, tracers, buoyancy,
                                                       closure_fields, hydrostatic_pressure, auxiliary_fields,
                                                       vertical_coordinate, clock, forcing)
     i, j, k = @index(Global, NTuple)
     @inbounds Gu[i, j, k] = hydrostatic_free_surface_u_velocity_tendency(i, j, k, grid,
-                                                                         advection, coriolis, closure, u_immersed_bc,
+                                                                         advection, coriolis, stokes_drift, closure, u_immersed_bc,
                                                                          velocities, free_surface, tracers, buoyancy,
                                                                          closure_fields, hydrostatic_pressure, auxiliary_fields,
                                                                          vertical_coordinate, clock, forcing)
@@ -218,13 +220,13 @@ end
 
 """ Calculate the right-hand-side of the v-velocity equation. """
 @kernel function compute_hydrostatic_free_surface_Gv!(Gv, grid,
-                                                      advection, coriolis, closure, v_immersed_bc,
+                                                      advection, coriolis, stokes_drift, closure, v_immersed_bc,
                                                       velocities, free_surface, tracers, buoyancy,
                                                       closure_fields, hydrostatic_pressure, auxiliary_fields,
                                                       vertical_coordinate, clock, forcing)
     i, j, k = @index(Global, NTuple)
     @inbounds Gv[i, j, k] = hydrostatic_free_surface_v_velocity_tendency(i, j, k, grid,
-                                                                         advection, coriolis, closure, v_immersed_bc,
+                                                                         advection, coriolis, stokes_drift, closure, v_immersed_bc,
                                                                          velocities, free_surface, tracers, buoyancy,
                                                                          closure_fields, hydrostatic_pressure, auxiliary_fields,
                                                                          vertical_coordinate, clock, forcing)
