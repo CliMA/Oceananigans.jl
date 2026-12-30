@@ -39,6 +39,11 @@ function non_uniform_conformal_mapping_coordinates(FT, Nξ, Nη, spacing)
             [FT(0.5 * (ηᵃᶠᵃ[j] + ηᵃᶠᵃ[j+1])) for j in 1:Nη])
 end
 
+include("optimized_elliptic_spacing.jl")
+
+panel_coordinates(ξ::AbstractVector, η::AbstractVector, i, j, xf, yf) = (ξ[i], η[j])
+panel_coordinates(ξ::AbstractMatrix, η::AbstractMatrix, i, j, xf, yf) = (ξ[i, 2j-yf], η[2i-xf, j])
+
 function Architectures.on_architecture(architecture, conformal_mapping::CubedSphereConformalMapping)
     return CubedSphereConformalMapping(
         conformal_mapping.rotation,
@@ -240,7 +245,7 @@ Keyword arguments
                                    conformal mapping. The default is `false`.
 
 - `spacing`: Specifies the spacing scheme for the non-uniform conformal mapping. Options are `GeometricSpacing()`
-             (default) or `ExponentialSpacing()`.
+             (default), `ExponentialSpacing()`, or `OptimizedEllipticSpacing()` (enables non-uniform mapping).
 
 - `provided_conformal_mapping`: The conformal mapping supplied by the user. Defaults to nothing.
 
@@ -306,7 +311,7 @@ function ConformalCubedSpherePanelGrid(architecture::AbstractArchitecture = CPU(
          on_architecture(CPU(), provided_conformal_mapping.ξᶜᵃᵃ),
          on_architecture(CPU(), provided_conformal_mapping.ηᵃᶜᵃ))
     else
-        if non_uniform_conformal_mapping
+        if non_uniform_conformal_mapping || spacing isa OptimizedEllipticSpacing
             non_uniform_conformal_mapping_coordinates(FT, Nξ, Nη, spacing)
         else
             (xnodes(ξη_grid, Face()),
@@ -316,8 +321,7 @@ function ConformalCubedSpherePanelGrid(architecture::AbstractArchitecture = CPU(
         end
     end
 
-    # Collected so that a uniform and a non-uniform mapping share one concrete
-    # `CubedSphereConformalMapping` type; these are never indexed inside a kernel.
+    # Materialize the reference coordinates on the host.
     ξᶠᵃᵃ, ηᵃᶠᵃ, ξᶜᵃᵃ, ηᵃᶜᵃ = map(coordinate -> collect(FT, coordinate), ξη_coordinates)
 
     ## The vertical coordinates and metrics can come out of the regular rectilinear grid!
@@ -342,8 +346,9 @@ function ConformalCubedSpherePanelGrid(architecture::AbstractArchitecture = CPU(
     φS = (φᶜᶜᵃ, φᶠᶜᵃ, φᶜᶠᵃ, φᶠᶠᵃ)
 
     for (ξ, η, λ, φ) in zip(ξS, ηS, λS, φS)
-        for j in 1:length(η), i in 1:length(ξ)
-            x, y, z = @inbounds conformal_cubed_sphere_mapping(ξ[i], η[j])
+        xf, yf = Base.size(λ, 1) == Nξ+1, Base.size(λ, 2) == Nη+1
+        for j in axes(λ, 2), i in axes(λ, 1)
+            x, y, z = conformal_cubed_sphere_mapping(panel_coordinates(ξ, η, i, j, xf, yf)...)
 
             if !isnothing(rotation)
                 x, y, z = rotation * [x, y, z]

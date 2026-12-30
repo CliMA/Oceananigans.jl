@@ -1,7 +1,7 @@
 module OrthogonalSphericalShellGrids
 
 # The only thing we need!
-export TripolarGrid, RotatedLatitudeLongitudeGrid, ConformalCubedSpherePanelGrid,
+export TripolarGrid, OptimizedEllipticSpacing, RotatedLatitudeLongitudeGrid, ConformalCubedSpherePanelGrid,
        ConformalConicGrid, ConformalConic,
        geographic_to_conformal_conic, conformal_conic_to_geographic, conformal_conic_scale_factor, conformal_conic_rotation_angle
 

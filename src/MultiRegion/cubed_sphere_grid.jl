@@ -9,7 +9,7 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
                                                                                   FixedSubstepNumber, ConnectedTopology
 using Oceananigans.MultiRegion: MultiRegionGrids, multiregion_split_explicit_halos, augmented_kernel_size,
                                 augmented_kernel_offsets
-using Oceananigans.OrthogonalSphericalShellGrids: ConformalCubedSpherePanelGrid, CubedSphereConformalMapping,
+using Oceananigans.OrthogonalSphericalShellGrids: ConformalCubedSpherePanelGrid, CubedSphereConformalMapping, OptimizedEllipticSpacing,
                                                   non_uniform_conformal_mapping_coordinates
 
 using CubedSphere: GeometricSpacing, conformal_cubed_sphere_mapping
@@ -59,6 +59,9 @@ The connectivity between the `ConformalCubedSphereGrid` panels is depicted below
     ∥    ↓     ∥    ↓     ∥
     +==========+==========+
 ```
+
+Pass `spacing = OptimizedEllipticSpacing()` to optimize cell widths on even square panels
+with at least eight cells per side and one region per panel. The default mapping is uniform.
 
 The North Pole of the sphere lies in the center of panel 3 (P3) and the South Pole in the center of panel 6 (P6).
 
@@ -215,6 +218,11 @@ function ConformalCubedSphereGrid(arch::AbstractArchitecture=CPU(),
         push!(region_ξ, (-1 + Lξᵢⱼ * (pᵢ - 1), -1 + Lξᵢⱼ * pᵢ))
         push!(region_η, (-1 + Lηᵢⱼ * (pⱼ - 1), -1 + Lηᵢⱼ * pⱼ))
         push!(region_rotation, connectivity.rotations[panel_index(r, partition)])
+    end
+
+    if spacing isa OptimizedEllipticSpacing
+        length(partition) == 6 || throw(ArgumentError("OptimizedEllipticSpacing requires one region per panel."))
+        non_uniform_conformal_mapping = true
     end
 
     # The optimization of the non-uniform coordinates depends only on the region size and
