@@ -2,16 +2,19 @@ using Oceananigans.BuoyancyFormulations: buoyancy_perturbationᶜᶜᶜ, ĝ_z
 using Oceananigans.Grids: c, f, rnode
 using Oceananigans.ImmersedBoundaries: GFBTIBG, PCBTIBG, top_height, bottom_cell, top_cell
 using Oceananigans.Operators: σⁿ
+using Oceananigans.StokesDrifts: vertical_stokes_forceᶜᶜᶜ
 
 #####
 ##### Hydrostatic pressure beneath an immersed top, integrated downward from the top
 #####
 
-update_hydrostatic_pressure!(pHY′, arch, ibg::GFBTIBG, buoyancy, tracers, top_pressure; parameters = horizontally_extended_surface_kernel_parameters(ibg)) =
-    launch!(arch, ibg, parameters, _update_immersed_top_hydrostatic_pressure!, pHY′, ibg, buoyancy, tracers, top_pressure)
+update_hydrostatic_pressure!(pHY′, arch, ibg::GFBTIBG, buoyancy, tracers, top_pressure, stokes_drift = nothing, velocities = nothing, time = nothing;
+                             parameters = horizontally_extended_surface_kernel_parameters(ibg)) =
+    launch!(arch, ibg, parameters, _update_immersed_top_hydrostatic_pressure!, pHY′, ibg, buoyancy, tracers, top_pressure, stokes_drift, velocities, time)
 
-update_hydrostatic_pressure!(pHY′, arch, ibg::PCBTIBG, buoyancy, tracers, top_pressure; parameters = horizontally_extended_surface_kernel_parameters(ibg)) =
-    launch!(arch, ibg, parameters, _update_immersed_top_hydrostatic_pressure!, pHY′, ibg, buoyancy, tracers, top_pressure)
+update_hydrostatic_pressure!(pHY′, arch, ibg::PCBTIBG, buoyancy, tracers, top_pressure, stokes_drift = nothing, velocities = nothing, time = nothing;
+                             parameters = horizontally_extended_surface_kernel_parameters(ibg)) =
+    launch!(arch, ibg, parameters, _update_immersed_top_hydrostatic_pressure!, pHY′, ibg, buoyancy, tracers, top_pressure, stokes_drift, velocities, time)
 
 update_hydrostatic_pressure!(::Nothing, arch, ::GFBTIBG, args...; kw...) = nothing
 update_hydrostatic_pressure!(::Nothing, arch, ::PCBTIBG, args...; kw...) = nothing
@@ -33,27 +36,31 @@ end
 @inline column_top_pressure(i, j, grid, ::Nothing) = zero(grid)
 @inline column_top_pressure(i, j, grid, top_pressure)  = @inbounds top_pressure[i, j, 1]
 
-@kernel function _update_immersed_top_hydrostatic_pressure!(pHY′, ibg, buoyancy, C, top_pressure)
+@kernel function _update_immersed_top_hydrostatic_pressure!(pHY′, ibg, buoyancy, C, top_pressure, stokes_drift, velocities, time)
     i, j = @index(Global, NTuple)
     kᵇ = bottom_cell(i, j, ibg.underlying_grid, ibg.immersed_boundary)
     kᵗ = top_cell(i, j, ibg.underlying_grid, ibg.immersed_boundary)
     kᵗ = ifelse(kᵇ > kᵗ, 0, kᵗ)
     rᵗ = top_height(i, j, ibg)
     Φ  = column_top_pressure(i, j, ibg, top_pressure)
-    integrate_immersed_top_hydrostatic_pressure!(pHY′, i, j, ibg, kᵗ, rᵗ, Φ, buoyancy, C)
+    integrate_immersed_top_hydrostatic_pressure!(pHY′, i, j, ibg, kᵗ, rᵗ, Φ, buoyancy, C, stokes_drift, velocities, time)
 end
 
-@inline integrate_immersed_top_hydrostatic_pressure!(pHY′, i, j, ibg, kᵗ, rᵗ, Φ, ::Nothing, C) = nothing
+@inline integrate_immersed_top_hydrostatic_pressure!(pHY′, i, j, ibg, kᵗ, rᵗ, Φ, ::Nothing, C, ::Nothing, U, time) = nothing
 
-@inline function integrate_immersed_top_hydrostatic_pressure!(pHY′, i, j, ibg, kᵗ, rᵗ, Φ, buoyancy, C)
+@inline vertical_buoyancyᶜᶜᶜ(i, j, k, ibg, ::Nothing, C) = zero(ibg)
+@inline vertical_buoyancyᶜᶜᶜ(i, j, k, ibg, buoyancy, C) = - ĝ_z(buoyancy) * buoyancy_perturbationᶜᶜᶜ(i, j, k, ibg, buoyancy.formulation, C)
+
+@inline function integrate_immersed_top_hydrostatic_pressure!(pHY′, i, j, ibg, kᵗ, rᵗ, Φ, buoyancy, C, stokes_drift, velocities, time)
     grid = ibg.underlying_grid
-    # ∂p/∂z = b, and the column stretches by σ on a moving grid
-    ĝ = - ĝ_z(buoyancy) * σⁿ(i, j, 1, ibg, c, c, c)
+    # ∂p/∂z = b + [(∇ × uˢ) × u]ᶻ + ∂t wˢ, and the column stretches by σ on a moving grid
+    ĝ = σⁿ(i, j, 1, ibg, c, c, c)
     pᶠ = zero(ĝ)
 
     for k in ibg.Nz : -1 : 1
         # The overlying solid, whose density is unknown, contributes only through `Φ`
-        bᵏ = ifelse(k > kᵗ, zero(ĝ), buoyancy_perturbationᶜᶜᶜ(i, j, k, ibg, buoyancy.formulation, C))
+        Fᵏ = vertical_buoyancyᶜᶜᶜ(i, j, k, ibg, buoyancy, C) + vertical_stokes_forceᶜᶜᶜ(i, j, k, ibg, stokes_drift, velocities, time)
+        bᵏ = ifelse(k > kᵗ, zero(ĝ), Fᵏ)
 
         zᶜ = rnode(i, j, k,     grid, c, c, c)
         z⁺ = rnode(i, j, k + 1, grid, c, c, f)

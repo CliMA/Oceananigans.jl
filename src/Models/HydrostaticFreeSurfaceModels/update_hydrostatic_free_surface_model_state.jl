@@ -73,7 +73,8 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
         w_params = vertical_velocity_kernel_parameters(grid, vertical_coordinate)
         update_vertical_velocities!(model.velocities, vertical_coordinate, grid, model, parameters=w_params)
         fill_vertical_velocity_halos!(model.velocities.w, grid, vertical_coordinate, model)
-        update_hydrostatic_pressure_with_stokes_drift!(model, arch, grid, parameters=p_params)
+        update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers, model.pressure.top_pressure,
+                                     model.stokes_drift, model.velocities, model.clock.time, parameters=p_params)
         compute_closure_fields!(model.closure_fields, model.closure, model, parameters=κ_params)
     end
 
