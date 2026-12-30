@@ -6,9 +6,8 @@ using Reactant: Reactant, ConcreteRArray, Sharding
 
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: CPU, ReactantState, ReshapedHostArray, child_architecture, on_architecture
-using Oceananigans.DistributedComputations: DistributedComputations, Distributed, OneDBuffer, TwoDBuffer, CornerBuffer
+using Oceananigans.DistributedComputations: DistributedComputations, Distributed
 using Oceananigans.Grids: LatitudeLongitudeGrid, topology
-using Oceananigans.OrthogonalSphericalShellGrids: TripolarXBuffer, TwoDZipperBuffer, ZipperCornerBuffer
 
 const ReactantKernelAbstractionsExt = Base.get_extension(
     Reactant, :ReactantKernelAbstractionsExt
@@ -122,20 +121,13 @@ end
 ##### MPI halo requests
 #####
 
-const ConcreteReactantBuffer = Union{OneDBuffer{<:AnyConcreteReactantArray},
-                                     TwoDBuffer{<:AnyConcreteReactantArray},
-                                     CornerBuffer{<:AnyConcreteReactantArray},
-                                     TripolarXBuffer{<:Any, <:AnyConcreteReactantArray},
-                                     TwoDZipperBuffer{<:Any, <:Any, <:Any, <:AnyConcreteReactantArray},
-                                     ZipperCornerBuffer{<:Any, <:Any, <:Any, <:AnyConcreteReactantArray}}
-
 struct ReactantRequests
     requests :: Vector{Any}
     host_receives :: Vector{Any} # only needed outside a trace - (device array, host array) pairs of receives
 end
 
-# MPI.UnsafeMultiRequest(2) is not supported in Reactant
-DistributedComputations.side_requests(::ConcreteReactantBuffer) = ReactantRequests([], [])
+# MPI.UnsafeMultiRequest is not supported in Reactant
+DistributedComputations.buffer_requests(::AnyConcreteReactantArray) = ReactantRequests([], [])
 
 # The generic methods submit! a HaloMessage to the progress-worker thread - not
 # supported on Reactant. Post the call directly on the calling thread instead.

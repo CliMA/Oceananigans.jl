@@ -408,12 +408,12 @@ function maybe_extend_halos(TX, TY, grid, substepping::FixedSubstepNumber; stage
     Nsubsteps = length(substepping.averaging_weights)
     step_halo = stages * Nsubsteps + 2
 
-    # Every rank shares the same halo, so it is capped at the smallest local size
+    # Every rank shares the same halo, so its extension is capped at the smallest local size, below it in y
     Nx = all_reduce(min, size(grid, 1), architecture(grid))
     Ny = all_reduce(min, size(grid, 2), architecture(grid))
 
     Hx = TX() isa ConnectedTopology ? min(max(step_halo, old_halos[1]), Nx) : old_halos[1]
-    Hy = TY() isa ConnectedTopology ? min(max(step_halo, old_halos[2]), Ny) : old_halos[2]
+    Hy = TY() isa ConnectedTopology ? max(old_halos[2], min(step_halo, Ny - 1)) : old_halos[2]
 
     new_halos = (Hx, Hy, old_halos[3])
 

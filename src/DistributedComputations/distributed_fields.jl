@@ -21,10 +21,9 @@ function Fields.Field(loc::Tuple{<:LX, <:LY, <:LZ}, grid::DistributedGrid, data,
     validate_boundary_conditions(loc, grid, global_bcs)
 
     arch = architecture(grid)
-    rank = arch.local_rank
-    local_bcs = inject_halo_communication_boundary_conditions(global_bcs, loc, rank, arch.connectivity, topology(grid))
+    local_bcs = inject_halo_communication_boundary_conditions(global_bcs, loc, arch.local_rank, arch.connectivity)
     local_bcs = FieldBoundaryConditions(indices, local_bcs) # window bcs if necessary
-    buffers = communication_buffers(grid, data, local_bcs)
+    buffers = communication_buffers(grid, data, local_bcs, loc, indices)
 
     return Field{LX, LY, LZ}(grid, data, local_bcs, indices, op, status, buffers)
 end
@@ -86,7 +85,7 @@ complete the halo passing of `field` among processors.
 """
 function synchronize_communication!(field::DistributedField)
     wait_for_messages!(field)
-    recv_from_buffers!(field.data, field.communication_buffers, field.grid)
+    recv_from_buffers!(field.data, field.communication_buffers.recv)
     return nothing
 end
 
