@@ -53,13 +53,14 @@ function validate_field_data(loc, data, grid, indices)
     return nothing
 end
 
-validate_boundary_condition_location(bc, ::Center, side) = nothing          # anything goes for centers
-validate_boundary_condition_location(::Nothing, ::Nothing, side) = nothing  # its nothing or nothing
-
 const ValidFaceBCS = Union{NFBC, Nothing, Missing, MCBC}
-validate_boundary_condition_location(::ValidFaceBCS, ::Face, side) = nothing  # only open, connected or nothing on faces
-validate_boundary_condition_location(bc, loc, side) = # everything else is wrong!
-    throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc)!"))
+
+validate_boundary_condition_location(bc, ::Center, side)            = nothing  # anything goes for centers
+validate_boundary_condition_location(::Nothing, ::Nothing, side)    = nothing  # its nothing or nothing
+validate_boundary_condition_location(::ValidFaceBCS, ::Face, side)  = nothing  # only open, connected or nothing on faces
+validate_boundary_condition_location(bc, loc, side)                 =  throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc)!")) # everything else is wrong!
+validate_boundary_condition_location(bc::Zipper, loc::Center, side) = side == :north ? nothing : throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc) (north only)!"))
+validate_boundary_condition_location(bc::Zipper, loc::Face, side)   = side == :north ? nothing : throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc) (north only)!"))
 
 validate_boundary_conditions(loc, grid, ::Missing) = nothing
 validate_boundary_conditions(loc, grid, ::Nothing) = nothing
@@ -85,13 +86,6 @@ function validate_boundary_conditions(loc, grid, bcs)
 
     return nothing
 end
-
-# Some special validation for a zipper boundary condition
-validate_boundary_condition_location(bc::Zipper, loc::Center, side) =
-    side == :north ? nothing : throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc) (north only)!"))
-
-validate_boundary_condition_location(bc::Zipper, loc::Face, side) =
-    side == :north ? nothing : throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc) (north only)!"))
 
 
 #####
@@ -556,13 +550,7 @@ const XYReducedField = Field{Nothing, Nothing, <:Any}
 
 const XYZReducedField = Field{Nothing, Nothing, Nothing}
 
-const ReducedField = Union{XReducedField,
-                           YReducedField,
-                           ZReducedField,
-                           YZReducedField,
-                           XZReducedField,
-                           XYReducedField,
-                           XYZReducedField}
+const ReducedField = Union{XReducedField, YReducedField, ZReducedField}
 
 @propagate_inbounds Base.getindex(r::XReducedField, i, j, k) = getindex(r.data, 1, j, k)
 @propagate_inbounds Base.getindex(r::YReducedField, i, j, k) = getindex(r.data, i, 1, k)
@@ -645,7 +633,7 @@ end
 # methods above read it there), or neither, in which case it is windowed to its plane on (`Face`) or
 # adjacent to (`Center`) the boundary.
 function BoundaryConditions.regularize_boundary_condition(condition::Field, grid, loc, dim, side, args...)
-    indices = condition.indices
+    indices = axes_indices(condition)
     tangential_dims = filter(!=(dim), (1, 2, 3))
 
     all(indices[d] isa Colon for d in tangential_dims) ||
@@ -671,7 +659,7 @@ boundary_plane(::Type{LeftBoundary},  condition, dim) = 1
 boundary_plane(::Type{RightBoundary}, condition, dim) = size(condition, dim)
 
 function window_to_boundary(condition, dim, side)
-    windowed = !(condition.indices[dim] isa Colon)
+    windowed = !(axes_indices(condition)[dim] isa Colon)
     reduced = location(condition)[dim] === Nothing
     (windowed || reduced) && return condition
     window = ntuple(d -> d == dim ? boundary_plane(side, condition, dim) : Colon(), 3)
@@ -694,23 +682,7 @@ end
 ##### Field reductions
 #####
 
-const XReducedAbstractField = AbstractField{Nothing}
-const YReducedAbstractField = AbstractField{<:Any, Nothing}
-const ZReducedAbstractField = AbstractField{<:Any, <:Any, Nothing}
-
-const YZReducedAbstractField = AbstractField{<:Any, Nothing, Nothing}
-const XZReducedAbstractField = AbstractField{Nothing, <:Any, Nothing}
-const XYReducedAbstractField = AbstractField{Nothing, Nothing, <:Any}
-
-const XYZReducedAbstractField = AbstractField{Nothing, Nothing, Nothing}
-
-const ReducedAbstractField = Union{XReducedAbstractField,
-                                   YReducedAbstractField,
-                                   ZReducedAbstractField,
-                                   YZReducedAbstractField,
-                                   XZReducedAbstractField,
-                                   XYReducedAbstractField,
-                                   XYZReducedAbstractField}
+const ReducedAbstractField = Union{XReducedAF, YReducedAF, ZReducedAF}
 
 """
 $(SIGNATURES)
@@ -794,14 +766,6 @@ function reduced_location(loc::Tuple{<:PossibleLocs, <:PossibleLocs, <:PossibleL
     else
         return Tuple(i ∈ dims ? nothing : loc[i] for i in 1:3)
     end
-end
-
-function reduced_dimension(loc)
-    dims = ()
-    for i in 1:3
-        loc[i] == Nothing ? dims = (dims..., i) : dims
-    end
-    return dims
 end
 
 get_neutral_mask(::AllReduction) = true
@@ -982,6 +946,9 @@ Base.findmin(c::AbstractField; kwargs...) = findmin(identity, c; kwargs...)
 Base.argmax(c::AbstractField; kwargs...) = last(findmax(c; kwargs...))
 Base.argmin(c::AbstractField; kwargs...) = last(findmin(c; kwargs...))
 
+divide_by_length!(r, L) = parent(r) ./= L
+divide_by_length!(r, L::Field) = parent(r) ./= parent(L)
+
 function Statistics._mean(f, c::AbstractField, ::Colon; condition = nothing, mask = 0)
     mask = convert_mask(mapped_eltype(f, c), mask)
     operator = condition_operand(f, c, condition, mask)
@@ -993,11 +960,7 @@ function Statistics._mean(f, c::AbstractField, dims; condition = nothing, mask =
     operand = condition_operand(f, c, condition, mask)
     r = sum(operand; dims)
     L = conditional_length(operand, dims)
-    if L isa Field
-        parent(r) ./= parent(L)
-    else
-        parent(r) ./= L
-    end
+    divide_by_length!(r, L)
     return r
 end
 
@@ -1007,13 +970,8 @@ Statistics.mean(c::AbstractField; condition = nothing, dims=:) = Statistics._mea
 function Statistics.mean!(f::Function, r::ReducedAbstractField, a::AbstractField; condition = nothing, mask = 0)
     mask = convert_mask(mapped_eltype(f, a), mask)
     sum!(f, r, a; condition, mask, init=true)
-    dims = reduced_dimension(location(r))
-    L = conditional_length(condition_operand(f, a, condition, mask), dims)
-    if L isa Field
-        parent(r) ./= parent(L)
-    else
-        parent(r) ./= L
-    end
+    L = conditional_length(condition_operand(f, a, condition, mask), reduced_dimensions(r))
+    divide_by_length!(r, L)
     return r
 end
 

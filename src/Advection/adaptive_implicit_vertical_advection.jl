@@ -31,10 +31,11 @@ const AVID = AdaptiveVerticallyImplicitDiscretization
     return ifelse(α > td.cfl, td.cfl / α, one(α))
 end
 
+# Average transport instead of velocity like in the implicit part
 @inline function explicit_velocity_scaleᶠᶜᶠ(i, j, k, grid, scheme, td::AVID, W)
     Δt = _unwrap_for_gpu(td.Δt)
     Δz⁻¹ = Δz⁻¹ᶠᶜᶠ(i, j, k, grid)
-    w  = symmetric_interpolate_xᶠᶜᶠ(i, j, k, grid, scheme, W)
+    w  = symmetric_interpolate_xᶠᶜᶠ(i, j, k, grid, scheme, Az_qᶜᶜᶠ, W) * Az⁻¹ᶠᶜᶠ(i, j, k, grid)
     α  = abs(w) * Δt * Δz⁻¹
     return ifelse(α > td.cfl, td.cfl / α, one(α))
 end
@@ -42,7 +43,7 @@ end
 @inline function explicit_velocity_scaleᶜᶠᶠ(i, j, k, grid, scheme, td::AVID, W)
     Δt = _unwrap_for_gpu(td.Δt)
     Δz⁻¹ = Δz⁻¹ᶜᶠᶠ(i, j, k, grid)
-    w  = symmetric_interpolate_yᶜᶠᶠ(i, j, k, grid, scheme, W)
+    w  = symmetric_interpolate_yᶜᶠᶠ(i, j, k, grid, scheme, Az_qᶜᶜᶠ, W) * Az⁻¹ᶜᶠᶠ(i, j, k, grid)
     α  = abs(w) * Δt * Δz⁻¹
     return ifelse(α > td.cfl, td.cfl / α, one(α))
 end
@@ -141,12 +142,13 @@ end
     return nothing
 end
 
-@inline update_tracer_bounds_preserving_limiter!(advection, model, ::Val{name}) where name =
-    update_bounds_preserving_limiter!(advection[name], model.grid, model.tracers[name])
+@inline update_tracer_bounds_preserving_limiter!(advection, model, val_name::Val{name}) where name =
+    update_bounds_preserving_limiters!(advection[name], model, val_name)
 
 @inline function update_advection!(scheme, model, tracer)
     update_adaptive_timestep!(scheme, model)
-    update_bounds_preserving_limiter!(scheme, model.grid, tracer)
+    update_bounds_preserving_limiter!(scheme, model, tracer)
+    update_flux_limiter!(scheme, model, tracer)
     return nothing
 end
 
@@ -156,9 +158,12 @@ update_adaptive_timestep!(scheme::FluxFormAdvection, model) = update_adaptive_ti
 
 @inline function update_adaptive_timestep!(scheme::AdaptiveImplicitVerticalAdvection, model)
     td = TimeSteppers.time_discretization(scheme)
-    td.Δt[] = adaptive_advection_timestep(model.timestepper, model.clock)
+    set_adaptive_timestep!(td.Δt, adaptive_advection_timestep(model.timestepper, model.clock))
     return nothing
 end
+
+# An architecture that keeps the step on a device decides how a new one replaces it
+@inline set_adaptive_timestep!(Δt, new_Δt) = Δt[] = new_Δt
 
 # Δτ of the *next* substep, so that wᵉ in Gⁿ matches the next wⁱ.
 @inline adaptive_advection_timestep(timestepper, clock) = clock.last_Δt

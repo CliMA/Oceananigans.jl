@@ -12,14 +12,15 @@ diffusive and viscous fluxes of `closure`. `order` is the order of the discrete 
 ##### For constant ν, the transpose term contributes ν ∂ᵢ(∂ⱼuⱼ) to the momentum tendency, which vanishes
 ##### identically for a velocity field that is divergence-free in the (second-order) discrete sense
 ##### enforced by the pressure solver. The viscous term is then the higher-order Laplacian ν ∇²uᵢ.
+##### Horizontal derivatives in the stresses are taken at constant r, consistent with the diffusive fluxes.
 #####
 
-@inline stress_ux(i, j, k, grid, order, u, v, w) = ∂xᵣᶜᶜᶜ(i, j, k, grid, order, u) + ∂x_u(i, j, k, grid, u)
-@inline stress_vx(i, j, k, grid, order, u, v, w) = ∂xᵣᶠᶠᶜ(i, j, k, grid, order, v) + ∂y_u(i, j, k, grid, u)
+@inline stress_ux(i, j, k, grid, order, u, v, w) = ∂xᵣᶜᶜᶜ(i, j, k, grid, order, u) + ∂xᵣᶜᶜᶜ(i, j, k, grid, u)
+@inline stress_vx(i, j, k, grid, order, u, v, w) = ∂xᵣᶠᶠᶜ(i, j, k, grid, order, v) + ∂yᵣᶠᶠᶜ(i, j, k, grid, u)
 @inline stress_wx(i, j, k, grid, order, u, v, w) = ∂xᵣᶠᶜᶠ(i, j, k, grid, order, w) + ∂z_u(i, j, k, grid, u)
-@inline stress_uy(i, j, k, grid, order, u, v, w) = ∂yᵣᶠᶠᶜ(i, j, k, grid, order, u) + ∂x_v(i, j, k, grid, v)
-@inline stress_vy(i, j, k, grid, order, u, v, w) = ∂yᵣᶜᶜᶜ(i, j, k, grid, order, v) + ∂y_v(i, j, k, grid, v)
+@inline stress_uy(i, j, k, grid, order, u, v, w) = ∂yᵣᶠᶠᶜ(i, j, k, grid, order, u) + ∂xᵣᶠᶠᶜ(i, j, k, grid, v)
+@inline stress_vy(i, j, k, grid, order, u, v, w) = ∂yᵣᶜᶜᶜ(i, j, k, grid, order, v) + ∂yᵣᶜᶜᶜ(i, j, k, grid, v)
 @inline stress_wy(i, j, k, grid, order, u, v, w) = ∂yᵣᶜᶠᶠ(i, j, k, grid, order, w) + ∂z_v(i, j, k, grid, v)
-@inline stress_uz(i, j, k, grid, order, u, v, w) =  ∂zᶠᶜᶠ(i, j, k, grid, order, u) + ∂x_w(i, j, k, grid, w)
-@inline stress_vz(i, j, k, grid, order, u, v, w) =  ∂zᶜᶠᶠ(i, j, k, grid, order, v) + ∂y_w(i, j, k, grid, w)
-@inline stress_wz(i, j, k, grid, order, u, v, w) =  ∂zᶜᶜᶜ(i, j, k, grid, order, w) + ∂z_w(i, j, k, grid, w)
+@inline stress_uz(i, j, k, grid, order, u, v, w) = ∂zᶠᶜᶠ(i, j, k, grid, order, u) + ∂xᵣᶠᶜᶠ(i, j, k, grid, w)
+@inline stress_vz(i, j, k, grid, order, u, v, w) = ∂zᶜᶠᶠ(i, j, k, grid, order, v) + ∂yᵣᶜᶠᶠ(i, j, k, grid, w)
+@inline stress_wz(i, j, k, grid, order, u, v, w) = ∂zᶜᶜᶜ(i, j, k, grid, order, w) + ∂z_w(i, j, k, grid, w)

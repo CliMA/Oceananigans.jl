@@ -12,7 +12,7 @@ include(joinpath(@__DIR__, "..", "setup", "reactant_test_utils.jl"))
     stretched_lat_lon_kw = (; size=(Nx, Ny, Nz), halo, longitude=stretched_longitude, latitude, z)
 
     for momentum_advection in (nothing, VectorInvariant(), WENOVectorInvariant())
-        hydrostatic_model_kw = (; momentum_advection, free_surface=ExplicitFreeSurface())
+        hydrostatic_model_kw = (; momentum_advection, free_surface=ExplicitFreeSurface(), timestepper=:QuasiAdamsBashforth2)
         rungekutta3_kw = merge(hydrostatic_model_kw, (; timestepper=:SplitRungeKutta3))
         name = string(nameof(typeof(momentum_advection)))
 

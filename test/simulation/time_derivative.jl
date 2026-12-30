@@ -177,8 +177,8 @@ function test_time_derivative_output(arch, writer_type, path)
     @test location(written) == (Center, Center, Center)
     @test all(Array(interior(written)) .< 0)
 
-    # Sliced for output, so the forwarded `parent` holds exactly the interior
-    @test Array(parent(written)) == Array(interior(written))
+    # The derivative keeps its halos, which are only sliced off when writing
+    @test size(parent(written)) == size(parent(model.tracers.c))
 
     saved = read_saved_output(writer_type, path)
     Nx, Ny, Nz = size(model.grid)

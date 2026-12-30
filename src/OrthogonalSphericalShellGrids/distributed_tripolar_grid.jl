@@ -2,6 +2,7 @@ using Oceananigans.BoundaryConditions: DCBC, DefaultBoundaryCondition, Distribut
 using Oceananigans.DistributedComputations:
     DistributedComputations,
     Distributed,
+    ReactantMPI,
     all_reduce,
     child_architecture,
     communication_buffers,
@@ -15,10 +16,8 @@ using Oceananigans.Grids: Bounded, Connected, DistributedFoldedTopology, FaceFol
                           PencilFoldedTopology, RightFaceFolded, SlabFoldedTopology, TwoSided, topology
 using Oceananigans.Utils: Utils, StaticStridesOffsetArray
 
-const DistributedTripolarGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} =
-    OrthogonalSphericalShellGrid{FT, TX, TY, TZ, CZ, <:Tripolar, CC, FC, CF, FF, <:Distributed{<:Union{CPU, GPU}}}
-
-const MPITripolarGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} = OrthogonalSphericalShellGrid{FT, TX, TY, TZ, CZ, <:Tripolar, CC, FC, CF, FF, <:Distributed{<:Union{CPU, GPU}}}
+const MPITripolarGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} =
+    OrthogonalSphericalShellGrid{FT, TX, TY, TZ, CZ, <:Tripolar, CC, FC, CF, FF, <:Union{Distributed{<:Union{CPU, GPU}}, ReactantMPI}}
 const MPITripolarGridOfSomeKind{TY} = Union{MPITripolarGrid{<:Any, <:Any, TY},
     ImmersedBoundaryGrid{<:Any, <:Any, TY, <:Any, <:MPITripolarGrid}}
 
@@ -135,7 +134,6 @@ function distribute_tripolar_grid(arch::Distributed, global_grid)
     ny = nylocal[ry]
     nx = nxlocal[rx]
 
-    z = on_architecture(arch, global_grid.z)
     radius = global_grid.radius
 
     # Fix corners halos passing in case workers[1] != 1
@@ -163,7 +161,10 @@ function distribute_tripolar_grid(arch::Distributed, global_grid)
         end
     end
 
-    FT   = eltype(global_grid)
+    FT      = eltype(global_grid)
+    z_faces = cpu_face_constructor_z(global_grid)
+    _, z    = generate_coordinate(FT, (LX, LY, Bounded), (nx, ny, Nz), (Hx, Hy, Hz), z_faces, :z, 3, CPU())
+
     grid = OrthogonalSphericalShellGrid{LX, LY, Bounded}(arch,
                                                          nx, ny, Nz,
                                                          Hx, Hy, Hz,
@@ -273,31 +274,9 @@ BoundaryConditions.regularize_boundary_condition(bc::BoundaryCondition, grid::Di
 
 # Only to solve the ambiguities (this method should never be used)
 BoundaryConditions.regularize_boundary_condition(bc::BoundaryConditions.RBC, grid::DistTRG, loc, dim, bound, prognostic_names, sign) = bc
-BoundaryConditions.regularize_boundary_condition(bc::BoundaryConditions.TRVBC, grid::DistTRG, loc, dim, bound, prognostic_names, sign) = bc
 
 # Non-fold distributed ranks: no specific 7-arg method — the generic `args...`-accepting
 # methods in BoundaryConditions (lines 244-254) take over and drop the extra `sign` arg.
-
-function BoundaryConditions.regularize_field_boundary_conditions(bcs::FieldBoundaryConditions,
-                                                                 grid::MPITripolarGridOfSomeKind,
-                                                                 field_name::Symbol,
-                                                                 prognostic_names=nothing)
-
-    loc  = assumed_field_location(field_name)
-    sign = field_name == :u || field_name == :v ||
-           field_name == :U || field_name == :V ? -1 : 1
-
-    west   = regularize_boundary_condition(bcs.west,   grid, loc, 1, LeftBoundary,  prognostic_names)
-    east   = regularize_boundary_condition(bcs.east,   grid, loc, 1, RightBoundary, prognostic_names)
-    south  = regularize_boundary_condition(bcs.south,  grid, loc, 2, LeftBoundary,  prognostic_names)
-    north  = regularize_boundary_condition(bcs.north,  grid, loc, 2, RightBoundary, prognostic_names, sign)
-    bottom = regularize_boundary_condition(bcs.bottom, grid, loc, 3, LeftBoundary,  prognostic_names)
-    top    = regularize_boundary_condition(bcs.top,    grid, loc, 3, RightBoundary, prognostic_names)
-
-    immersed = regularize_immersed_boundary_condition(bcs.immersed, grid, loc, field_name, prognostic_names)
-
-    return FieldBoundaryConditions(west, east, south, north, bottom, top, immersed)
-end
 
 #####
 ##### Dispatch on (y-topology, north_bc) to determine the north zipper BC.
@@ -333,7 +312,8 @@ with_north_bc(local_bcs, north_bc) = FieldBoundaryConditions(; west=local_bcs.we
                                                                south=local_bcs.south,
                                                                north=north_bc,
                                                                top=local_bcs.top,
-                                                               bottom=local_bcs.bottom)
+                                                               bottom=local_bcs.bottom,
+                                                               immersed=local_bcs.immersed)
 
 DistributedComputations.inject_halo_communication_boundary_conditions(::Nothing, loc, grid::MPITripolarGridOfSomeKind) = nothing
 DistributedComputations.inject_halo_communication_boundary_conditions(::Missing, loc, grid::MPITripolarGridOfSomeKind) = missing
@@ -353,6 +333,7 @@ function Fields.Field(loc::Tuple{<:LX, <:LY, <:LZ}, grid::MPITripolarGridOfSomeK
     validate_field_data(loc, data, grid, indices)
     validate_boundary_conditions(loc, grid, global_bcs)
     local_bcs = inject_halo_communication_boundary_conditions(global_bcs, loc, grid)
+    local_bcs = FieldBoundaryConditions(indices, local_bcs) # window bcs if necessary
     buffers = communication_buffers(grid, data, local_bcs, (LX(), LY(), LZ()))
     return Field{LX, LY, LZ}(grid, data, local_bcs, indices, op, status, buffers)
 end

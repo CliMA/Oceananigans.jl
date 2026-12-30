@@ -8,6 +8,7 @@ export
     architecture, child_architecture, on_architecture
 
 using Adapt: Adapt
+using Base: TwicePrecision
 using DocStringExtensions: TYPEDSIGNATURES # Architectures loads before Oceananigans.Utils.TYPEDSIGNATURES
 using KernelAbstractions: KernelAbstractions as KA
 using OffsetArrays: OffsetArrays, AbstractOffsetArray
@@ -79,9 +80,6 @@ architecture(::Type{Array}) = CPU()
 
 # Utils for sparse matrix manipulation
 @inline sparse_matrix_constructors(::CPU, A::SparseMatrixCSC) = (A.m, A.n, A.colptr, A.rowval, A.nzval)
-@inline sparse_matrix_constructors(::CPU, m::Number, n::Number, constr::Tuple) = (m, n, constr...)
-@inline sparse_matrix_constructors(::GPU, m::Number, n::Number, constr::Tuple) = (constr..., (m, n))
-@inline sparse_matrix(::CPU, constr::Tuple) = SparseMatrixCSC(constr...)
 
 """
 $(TYPEDSIGNATURES)
@@ -121,9 +119,7 @@ const ReshapedHostArray{T} = Base.ReshapedArray{T, <:Any, <:Union{Array{T}, SubA
 on_architecture(arch::AbstractSerialArchitecture, a::ReshapedHostArray{<:Union{Missing, Real}}) =
     reshape(on_architecture(arch, parent(a)), size(a))
 
-cpu_architecture(::CPU) = CPU()
-cpu_architecture(::GPU) = CPU()
-cpu_architecture(::ReactantState) = CPU()
+cpu_architecture(::AbstractSerialArchitecture) = CPU()
 
 Base.summary(::CPU) = "CPU"
 Base.summary(gpu::GPU) = "GPU{$(typeof(gpu.device))}"
@@ -143,6 +139,21 @@ unified_array(::GPU, a) = a
 #   * user functions: Adapt recurses into the captured variables of closures, which never terminates
 #     for closures that are self-referential through a `Core.Box`.
 @inline Adapt.adapt(::CPU, f::Function) = f
+
+"""
+    Float32Adaptor
+
+`Adapt` adaptor that converts `Float64` numbers and ranges to `Float32`.
+"""
+struct Float32Adaptor end
+
+Adapt.adapt_storage(::Float32Adaptor, x::Float64) = Float32(x)
+
+function Adapt.adapt_structure(::Float32Adaptor, r::StepRangeLen{Float64})
+    ref  = convert(TwicePrecision{Float32}, r.ref)
+    step = convert(TwicePrecision{Float32}, r.step)
+    return StepRangeLen{Float32}(ref, step, r.len, r.offset)
+end
 
 # Convert arguments to device-compatible types
 @inline convert_to_device(arch, args)  = args

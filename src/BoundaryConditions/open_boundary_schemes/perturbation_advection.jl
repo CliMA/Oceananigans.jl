@@ -128,8 +128,6 @@ Adapt.adapt_structure(to, pe::PerturbationAdvection) =
 radiation_storage(pe::PerturbationAdvection, buffer) =
     PerturbationAdvection(pe.inflow_timescale, pe.outflow_timescale, pe.gravity_wave_speed, pe.density, pe.target_transport, buffer())
 
-Base.summary(::PerturbationAdvection{FT}) where FT = "PerturbationAdvection{$FT}"
-
 function Base.show(io::IO, pe::PerturbationAdvection)
     print(io, summary(pe), '\n')
     print(io, "├── inflow_timescale: ", prettysummary(pe.inflow_timescale), '\n')
