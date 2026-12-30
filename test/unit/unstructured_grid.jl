@@ -1,6 +1,6 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
-using Oceananigans.Grids: ξnode, ηnode, surface_kernel_parameters
+using Oceananigans.Grids: ξnode, ηnode, surface_kernel_parameters, same_horizontal_cells
 
 @kernel function store_cell_centers!(λ, φ, grid)
     i, j = @index(Global, NTuple)
@@ -26,6 +26,16 @@ end
     launch!(arch, grid, surface_kernel_parameters(grid), store_cell_centers!, λ, φ, grid)
     @test Array(interior(λ, :, 1, 1)) == longitudes
     @test Array(interior(φ, :, 1, 1)) == latitudes
+
+    @test same_horizontal_cells(grid, grid)
+    @test Array(interior(Field(Integral(field, dims=(1, 2))))) ≈ fill(sum(areas .^ 2), 1, 1, 1)
+
+    source_grid = LatitudeLongitudeGrid(arch, size=(8, 4), longitude=(0, 40), latitude=(-10, 10), topology=(Bounded, Bounded, Flat))
+    source = Field{Center, Center, Nothing}(source_grid)
+    set!(source, (λ, φ) -> λ + φ)
+    target = Field{Center, Center, Nothing}(grid)
+    interpolate!(target, source)
+    @test Array(interior(target, :, 1, 1)) ≈ longitudes .+ latitudes
 
     grid = UnstructuredGrid(arch, longitudes, latitudes, areas, polygons; z = (-1, 0), size = 4)
     @test summary(grid) == "3-cell × 4-level UnstructuredGrid{Float64} on $(summary(arch))"

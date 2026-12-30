@@ -71,6 +71,21 @@ end
 @inline ξnode(i, j, k, grid::UnstructuredGrid, ℓx, ℓy, ℓz) = @inbounds grid.λ[i]
 @inline ηnode(i, j, k, grid::UnstructuredGrid, ℓx, ℓy, ℓz) = @inbounds grid.φ[i]
 
+function nodes(grid::UnstructuredGrid, ℓx, ℓy, ℓz; reshape=false, with_halos=false, indices=(Colon(), Colon(), Colon()))
+    λ = view(grid.λ, indices[1])
+    φ = view(grid.φ, indices[1])
+    z = znodes(grid, ℓx, ℓy, ℓz; with_halos, indices = indices[3])
+
+    if reshape
+        Nz = isnothing(z) ? 1 : length(z)
+        λ = Base.reshape(λ, length(λ), 1, 1)
+        φ = Base.reshape(φ, length(φ), 1, 1)
+        z = isnothing(z) ? zeros(1, 1, 1) : Base.reshape(z, 1, 1, Nz)
+    end
+
+    return (λ, φ, z)
+end
+
 surface_kernel_parameters(grid::UnstructuredGrid) = KernelParameters(1:grid.Nx, 1:1)
 
 Base.summary(grid::UnstructuredGrid) = string(grid.Nx, "-cell UnstructuredGrid{", eltype(grid), "} on ", summary(architecture(grid)))
