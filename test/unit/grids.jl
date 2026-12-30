@@ -1344,6 +1344,24 @@ end
             @test_throws ArgumentError RotatedLatitudeLongitudeGrid(north_pole=(0, -1); test_kw...)
         end
 
+        @testset "Angular spacings on an OrthogonalSphericalShellGrid" begin
+            # With its pole at the geographic north pole, the grid has constant angular spacings
+            grid = RotatedLatitudeLongitudeGrid(size=(6, 5, 1), longitude=(0, 60), latitude=(-20, 30), z=(0, 1),
+                                                north_pole=(0, 90), topology=(Bounded, Bounded, Bounded))
+
+            for ℓx in (Center(), Face()), ℓy in (Center(), Face())
+                @test λspacings(grid, ℓx, ℓy, Center())[3, 3, 1] ≈ 10
+                @test φspacings(grid, ℓx, ℓy, Center())[3, 3, 1] ≈ 10
+            end
+        end
+
+        @testset "Flat directions on an OrthogonalSphericalShellGrid have no halo" begin
+            grid = OrthogonalSphericalShellGrid(size=(4, 4, 1), z=(0, 1), halo=(2, 2, 2),
+                                                topology=(Bounded, Bounded, Flat))
+            @test halo_size(grid) == (2, 2, 0)
+            @test axes(CenterField(grid).data) == (-1:6, -1:6, 1:1)
+        end
+
         for arch in archs
             for FT in float_types
                 z = (0, 1)

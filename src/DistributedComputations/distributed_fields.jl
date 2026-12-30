@@ -13,7 +13,6 @@ using Oceananigans.ImmersedBoundaries: NotImmersed
 using Oceananigans.Solvers: reduce_partial_sums!
 
 const DistributedField         = Field{<:Any, <:Any, <:Any, <:Any, <:DistributedGrid}
-const DistributedFieldTuple    = NamedTuple{S, <:NTuple{N, DistributedField}} where {S, N}
 const DistributedAbstractField = AbstractField{<:Any, <:Any, <:Any, <:DistributedGrid}
 
 function Fields.Field(loc::Tuple{<:LX, <:LY, <:LZ}, grid::DistributedGrid, data, global_bcs, indices::Tuple, op, status) where {LX, LY, LZ}
@@ -124,17 +123,7 @@ end
 
 Return the partitioned dimensions of a distributed field or architecture.
 """
-function partition_dimensions(arch::Distributed)
-    R = ranks(arch)
-    dims = []
-    for r in eachindex(R)
-        if R[r] > 1
-            push!(dims, r)
-        end
-    end
-    return tuple(dims...)
-end
-
+partition_dimensions(arch::Distributed) = Tuple(findall(>(1), ranks(arch)))
 partition_dimensions(f::DistributedField) = partition_dimensions(architecture(f))
 
 function maybe_all_reduce!(op, f::ReducedAbstractField)
@@ -144,7 +133,7 @@ function maybe_all_reduce!(op, f::ReducedAbstractField)
 
     sync_device!(arch)
 
-    if any([dim ∈ partition_dims for dim in reduced_dims])
+    if any(in(partition_dims), reduced_dims)
         all_reduce_along!(op, parent(f), arch, reduced_dims)
     end
 
@@ -289,33 +278,10 @@ function Fields.dot!(r, u::DistributedAbstractField, v::DistributedAbstractField
     return r
 end
 
-@inline function _mean(f, c::DistributedAbstractField, ::Colon; condition=nothing, mask=0)
-    operand = condition_operand(f, c, condition, mask)
-
-    global_sum = sum(operand)
-    global_length = conditional_length(operand)
-
-    return global_sum / global_length
-end
-
-@inline function _mean(f, c::DistributedAbstractField, dims; condition=nothing, mask=0)
-    operand = condition_operand(f, c, condition, mask)
-    r = sum(operand; dims)
-    L = conditional_length(operand, dims)
-
-    if L isa Field
-        parent(r) ./= parent(L)
-    else
-        parent(r) ./= L
-    end
-
-    return r
-end
-
 @inline Statistics.mean(f::Function, c::DistributedAbstractField; condition=nothing, dims=:) =
-    _mean(f, c, dims; condition)
+    Statistics._mean(f, c, dims; condition)
 
 @inline Statistics.mean(f::Function, c::DistributedAbstractField, dims; condition=nothing, mask=0) =
-    _mean(f, c, dims; condition, mask)
+    Statistics._mean(f, c, dims; condition, mask)
 
-@inline Statistics.mean(c::DistributedAbstractField; condition=nothing, dims=:) = _mean(identity, c, dims; condition)
+@inline Statistics.mean(c::DistributedAbstractField; condition=nothing, dims=:) = Statistics._mean(identity, c, dims; condition)

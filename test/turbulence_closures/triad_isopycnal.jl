@@ -46,6 +46,7 @@ function tracer_operator_matrix(closure, arch; nx=8, nz=6, Δt=1.0, binit=slopin
                            topology=(Bounded, Flat, Bounded))
 
     model = HydrostaticFreeSurfaceModel(grid; closure,
+                                        timestepper = :QuasiAdamsBashforth2,
                                         velocities = PrescribedVelocityFields(),
                                         buoyancy = BuoyancyTracer(),
                                         tracers = (:b, :c),

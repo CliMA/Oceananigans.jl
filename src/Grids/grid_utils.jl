@@ -637,7 +637,7 @@ end
 $(TYPEDSIGNATURES)
 
 Return kernel parameters for computing 2D variables in the interior plus one extra cell in the horizontal directions
-(indices `0:Nx+1` and `0:Ny+1`).
+(indices `0:Nx+1` and `0:Ny+1`, or `1:Nx` and `1:Ny` in `Flat` directions).
 """
 @inline function horizontally_extended_surface_kernel_parameters(grid)
     Wx, Wy, _ = worksize(grid)

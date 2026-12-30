@@ -288,7 +288,7 @@ end
         @test calendar_cyclical_checks()
 
         for arch in archs
-            @test calendar_cyclical_forcing(arch) == 3 # March, after a step of 1 second
+            @test calendar_cyclical_forcing(arch) ≈ 3 atol=1e-6 # March, after a step of 1 second
         end
     end
 

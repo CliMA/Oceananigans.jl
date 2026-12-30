@@ -5,7 +5,6 @@ using Oceananigans.Grids: RectilinearGrid, LatitudeLongitudeGrid, metrics_precom
                           minimum_xspacing, minimum_yspacing, minimum_zspacing
 using Oceananigans.ImmersedBoundaries: GridFittedBottom, PartialCellBottom, GridFittedBoundary,
                                        height_field, set_bottom_height!
-using Oceananigans.Models: PrescribedVelocityFields
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: SplitExplicitFreeSurfaces,
                                                                                   SplitExplicitFreeSurface,
@@ -296,10 +295,6 @@ Base.size(mrg::MultiRegionGrids, loc::Tuple, indices::MultiRegionObject) =
 #### Should be used only in combination with an @apply_regionally
 ####
 
-grids(mrg::MultiRegionGrid) = mrg.region_grids
-
-getmultiproperty(mrg::MultiRegionGrid, x::Symbol) = construct_regionally(Base.getproperty, grids(mrg), x)
-
 const MRG = MultiRegionGrid
 
 @inline Base.getproperty(mrg::MRG, property::Symbol)                 = get_multi_property(mrg, Val(property))
@@ -347,5 +342,3 @@ function SplitExplicitFreeSurfaces.materialize_kernel_parameters(TX, TY, grid, p
 
     return KernelParameters(kernel_size, kernel_offsets)
 end
-
-materialize_free_surface(::SplitExplicitFreeSurface, ::PrescribedVelocityFields, ::MultiRegionGrids, bcs) = nothing
