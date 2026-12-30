@@ -69,6 +69,21 @@ function time_step_with_windowed_time_average(model)
     return all(wta(model) .== parent(model.velocities.u))
 end
 
+function test_windowed_time_average_callback(arch)
+    grid = RectilinearGrid(arch, size=(1, 1, 1), extent=(1, 1, 1))
+    model = NonhydrostaticModel(grid; tracers=:c, forcing=(; c=Returns(1)))
+    wta = WindowedTimeAverage(model.tracers.c, model; schedule=AveragedTimeInterval(4, window=2))
+
+    simulation = Simulation(model; Δt=1, stop_time=4, verbose=false)
+    simulation.callbacks[:average] = Callback(wta)
+    run!(simulation)
+
+    # c = t, averaged over the time steps that end at t = 3 and t = 4
+    @test all(Array(wta.result) .≈ 3.5)
+
+    return nothing
+end
+
 #####
 ##### Dependency adding tests
 #####
@@ -310,6 +325,7 @@ end
         @testset "WindowedTimeAverage [$(typeof(arch))]" begin
             run_instantiate_windowed_time_average_tests(model)
             @test time_step_with_windowed_time_average(model)
+            test_windowed_time_average_callback(arch)
             @test_throws ArgumentError AveragedTimeInterval(1.0, window=1.1)
         end
     end

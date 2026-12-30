@@ -41,6 +41,11 @@ tripolar_reconstructed_grid_script(fold_topology, pivot) = """
         # A caller that assembles its own global grid must get the slice the constructor would build.
         @test distribute_tripolar_grid(arch, global_grid) == local_grid
 
+        # Like the serial constructor, the distributed one follows the default float type
+        Oceananigans.defaults.FloatType = Float32
+        @test eltype(TripolarGrid(arch; size = (12, 20, 1), z = (-1000, 0), halo = (2, 2, 2), fold_topology = $fold_topology, pivot = $pivot)) == Float32
+        Oceananigans.defaults.FloatType = Float64
+
         nx, ny, _ = size(local_grid)
         rx, ry, _ = arch.local_index .- 1
 
@@ -195,6 +200,39 @@ tripolar_metric_halo_script(fold_topology, pivot, partition) = """
     run_mpi_script(tripolar_metric_halo_script(fold_topology, pivot, "Partition(1, Sizes(7, 6, 7))"), 3)
 end
 
+# The fold rank replaces its north boundary condition with the zipper; it must keep every other boundary condition,
+# the immersed one included (an immersed bottom drag, say), as the other ranks do.
+tripolar_immersed_boundary_condition_script(fold_topology, pivot, Rx, Ry) = """
+    using MPI
+    MPI.Init(threadlevel=:multiple)
+    using Test
+
+    include($(repr(distributed_tests_utils)))
+
+    using Oceananigans.ImmersedBoundaries: ImmersedBoundaryCondition
+
+    arch = Distributed(CPU(), partition = Partition($Rx, $Ry))
+    underlying_grid = TripolarGrid(arch; size = (40, 40, 4), z = (-1000, 0), halo = (5, 5, 5),
+                                   fold_topology = $fold_topology, pivot = $pivot)
+    grid = analytical_immersed_tripolar_grid(underlying_grid)
+
+    @inline immersed_drag(i, j, k, grid, clock, fields, μ) = @inbounds - μ * fields.u[i, j, k]
+    immersed = ImmersedBoundaryCondition(bottom = FluxBoundaryCondition(immersed_drag; discrete_form = true, parameters = 0.003))
+    boundary_conditions = (u = FieldBoundaryConditions(; immersed), v = FieldBoundaryConditions(; immersed))
+
+    model = HydrostaticFreeSurfaceModel(grid; boundary_conditions, free_surface = ExplicitFreeSurface(),
+                                        momentum_advection = nothing, tracer_advection = nothing)
+
+    @test model.velocities.u.boundary_conditions.immersed isa ImmersedBoundaryCondition
+    @test model.velocities.v.boundary_conditions.immersed isa ImmersedBoundaryCondition
+    @test model.velocities.u.boundary_conditions.immersed.bottom.condition.func === immersed_drag
+"""
+
+@testset "Test distributed TripolarGrid immersed boundary conditions $fold_topology..." for (fold_topology, pivot) in fold_topologies
+    run_mpi_script(tripolar_immersed_boundary_condition_script(fold_topology, pivot, 1, 4), 4)
+    run_mpi_script(tripolar_immersed_boundary_condition_script(fold_topology, pivot, 2, 2), 4)
+end
+
 # Every rank must rebuild the immersed boundary when moving the grid to the CPU (as `set!(field, func)` does
 # on GPUs), otherwise the halo exchange of the bottom height never completes on the ranks that do.
 tripolar_immersed_on_architecture_script(fold_topology, pivot) = """
@@ -224,6 +262,28 @@ tripolar_immersed_on_architecture_script(fold_topology, pivot) = """
 
 @testset "Test distributed immersed TripolarGrid on_architecture $fold_topology..." for (fold_topology, pivot) in fold_topologies
     run_mpi_script(tripolar_immersed_on_architecture_script(fold_topology, pivot), 4)
+end
+
+tripolar_windowed_field_script(fold_topology, pivot, Rx, Ry) = """
+    using MPI
+    MPI.Init(threadlevel=:multiple)
+    using Test
+
+    include($(repr(distributed_tests_utils)))
+
+    arch = Distributed(CPU(), partition=Partition($Rx, $Ry))
+    grid = TripolarGrid(arch; size = (12, 20, 1), z = (-1000, 0), halo = (2, 2, 2), fold_topology = $fold_topology, pivot = $pivot)
+
+    c = CenterField(grid)
+    set!(c, (λ, φ, z) -> λ + φ)
+
+    windowed_field = Field(2c; indices = (1:3, 1:3, :))
+    @test interior(windowed_field) == 2 .* view(interior(c), 1:3, 1:3, :)
+"""
+
+@testset "Test windowed fields on a distributed TripolarGrid $fold_topology..." for (fold_topology, pivot) in fold_topologies
+    run_mpi_script(tripolar_windowed_field_script(fold_topology, pivot, 1, 4), 4)
+    run_mpi_script(tripolar_windowed_field_script(fold_topology, pivot, 2, 2), 4)
 end
 
 # Every rank must create the same fields in a reduction, also the rank of the fold, otherwise the next halo
@@ -480,5 +540,77 @@ run_active_cells_map_distributed_grid(fold_topology, pivot, Rx, Ry) = """
         @test all(vs .≈ vp)
         @test all(cs .≈ cp)
         @test all(ηs .≈ ηp)
+    end
+end
+
+tripolar_output_writer_script(fold_topology, pivot) = """
+    using MPI
+    MPI.Init(threadlevel=:multiple)
+
+    include($(repr(distributed_tests_utils)))
+    using NCDatasets
+    using Zarr
+
+    # An error on one rank must stop the others, which otherwise wait for it forever
+    try
+        arch = Distributed(CPU(), partition = Partition(2, 2))
+        grid = TripolarGrid(arch; size = (20, 20, 2), z = (-1000, 0), halo = (4, 4, 4), fold_topology = $fold_topology, pivot = $pivot)
+        model = HydrostaticFreeSurfaceModel(grid; tracers = :c, buoyancy = nothing, free_surface = ExplicitFreeSurface())
+        set!(model, c = (λ, φ, z) -> cosd(φ) * (2 + cosd(λ)))
+
+        c = model.tracers.c
+        u, v, w = model.velocities
+        surface_c² = Field(c * c; indices = (:, :, 2))
+        c² = Field(c * c)
+        full_depth_outputs = (; c, c², ζ = ∂x(v) - ∂y(u), mean_c = Average(c, dims = 3))
+        outputs = (; surface_c², full_depth_outputs...)
+
+        # `NetCDFWriter` does not add the rank to the filename, see #6826
+        netcdf_filename = "tripolar_output_rank\$(arch.local_rank).nc"
+
+        kw = (; schedule = IterationInterval(1), with_halos = false, overwrite_files = true)
+        jld2_writer = JLD2Writer(model, outputs; filename = "tripolar_output.jld2", array_type = Array{Float64}, kw...)
+        averaged_writer = JLD2Writer(model, outputs; filename = "averaged_tripolar_output.jld2", kw...,
+                                     schedule = AveragedTimeInterval(2.0, window = 1.0))
+
+        netcdf_writer = NetCDFWriter(model, full_depth_outputs; filename = netcdf_filename, array_type = Array{Float64}, kw...)
+
+        for writer in (jld2_writer, averaged_writer, netcdf_writer,
+                       ZarrWriter(model, outputs; filename = "tripolar_output.zarr", array_type = Array{Float64}, kw...))
+            Oceananigans.write_output!(writer, model)
+        end
+
+        compute!(surface_c²)
+        compute!(c²)
+
+        jldopen(jld2_writer.filepath) do file
+            @test file["timeseries/c/0"] == interior(c)
+            @test file["timeseries/surface_c²/0"] == interior(surface_c²)
+        end
+
+        NCDataset(netcdf_writer.filepath) do ds
+            @test ds["c²"][:, :, :, 1] == interior(c²)
+        end
+
+        # Every rank writes its part of the global array in a Zarr store
+        i, j, _ = arch.local_index
+        nx, ny, _ = size(grid)
+        global_c = Zarr.zopen("tripolar_output.zarr")["c"][:, :, :, 1]
+        @test global_c[(i-1)*nx+1:i*nx, (j-1)*ny+1:j*ny, :] == interior(c)
+    catch err
+        showerror(stderr, err, catch_backtrace())
+        MPI.Abort(MPI.COMM_WORLD, 1)
+    end
+
+    MPI.Barrier(MPI.COMM_WORLD)
+    MPI.Finalize()
+"""
+
+# Computing an output fills its halos, so halos can only be sliced off after computing. See #5502.
+@testset "Test output writers without halos on a distributed TripolarGrid $fold_topology $pivot..." for (fold_topology, pivot) in fold_topologies
+    mktempdir() do dir
+        cd(dir) do
+            @test (run_mpi_script(tripolar_output_writer_script(fold_topology, pivot), 4); true)
+        end
     end
 end

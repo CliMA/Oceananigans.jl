@@ -20,12 +20,12 @@ using Printf: @sprintf
 using OrderedCollections: OrderedDict
 using Statistics: mean
 
-using Oceananigans: Oceananigans, prettytime, pretty_filesize, AbstractModel, initialize!
+using Oceananigans: Oceananigans, prettytime, pretty_filesize, AbstractModel, initialize!, instantiated_location
 using Oceananigans.AbstractOperations: AbstractOperation
 using Oceananigans.Architectures: Architectures, CPU, GPU, architecture, child_architecture, on_architecture
 using Oceananigans.Fields: Fields, AbstractField, Field, data, interior, set!, Reduction, location, indices
 using Oceananigans.Grids:
-    Center, Face, TwoSided, grid, nodes, constructor_arguments,
+    Center, Face, TwoSided, grid, topology, nodes, λnodes, φnodes, rnodes, constructor_arguments,
     generate_coordinate, validate_topology, AbstractVerticalCoordinate, OrthogonalSphericalShellGrid
 using Oceananigans.OrthogonalSphericalShellGrids:
     TripolarGrid, RotatedLatitudeLongitudeGrid,
@@ -64,10 +64,14 @@ using Oceananigans.OutputWriters:
     NoFileSplitting,
     update_file_splitting_schedule!,
     construct_output,
+    written_output,
+    slice_fetched_output,
     output_names,
     time_average_outputs,
     has_initial_output,
     output_time,
+    write_to_disk!,
+    with_architecture_suffix,
     fetch_output,
     convert_output,
     fetch_and_convert_output,
@@ -79,17 +83,16 @@ using Oceananigans.OutputWriters:
     field_dimensions,
     field_auxiliary_coordinates,
     squeeze_reduced_dimensions,
+    restrict_to_interior,
     inflate_reduced_dimensions,
     materialize_serialized_output,
+    materialize_grid_arguments,
     serialize_vertical_coordinate,
     construct_ossg_halo_padded_array,
     halo_fill_2d_metric
 using Oceananigans.Utils:
     materialize_schedule, versioninfo_with_gpu, oceananigans_versioninfo, prettykeys,
     time_difference_in_seconds
-
-const c = Center()
-const f = Face()
 
 #####
 ##### Include scripts

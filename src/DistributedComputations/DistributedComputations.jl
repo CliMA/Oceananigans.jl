@@ -17,7 +17,7 @@ using Statistics: Statistics
 
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: Architectures, AbstractArchitecture, AbstractSerialArchitecture, CPU,
-                                  GPU, ndevices
+                                  GPU, ReactantState, ndevices
 using Oceananigans.BoundaryConditions: BoundaryConditions
 using Oceananigans.Fields: Fields, AbstractField, CenterField, data, field
 using Oceananigans.Grids: Grids, BoundaryTopology, Bounded, Center, CenterFoldConnected, CenterFolded, Closed,
@@ -65,13 +65,9 @@ Solvers.fft_poisson_solver(local_grid::DistributedRectilinearGrid, global_grid::
     DistributedFourierTridiagonalPoissonSolver(global_grid, local_grid)
 
 # But we need to define the precondition! methods here
-function Solvers.precondition!(p, preconditioner::DistributedFFTBasedPoissonSolver, r, args...)
-    compute_preconditioner_rhs!(preconditioner, r)
-    solve!(p, preconditioner)
-    return p
-end
+const DistributedPoissonSolver = Union{DistributedFFTBasedPoissonSolver, DistributedFourierTridiagonalPoissonSolver}
 
-function Solvers.precondition!(p, preconditioner::DistributedFourierTridiagonalPoissonSolver, r, args...)
+function Solvers.precondition!(p, preconditioner::DistributedPoissonSolver, r, args...)
     compute_preconditioner_rhs!(preconditioner, r)
     solve!(p, preconditioner)
     return p

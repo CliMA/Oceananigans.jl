@@ -1,4 +1,4 @@
-using Oceananigans.Advection: U_dot_∇u, U_dot_∇u_hydrostatic_metric, U_dot_∇v, U_dot_∇v_hydrostatic_metric, div_Uc
+using Oceananigans.Advection: Advection, U_dot_∇u, U_dot_∇u_hydrostatic_metric, U_dot_∇v, U_dot_∇v_hydrostatic_metric, div_Uc
 using Oceananigans.Biogeochemistry: biogeochemical_drift_velocity,
                                     biogeochemical_transition,
                                     include_biogeochemistry_transitions
@@ -42,12 +42,12 @@ implicitly during time-stepping.
     # Note: For mutable grids (z-star), the chain-rule correction for grid slope
     # is automatically included in ∂xᶠᶜᶜ, so no explicit grid_slope_contribution is needed.
     return ( - U_dot_∇u(i, j, k, grid, advection, velocities)
-             - U_dot_∇u_hydrostatic_metric(i, j, k, grid, advection, velocities, velocities)
-             - explicit_barotropic_pressure_x_gradient(i, j, k, grid, free_surface)
              - x_f_cross_U(i, j, k, grid, coriolis, velocities)
-             - ∂xᶠᶜᶜ(i, j, k, grid, hydrostatic_pressure_anomaly)
+             - U_dot_∇u_hydrostatic_metric(i, j, k, grid, advection, velocities, velocities)
              - ∂ⱼ_τ₁ⱼ(i, j, k, grid, closure, closure_fields, clock, model_fields, buoyancy)
              - immersed_∂ⱼ_τ₁ⱼ(i, j, k, grid, velocities, u_immersed_bc, closure, closure_fields, clock, model_fields)
+             - explicit_barotropic_pressure_x_gradient(i, j, k, grid, free_surface)
+             - ∂xᶠᶜᶜ(i, j, k, grid, hydrostatic_pressure_anomaly)
              + forcing(i, j, k, grid, clock, model_fields))
 end
 
@@ -85,12 +85,12 @@ implicitly during time-stepping.
     # Note: For mutable grids (z-star), the chain-rule correction for grid slope
     # is automatically included in ∂yᶜᶠᶜ, so no explicit grid_slope_contribution is needed.
     return ( - U_dot_∇v(i, j, k, grid, advection, velocities)
-             - U_dot_∇v_hydrostatic_metric(i, j, k, grid, advection, velocities, velocities)
-             - explicit_barotropic_pressure_y_gradient(i, j, k, grid, free_surface)
              - y_f_cross_U(i, j, k, grid, coriolis, velocities)
-             - ∂yᶜᶠᶜ(i, j, k, grid, hydrostatic_pressure_anomaly)
+             - U_dot_∇v_hydrostatic_metric(i, j, k, grid, advection, velocities, velocities)
              - ∂ⱼ_τ₂ⱼ(i, j, k, grid, closure, closure_fields, clock, model_fields, buoyancy)
              - immersed_∂ⱼ_τ₂ⱼ(i, j, k, grid, velocities, v_immersed_bc, closure, closure_fields, clock, model_fields)
+             - explicit_barotropic_pressure_y_gradient(i, j, k, grid, free_surface)
+             - ∂yᶜᶠᶜ(i, j, k, grid, hydrostatic_pressure_anomaly)
              + forcing(i, j, k, grid, clock, model_fields))
 end
 
@@ -106,6 +106,8 @@ biogeochemical drift velocity, the closure's auxiliary velocity and any advectiv
     total_velocities = sum_of_velocities(velocities, biogeochemical_velocities, closure_velocities)
     return with_advective_forcing(forcing, total_velocities)
 end
+
+Advection.tracer_transport_velocities(model::HydrostaticFreeSurfaceModel, val_tracer_name::Val) = tracer_advecting_velocities(model, val_tracer_name)
 
 """
 Return the tendency for a tracer field with index `tracer_index`

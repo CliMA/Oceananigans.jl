@@ -88,6 +88,10 @@ end
 # so the halo is capped at the smallest local size and refilled during the substepping. `Δt = 0.05` gives a
 # barotropic Courant number large enough for a stale halo to reach the interior.
 
+# Velocities that vanish by symmetry hold only round-off, so differences are compared with the largest value.
+
+maximum_magnitude(a) = maximum(abs, a)
+
 @testset "Distributed SplitExplicitFreeSurface with more substeps than local cells" begin
     for arch in archs
         cpu_arch = cpu_architecture(arch)
@@ -107,9 +111,9 @@ end
         ηs = partition(interior(on_architecture(CPU(), ms.free_surface.displacement)), cpu_arch, size(ηp))
 
         @testset "serial vs distributed [$(typeof(arch.partition))]" begin
-            @test all(isapprox.(up, us))
-            @test all(isapprox.(vp, vs))
-            @test all(isapprox.(ηp, ηs))
+            @test isapprox(up, us; norm=maximum_magnitude)
+            @test isapprox(vp, vs; norm=maximum_magnitude)
+            @test isapprox(ηp, ηs; norm=maximum_magnitude)
         end
     end
 end

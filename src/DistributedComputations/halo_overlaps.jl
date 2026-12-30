@@ -3,16 +3,8 @@ using Oceananigans.Grids: Periodic, SerialFoldedTopology
 #####
 ##### Which halo cells of a rank are copies of cells owned by another rank
 #####
-##### A rank owns its interior and its local halos: those on bounded boundaries and in directions it holds alone. Its
-##### other halo cells copy cells owned by other ranks through the images of the grid: the periodic copies and, on a
-##### tripolar grid, the mirror image through the fold.
-#####
 
-"""
-    communicating_sides(connectivity, rank, loc)
-
-The sides `(; west, east, south, north)` on which `rank` receives the halo of a field at `loc`ation from other ranks.
-"""
+# The sides `(; west, east, south, north)` on which `rank` receives the halo of a field at `loc`ation from other ranks
 function communicating_sides(connectivity, rank, loc)
     x, y, _ = connectivity.ranges[rank + 1]
     Nx, Ny, _ = connectivity.size
@@ -30,13 +22,9 @@ function communicating_sides(connectivity, rank, loc)
     return (; west, east, south, north)
 end
 
-"""
-    halo_geometry(connectivity, rank, halo, loc)
-
-Global indices of the parent array of `rank` and of the cells it owns, for a field at `loc`ation. A reduced direction
-has the single index 1.
-"""
-function halo_geometry(connectivity, rank, halo, loc)
+# Global indices of the parent array of `rank` and of the cells it owns: its interior and the halos it fills itself.
+# A windowed direction holds only the cells of its window
+function halo_geometry(connectivity, rank, halo, loc, indices)
     x, y, _ = connectivity.ranges[rank + 1]
     Nx, Ny, _ = connectivity.size
     TX, TY, _ = connectivity.topology
@@ -52,15 +40,16 @@ function halo_geometry(connectivity, rank, halo, loc)
     owned_x = (west  ? first(x) : first(parent_x)) : (east  ? last_x : last(parent_x))
     owned_y = (south ? first(y) : first(parent_y)) : (north ? last_y : last(parent_y))
 
-    return (parent = (parent_x, parent_y), owned = (owned_x, owned_y))
+    window_x = isnothing(loc[1]) || indices[1] isa Colon ? nothing : first(x) - 1 .+ indices[1]
+    window_y = isnothing(loc[2]) || indices[2] isa Colon ? nothing : first(y) - 1 .+ indices[2]
+
+    parent = (something(window_x, parent_x), something(window_y, parent_y))
+    owned  = (something(window_x, owned_x),  something(window_y, owned_y))
+
+    return (; parent, owned)
 end
 
-"""
-    HaloImage(region, orientation, ox, oy)
-
-The halo cells `(i, j)` in `region` copy the cell `(orientation * i + ox, orientation * j + oy)`: `orientation = 1`
-for a copy and `orientation = -1` for the mirror image through a fold.
-"""
+# The cells `(i, j)` in `region` copy the cell `(orientation * i + ox, orientation * j + oy)`: `orientation = -1` through a fold
 struct HaloImage
          region :: NTuple{2, UnitRange{Int}}
     orientation :: Int
@@ -74,28 +63,22 @@ function halo_images(grid, loc)
     return [HaloImage((1 - Hx : Nx + Hx + 1, 1 - Hy : Ny + Hy + 1), 1, 0, 0)]
 end
 
-"""
-    halo_overlaps(grid, receiver, sender, loc)
-
-The pieces of the halo of `receiver` that copy cells owned by `sender`, for a field at `loc`ation on `grid`, as a list
-of `(cells, orientation, ox, oy)` in global indices: the `cells` copy `(orientation * i + ox, orientation * j + oy)`.
-Both ranks build the same list, so a message carries its pieces in the same order on both sides.
-"""
-function halo_overlaps(grid, receiver, sender, loc)
+# The images whose `region` holds the cells of `receiver` that copy cells owned by `sender`, in global indices
+function halo_overlaps(grid, receiver, sender, loc, indices)
     connectivity = architecture(grid).connectivity
     Nx, Ny, _ = connectivity.size
     TX, TY, _ = connectivity.topology
     r = connectivity.ranges[receiver + 1]
     s = connectivity.ranges[sender + 1]
-    overlaps = []
+    overlaps = HaloImage[]
 
     # Halos span the whole vertical and the reduced directions, so ranks pair up only where they share those positions
     shares(d) = first(r[d]) ∈ s[d]
     paired = shares(3) && (!isnothing(loc[1]) || shares(1)) && (!isnothing(loc[2]) || shares(2))
     paired || return overlaps
 
-    parent_x, parent_y = halo_geometry(connectivity, receiver, halo_size(grid), loc).parent
-    owned_x, owned_y = halo_geometry(connectivity, sender, halo_size(grid), loc).owned
+    parent_x, parent_y = halo_geometry(connectivity, receiver, halo_size(grid), loc, indices).parent
+    owned_x, owned_y = halo_geometry(connectivity, sender, halo_size(grid), loc, indices).owned
 
     # The periodic copies of the images, in the directions where the sender does not hold the whole domain
     x_shifts = TX === Periodic && length(s[1]) < Nx ? (-Nx, 0, Nx) : (0,)
@@ -115,7 +98,7 @@ function halo_overlaps(grid, receiver, sender, loc)
         j = orientation == 1 ? (first(owned_y) - oy : last(owned_y) - oy) : (oy - last(owned_y) : oy - first(owned_y))
         cells = (intersect(parent_x, image.region[1], i), intersect(parent_y, image.region[2], j))
 
-        all(!isempty, cells) && push!(overlaps, (; cells, orientation, ox, oy))
+        all(!isempty, cells) && push!(overlaps, HaloImage(cells, orientation, ox, oy))
     end
 
     return overlaps

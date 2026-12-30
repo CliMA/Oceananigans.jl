@@ -4,7 +4,6 @@ using Oceananigans.BoundaryConditions:
     DCBC,
     ZBC
 
-# The sign of the fold, held by the zipper and by the halo communication that replaces it
 zipper_sign(bc::Union{ZBC, DCBC}) = bc.condition
 zipper_sign(bc) = nothing
 

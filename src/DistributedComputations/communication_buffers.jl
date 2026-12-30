@@ -5,12 +5,7 @@ using Oceananigans.BoundaryConditions: FieldBoundaryConditions
 using Oceananigans.Fields: Fields, communication_buffers
 using Oceananigans.Grids: halo_size
 
-"""
-    CommunicationBuffers(send, recv, state)
-
-The halo communication of a distributed field: one `HaloBuffer` for every rank it sends to (`send`) and for every rank
-it receives from (`recv`).
-"""
+# One `HaloBuffer` for every rank a field sends to (`send`) and receives from (`recv`)
 struct CommunicationBuffers{S, R, CS}
      send :: S
      recv :: R
@@ -21,18 +16,16 @@ end
 Adapt.adapt_structure(to, buff::CommunicationBuffers) = nothing
 Architectures.on_architecture(arch, buff::CommunicationBuffers) = buff
 
-"""
-    HaloBuffer(rank, data, pieces, requests)
-
-The message exchanged with `rank`. Its `data` holds the `pieces` back to back: the cells `irange, jrange` of a field
-(parent indices, over the whole vertical), multiplied by `sign` when sent, with the part of `data` that holds them.
-"""
-struct HaloBuffer{D, P}
+# The message exchanged with `rank`: its `data` holds the `pieces` back to back, each the cells `irange, jrange` of a
+# field (parent indices, over the whole vertical) multiplied by `sign` when sent, with the part of `data` that holds them
+struct HaloBuffer{D, P, Q}
         rank :: Int
         data :: D
       pieces :: Vector{P}
-    requests :: MPI.UnsafeMultiRequest
+    requests :: Q
 end
+
+buffer_requests(data) = MPI.UnsafeMultiRequest(1)
 
 function HaloBuffer(arch, rank, blocks, FT, Nz)
     lengths = [length(irange) * length(jrange) * Nz for (; irange, jrange) in blocks]
@@ -43,19 +36,18 @@ function HaloBuffer(arch, rank, blocks, FT, Nz)
         return (; irange, jrange, sign, data = reshape(view(data, offset+1:offset+n), length(irange), length(jrange), Nz))
     end
 
-    return HaloBuffer(rank, data, pieces, MPI.UnsafeMultiRequest(1))
+    return HaloBuffer(rank, data, pieces, buffer_requests(data))
 end
 
-Fields.communication_buffers(grid::DistributedGrid, data, ::Nothing, loc) = nothing
-Fields.communication_buffers(grid::DistributedGrid, data, ::Missing, loc) = nothing
+Fields.communication_buffers(grid::DistributedGrid, data, ::Union{Nothing, Missing}, loc, indices) = nothing
 
-function Fields.communication_buffers(grid::DistributedGrid, data, bcs::FieldBoundaryConditions, loc)
+function Fields.communication_buffers(grid::DistributedGrid, data, bcs::FieldBoundaryConditions, loc, indices)
     arch = architecture(grid)
     local_rank = arch.local_rank
     FT = eltype(data)
     Nz = size(parent(data), 3)
 
-    parent_x, parent_y = halo_geometry(arch.connectivity, local_rank, halo_size(grid), loc).parent
+    parent_x, parent_y = halo_geometry(arch.connectivity, local_rank, halo_size(grid), loc, indices).parent
     i₀ = first(parent_x) - 1
     j₀ = first(parent_y) - 1
     fold_sign = something(zipper_sign(bcs.north), 1)
@@ -68,8 +60,8 @@ function Fields.communication_buffers(grid::DistributedGrid, data, bcs::FieldBou
     end
 
     ranks = 0:length(arch.connectivity.ranges)-1
-    received = [rank => [image_block(overlap.cells) for overlap in halo_overlaps(grid, local_rank, rank, loc)] for rank in ranks]
-    sent = [rank => [image_block(overlap...) for overlap in halo_overlaps(grid, rank, local_rank, loc)] for rank in ranks]
+    received = [rank => [image_block(o.region) for o in halo_overlaps(grid, local_rank, rank, loc, indices)] for rank in ranks]
+    sent = [rank => [image_block(o.region, o.orientation, o.ox, o.oy) for o in halo_overlaps(grid, rank, local_rank, loc, indices)] for rank in ranks]
 
     recv = [HaloBuffer(arch, rank, blocks, FT, Nz) for (rank, blocks) in received if !isempty(blocks)]
     send = [HaloBuffer(arch, rank, blocks, FT, Nz) for (rank, blocks) in sent if !isempty(blocks)]
@@ -93,7 +85,7 @@ end
     @inbounds c[I] = recv[I]
 end
 
-copy_from_buffer!(c, recv) = _copy_from_buffer!(get_backend(recv))(c, recv; ndrange = size(c))
+copy_from_buffer!(c, recv) = isempty(c) ? nothing : _copy_from_buffer!(get_backend(recv))(c, recv; ndrange = size(c))
 
 function recv_from_buffers!(c::AbstractOffsetArray, recv)
     for buffer in recv, piece in buffer.pieces
@@ -108,7 +100,9 @@ function wait_for_messages!(buffers::CommunicationBuffers)
         rethrow_progress_worker_failure()
         yield()
     end
-    foreach(buffer -> MPI.Waitall(buffer.requests), buffers.send)
-    foreach(buffer -> MPI.Waitall(buffer.requests), buffers.recv)
+    waitall_requests!((map(buffer -> buffer.requests, buffers.send)..., map(buffer -> buffer.requests, buffers.recv)...))
     return nothing
 end
+
+waitall_requests!(requests::Tuple) = foreach(waitall_requests!, requests)
+waitall_requests!(requests::MPI.UnsafeMultiRequest) = MPI.Waitall(requests)

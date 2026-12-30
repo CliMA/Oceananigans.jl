@@ -29,7 +29,7 @@ else
 
     # Some tests don't run on GPU, always remove them.
     if on_gpu
-        for prefix in ("enzyme/", "conservative_regridding/", "unit/operators", "unit/quality_assurance",
+        for prefix in ("enzyme/", "unit/operators", "unit/quality_assurance",
                        "unit/schedules", "unit/utils", "unit/weno_smoothness_reference", "unit/weno_smoothness")
             filter!(((name, _),) -> !startswith(name, prefix), testsuite)
         end

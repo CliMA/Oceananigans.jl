@@ -1,5 +1,6 @@
 using Oceananigans.AbstractOperations: AbstractOperation, compute_computed_field!
-using Oceananigans.BoundaryConditions: FieldBoundaryConditions, NoFluxBoundaryCondition, default_auxiliary_bc, regularize_field_boundary_conditions
+using Oceananigans.BoundaryConditions: FieldBoundaryConditions, MCBC, NoFluxBoundaryCondition, default_auxiliary_bc,
+                                       regularize_field_boundary_conditions
 using Oceananigans.Diagnostics: Diagnostics, hasnan
 using Oceananigans.DistributedComputations: reconstruct_global_field
 using Oceananigans.Fields: FunctionField, AbstractField, ZeroField, Scan, compute!, compute_at!, data_summary,
@@ -17,8 +18,9 @@ const MultiRegionFunctionField{LX, LY, LZ, C, P, F} = FunctionField{LX, LY, LZ, 
 const MultiRegionScannedField{LX, LY, LZ} = Field{LX, LY, LZ, <:Scan, <:MultiRegionGrids} where {LX, LY, LZ}
 
 const GriddedMultiRegionField = Union{MultiRegionField, MultiRegionFunctionField}
-const GriddedMultiRegionFieldTuple{N, T} = NTuple{N, T} where {N, T<:GriddedMultiRegionField}
-const GriddedMultiRegionFieldNamedTuple{S, N} = NamedTuple{S, N} where {S, N<:GriddedMultiRegionFieldTuple}
+
+# A multi-region field holds one buffer per region rather than wrapping a single one, so it is its own ancestor
+Adapt.parent_type(T::Type{<:MultiRegionField}) = T
 
 # Utils
 Base.size(f::GriddedMultiRegionField) = size(getregion(f, 1))

@@ -71,7 +71,6 @@ Partition(; x = nothing, y = nothing, z = nothing) = Partition(validate_partitio
 function Base.show(io::IO, p::Partition)
     r = Rx, Ry, Rz = ranks(p)
     Nr = prod(r)
-    last_rank = Nr - 1
 
     rank_info = if Nr == 1
         "1 rank"
@@ -385,18 +384,15 @@ end
 ##### Rank connectivity
 #####
 
-"""
-    RankConnectivity(partition, global_size, topology, halo)
-
-Global index ranges of every rank (in rank order) on a grid of `global_size` and `topology` divided by `partition`.
-In the directions that are partitioned, every rank must be at least as large as the `halo`, and a rank that holds a
-whole Center fold line must be taller than the `halo`.
-"""
+# Global index ranges of every rank (in rank order) on a grid of `size` and `topology`
 struct RankConnectivity{T}
     ranges :: Vector{NTuple{3, UnitRange{Int}}}
     size :: NTuple{3, Int}
     topology :: T
 end
+
+# Communicates through MPI rather than sharding
+const ReactantMPI = Distributed{<:ReactantState, <:Any, <:Any, <:Any, <:Any, <:Any, <:Union{Nothing, RankConnectivity}}
 
 function RankConnectivity(partition, global_size, topology, halo)
     Rx, Ry, Rz = ranks(partition)
@@ -425,7 +421,6 @@ function RankConnectivity(partition, global_size, topology, halo)
         end
     end
 
-    # The zipper copies rows Ny to Ny - Hy across a Center fold line
     fold_rank_size = length(last(ranges)[2])
     if topology[2] === RightCenterFolded && Rx == 1 && fold_rank_size ≤ halo[2]
         throw(ArgumentError("halo=$(halo[2]) must be < the size of the rank that holds the whole fold, found a rank of size $fold_rank_size"))

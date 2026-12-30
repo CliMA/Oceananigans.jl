@@ -4,7 +4,7 @@ using Oceananigans.BoundaryConditions: FieldBoundaryConditions
 using Oceananigans.Fields: Field, condition_operand, conditional_length
 using Oceananigans.Grids: Center
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
-using Oceananigans.Operators: Vᶜᶜᶜ, V⁻¹ᶜᶜᶜ, Ax_∂xᶠᶜᶜ, Axᶠᶜᶜ, Ay_∂yᶜᶠᶜ, Ayᶜᶠᶜ, Az_∂zᶜᶜᶠ,
+using Oceananigans.Operators: V⁻¹ᶜᶜᶜ, Ax_∂xᶠᶜᶜ, Axᶠᶜᶜ, Ay_∂yᶜᶠᶜ, Ayᶜᶠᶜ, Az_∂zᶜᶜᶠ,
                               Azᶜᶜᶠ, Δx⁻¹ᶠᶜᶜ, Δy⁻¹ᶜᶠᶜ, Δz⁻¹ᶜᶜᶠ, Δzᵃᵃᶠ, δxᶜᶜᶜ, δyᶜᶜᶜ, δzᶜᶜᶜ
 using KernelAbstractions: @localmem, @synchronize, StaticSize
 
@@ -440,18 +440,6 @@ function iterating(solver::FusedPoissonSolver, tolerance)
     return sqrt(n²) > tolerance
 end
 
-@kernel function cell_volume!(V, grid)
-    i, j, k = @index(Global, NTuple)
-    @inbounds V[i, j, k] = Vᶜᶜᶜ(i, j, k, grid)
-end
-
-function minimum_cell_volume(grid)
-    V = CenterField(grid)
-    arch = architecture(grid)
-    launch!(arch, grid, :xyz, cell_volume!, V, grid)
-    return minimum(V)
-end
-
 struct DefaultPreconditioner end
 
 """
@@ -518,38 +506,14 @@ end
     @inbounds preconditioner_rhs[i, j, k] = rhs[i, j, k] * V⁻¹ᶜᶜᶜ(i, j, k, grid)
 end
 
-@kernel function fourier_tridiagonal_preconditioner_rhs!(preconditioner_rhs, ::XDirection, grid, rhs)
-    i, j, k = @index(Global, NTuple)
-    @inbounds preconditioner_rhs[i, j, k] = rhs[i, j, k] * V⁻¹ᶜᶜᶜ(i, j, k, grid)
-end
+const FFTBasedPreconditioner = Union{FFTBasedPoissonSolver, FourierTridiagonalPoissonSolver}
 
-@kernel function fourier_tridiagonal_preconditioner_rhs!(preconditioner_rhs, ::YDirection, grid, rhs)
-    i, j, k = @index(Global, NTuple)
-    @inbounds preconditioner_rhs[i, j, k] = rhs[i, j, k] * V⁻¹ᶜᶜᶜ(i, j, k, grid)
-end
-
-@kernel function fourier_tridiagonal_preconditioner_rhs!(preconditioner_rhs, ::ZDirection, grid, rhs)
-    i, j, k = @index(Global, NTuple)
-    @inbounds preconditioner_rhs[i, j, k] = rhs[i, j, k] * V⁻¹ᶜᶜᶜ(i, j, k, grid)
-end
-
-function compute_preconditioner_rhs!(solver::FFTBasedPoissonSolver, rhs)
+function compute_preconditioner_rhs!(solver::FFTBasedPreconditioner, rhs)
     grid = solver.grid
     arch = architecture(grid)
     launch!(arch, grid, :xyz, fft_preconditioner_rhs!, solver.storage, rhs, grid)
     return nothing
 end
-
-function compute_preconditioner_rhs!(solver::FourierTridiagonalPoissonSolver, rhs)
-    grid = solver.grid
-    arch = architecture(grid)
-    tridiagonal_dir = solver.batched_tridiagonal_solver.tridiagonal_direction
-    launch!(arch, grid, :xyz, fourier_tridiagonal_preconditioner_rhs!,
-            solver.storage, tridiagonal_dir, grid, rhs)
-    return nothing
-end
-
-const FFTBasedPreconditioner = Union{FFTBasedPoissonSolver, FourierTridiagonalPoissonSolver}
 
 @inline function precondition!(p, preconditioner::FFTBasedPreconditioner, r, args...)
     compute_preconditioner_rhs!(preconditioner, r)

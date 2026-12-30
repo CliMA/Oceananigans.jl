@@ -40,15 +40,63 @@ function BoundaryConditions.fill_halo_regions!(field::YinYangField, args::Vararg
     without_boundary_conditions(field.boundary_conditions) && return nothing
     fill_yin_yang_vertical_halos!(field, args...)
     seam_halos(field) || return nothing
+    interpolate_receivers!(field, yin_yang_interpolation(field.grid), all_levels, HaloStrips())
+    return nothing
+end
 
+"""
+    fill_dependent_nodes!(field)
+    fill_dependent_nodes!((u, v))
+
+On a Yin-Yang grid, replace the values of `field`, or of the horizontal vector with panel components `(u, v)`,
+at the dependent nodes of each panel with values interpolated from the other panel, which owns them. The
+dependent nodes of a panel are its interior nodes that touch no cell the panel owns any part of. The panels then agree where they overlap, up to the interpolation error, instead of
+each carrying its own solution there. Values at nodes that touch an owned cell are unchanged, and so are sums
+weighted by `owned_weights`. Halos are not filled. On other grids, does nothing.
+"""
+fill_dependent_nodes!(field) = nothing
+
+function fill_dependent_nodes!(field::YinYangField)
+    seam_halos(field) || return nothing
+    interpolate_receivers!(field, dependent_node_interpolation(field.grid), interior_levels, FlatReceivers())
+    return nothing
+end
+
+# Receivers are written directly by the interpolation kernels. A tracing compiler cannot tell that one panel's donors
+# are disjoint from the other's receivers, so the Reactant extension interpolates both panels into scratch buffers
+# (`BufferedReceivers`) before writing either; on CPUs and GPUs the buffers would only be allocations.
+struct DirectReceivers end
+struct BufferedReceivers end
+
+receiver_buffering(arch) = DirectReceivers()
+
+# How interpolated receiver values are written back to a panel: four disjoint rectangular halo
+# strips (keeping the store affine) or a flat receiver list (for dependent nodes).
+struct HaloStrips end
+struct FlatReceivers end
+
+# The vertical indices interpolated by a fill: those of the vertical halos too, or the interior only
+all_levels(data, field) = axes(data, 3)
+interior_levels(data, field) = 1:size(field, 3)
+
+# Interpolate the receivers of `interpolation` in each panel of `field`, at the vertical indices `levels(data, field)`,
+# from the interior of the other panel.
+function interpolate_receivers!(field, interpolation, levels, write_mode)
     grid = field.grid
     loc = instantiated_location(field)
-    table = interpolation_table(yin_yang_interpolation(grid), loc[1], loc[2])
+    table = interpolation_table(interpolation, loc[1], loc[2])
+    length(table) == 0 && return nothing
+    interpolate_receivers!(receiver_buffering(architecture(grid)), field, loc, table, levels, write_mode)
+    return nothing
+end
+
+function interpolate_receivers!(::DirectReceivers, field, loc, table, levels, write_mode)
+    grid = field.grid
     for r in 1:2
-        donor = 3 - r
         data = getregion(field.data, r)
-        launch_yin_yang_interpolation!(getregion(grid, r), axes(data, 3), table, _interpolate_yin_yang_scalar!,
-                                       data, getregion(field.data, donor), getregion(grid, donor), loc, table)
+        panel = getregion(grid, r)
+        launch_yin_yang_interpolation!(panel, levels(data, field), table, _interpolate_yin_yang_scalar!,
+                                       data, getregion(field.data, 3 - r), getregion(grid, 3 - r), loc, table)
     end
     return nothing
 end
@@ -150,20 +198,35 @@ function BoundaryConditions.fill_halo_regions!((u, v)::Tuple{YinYangXComponent, 
     fill_yin_yang_vertical_halos!(u, args...)
     fill_yin_yang_vertical_halos!(v, args...)
     seam_halos(u) || return nothing
+    interpolate_receivers!((u, v), yin_yang_interpolation(u.grid), all_levels, HaloStrips())
+    return nothing
+end
 
-    # Each component is interpolated from both donor components, at its own location and at the other's
+function fill_dependent_nodes!((u, v)::Tuple{YinYangXComponent, YinYangYComponent})
+    seam_halos(u) || return nothing
+    interpolate_receivers!((u, v), dependent_node_interpolation(u.grid), interior_levels, FlatReceivers())
+    return nothing
+end
+
+# Each component is interpolated from both donor components, at its own location and at the other's
+function interpolate_receivers!((u, v)::Tuple, interpolation, levels, write_mode)
     grid = u.grid
     ℓu, ℓv = horizontal_location(u), horizontal_location(v)
-    table(ℓ, ℓ′) = interpolation_table(yin_yang_interpolation(grid), ℓ..., ℓ′...)
+    table(ℓ, ℓ′) = interpolation_table(interpolation, ℓ..., ℓ′...)
     uu, uv, vu, vv = table(ℓu, ℓu), table(ℓu, ℓv), table(ℓv, ℓu), table(ℓv, ℓv)
+    interpolate_receivers!(receiver_buffering(architecture(grid)), (u, v), (uu, uv, vu, vv), levels, write_mode)
+    return nothing
+end
 
+function interpolate_receivers!(::DirectReceivers, (u, v)::Tuple, (uu, uv, vu, vv), levels, write_mode)
+    grid = u.grid
     for r in 1:2
         uʳ, vʳ = getregion(u.data, r), getregion(v.data, r)
         uᵈ, vᵈ = getregion(u.data, 3 - r), getregion(v.data, 3 - r)
         panel = getregion(grid, r)
-        launch_yin_yang_interpolation!(panel, axes(uʳ, 3), uu, _interpolate_yin_yang_vector_component!,
+        launch_yin_yang_interpolation!(panel, levels(uʳ, u), uu, _interpolate_yin_yang_vector_component!,
                                        uʳ, uᵈ, vᵈ, panel, instantiated_location(u), (uu, uv), Val(1))
-        launch_yin_yang_interpolation!(panel, axes(vʳ, 3), vv, _interpolate_yin_yang_vector_component!,
+        launch_yin_yang_interpolation!(panel, levels(vʳ, v), vv, _interpolate_yin_yang_vector_component!,
                                        vʳ, uᵈ, vᵈ, panel, instantiated_location(v), (vu, vv), Val(2))
     end
     return nothing
@@ -188,6 +251,12 @@ end
     end
 end
 
+@inline immersed_peripheral_receiver(i, j, k, grid, ℓx, ℓy, ℓz) =
+    immersed_peripheral_node(i, j, k, grid, ℓx, ℓy, ℓz)
+
+@inline immersed_peripheral_receiver(i, j, k, grid, ℓx, ℓy, ::Nothing) =
+    column_immersed(immersed_peripheral_node, i, j, grid, ℓx, ℓy)
+
 @inline immersed_vector_receiver(i, j, k, ::Nothing, loc) = false
 @inline immersed_vector_receiver(i, j, k, grid, loc) = immersed_vector_receiver(i, j, k, grid, loc...)
 
@@ -196,11 +265,8 @@ end
     i′ = maskable_receiver_index(i, ℓx, grid.Hx)
     j′ = maskable_receiver_index(j, ℓy, grid.Hy)
     available = (i == i′) & (j == j′)
-    return available & immersed_peripheral_node(i′, j′, k, grid, ℓx, ℓy, ℓz)
+    return available & immersed_peripheral_receiver(i′, j′, k, grid, ℓx, ℓy, ℓz)
 end
 
 @inline maskable_receiver_index(i, ::Face, H) = max(i, 2 - H)
 @inline maskable_receiver_index(i, loc, H) = i
-
-@inline immersed_vector_receiver(i, j, k, grid, ℓx, ℓy, ::Nothing) =
-    column_immersed(immersed_vector_receiver, i, j, grid, ℓx, ℓy)

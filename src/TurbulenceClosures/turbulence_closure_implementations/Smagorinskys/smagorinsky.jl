@@ -16,8 +16,6 @@ using ..TurbulenceClosures:
 ##### The turbulence closure proposed by Smagorinsky and Lilly.
 #####
 
-# struct LagrangianAveragedCoefficient end
-
 struct Smagorinsky{TD, C, P} <: AbstractScalarDiffusivity{TD, ThreeDimensionalFormulation, 2}
     coefficient :: C
     Pr :: P

@@ -3,23 +3,22 @@ module VarianceDissipationComputations
 export VarianceDissipation, flatten_dissipation_fields
 
 using KernelAbstractions: @index, @kernel
-using OffsetArrays: OffsetArrays
 
 using Oceananigans: Oceananigans, UpdateStateCallsite
 using Oceananigans.Advection: _advective_tracer_flux_x,
                               _advective_tracer_flux_y,
                               _advective_tracer_flux_z
-using Oceananigans.Fields: CenterField, VelocityFields, XFaceField, YFaceField, ZFaceField
+using Oceananigans.Fields: CenterField, Field, VelocityFields, XFaceField, YFaceField, ZFaceField
 using Oceananigans.Grids: AbstractGrid, Center, Face, architecture
 using Oceananigans.Operators: Axᶠᶜᶜ, Ayᶜᶠᶜ, Azᶜᶜᶠ, δxᶠᶜᶜ, δyᶜᶠᶜ, δzᶜᶜᶠ, σ⁻, σ⁻¹ⁿ, σⁿ
 using Oceananigans.Simulations: Simulations, Callback, validate_schedule
-using Oceananigans.TimeSteppers: QuasiAdamsBashforth2TimeStepper,
-                                 RungeKutta3TimeStepper,
-                                 SplitRungeKuttaTimeStepper,
+using Oceananigans.TimeSteppers: MultiStageTimeStepper,
                                  SSPRungeKutta3TimeStepper,
-                                 MultiStageTimeStepper,
                                  ssp_quadrature_weights,
-                                 number_of_stages
+                                 number_of_stages,
+                                 QuasiAdamsBashforth2TimeStepper,
+                                 RungeKutta3TimeStepper,
+                                 SplitRungeKuttaTimeStepper
 using Oceananigans.TurbulenceClosures: _diffusive_flux_x,
                                        _diffusive_flux_y,
                                        _diffusive_flux_z
@@ -69,8 +68,8 @@ Keyword Arguments
 - `Uⁿ`: The velocity field at the current time step. Default: `VelocityFields(grid)`.
 
 !!! compat "Time stepper compatibility"
-    At the moment, the variance dissipation diagnostic is supported only for a [`QuasiAdamsBashforth2TimeStepper`](@ref),
-    a [`SplitRungeKuttaTimeStepper`](@ref) and an [`SSPRungeKutta3TimeStepper`](@ref).
+    At the moment, the variance dissipation diagnostic is supported only for a [`QuasiAdamsBashforth2TimeStepper`](@ref)
+    and a [`SplitRungeKuttaTimeStepper`](@ref).
 """
 function VarianceDissipation(tracer_name, grid;
                              Uⁿ⁻¹ = VelocityFields(grid),
@@ -83,8 +82,17 @@ function VarianceDissipation(tracer_name, grid;
     Fⁿ   = c_grid_vector(grid)
     Fⁿ⁻¹ = c_grid_vector(grid)
     cⁿ⁻¹ = CenterField(grid)
+    cᵐ⁻¹ = CenterField(grid)
 
-    previous_state   = (; cⁿ⁻¹, Uⁿ⁻¹, Uⁿ)
+    # stretching of the horizontal face areas at the end of the previous stage
+    σᵐ⁻¹ = (x = Field{Face,   Center, Nothing}(grid),
+            y = Field{Center, Face,   Nothing}(grid))
+
+    for σ in σᵐ⁻¹
+        fill!(parent(σ), 1)
+    end
+
+    previous_state   = (; cⁿ⁻¹, cᵐ⁻¹, Uⁿ⁻¹, Uⁿ, σᵐ⁻¹)
     advective_fluxes = (; Fⁿ, Fⁿ⁻¹)
     diffusive_fluxes = (; Vⁿ, Vⁿ⁻¹)
 
@@ -108,11 +116,7 @@ function (ϵ::VarianceDissipation)(model)
         throw(ArgumentError("Model must have a tracer called $(ϵ.tracer_name)."))
     end
 
-    # First we compute the dissipation from previously computed fluxes
-    compute_dissipation!(ϵ, model, ϵ.tracer_name)
-
-    # Then we update the fluxes to be used in the next time step
-    cache_fluxes!(ϵ, model, ϵ.tracer_name)
+    update_variance_budget!(ϵ, model, transport_timing(model))
 
     return nothing
 end

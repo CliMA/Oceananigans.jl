@@ -30,6 +30,7 @@ end
 const DistributedGrid{FT, TX, TY, TZ} = Union{
     AbstractGrid{FT, TX, TY, TZ, <:Distributed{<:CPU}},
     AbstractGrid{FT, TX, TY, TZ, <:Distributed{<:GPU}},
+    AbstractGrid{FT, TX, TY, TZ, <:ReactantMPI},
 }
 
 const DistributedRectilinearGrid{FT, TX, TY, TZ, CZ, DXF, DXC, XF, XC, DYF, DYC, YF, YC} =
@@ -433,12 +434,8 @@ function reconstruct_global_topology(local_topologies::AbstractVector, R::Int)
 end
 
 function Grids.with_number_type(FT, local_grid::DistributedRectilinearGrid)
-    global_grid = reconstruct_global_grid(local_grid)
-    args_local, _ = constructor_arguments(local_grid)
-    _, kwargs_global = constructor_arguments(global_grid)
-    arch = args_local[:architecture]
-    kwargs = kwargs_global
-    return RectilinearGrid(arch, FT; kwargs...)
+    _, kwargs = constructor_arguments(reconstruct_global_grid(local_grid))
+    return RectilinearGrid(architecture(local_grid), FT; kwargs...)
 end
 
 #####

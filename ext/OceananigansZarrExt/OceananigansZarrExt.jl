@@ -20,7 +20,7 @@ using Oceananigans.DistributedComputations:
     global_communicator, concatenate_local_sizes
 using Oceananigans.Fields: AbstractField, location, indices, interior
 using Oceananigans.Grids:
-    OrthogonalSphericalShellGrid, Center, Face, TwoSided, grid,
+    OrthogonalSphericalShellGrid, Center, Face, TwoSided,
     constructor_arguments, generate_coordinate, grid,
     validate_topology, AbstractVerticalCoordinate
 using Oceananigans.ImmersedBoundaries:
@@ -39,10 +39,12 @@ using Oceananigans.OutputWriters:
     NoFileSplitting,
     update_file_splitting_schedule!,
     construct_output,
+    written_output,
     output_names,
     time_average_outputs,
     has_initial_output,
     output_time,
+    write_to_disk!,
     output_averaging_schedule,
     show_averaging_schedule,
     show_array_type,
@@ -66,15 +68,13 @@ using Oceananigans.OutputWriters:
     construct_ossg_halo_padded_array,
     halo_fill_2d_metric,
     materialize_serialized_output,
+    materialize_grid_arguments,
     serialize_vertical_coordinate,
     ZarrWriter
 using Oceananigans.Utils:
     materialize_schedule,
     versioninfo_with_gpu, oceananigans_versioninfo,
     prettykeys, time_difference_in_seconds, SIGNATURES
-
-const c = Center()
-const f = Face()
 
 include("utils.jl")
 include("grid_reconstruction.jl")

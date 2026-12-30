@@ -14,28 +14,24 @@ struct JaggedBlockDistribution <: BalancingStrategy end
 
 create_balanced_partition(strategy, partition, cost_map) = partition
 
-"""
-    partition_1d(costs, R)
-
-Split `costs` into `R` contiguous nonempty ranges, minimizing the cost of the most expensive one.
-"""
+# Split `costs` into `R` contiguous nonempty ranges, minimizing the cost of the most expensive one
 function partition_1d(costs, R)
     N = length(costs)
 
     # Bisect on the cost of the most expensive range, counting the ranges of a greedy split below that cost
     lower, upper = maximum(costs), sum(costs)
-    for bisection in 1:64
+    for _ in 1:64
         maximum_cost = (lower + upper) / 2
-        count = 1
+        range_count = 1
         cost = zero(eltype(costs))
         for c in costs
             if cost + c > maximum_cost
-                count += 1
+                range_count += 1
                 cost = zero(cost)
             end
             cost += c
         end
-        count ≤ R ? (upper = maximum_cost) : (lower = maximum_cost)
+        range_count ≤ R ? (upper = maximum_cost) : (lower = maximum_cost)
     end
 
     # Split greedily below that cost, leaving at least one entry to every range still to come

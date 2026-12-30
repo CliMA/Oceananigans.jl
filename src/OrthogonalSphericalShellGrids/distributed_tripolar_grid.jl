@@ -4,6 +4,7 @@ using Oceananigans.DistributedComputations:
     Distributed,
     HaloImage,
     RankConnectivity,
+    ReactantMPI,
     child_architecture,
     concatenate_local_sizes,
     insert_connected_topology,
@@ -14,17 +15,15 @@ using Oceananigans.Grids: Bounded, Connected, DistributedFoldedTopology, FaceFol
                           RightFaceFolded, TwoSided, topology
 using Oceananigans.Utils: Utils, StaticStridesOffsetArray
 
-const DistributedTripolarGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} =
-    OrthogonalSphericalShellGrid{FT, TX, TY, TZ, CZ, <:Tripolar, CC, FC, CF, FF, <:Distributed{<:Union{CPU, GPU}}}
-
-const MPITripolarGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} = OrthogonalSphericalShellGrid{FT, TX, TY, TZ, CZ, <:Tripolar, CC, FC, CF, FF, <:Distributed{<:Union{CPU, GPU}}}
+const MPITripolarGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} =
+    OrthogonalSphericalShellGrid{FT, TX, TY, TZ, CZ, <:Tripolar, CC, FC, CF, FF, <:Union{Distributed{<:Union{CPU, GPU}}, ReactantMPI}}
 const MPITripolarGridOfSomeKind{TY} = Union{MPITripolarGrid{<:Any, <:Any, TY},
     ImmersedBoundaryGrid{<:Any, <:Any, TY, <:Any, <:MPITripolarGrid}}
 
 const DistTRG = MPITripolarGridOfSomeKind{<:DistributedFoldedTopology}
 
 """
-    TripolarGrid(arch::Distributed, FT::DataType = Float64; halo = (4, 4, 4), kwargs...)
+$(TYPEDSIGNATURES)
 
 Construct a tripolar grid on a distributed `arch`itecture.
 
@@ -34,7 +33,7 @@ Construct a tripolar grid on a distributed `arch`itecture.
     or in both `x` and `y`, e.g., `Distributed(CPU(), partition=Partition(3, 4))`.
     Partitioning only in `x`, e.g., `Distributed(CPU(), partition=Partition(4))`, is _not_ supported.
 """
-function TripolarGrid(arch::Distributed, FT::DataType=Float64;
+function TripolarGrid(arch::Distributed, FT::DataType = Oceananigans.defaults.FloatType;
                       halo=(4, 4, 4),
                       kwargs...)
 
@@ -44,7 +43,7 @@ function TripolarGrid(arch::Distributed, FT::DataType=Float64;
 end
 
 """
-    distribute_tripolar_grid(arch, global_grid)
+$(TYPEDSIGNATURES)
 
 Return the slice of the global tripolar `global_grid` owned by `arch`'s rank. The fold pairs points
 across the northern seam, so a tripolar grid is built globally and then partitioned. See
@@ -182,10 +181,10 @@ function DistributedComputations.halo_images(grid::MPITripolarGridOfSomeKind, lo
 
     images = [HaloImage((columns, rows_below), 1, 0, 0), HaloImage((columns, rows_above), -1, ox, oy)]
 
-    for q in (-Nx, 0, Nx)
-        push!(images, HaloImage((1 + q : i₁ - 1 + q, fold_row), 1, 0, 0))
-        push!(images, HaloImage((i₁ + q : i₂ + q, fold_row), -1, ox, oy))
-        push!(images, HaloImage((i₂ + 1 + q : Nx + q, fold_row), 1, 0, 0))
+    for Δx in (-Nx, 0, Nx)
+        push!(images, HaloImage((1 + Δx : i₁ - 1 + Δx, fold_row), 1, 0, 0))
+        push!(images, HaloImage((i₁ + Δx : i₂ + Δx, fold_row), -1, ox, oy))
+        push!(images, HaloImage((i₂ + 1 + Δx : Nx + Δx, fold_row), 1, 0, 0))
     end
 
     return images
@@ -195,22 +194,14 @@ end
 ##### North fold boundary conditions
 #####
 
-# The default north boundary of a rank on the fold is the zipper with the sign of the field. Where the fold spans
-# several ranks, the halo communication replaces it and carries its sign.
+# The default north boundary of a rank on the fold is the zipper with the sign of the field
 BoundaryConditions.regularize_boundary_condition(::DefaultBoundaryCondition, grid::DistTRG, loc, dim, bound,
                                                  prognostic_names, sign) = north_fold_boundary_condition(grid, sign)
 
-# User-supplied BC on a distributed fold-north rank → pass through (Field validates later).
-# `bc::BoundaryCondition` mirrors the existing BoundaryConditions.jl:244 method signature, so
-# this is strictly more specific and disambiguates.
 BoundaryConditions.regularize_boundary_condition(bc::BoundaryCondition, grid::DistTRG, loc, dim, bound, prognostic_names, sign) = bc
 
 # Only to solve the ambiguities (this method should never be used)
 BoundaryConditions.regularize_boundary_condition(bc::BoundaryConditions.RBC, grid::DistTRG, loc, dim, bound, prognostic_names, sign) = bc
-BoundaryConditions.regularize_boundary_condition(bc::BoundaryConditions.TRVBC, grid::DistTRG, loc, dim, bound, prognostic_names, sign) = bc
-
-# Non-fold distributed ranks: no specific 7-arg method — the generic `args...`-accepting
-# methods in BoundaryConditions (lines 244-254) take over and drop the extra `sign` arg.
 
 function BoundaryConditions.regularize_field_boundary_conditions(bcs::FieldBoundaryConditions,
                                                                  grid::MPITripolarGridOfSomeKind,

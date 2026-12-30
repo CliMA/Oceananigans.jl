@@ -175,7 +175,7 @@ function reconstruct_immersed_boundary(grid_group, ::Union{Val{:PartialCellBotto
     return PartialCellBottom(bottom_height, minimum_fractional_cell_height)
 end
 
-reconstruct_immersed_boundary(grid_group, immersed_boundary_type, prefix) = error("Unsupported immersed boundary type: $immersed_boundary_type")
+reconstruct_immersed_boundary(grid_group, immersed_boundary_type) = error("Unsupported immersed boundary type: $immersed_boundary_type")
 
 function reconstruct_immersed_boundary(grid_group)
     grid_reconstruction_metadata = grid_group.attrs["grid_reconstruction_metadata"]
@@ -199,13 +199,7 @@ function reconstruct_zarr_grid(group; grid_index=1, architecture=nothing)
     attrs = grid_group.attrs
 
     # Positional args: list of [key, value] pairs (preserves order across JSON).
-    args_pairs  = attrs["underlying_grid_reconstruction_args"]
-    args_ordered = [(Symbol(p[1]), materialize_from_zarr(p[2])) for p in args_pairs]
-    if !isnothing(architecture)
-        # Override architecture entry with the user-supplied one.
-        args_ordered = [(k === :architecture ? :architecture => architecture : k => v)
-                        for (k, v) in args_ordered]
-    end
+    args_ordered = materialize_grid_arguments(materialize_from_zarr, attrs["underlying_grid_reconstruction_args"], architecture)
     args_values = [v for (_, v) in args_ordered]
     args_dict   = Dict(args_ordered)
     kwargs_dict = materialize_from_zarr(attrs["underlying_grid_reconstruction_kwargs"])

@@ -45,6 +45,16 @@ end
 
 MPI.Allreduce(sendbuf::CUDA.AnyCuArray, op, c::NCCLCommunicator) = MPI.Allreduce(Array(sendbuf), op, c.mpi)
 
+const NCCLReductionOperator = Union{typeof(+), typeof(*), typeof(max), typeof(min)}
+const NCCLReducibleArray = CUDA.DenseCuArray{<:Union{Int8, UInt8, Int32, UInt32, Int64, UInt64, Float16, Float32, Float64}}
+
+# Reductions that NCCL supports stay on the device, ordered on the task's stream.
+MPI.Allreduce!(sendbuf::NCCLReducibleArray, recvbuf::NCCLReducibleArray, op::NCCLReductionOperator, c::NCCLCommunicator) =
+    NCCL.Allreduce!(sendbuf, recvbuf, op, c.nccl; stream = CUDA.stream())
+
+MPI.Allreduce!(sendrecvbuf::NCCLReducibleArray, op::NCCLReductionOperator, c::NCCLCommunicator) =
+    NCCL.Allreduce!(sendrecvbuf, op, c.nccl; stream = CUDA.stream())
+
 function MPI.Bcast!(buf::CUDA.AnyCuArray, c::NCCLCommunicator; kwargs...)
     host_buffer = Array(buf)
     MPI.Bcast!(host_buffer, c.mpi; kwargs...)
@@ -59,6 +69,9 @@ end
 const NCCLDistributedArchitecture = Distributed{<:GPU, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:NCCLCommunicator}
 const NCCLDistributedGrid{FT, TX, TY, TZ}  = Oceananigans.Grids.AbstractGrid{FT, TX, TY, TZ, <:NCCLDistributedArchitecture}
 const NCCLDistributedField = Oceananigans.Fields.Field{<:Any, <:Any, <:Any, <:Any, <:NCCLDistributedGrid}
+
+# NCCL reductions are ordered on the device stream, and the host-staged ones copy through it.
+DC.synchronize_before_reduction!(::NCCLDistributedArchitecture) = nothing
 
 #####
 ##### NCCLDistributed constructor
@@ -99,6 +112,10 @@ end
 const pending_unpacks = Vector{Any}()
 const pending_unpacks_lock = ReentrantLock()
 
+# NCCL has no Bool dtype; reinterpret as UInt8 (same size)
+nccl_buffer(a::AbstractArray{Bool}) = reinterpret(UInt8, a)
+nccl_buffer(a) = a
+
 function DC.distributed_fill_halo_event!(c, kernel!::DistributedFillHalo, bcs, loc,
                                          arch::NCCLDistributedArchitecture, grid, buffers, args;
                                          async = false, only_local_halos = false,
@@ -114,8 +131,14 @@ function DC.distributed_fill_halo_event!(c, kernel!::DistributedFillHalo, bcs, l
     CUDA.record(pack_done)
     CUDA.wait(pack_done, communicator.comm_stream)
 
+    # NCCL matches Send/Recv by post order per peer, not by tag: a fill exchanges one message per peer
     NCCL.groupStart()
-    enqueue_nccl_send_recv!(buffers, nccl_comm; stream=communicator.comm_stream)
+    for buffer in buffers.send
+        NCCL.Send(nccl_buffer(buffer.data), nccl_comm; dest=buffer.rank, stream=communicator.comm_stream)
+    end
+    for buffer in buffers.recv
+        NCCL.Recv!(nccl_buffer(buffer.data), nccl_comm; source=buffer.rank, stream=communicator.comm_stream)
+    end
     NCCL.groupEnd()
 
     comm_done = CUDA.CuEvent(CUDA.EVENT_DISABLE_TIMING)
@@ -156,25 +179,6 @@ function DC.synchronize_communication!(field::NCCLDistributedField)
             end
             empty!(pending_unpacks)
         end
-    end
-    return nothing
-end
-
-#####
-##### Enqueue NCCL Send/Recv (called inside groupStart/groupEnd)
-#####
-
-# NCCL has no Bool dtype; reinterpret as UInt8 (same size)
-nccl_buffer(a::AbstractArray{Bool}) = reinterpret(UInt8, a)
-nccl_buffer(a) = a
-
-# NCCL matches Send/Recv by post order per peer, not by tag: a fill exchanges one message per peer
-function enqueue_nccl_send_recv!(buffers, nccl_comm; stream_kw...)
-    for buffer in buffers.send
-        NCCL.Send(nccl_buffer(buffer.data), nccl_comm; dest=buffer.rank, stream_kw...)
-    end
-    for buffer in buffers.recv
-        NCCL.Recv!(nccl_buffer(buffer.data), nccl_comm; source=buffer.rank, stream_kw...)
     end
     return nothing
 end

@@ -14,7 +14,8 @@ export
     XDirectionBulkDragFunction, YDirectionBulkDragFunction, ZDirectionBulkDragFunction,
     LinearFormulation, QuadraticFormulation,
     BoundaryAdjacentMean, boundary_total_area,
-    initialize_boundary_transport, enforce_net_zero_transport!
+    initialize_boundary_transport, enforce_net_zero_transport!,
+    TopPressure, top_pressure_potential
 
 using Adapt: Adapt, adapt
 using GPUArraysCore: GPUArraysCore
@@ -33,7 +34,7 @@ using Oceananigans.Grids: Grids, AbstractGrid, grid, halo_size, inflate_halo_siz
 using Oceananigans.OutputReaders: extract_field_time_series, update_field_time_series!
 using Oceananigans.OutputWriters: OutputWriters, checkpointer_address
 using Oceananigans.Solvers: Solvers
-using Oceananigans.TimeSteppers: TimeSteppers, Clock, reset!
+using Oceananigans.TimeSteppers: TimeSteppers, Clock, MultiStageTimeStepper, clock_convert, kernel_time_type, reset!
 using Oceananigans.Units: Time
 using Oceananigans.Utils: @apply_regionally, TYPEDSIGNATURES
 
@@ -130,7 +131,7 @@ include("HydrostaticFreeSurfaceModels/HydrostaticFreeSurfaceModels.jl")
 include("ShallowWaterModels/ShallowWaterModels.jl")
 include("LagrangianParticleTracking/LagrangianParticleTracking.jl")
 
-using .NonhydrostaticModels: NonhydrostaticModel, PressureField, BackgroundField, BackgroundFields
+using .NonhydrostaticModels: NonhydrostaticModel, PressureField, BackgroundField, BackgroundFields, TopPressure, top_pressure_potential
 
 using .HydrostaticFreeSurfaceModels:
     HydrostaticFreeSurfaceModel,
@@ -174,7 +175,10 @@ end
 # `extract_field_time_series` already returns a flat, type-stable tuple of every FieldTimeSeries;
 # a series reachable through more than one path is updated more than once, which is a harmless no-op.
 function update_model_field_time_series!(model::OceananigansModels, clock::Clock)
-    time = Time(clock.time)
+    # Page at the time kernels see: with a Float32 grid, `clock.time` is rounded when passed to kernels,
+    # and near a record a rounded time can need a different pair of records than `clock.time` does.
+    # `clock_convert` is the conversion `Adapt` uses, which the Reactant extension specializes for traced times.
+    time = Time(clock_convert(kernel_time_type(clock), clock.time))
 
     possible_fts = possible_field_time_series(model)
     time_series_tuple = extract_field_time_series(possible_fts)
@@ -201,13 +205,17 @@ end
 zero_field!(field) = fill!(field, 0)
 zero_field!(::ZeroField) = nothing # eg the vertical velocity of single column models
 
+# Multi-stage time steppers have no tendencies from the previous time step
+previous_tendencies(timestepper) = timestepper.G⁻
+previous_tendencies(::MultiStageTimeStepper) = ()
+
 function TimeSteppers.reset!(model::OceananigansModels)
 
     for field in fields(model)
         zero_field!(field)
     end
 
-    for field in model.timestepper.G⁻
+    for field in previous_tendencies(model.timestepper)
         zero_field!(field)
     end
 
@@ -242,15 +250,12 @@ Diagnostics.default_nan_checker(::OnlyParticleTrackingModel) = nothing
 
 # Extend output writer functionality to custom Oceananigans.Models
 
-OutputWriters.default_included_properties(::NonhydrostaticModel) = [:coriolis, :buoyancy, :closure]
-OutputWriters.default_included_properties(::HydrostaticFreeSurfaceModel) = [:coriolis, :buoyancy, :closure]
+OutputWriters.default_included_properties(::Union{NonhydrostaticModel, HydrostaticFreeSurfaceModel}) = [:coriolis, :buoyancy, :closure]
 OutputWriters.default_included_properties(::ShallowWaterModel) = [:coriolis, :closure]
 
 OutputWriters.checkpointer_address(::ShallowWaterModel) = "ShallowWaterModel"
 OutputWriters.checkpointer_address(::NonhydrostaticModel) = "NonhydrostaticModel"
 OutputWriters.checkpointer_address(::HydrostaticFreeSurfaceModel) = "HydrostaticFreeSurfaceModel"
-
-OutputWriters.default_included_properties(::OceananigansModels) = Symbol[]
 
 # Specialized output attributes for velocity and tracer fields
 include("output_attributes.jl")

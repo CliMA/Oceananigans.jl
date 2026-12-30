@@ -86,7 +86,7 @@ function Callback(wta::WindowedTimeAverage)
         advance_time_average!(wta, model)
         return nothing
     end
-    return Callback(func, wta.schedule, nothing)
+    return Callback(func, wta.schedule)
 end
 
 Callback(wta::WindowedTimeAverage, schedule; kw...) =
