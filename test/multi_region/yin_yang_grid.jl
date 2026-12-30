@@ -6,6 +6,7 @@ using Oceananigans.MultiRegion: YinYangField, yin_yang_transform, yin_yang_panel
                                 yin_yang_masks, yin_yang_owned, owned_weights, dividing_curve_latitude
 using Oceananigans.Operators: rotation_angle
 using Oceananigans.OrthogonalSphericalShellGrids: RotatedLatitudeLongitudeGrid
+using Oceananigans.Grids: LatitudeLongitudeRotation, λnodes, φnodes
 
 # The largest distance (degrees) between the geographic points (λ, φ) and (λ′, φ′)
 angular_distance((λ, φ), (λ′, φ′)) = max(abs(wrap_longitude(λ - λ′)) * cosd(φ), abs(φ - φ′))
@@ -52,7 +53,8 @@ all_nodes = [(i, j) for j in 1-Hy:Ny+Hy for i in 1-Hx:Nx+Hx]
     @test topology(grid) == (TwoSided{Connected, Connected}, TwoSided{Connected, Connected}, Bounded)
     @test δ == 3 # ⌈(2H + s) / 4⌉ for halo H = 3 and stencil width s = 4
     @test size(grid) == (48 + 2δ, 16 + 2δ, 2)
-    @test typeof(grid[1]) == typeof(grid[2]) <: RotatedLatitudeLongitudeGrid
+    @test typeof(grid[1]) == typeof(grid[2]) <: LatitudeLongitudeGrid
+    @test (grid[1].rotation, grid[2].rotation) == (LatitudeLongitudeRotation((0, 90)), LatitudeLongitudeRotation((90, 0)))
     @test CenterField(grid) isa YinYangField
     @test summary(grid) ==
         "54×22×2 YinYangGrid{$FT, Connected, Connected, Bounded} on $(summary(arch)) with 3×3×3 halo"
@@ -71,17 +73,18 @@ all_nodes = [(i, j) for j in 1-Hy:Ny+Hy for i in 1-Hx:Nx+Hx]
     R = grid[1].radius
     rtol = FT == Float64 ? 1e-12 : 1e-4
     λᶠ, φᶠ = yin_yang_panel_face_coordinates((48, 16), δ)
-    Az = on_architecture(CPU(), grid[1].Azᶜᶜᵃ)
-    @test sum(Az[1:Nx, 1:Ny]) ≈ R^2 * deg2rad(λᶠ[end] - λᶠ[1]) * 2sind(φᶠ[end]) rtol=rtol
-    @test 2 * sum(Float64(weights[i, j, 1]) * Az[i, j] for i in 1:Nx, j in 1:Ny) ≈ 4π * R^2 rtol=rtol
+    cpu_yin = on_architecture(CPU(), grid[1])
+    @test sum(Azᶜᶜᶜ(i, j, 1, cpu_yin) for i in 1:Nx, j in 1:Ny) ≈ R^2 * deg2rad(λᶠ[end] - λᶠ[1]) * 2sind(φᶠ[end]) rtol=rtol
+    @test 2 * sum(Float64(weights[i, j, 1]) * Azᶜᶜᶜ(i, j, 1, cpu_yin) for i in 1:Nx, j in 1:Ny) ≈ 4π * R^2 rtol=rtol
 
     wide_grid = with_halo((4, 4, 4), grid)
     @test (halo_size(wide_grid), size(wide_grid), wide_grid.connectivity.overlap) == ((4, 4, 4), size(grid), δ)
 
     # The panel coordinates are computed in the grid's precision, and agree with Float64 to that precision
     typed_yang = on_architecture(CPU(), grid[2])
-    @test eltype(typed_yang.λᶜᶜᵃ) == FT
-    @test maximum(abs, typed_yang.φᶜᶜᵃ[1:Nx, 1:Ny] .- yang.φᶜᶜᵃ[1:Nx, 1:Ny]) < (FT == Float64 ? 1e-12 : 1e-3)
+    C = Center()
+    @test eltype(λnodes(typed_yang, C, C)) == FT
+    @test maximum(abs, φnodes(typed_yang, C, C)[1:Nx, 1:Ny] .- φnodes(yang, C, C)[1:Nx, 1:Ny]) < (FT == Float64 ? 1e-12 : 1e-3)
 end
 
 @testset "Overlap validation" begin
@@ -159,7 +162,7 @@ end
     end
 
     w, λᶠ, φᶠ = panel_weights(fine_grid)
-    Az = fine_grid[1].Azᶜᶜᵃ ./ fine_grid[1].radius^2
+    fine_yin = fine_grid[1]
     errors = map(findall(0 .< w .< 1)) do I
         i, j = Tuple(I)
         samples = range(λᶠ[i], λᶠ[i+1], length=401)
@@ -167,7 +170,7 @@ end
         φ₁, φ₂ = deg2rad(φᶠ[j]), deg2rad(φᶠ[j+1])
         owned_sines = sin.(clamp.(φ★, φ₁, φ₂)) .- sin.(clamp.(-φ★, φ₁, φ₂))
         owned_area = sum(owned_sines) * deg2rad(λᶠ[i+1] - λᶠ[i]) / 400
-        abs(w[i, j] - owned_area / Az[i, j])
+        abs(w[i, j] - owned_area * fine_yin.radius^2 / Azᶜᶜᶜ(i, j, 1, fine_yin))
     end
     @test maximum(errors) < 1e-3
 end

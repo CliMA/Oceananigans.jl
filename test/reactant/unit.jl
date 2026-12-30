@@ -138,7 +138,7 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
 
         for name in propertynames(llg)
             p = getproperty(llg, name)
-            if !(name ∈ (:architecture, :z, :south_pole, :north_pole))
+            if !(name ∈ (:architecture, :z, :south_pole, :north_pole, :rotation))
                 @test (p isa Number) || (p isa StaticStridesOffsetArray{FT, <:Any, <:Any, <:Any, <:Reactant.AbstractConcreteArray})
             end
         end
@@ -153,7 +153,7 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
 
         for name in propertynames(constant_llg)
             p = getproperty(constant_llg, name)
-            if !(name ∈ (:architecture, :z, :south_pole, :north_pole))
+            if !(name ∈ (:architecture, :z, :south_pole, :north_pole, :rotation))
                 @test (p isa Number) || (p isa StaticStridesOffsetArray{FT, <:Any, <:Any, <:Any, <:Array})
             end
         end

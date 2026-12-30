@@ -1,5 +1,5 @@
-using Oceananigans.Grids: cpu_face_constructor_z, dimension_summary, domain, size_summary
-using Oceananigans.OrthogonalSphericalShellGrids: RotatedLatitudeLongitudeGrid, rotated_basis_angle
+using Oceananigans.Grids: LatitudeLongitudeGrid, LatitudeLongitudeRotation, cpu_face_constructor_z, dimension_summary, domain,
+                          rotated_basis_angle, size_summary
 using Oceananigans.Utils: prettysummary
 
 # Region 1 is the Yin panel and region 2 is the Yang panel
@@ -53,8 +53,8 @@ const YinYangField{LX, LY, LZ} = Field{LX, LY, LZ, <:Any, <:YinYangGridOfSomeKin
                 radius = Oceananigans.defaults.planet_radius)
 
 Return the Yin-Yang grid of [Kageyama and Sato (2004)](@cite KageyamaSato2004): a two-region `MultiRegionGrid`
-of two identical `RotatedLatitudeLongitudeGrid` panels, Yin (region 1) and Yang (region 2), whose frames are
-related by the map `(x, y, z) ↦ (-x, z, y)` of Cartesian coordinates. Yin's frame is the geographic frame.
+of two identical panels, Yin (region 1) and Yang (region 2): `LatitudeLongitudeGrid`s in their own rotated frames,
+which are related by the map `(x, y, z) ↦ (-x, z, y)` of Cartesian coordinates. Yin's frame is the geographic frame.
 Each panel integrates its interior cells and fills its horizontal halos by `stencil_width × stencil_width`
 Lagrange interpolation (`4`: cubic, `2`: bilinear) from the interior of the other panel.
 
@@ -109,7 +109,7 @@ function YinYangGrid(arch::AbstractArchitecture = CPU(),
     Nλ, Nφ, Nz = size
     Nλ == 3Nφ || throw(ArgumentError("YinYangGrid requires size = (3Nφ, Nφ, Nz); got size = $size."))
 
-    # The panels, including the extra halo cell of `RotatedLatitudeLongitudeGrid` metrics, must not reach their poles
+    # The panels, with their halos and one more cell, must not reach their poles
     2 * (overlap + halo[2] + 1) ≤ Nφ ||
         throw(ArgumentError("YinYangGrid panels with overlap = $overlap and halo = $halo reach the poles: increase Nφ = $Nφ."))
 
@@ -123,8 +123,9 @@ function YinYangGrid(arch::AbstractArchitecture = CPU(),
     λᶠ, φᶠ = panel_faces
     topology = (TwoSided{Connected, Connected}, TwoSided{Connected, Connected}, Bounded)
     panel_size = (Nλ + 2overlap, Nφ + 2overlap, Nz)
-    panel(longitude, north_pole) = RotatedLatitudeLongitudeGrid(arch, FT; size = panel_size, z, halo, radius, topology,
-                                                                latitude = (φᶠ[1], φᶠ[end]), longitude, north_pole)
+    panel(longitude, north_pole) = LatitudeLongitudeGrid(arch, FT; size = panel_size, z, halo, radius, topology,
+                                                         latitude = (φᶠ[1], φᶠ[end]), longitude,
+                                                         rotation = LatitudeLongitudeRotation(north_pole))
 
     # Yang's unrotated longitude is its panel longitude plus 90°
     yin = panel((λᶠ[1], λᶠ[end]), (0, 90))

@@ -62,7 +62,7 @@ export vorticity_flux_xᶠᶜᶜ, vorticity_flux_yᶜᶠᶜ
 using Oceananigans.Grids: LatitudeLongitudeGrid, LLGOTF, XRegLLGOTF, YRegLLGOTF,
                           OrthogonalSphericalShellGrid, RectilinearGrid, XRegularLLG, XRegularRG, YRegularLLG,
                           YRegularRG, AbstractGrid,
-                          Center, Face, XYFlatGrid, flip_location
+                          Center, Face, RotatedLLG, XYFlatGrid, flip_location
 using Oceananigans.Utils: TYPEDSIGNATURES, getvalue
 
 #####
