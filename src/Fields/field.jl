@@ -633,7 +633,7 @@ end
 # methods above read it there), or neither, in which case it is windowed to its plane on (`Face`) or
 # adjacent to (`Center`) the boundary.
 function BoundaryConditions.regularize_boundary_condition(condition::Field, grid, loc, dim, side, args...)
-    indices = condition.indices
+    indices = axes_indices(condition)
     tangential_dims = filter(!=(dim), (1, 2, 3))
 
     all(indices[d] isa Colon for d in tangential_dims) ||
@@ -659,7 +659,7 @@ boundary_plane(::Type{LeftBoundary},  condition, dim) = 1
 boundary_plane(::Type{RightBoundary}, condition, dim) = size(condition, dim)
 
 function window_to_boundary(condition, dim, side)
-    windowed = !(condition.indices[dim] isa Colon)
+    windowed = !(axes_indices(condition)[dim] isa Colon)
     reduced = location(condition)[dim] === Nothing
     (windowed || reduced) && return condition
     window = ntuple(d -> d == dim ? boundary_plane(side, condition, dim) : Colon(), 3)

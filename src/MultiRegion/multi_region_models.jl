@@ -2,6 +2,7 @@ using Oceananigans.Advection: Advection, WENO, VectorInvariant, adapt_advection_
                               BoundsPreservation, FluxLimiter, OnlySelfUpwinding, CrossAndSelfUpwinding
 using Oceananigans.BuoyancyFormulations: BuoyancyFormulations, BuoyancyForce, NegativeZDirection, AbstractBuoyancyFormulation, validate_unit_vector
 using Oceananigans.Fields: XFaceField, YFaceField
+using Oceananigans.Forcings: MultipleForcings, DiscreteForcing
 using Oceananigans.ImmersedBoundaries: GridFittedVerticalBoundaries, PartialCellVerticalBoundaries, GridFittedBoundary
 using Oceananigans.Models: Models, ExplicitFreeSurface, HydrostaticFreeSurfaceModel, ImplicitFreeSurface, PrescribedVelocityFields
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels
@@ -11,8 +12,11 @@ using Oceananigans.Operators: rotation_angle
 using Oceananigans.Solvers: ConjugateGradientSolver
 using Oceananigans.TimeSteppers: TimeSteppers, QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper
 using Oceananigans.TurbulenceClosures: TurbulenceClosures, VerticallyImplicitTimeDiscretization, implicit_diffusion_solver,
-                                       add_closure_specific_boundary_conditions, closure_required_tracers, step_closure_prognostics!
-using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: FlavorOfCATKE, FlavorOfTD, CATKEClosureFields, TKEDissipationClosureFields
+                                       add_closure_specific_boundary_conditions, closure_required_tracers, step_closure_prognostics!,
+                                       ScalarDiffusivity, DiscreteDiffusionFunction
+using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: FlavorOfCATKE, FlavorOfTD,
+                                                                     CATKEVerticalDiffusivity, TKEDissipationVerticalDiffusivity,
+                                                                     CATKEClosureFields, TKEDissipationClosureFields
 
 const MultiRegionModel = HydrostaticFreeSurfaceModel{<:Any, <:Any, <:AbstractArchitecture, <:Any, <:MultiRegionGrids}
 
@@ -32,8 +36,22 @@ end
 @regional HydrostaticFreeSurfaceModel, ImplicitFreeSurface, ExplicitFreeSurface, QuasiAdamsBashforth2TimeStepper,
           SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper, PrescribedVelocityFields, ConjugateGradientSolver,
           CrossAndSelfUpwinding, OnlySelfUpwinding, GridFittedBoundary, GridFittedVerticalBoundaries,
-          PartialCellVerticalBoundaries, BoundsPreservation, FluxLimiter, CATKEClosureFields, TKEDissipationClosureFields,
-          SplitExplicitFreeSurface{E}
+          PartialCellVerticalBoundaries, BoundsPreservation, FluxLimiter,
+          TKEDissipationVerticalDiffusivity{TD}, DiscreteDiffusionFunction{LX, LY, LZ},
+          CATKEClosureFields, TKEDissipationClosureFields,
+          SplitExplicitFreeSurface{E}, MultipleForcings, DiscreteForcing
+
+@inline Utils.getregion(c::CATKEVerticalDiffusivity, r) =
+    TurbulenceClosures.with_penetrative_radiation(c, _getregion(c.penetrative_radiation, r))
+
+@inline Utils._getregion(c::CATKEVerticalDiffusivity, r) =
+    TurbulenceClosures.with_penetrative_radiation(c, getregion(c.penetrative_radiation, r))
+
+@inline Utils.getregion(c::ScalarDiffusivity{TD, F, N, V, K, O}, r) where {TD, F, N, V, K, O} =
+    ScalarDiffusivity{TD, F, N}(_getregion(c.ν, r), _getregion(c.κ, r), Val(O))
+
+@inline Utils._getregion(c::ScalarDiffusivity{TD, F, N, V, K, O}, r) where {TD, F, N, V, K, O} =
+    ScalarDiffusivity{TD, F, N}(getregion(c.ν, r), getregion(c.κ, r), Val(O))
 
 @inline Utils.isregional(fs::SplitExplicitFreeSurface) = isregional(fs.displacement)
 @inline Utils.regions(fs::SplitExplicitFreeSurface)    = regions(fs.displacement)

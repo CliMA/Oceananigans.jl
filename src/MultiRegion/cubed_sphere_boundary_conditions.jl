@@ -16,20 +16,20 @@ function BoundaryConditions.fill_halo_regions!(field::CubedSphereField{<:Center,
     @apply_regionally fill_cubed_sphere_field_horizontal_halo_event!(grid, field, multiregion_field, regions,
         grid.connectivity.connections, SouthAndNorth(),
         _fill_cubed_sphere_center_center_field_north_south_halo_regions!)
-    @apply_regionally fill_cubed_sphere_field_vertical_halo_event!(grid, field)
+    apply_regionally!(fill_cubed_sphere_field_vertical_halo_event!, grid, field, args...; kwargs...)
 
     return nothing
 end
 
 @inline function fill_cubed_sphere_field_horizontal_halo_event!(grid, field, multiregion_field, region, connections,
-                                                                side, _fill_halo_kernel!)
+                                                                side, _fill_halo_kernel!, extra_args...)
     sz = fill_halo_size(field.data, side, field.indices, TwoSided{Connected, Connected}, instantiated_location(field), grid)
     of = fill_halo_offset(sz, side, field.indices)
     kernel_parameters = KernelParameters(sz, of)
     reduced_dims = reduced_dimensions(field)
 
     return launch!(grid.architecture, grid, kernel_parameters, _fill_halo_kernel!, field, multiregion_field, region,
-                   connections, grid.Nx, grid.Hx; reduced_dimensions = reduced_dims)
+                   connections, grid.Nx, grid.Hx, extra_args...; reduced_dimensions = reduced_dims)
 end
 
 @kernel function _fill_cubed_sphere_center_center_field_east_west_halo_regions!(field, multiregion_field, region,
@@ -99,34 +99,35 @@ end
     end
 end
 
-@inline function fill_cubed_sphere_field_vertical_halo_event!(grid, field)
+@inline function fill_cubed_sphere_field_vertical_halo_event!(grid, field, args...; kwargs...)
     loc = instantiated_location(field)
     kernels!, bcs = get_boundary_kernels(field.boundary_conditions, field.data, grid, loc, field.indices)
     kernel! = kernels!.bottom_and_top
     bc = bcs.bottom_and_top
 
-    fill_halo_event!(field.data, kernel!, bc, loc, grid)
+    fill_halo_event!(field.data, kernel!, bc, loc, grid, args...; kwargs...)
 end
 
-function BoundaryConditions.fill_halo_regions!(field::CubedSphereField{<:Face, <:Face}, args...; kwargs...)
+function BoundaryConditions.fill_halo_regions!(field::CubedSphereField{<:Face, <:Face}, args...; signed = false, kwargs...)
     grid = field.grid
+    plmn = signed ? -1 : 1
 
     multiregion_field = Reference(field.data.regional_objects)
     regions = Iterate(1:6)
 
     @apply_regionally fill_cubed_sphere_field_horizontal_halo_event!(grid, field, multiregion_field, regions,
         grid.connectivity.connections, WestAndEast(),
-        _fill_cubed_sphere_face_face_field_east_west_halo_regions!)
+        _fill_cubed_sphere_face_face_field_east_west_halo_regions!, plmn)
     @apply_regionally fill_cubed_sphere_field_horizontal_halo_event!(grid, field, multiregion_field, regions,
         grid.connectivity.connections, SouthAndNorth(),
-        _fill_cubed_sphere_face_face_field_north_south_halo_regions!)
-    @apply_regionally fill_cubed_sphere_field_vertical_halo_event!(grid, field)
+        _fill_cubed_sphere_face_face_field_north_south_halo_regions!, plmn)
+    apply_regionally!(fill_cubed_sphere_field_vertical_halo_event!, grid, field, args...; kwargs...)
 
     return nothing
 end
 
 @kernel function _fill_cubed_sphere_face_face_field_east_west_halo_regions!(field, multiregion_field, region,
-                                                                            connections, Nc, Hc)
+                                                                            connections, Nc, Hc, plmn)
     j, k = @index(Global, NTuple)
 
     region_W = connections.west.from_rank
@@ -136,6 +137,8 @@ end
 
     # The commented blocks below show the equivalent non-GPU vectorized implementation, which can be useful for visually
     # verifying halo filling against schematics or physical cubed sphere models.
+    # When `plmn = -1` (used for the off-diagonal component σ₁₂ of a symmetric tensor), edges with a ±90° panel rotation
+    # flip sign while unrotated (0°) and 180°-rotated extensions keep their sign.
 
     #- E + W Halo for field:
     for i in 1:Hc
@@ -144,39 +147,39 @@ end
                 #=
                 field[region][Nc+1:Nc+Hc, 1:Nc, k]   .=         field[region_E][1:Hc, 1:Nc, k]
                 field[region][Nc+1:Nc+Hc, Nc+1, k]   .=         field[region_N][1:Hc, 1, k]
-                field[region][1-Hc:0, 2:Nc+1, k]     .= reverse(field[region_W][1:Nc, Nc+1-Hc:Nc, k], dims=1)'
-                field[region][1-Hc:0, 1, k]          .=         field[region_S][1, Nc+1-Hc:Nc, k]
+                field[region][1-Hc:0, 2:Nc+1, k]     .= reverse(field[region_W][1:Nc, Nc+1-Hc:Nc, k], dims=1)' * plmn
+                field[region][1-Hc:0, 1, k]          .=         field[region_S][1, Nc+1-Hc:Nc, k] * plmn
                 =#
                 field[Nc+i, j, k]    = multiregion_field[region_E][i, j, k]
                 field[Nc+i, Nc+1, k] = multiregion_field[region_N][i, 1, k]
-                field[i-Hc, j+1, k]  = multiregion_field[region_W][Nc+1-j, Nc+i-Hc, k]
-                field[i-Hc, 1, k]    = multiregion_field[region_S][1, Nc+i-Hc, k]
+                field[i-Hc, j+1, k]  = multiregion_field[region_W][Nc+1-j, Nc+i-Hc, k] * plmn
+                field[i-Hc, 1, k]    = multiregion_field[region_S][1, Nc+i-Hc, k] * plmn
             end
         elseif iseven(region)
             @inbounds begin
                 #=
-                field[region][Nc+1:Nc+Hc, 2:Nc+1, k] .= reverse(field[region_E][1:Nc, 1:Hc, k], dims=1)'
+                field[region][Nc+1:Nc+Hc, 2:Nc+1, k] .= reverse(field[region_E][1:Nc, 1:Hc, k], dims=1)' * plmn
                 if Hc > 1
                     field[region][Nc+2:Nc+Hc, 1, k]  .= reverse(field[region_S][Nc+2-Hc:Nc, 1, k])
                 end
                 Note that the halo corresponding to the "missing" south-east corner of even panels, specifically
                 field[region][Nc+1, 1, k], remains unfilled.
                 =#
-                field[Nc+i, j+1, k] = multiregion_field[region_E][Nc+1-j, i, k]
+                field[Nc+i, j+1, k] = multiregion_field[region_E][Nc+1-j, i, k] * plmn
                 (Hc > 1 && i > 1) && (field[Nc+i, 1, k] = multiregion_field[region_S][Nc+2-i, 1, k])
                 #=
                 field[region][1-Hc:0, 1:Nc, k]       .=         field[region_W][Nc+1-Hc:Nc, 1:Nc, k]
-                field[region][1-Hc:0, Nc+1, k]       .= reverse(field[region_N][1, 2:Hc+1, k])'
+                field[region][1-Hc:0, Nc+1, k]       .= reverse(field[region_N][1, 2:Hc+1, k])' * plmn
                 =#
                 field[i-Hc, j, k] = multiregion_field[region_W][Nc+i-Hc, j, k]
-                field[i-Hc, Nc+1, k] = multiregion_field[region_N][1, Hc+2-i, k]
+                field[i-Hc, Nc+1, k] = multiregion_field[region_N][1, Hc+2-i, k] * plmn
             end
         end
     end
 end
 
 @kernel function _fill_cubed_sphere_face_face_field_north_south_halo_regions!(field, multiregion_field, region,
-                                                                              connections, Nc, Hc)
+                                                                              connections, Nc, Hc, plmn)
     i, k = @index(Global, NTuple)
 
     region_W = connections.west.from_rank
@@ -192,40 +195,41 @@ end
         if isodd(region)
             @inbounds begin
                 #=
-                field[region][2:Nc+1, Nc+1:Nc+Hc, k] .= reverse(field[region_N][1:Hc, 1:Nc, k], dims=2)'
+                field[region][2:Nc+1, Nc+1:Nc+Hc, k] .= reverse(field[region_N][1:Hc, 1:Nc, k], dims=2)' * plmn
                 if Hc > 1
                     field[region][1, Nc+2:Nc+Hc, k]  .= reverse(field[region_W][1, Nc+2-Hc:Nc, k])
                 end
                 Note that the halo corresponding to the "missing" north-west corner of odd panels, specifically
                 field[region][1, Nc+1, k], remains unfilled.
                 =#
-                field[i+1, Nc+j, k] = multiregion_field[region_N][j, Nc+1-i, k]
+                field[i+1, Nc+j, k] = multiregion_field[region_N][j, Nc+1-i, k] * plmn
                 (Hc > 1 && j > 1) && (field[1, Nc+j, k] = multiregion_field[region_W][1, Nc+2-j, k])
                 #=
                 field[region][1:Nc, 1-Hc:0, k]       .=         field[region_S][1:Nc, Nc+1-Hc:Nc, k]
-                field[region][Nc+1, 1-Hc:0, k]       .= reverse(field[region_E][2:Hc+1, 1, k])
+                field[region][Nc+1, 1-Hc:0, k]       .= reverse(field[region_E][2:Hc+1, 1, k]) * plmn
                 =#
                 field[i, j-Hc, k] = multiregion_field[region_S][i, Nc+j-Hc, k]
-                field[Nc+1, j-Hc, k] = multiregion_field[region_E][Hc+2-j, 1, k]
+                field[Nc+1, j-Hc, k] = multiregion_field[region_E][Hc+2-j, 1, k] * plmn
             end
         elseif iseven(region)
             @inbounds begin
                 #=
                 field[region][1:Nc, Nc+1:Nc+Hc, k]   .=         field[region_N][1:Nc, 1:Hc, k]
                 field[region][Nc+1, Nc+1:Nc+Hc, k]   .=         field[region_E][1, 1:Hc, k]
-                field[region][2:Nc+1, 1-Hc:0, k]     .= reverse(field[region_S][Nc+1-Hc:Nc, 1:Nc, k], dims=2)'
-                field[region][1, 1-Hc:0, k]          .=         field[region_W][Nc+1-Hc:Nc, 1, k]
+                field[region][2:Nc+1, 1-Hc:0, k]     .= reverse(field[region_S][Nc+1-Hc:Nc, 1:Nc, k], dims=2)' * plmn
+                field[region][1, 1-Hc:0, k]          .=         field[region_W][Nc+1-Hc:Nc, 1, k] * plmn
                 =#
                 field[i, Nc+j, k] = multiregion_field[region_N][i, j, k]
                 field[Nc+1, Nc+j, k] = multiregion_field[region_E][1, j, k]
-                field[i+1, j-Hc, k] = multiregion_field[region_S][Nc+j-Hc, Nc+1-i, k]
-                field[1, j-Hc, k] = multiregion_field[region_W][Nc+j-Hc, 1, k]
+                field[i+1, j-Hc, k] = multiregion_field[region_S][Nc+j-Hc, Nc+1-i, k] * plmn
+                field[1, j-Hc, k] = multiregion_field[region_W][Nc+j-Hc, 1, k] * plmn
             end
         end
     end
 end
 
-BoundaryConditions.fill_halo_regions!(fields::Tuple{CubedSphereField, CubedSphereField}, args...; signed=true, kwargs...) = fill_halo_regions!(fields...; signed, kwargs...)
+BoundaryConditions.fill_halo_regions!(fields::Tuple{CubedSphereField, CubedSphereField}, args...; signed=true, kwargs...) =
+    fill_halo_regions!(fields..., args...; signed, kwargs...)
 
 function BoundaryConditions.fill_halo_regions!(field_1::CubedSphereField{<:Center, <:Center},
                                                field_2::CubedSphereField{<:Center, <:Center}, args...; signed=true, kwargs...)
@@ -243,7 +247,7 @@ function BoundaryConditions.fill_halo_regions!(field_1::CubedSphereField{<:Cente
     @apply_regionally fill_cubed_sphere_field_pairs_horizontal_halo_event!(grid, field_1, multiregion_field_1, field_2,
         multiregion_field_2, regions, grid.connectivity.connections, plmn, SouthAndNorth(),
         _fill_cubed_sphere_center_center_center_center_field_pairs_north_south_halo_regions!)
-    @apply_regionally fill_cubed_sphere_field_vertical_halo_event!(grid, field_1, field_2)
+    apply_regionally!(fill_cubed_sphere_field_pair_vertical_halo_event!, grid, field_1, field_2, args...; kwargs...)
 
     return nothing
 end
@@ -361,9 +365,9 @@ field_1, multiregion_field_1, field_2, multiregion_field_2, region, connections,
     end
 end
 
-@inline function fill_cubed_sphere_field_vertical_halo_event!(grid, field_1, field_2)
-    fill_cubed_sphere_field_vertical_halo_event!(grid, field_1)
-    fill_cubed_sphere_field_vertical_halo_event!(grid, field_2)
+@inline function fill_cubed_sphere_field_pair_vertical_halo_event!(grid, field_1, field_2, args...; kwargs...)
+    fill_cubed_sphere_field_vertical_halo_event!(grid, field_1, args...; kwargs...)
+    fill_cubed_sphere_field_vertical_halo_event!(grid, field_2, args...; kwargs...)
     return nothing
 end
 
@@ -396,7 +400,7 @@ function BoundaryConditions.fill_halo_regions!(field_1::CubedSphereField{<:Face,
             _fill_cubed_sphere_center_face_field_corner_halo_regions!)
     end
 
-    @apply_regionally fill_cubed_sphere_field_vertical_halo_event!(grid, field_1, field_2)
+    apply_regionally!(fill_cubed_sphere_field_pair_vertical_halo_event!, grid, field_1, field_2, args...; kwargs...)
 
     return nothing
 end
@@ -614,7 +618,7 @@ function BoundaryConditions.fill_halo_regions!(field_1::CubedSphereField{<:Face,
     @apply_regionally fill_cubed_sphere_field_pairs_horizontal_halo_event!(grid, field_1, multiregion_field_1, field_2,
         multiregion_field_2, regions, grid.connectivity.connections, plmn, SouthAndNorth(),
         _fill_cubed_sphere_face_face_face_face_field_pairs_north_south_halo_regions!)
-    @apply_regionally fill_cubed_sphere_field_vertical_halo_event!(grid, field_1, field_2)
+    apply_regionally!(fill_cubed_sphere_field_pair_vertical_halo_event!, grid, field_1, field_2, args...; kwargs...)
 
     return nothing
 end
