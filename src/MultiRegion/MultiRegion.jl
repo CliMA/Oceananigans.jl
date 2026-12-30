@@ -13,7 +13,7 @@ using OffsetArrays: OffsetArrays, AbstractOffsetArray
 
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: AbstractArchitecture, AbstractSerialArchitecture, CPU, architecture
-using Oceananigans.BoundaryConditions: BoundaryConditions, East, North, South, SouthAndNorth, West, WestAndEast,
+using Oceananigans.BoundaryConditions: BoundaryConditions, Bottom, East, North, South, SouthAndNorth, Top, West, WestAndEast,
                                        fill_halo_regions!
 using Oceananigans.DistributedComputations: DistributedComputations, insert_connected_topology
 using Oceananigans.Fields: Field, location

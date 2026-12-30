@@ -3,7 +3,8 @@ using KernelAbstractions: @index, @kernel
 
 using Oceananigans.AbstractOperations: Ax, Ay, Az, Integral, grid_metric_operation
 using Oceananigans.Architectures: architecture
-using Oceananigans.BoundaryConditions: BoundaryCondition, NormalFlow, get_target_transport, has_target_transport
+using Oceananigans.BoundaryConditions: BoundaryCondition, NormalFlow, get_target_transport, has_target_transport,
+                                       West, East, South, North, Bottom, Top
 using Oceananigans.DistributedComputations: Distributed, all_reduce
 using Oceananigans.Fields: Field, compute!
 using Oceananigans.Grids: Center, Face, immersed_peripheral_node
@@ -18,9 +19,9 @@ const ZINFBC = BoundaryCondition{<:NormalFlow{<:Nothing}, <:Nothing} # "Zero-imp
 # along it reduce over the ranks that share it. A global sum must count the boundary once: on the first
 # rank along it.
 counts_boundary(arch, side) = true
-counts_boundary(arch::Distributed, ::Union{Val{:west}, Val{:east}})   = arch.local_index[2] == 1 && arch.local_index[3] == 1
-counts_boundary(arch::Distributed, ::Union{Val{:south}, Val{:north}}) = arch.local_index[1] == 1 && arch.local_index[3] == 1
-counts_boundary(arch::Distributed, ::Union{Val{:bottom}, Val{:top}})  = arch.local_index[1] == 1 && arch.local_index[2] == 1
+counts_boundary(arch::Distributed, ::Union{West, East})   = arch.local_index[2] == 1 && arch.local_index[3] == 1
+counts_boundary(arch::Distributed, ::Union{South, North}) = arch.local_index[1] == 1 && arch.local_index[3] == 1
+counts_boundary(arch::Distributed, ::Union{Bottom, Top})  = arch.local_index[1] == 1 && arch.local_index[2] == 1
 
 function get_west_area(grid)
     dA = grid_metric_operation((Face, Center, Center), Ax, grid)
@@ -68,26 +69,26 @@ end
 @inline north_transport(v)  = Field(Integral(view(v, :, v.grid.Ny + 1, :), dims=(1, 3)))
 @inline top_transport(w)    = Field(Integral(view(w, :, :, w.grid.Nz + 1), dims=(1, 2)))
 
-initialize_side_transport(u, bc::NFBC, ::Val{:west})   = (; west_transport = west_transport(u), west_area = get_west_area(u.grid))
-initialize_side_transport(u, bc::NFBC, ::Val{:east})   = (; east_transport = east_transport(u), east_area = get_east_area(u.grid))
-initialize_side_transport(v, bc::NFBC, ::Val{:south})  = (; south_transport = south_transport(v), south_area = get_south_area(v.grid))
-initialize_side_transport(v, bc::NFBC, ::Val{:north})  = (; north_transport = north_transport(v), north_area = get_north_area(v.grid))
-initialize_side_transport(w, bc::NFBC, ::Val{:bottom}) = (; bottom_transport = bottom_transport(w), bottom_area = get_bottom_area(w.grid))
-initialize_side_transport(w, bc::NFBC, ::Val{:top})    = (; top_transport = top_transport(w), top_area = get_top_area(w.grid))
+initialize_side_transport(u, bc::NFBC, ::West)   = (; west_transport = west_transport(u), west_area = get_west_area(u.grid))
+initialize_side_transport(u, bc::NFBC, ::East)   = (; east_transport = east_transport(u), east_area = get_east_area(u.grid))
+initialize_side_transport(v, bc::NFBC, ::South)  = (; south_transport = south_transport(v), south_area = get_south_area(v.grid))
+initialize_side_transport(v, bc::NFBC, ::North)  = (; north_transport = north_transport(v), north_area = get_north_area(v.grid))
+initialize_side_transport(w, bc::NFBC, ::Bottom) = (; bottom_transport = bottom_transport(w), bottom_area = get_bottom_area(w.grid))
+initialize_side_transport(w, bc::NFBC, ::Top)    = (; top_transport = top_transport(w), top_area = get_top_area(w.grid))
 
-initialize_side_transport(u, bc::ZINFBC, ::Val{:west})   = NamedTuple()
-initialize_side_transport(u, bc::ZINFBC, ::Val{:east})   = NamedTuple()
-initialize_side_transport(v, bc::ZINFBC, ::Val{:south})  = NamedTuple()
-initialize_side_transport(v, bc::ZINFBC, ::Val{:north})  = NamedTuple()
-initialize_side_transport(w, bc::ZINFBC, ::Val{:bottom}) = NamedTuple()
-initialize_side_transport(w, bc::ZINFBC, ::Val{:top})    = NamedTuple()
+initialize_side_transport(u, bc::ZINFBC, ::West)   = NamedTuple()
+initialize_side_transport(u, bc::ZINFBC, ::East)   = NamedTuple()
+initialize_side_transport(v, bc::ZINFBC, ::South)  = NamedTuple()
+initialize_side_transport(v, bc::ZINFBC, ::North)  = NamedTuple()
+initialize_side_transport(w, bc::ZINFBC, ::Bottom) = NamedTuple()
+initialize_side_transport(w, bc::ZINFBC, ::Top)    = NamedTuple()
 
-initialize_side_transport(u, bc::FINFBC, ::Val{:west})   = (; west_transport = bc.condition * get_west_area(u.grid), west_area = get_west_area(u.grid))
-initialize_side_transport(u, bc::FINFBC, ::Val{:east})   = (; east_transport = bc.condition * get_east_area(u.grid), east_area = get_east_area(u.grid))
-initialize_side_transport(v, bc::FINFBC, ::Val{:south})  = (; south_transport = bc.condition * get_south_area(v.grid), south_area = get_south_area(v.grid))
-initialize_side_transport(v, bc::FINFBC, ::Val{:north})  = (; north_transport = bc.condition * get_north_area(v.grid), north_area = get_north_area(v.grid))
-initialize_side_transport(w, bc::FINFBC, ::Val{:bottom}) = (; bottom_transport = bc.condition * get_bottom_area(w.grid), bottom_area = get_bottom_area(w.grid))
-initialize_side_transport(w, bc::FINFBC, ::Val{:top})    = (; top_transport = bc.condition * get_top_area(w.grid), top_area = get_top_area(w.grid))
+initialize_side_transport(u, bc::FINFBC, ::West)   = (; west_transport = bc.condition * get_west_area(u.grid), west_area = get_west_area(u.grid))
+initialize_side_transport(u, bc::FINFBC, ::East)   = (; east_transport = bc.condition * get_east_area(u.grid), east_area = get_east_area(u.grid))
+initialize_side_transport(v, bc::FINFBC, ::South)  = (; south_transport = bc.condition * get_south_area(v.grid), south_area = get_south_area(v.grid))
+initialize_side_transport(v, bc::FINFBC, ::North)  = (; north_transport = bc.condition * get_north_area(v.grid), north_area = get_north_area(v.grid))
+initialize_side_transport(w, bc::FINFBC, ::Bottom) = (; bottom_transport = bc.condition * get_bottom_area(w.grid), bottom_area = get_bottom_area(w.grid))
+initialize_side_transport(w, bc::FINFBC, ::Top)    = (; top_transport = bc.condition * get_top_area(w.grid), top_area = get_top_area(w.grid))
 
 initialize_side_transport(velocity, ::Nothing, side) = NamedTuple()
 initialize_side_transport(velocity, bc, side) = NamedTuple()
@@ -138,66 +139,66 @@ function initialize_boundary_transport(velocities::NamedTuple)
     total_area_pool_boundaries = zero(eltype(u))
 
     # Check west boundary (u velocity)
-    west_transport_and_area = initialize_side_transport(u, u_bcs.west, Val(:west))
+    west_transport_and_area = initialize_side_transport(u, u_bcs.west, West())
     boundary_transports = merge(boundary_transports, west_transport_and_area)
     if needs_transport_correction(u_bcs.west)
         left_scheme_boundaries = (left_scheme_boundaries..., :west)
-        if counts_boundary(arch, Val(:west))
+        if counts_boundary(arch, West())
             total_area_scheme_boundaries += boundary_transports.west_area
             needs_pool_correction(u_bcs.west) && (total_area_pool_boundaries += boundary_transports.west_area)
         end
     end
 
     # Check east boundary (u velocity)
-    east_transport_and_area = initialize_side_transport(u, u_bcs.east, Val(:east))
+    east_transport_and_area = initialize_side_transport(u, u_bcs.east, East())
     boundary_transports = merge(boundary_transports, east_transport_and_area)
     if needs_transport_correction(u_bcs.east)
         right_scheme_boundaries = (right_scheme_boundaries..., :east)
-        if counts_boundary(arch, Val(:east))
+        if counts_boundary(arch, East())
             total_area_scheme_boundaries += boundary_transports.east_area
             needs_pool_correction(u_bcs.east) && (total_area_pool_boundaries += boundary_transports.east_area)
         end
     end
 
     # Check south boundary (v velocity)
-    south_transport_and_area = initialize_side_transport(v, v_bcs.south, Val(:south))
+    south_transport_and_area = initialize_side_transport(v, v_bcs.south, South())
     boundary_transports = merge(boundary_transports, south_transport_and_area)
     if needs_transport_correction(v_bcs.south)
         left_scheme_boundaries = (left_scheme_boundaries..., :south)
-        if counts_boundary(arch, Val(:south))
+        if counts_boundary(arch, South())
             total_area_scheme_boundaries += boundary_transports.south_area
             needs_pool_correction(v_bcs.south) && (total_area_pool_boundaries += boundary_transports.south_area)
         end
     end
 
     # Check north boundary (v velocity)
-    north_transport_and_area = initialize_side_transport(v, v_bcs.north, Val(:north))
+    north_transport_and_area = initialize_side_transport(v, v_bcs.north, North())
     boundary_transports = merge(boundary_transports, north_transport_and_area)
     if needs_transport_correction(v_bcs.north)
         right_scheme_boundaries = (right_scheme_boundaries..., :north)
-        if counts_boundary(arch, Val(:north))
+        if counts_boundary(arch, North())
             total_area_scheme_boundaries += boundary_transports.north_area
             needs_pool_correction(v_bcs.north) && (total_area_pool_boundaries += boundary_transports.north_area)
         end
     end
 
     # Check bottom boundary (w velocity)
-    bottom_transport_and_area = initialize_side_transport(w, w_bcs.bottom, Val(:bottom))
+    bottom_transport_and_area = initialize_side_transport(w, w_bcs.bottom, Bottom())
     boundary_transports = merge(boundary_transports, bottom_transport_and_area)
     if needs_transport_correction(w_bcs.bottom)
         left_scheme_boundaries = (left_scheme_boundaries..., :bottom)
-        if counts_boundary(arch, Val(:bottom))
+        if counts_boundary(arch, Bottom())
             total_area_scheme_boundaries += boundary_transports.bottom_area
             needs_pool_correction(w_bcs.bottom) && (total_area_pool_boundaries += boundary_transports.bottom_area)
         end
     end
 
     # Check top boundary (w velocity)
-    top_transport_and_area = initialize_side_transport(w, w_bcs.top, Val(:top))
+    top_transport_and_area = initialize_side_transport(w, w_bcs.top, Top())
     boundary_transports = merge(boundary_transports, top_transport_and_area)
     if needs_transport_correction(w_bcs.top)
         right_scheme_boundaries = (right_scheme_boundaries..., :top)
-        if counts_boundary(arch, Val(:top))
+        if counts_boundary(arch, Top())
             total_area_scheme_boundaries += boundary_transports.top_area
             needs_pool_correction(w_bcs.top) && (total_area_pool_boundaries += boundary_transports.top_area)
         end
@@ -218,23 +219,23 @@ end
 
 update_open_boundary_transport!(boundary_transport) = map(compute!, boundary_transport)
 
-open_boundary_transport(bt, ::NFBC, ::Val{:west})   = @allowscalar bt.west_transport[]
-open_boundary_transport(bt, ::NFBC, ::Val{:east})   = @allowscalar bt.east_transport[]
-open_boundary_transport(bt, ::NFBC, ::Val{:south})  = @allowscalar bt.south_transport[]
-open_boundary_transport(bt, ::NFBC, ::Val{:north})  = @allowscalar bt.north_transport[]
-open_boundary_transport(bt, ::NFBC, ::Val{:bottom}) = @allowscalar bt.bottom_transport[]
-open_boundary_transport(bt, ::NFBC, ::Val{:top})    = @allowscalar bt.top_transport[]
+open_boundary_transport(bt, ::NFBC, ::West)   = @allowscalar bt.west_transport[]
+open_boundary_transport(bt, ::NFBC, ::East)   = @allowscalar bt.east_transport[]
+open_boundary_transport(bt, ::NFBC, ::South)  = @allowscalar bt.south_transport[]
+open_boundary_transport(bt, ::NFBC, ::North)  = @allowscalar bt.north_transport[]
+open_boundary_transport(bt, ::NFBC, ::Bottom) = @allowscalar bt.bottom_transport[]
+open_boundary_transport(bt, ::NFBC, ::Top)    = @allowscalar bt.top_transport[]
 
 # Imposed-velocity NormalFlow BCs (no scheme) and non-open BCs contribute zero to the
 # net boundary transport: imposed-velocity outflow is already fixed, and closed
 # boundaries carry no transport by definition. Method-per-side avoids ambiguity
-# with the `::NFBC, ::Val{:<side>}` methods above (ZINFBC <: INFBC <: NFBC).
-open_boundary_transport(bt, ::ZINFBC, ::Val{:west})   = zero(bt.total_area_scheme_boundaries)
-open_boundary_transport(bt, ::ZINFBC, ::Val{:east})   = zero(bt.total_area_scheme_boundaries)
-open_boundary_transport(bt, ::ZINFBC, ::Val{:south})  = zero(bt.total_area_scheme_boundaries)
-open_boundary_transport(bt, ::ZINFBC, ::Val{:north})  = zero(bt.total_area_scheme_boundaries)
-open_boundary_transport(bt, ::ZINFBC, ::Val{:bottom}) = zero(bt.total_area_scheme_boundaries)
-open_boundary_transport(bt, ::ZINFBC, ::Val{:top})    = zero(bt.total_area_scheme_boundaries)
+# with the `::NFBC, ::<Side>` methods above (ZINFBC <: INFBC <: NFBC).
+open_boundary_transport(bt, ::ZINFBC, ::West)   = zero(bt.total_area_scheme_boundaries)
+open_boundary_transport(bt, ::ZINFBC, ::East)   = zero(bt.total_area_scheme_boundaries)
+open_boundary_transport(bt, ::ZINFBC, ::South)  = zero(bt.total_area_scheme_boundaries)
+open_boundary_transport(bt, ::ZINFBC, ::North)  = zero(bt.total_area_scheme_boundaries)
+open_boundary_transport(bt, ::ZINFBC, ::Bottom) = zero(bt.total_area_scheme_boundaries)
+open_boundary_transport(bt, ::ZINFBC, ::Top)    = zero(bt.total_area_scheme_boundaries)
 
 open_boundary_transport(bt, bc, side) = zero(bt.total_area_scheme_boundaries)
 
@@ -251,14 +252,14 @@ function open_boundary_inflow_transport(boundary_transport, velocities)
     total_transport = zero(boundary_transport.total_area_scheme_boundaries)
 
     # Add transport through left boundaries
-    total_transport += counted_transport(boundary_transport, u.boundary_conditions.west,   Val(:west),   arch)
-    total_transport += counted_transport(boundary_transport, v.boundary_conditions.south,  Val(:south),  arch)
-    total_transport += counted_transport(boundary_transport, w.boundary_conditions.bottom, Val(:bottom), arch)
+    total_transport += counted_transport(boundary_transport, u.boundary_conditions.west,   West(),   arch)
+    total_transport += counted_transport(boundary_transport, v.boundary_conditions.south,  South(),  arch)
+    total_transport += counted_transport(boundary_transport, w.boundary_conditions.bottom, Bottom(), arch)
 
     # Subtract transport through right boundaries.
-    total_transport -= counted_transport(boundary_transport, u.boundary_conditions.east,  Val(:east),  arch)
-    total_transport -= counted_transport(boundary_transport, v.boundary_conditions.north, Val(:north), arch)
-    total_transport -= counted_transport(boundary_transport, w.boundary_conditions.top,   Val(:top),   arch)
+    total_transport -= counted_transport(boundary_transport, u.boundary_conditions.east,  East(),  arch)
+    total_transport -= counted_transport(boundary_transport, v.boundary_conditions.north, North(), arch)
+    total_transport -= counted_transport(boundary_transport, w.boundary_conditions.top,   Top(),   arch)
 
     return all_reduce(+, total_transport, arch)
 end
@@ -305,15 +306,15 @@ function shift_z_boundary_faces!(w, k, δ)
 end
 
 # Subtract `δ` from the boundary-normal component on the active faces of a boundary plane
-shift_boundary_faces!(u, ::Val{:west},   δ) = shift_x_boundary_faces!(u, 1, δ)
-shift_boundary_faces!(u, ::Val{:east},   δ) = shift_x_boundary_faces!(u, u.grid.Nx + 1, δ)
-shift_boundary_faces!(v, ::Val{:south},  δ) = shift_y_boundary_faces!(v, 1, δ)
-shift_boundary_faces!(v, ::Val{:north},  δ) = shift_y_boundary_faces!(v, v.grid.Ny + 1, δ)
-shift_boundary_faces!(w, ::Val{:bottom}, δ) = shift_z_boundary_faces!(w, 1, δ)
-shift_boundary_faces!(w, ::Val{:top},    δ) = shift_z_boundary_faces!(w, w.grid.Nz + 1, δ)
+shift_boundary_faces!(u, ::West,   δ) = shift_x_boundary_faces!(u, 1, δ)
+shift_boundary_faces!(u, ::East,   δ) = shift_x_boundary_faces!(u, u.grid.Nx + 1, δ)
+shift_boundary_faces!(v, ::South,  δ) = shift_y_boundary_faces!(v, 1, δ)
+shift_boundary_faces!(v, ::North,  δ) = shift_y_boundary_faces!(v, v.grid.Ny + 1, δ)
+shift_boundary_faces!(w, ::Bottom, δ) = shift_z_boundary_faces!(w, 1, δ)
+shift_boundary_faces!(w, ::Top,    δ) = shift_z_boundary_faces!(w, w.grid.Nz + 1, δ)
 
-const LeftSide  = Union{Val{:west}, Val{:south}, Val{:bottom}}
-const RightSide = Union{Val{:east}, Val{:north}, Val{:top}}
+const LeftSide  = Union{West, South, Bottom}
+const RightSide = Union{East, North, Top}
 
 #####
 ##### Pool correction
@@ -348,12 +349,12 @@ correct_right_boundary_transport!(u, bc, side, A⁻¹_∮udA) = nothing
 # The boundary velocity is adjusted by a uniform shift so that the integral of the
 # normal velocity over the boundary matches `target_transport` (positive in the
 # positive coordinate direction — e.g., eastward through west/east boundaries).
-side_area(bt, ::Val{:west})   = bt.west_area
-side_area(bt, ::Val{:east})   = bt.east_area
-side_area(bt, ::Val{:south})  = bt.south_area
-side_area(bt, ::Val{:north})  = bt.north_area
-side_area(bt, ::Val{:bottom}) = bt.bottom_area
-side_area(bt, ::Val{:top})    = bt.top_area
+side_area(bt, ::West)   = bt.west_area
+side_area(bt, ::East)   = bt.east_area
+side_area(bt, ::South)  = bt.south_area
+side_area(bt, ::North)  = bt.north_area
+side_area(bt, ::Bottom) = bt.bottom_area
+side_area(bt, ::Top)    = bt.top_area
 
 function apply_targeted_boundary_correction!(u, bc::NFBC, side, boundary_transport)
     has_target_transport(bc.classification.scheme) || return nothing
@@ -384,12 +385,12 @@ function enforce_net_zero_transport!(velocities, boundary_transport)
     update_open_boundary_transport!(boundary_transport)
 
     # Step 2: per-boundary corrections for targeted boundaries.
-    apply_targeted_boundary_correction!(u, u.boundary_conditions.west,   Val(:west),   boundary_transport)
-    apply_targeted_boundary_correction!(v, v.boundary_conditions.south,  Val(:south),  boundary_transport)
-    apply_targeted_boundary_correction!(w, w.boundary_conditions.bottom, Val(:bottom), boundary_transport)
-    apply_targeted_boundary_correction!(u, u.boundary_conditions.east,   Val(:east),   boundary_transport)
-    apply_targeted_boundary_correction!(v, v.boundary_conditions.north,  Val(:north),  boundary_transport)
-    apply_targeted_boundary_correction!(w, w.boundary_conditions.top,    Val(:top),    boundary_transport)
+    apply_targeted_boundary_correction!(u, u.boundary_conditions.west,   West(),   boundary_transport)
+    apply_targeted_boundary_correction!(v, v.boundary_conditions.south,  South(),  boundary_transport)
+    apply_targeted_boundary_correction!(w, w.boundary_conditions.bottom, Bottom(), boundary_transport)
+    apply_targeted_boundary_correction!(u, u.boundary_conditions.east,   East(),   boundary_transport)
+    apply_targeted_boundary_correction!(v, v.boundary_conditions.north,  North(),  boundary_transport)
+    apply_targeted_boundary_correction!(w, w.boundary_conditions.top,    Top(),    boundary_transport)
 
     # Step 3: distribute the remaining imbalance over pool boundaries.
     A = boundary_transport.total_area_pool_boundaries
@@ -410,13 +411,13 @@ function enforce_net_zero_transport!(velocities, boundary_transport)
 
     A⁻¹_∮udA = ∮udA / A
 
-    correct_left_boundary_transport!(u, u.boundary_conditions.west,   Val(:west),   A⁻¹_∮udA)
-    correct_left_boundary_transport!(v, v.boundary_conditions.south,  Val(:south),  A⁻¹_∮udA)
-    correct_left_boundary_transport!(w, w.boundary_conditions.bottom, Val(:bottom), A⁻¹_∮udA)
+    correct_left_boundary_transport!(u, u.boundary_conditions.west,   West(),   A⁻¹_∮udA)
+    correct_left_boundary_transport!(v, v.boundary_conditions.south,  South(),  A⁻¹_∮udA)
+    correct_left_boundary_transport!(w, w.boundary_conditions.bottom, Bottom(), A⁻¹_∮udA)
 
-    correct_right_boundary_transport!(u, u.boundary_conditions.east,  Val(:east),  A⁻¹_∮udA)
-    correct_right_boundary_transport!(v, v.boundary_conditions.north, Val(:north), A⁻¹_∮udA)
-    correct_right_boundary_transport!(w, w.boundary_conditions.top,   Val(:top),   A⁻¹_∮udA)
+    correct_right_boundary_transport!(u, u.boundary_conditions.east,  East(),  A⁻¹_∮udA)
+    correct_right_boundary_transport!(v, v.boundary_conditions.north, North(), A⁻¹_∮udA)
+    correct_right_boundary_transport!(w, w.boundary_conditions.top,   Top(),   A⁻¹_∮udA)
 
     return nothing
 end

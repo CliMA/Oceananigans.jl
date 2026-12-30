@@ -7,6 +7,7 @@ using Oceananigans: prognostic_fields
 using Oceananigans.BoundaryConditions: has_target_transport, get_target_transport, ObliqueRadiation, MixedBoundaryCondition,
                                        cache_boundary_conditions!, step_boundary_conditions!
 using Oceananigans.Models: possible_field_time_series, boundary_total_area, needs_transport_correction
+using Oceananigans.BoundaryConditions: West, East
 using Oceananigans.Grids: immersed_peripheral_node
 using Oceananigans.Solvers: ConjugateGradientPoissonSolver
 using Oceananigans.OutputReaders: extract_field_time_series
@@ -223,7 +224,7 @@ function test_target_transport_interface(arch, FT, Scheme; N = 4)
     @test get_target_transport(fixed, grid) == 2
 
     # A callable target is evaluated on the grid.
-    west_area(grid) = boundary_total_area(:west, grid)
+    west_area(grid) = boundary_total_area(West(), grid)
     @test get_target_transport(Scheme(; target_transport = west_area), grid) == west_area(grid)
 
     # Regularization must carry the target into the model, which then tracks only the targeted side.
@@ -233,7 +234,7 @@ function test_target_transport_interface(arch, FT, Scheme; N = 4)
     nonhydrostatic = NonhydrostaticModel(grid; boundary_conditions = (; u = u_bcs))
     @test has_target_transport(nonhydrostatic.velocities.u.boundary_conditions.west.classification.scheme)
     @test !has_target_transport(nonhydrostatic.velocities.u.boundary_conditions.east.classification.scheme)
-    @test nonhydrostatic.boundary_transport.total_area_pool_boundaries ≈ boundary_total_area(:east, grid)
+    @test nonhydrostatic.boundary_transport.total_area_pool_boundaries ≈ boundary_total_area(East(), grid)
 
     hydrostatic = HydrostaticFreeSurfaceModel(grid; boundary_conditions = (; u = u_bcs), buoyancy = nothing, tracers = ())
     @test has_target_transport(hydrostatic.velocities.u.boundary_conditions.west.classification.scheme)
@@ -364,8 +365,8 @@ function test_net_zero_transport_skips_immersed_faces(arch, FT; N = 8)
     cpu_grid = on_architecture(CPU(), grid)
     immersed = immersed_west_faces(cpu_grid, N)
     @test length(immersed) == N^2 ÷ 2
-    @test boundary_total_area(:west, grid) ≈ 1/2
-    @test boundary_total_area(:east, grid) ≈ 1
+    @test boundary_total_area(West(), grid) ≈ 1/2
+    @test boundary_total_area(East(), grid) ≈ 1
 
     scheme = PerturbationAdvection(; inflow_timescale=1e-1, outflow_timescale=Inf)
     u_bcs = FieldBoundaryConditions(west = NormalFlowBoundaryCondition(FT(1); scheme),

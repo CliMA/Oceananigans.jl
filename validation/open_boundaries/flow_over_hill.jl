@@ -1,6 +1,7 @@
 using Oceananigans
 using Oceananigans.Solvers: ConjugateGradientPoissonSolver
 using Oceananigans.Models: boundary_total_area
+using Oceananigans.BoundaryConditions: West
 using CairoMakie
 using Printf
 
@@ -42,7 +43,7 @@ function flow_over_hill_simulation(; arch = CPU(),
     # (west) balances outflow (east) exactly — the net-zero solvability condition for the
     # pressure Poisson problem. Separate Q_west/Q_east would differ because the hill makes the
     # two boundary areas unequal, leaving a residual with no pool boundary to absorb it.
-    Q = U * boundary_total_area(:west, grid)
+    Q = U * boundary_total_area(West(), grid)
     u_boundaries = FieldBoundaryConditions(
         west = NormalFlowBoundaryCondition(U; scheme = scheme_type(; target_transport = Q)),
         east = NormalFlowBoundaryCondition(U; scheme = scheme_type(; target_transport = Q)))

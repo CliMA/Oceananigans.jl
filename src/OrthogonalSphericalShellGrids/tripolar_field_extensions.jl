@@ -1,4 +1,4 @@
-using Oceananigans.BoundaryConditions: FieldBoundaryConditions,
+using Oceananigans.BoundaryConditions: FieldBoundaryConditions, North,
                                        DefaultBoundaryCondition,
                                        regularize_boundary_condition,
                                        assumed_field_location,
@@ -67,5 +67,5 @@ function BoundaryConditions.regularize_field_boundary_conditions(bcs::FieldBound
     return FieldBoundaryConditions(west, east, south, north, bottom, top, immersed)
 end
 
-BoundaryConditions.default_auxiliary_bc(grid::TripolarGridOfSomeKind, ::Val{:north}, loc) = north_fold_boundary_condition(grid)
-BoundaryConditions.default_auxiliary_bc(grid::TripolarGridOfSomeKind, ::Val{:north}, loc::Tuple{<:Any, Nothing, <:Any}) = nothing
+BoundaryConditions.default_auxiliary_bc(grid::TripolarGridOfSomeKind, ::North, loc) = north_fold_boundary_condition(grid)
+BoundaryConditions.default_auxiliary_bc(grid::TripolarGridOfSomeKind, ::North, loc::Tuple{<:Any, Nothing, <:Any}) = nothing
