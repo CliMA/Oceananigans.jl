@@ -2,8 +2,7 @@ using Base.Ryu: writeshortest
 using OffsetArrays: IdOffsetRange, AbstractOffsetArray
 using Oceananigans.Utils: Utils, prettysummary
 
-# Zero where the metric is zero, as at the north singularities of a `TripolarGrid`, so that differences across
-# a degenerate face give a zero derivative rather than `0 * Inf = NaN`
+# Zero where the metric is zero, as at the north singularities of a `TripolarGrid` (to avoid NaNs)
 reciprocal_metric(Δ::Number) = ifelse(iszero(Δ), zero(Δ), 1 / Δ)
 
 # broadcasting over `Δ` returns an `OffsetArray`, so the reciprocal is written into the parent of a copy of `Δ`
