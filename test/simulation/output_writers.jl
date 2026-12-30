@@ -6,7 +6,7 @@ using NCDatasets
 using Dates: Millisecond
 using OrderedCollections: OrderedDict
 using Oceananigans: write_output!
-using Oceananigans.OutputWriters: time_average_outputs
+using Oceananigans.OutputWriters: time_average_outputs, advance_time_average!
 using Oceananigans.BoundaryConditions: PBC, FBC, ZFBC, ContinuousBoundaryFunction
 using Oceananigans.TimeSteppers: update_state!
 
@@ -67,6 +67,41 @@ function time_step_with_windowed_time_average(model)
     run!(simulation)
 
     return all(wta(model) .== parent(model.velocities.u))
+end
+
+# The largest error of the average of `N` samples `sample(n)` in `FT`, in spacings of `FT` at the amplitude of the samples
+function windowed_time_average_error(arch, FT, sample; N=240)
+    samples = [FT.(sample(n)) for n in 1:N]
+    operand = on_architecture(arch, copy(samples[1]))
+    wta = WindowedTimeAverage(operand; schedule=AveragedTimeInterval(N, window=N), fetch_operand=false)
+    clock = Clock(time=0)
+
+    for n in 1:N
+        copyto!(operand, samples[n])
+        clock.iteration = n
+        clock.time = n
+        advance_time_average!(wta, (; clock))
+    end
+
+    exact = sum(big.(s) for s in samples) / N
+    return maximum(abs, Array(wta.result) .- exact) / eps(maximum(maximum(abs, s) for s in samples))
+end
+
+function test_windowed_time_average_accuracy(arch)
+    salinity = collect(range(34.0, 36.0, length=64))
+    velocity = collect(range(0.5, 1.0, length=64))
+
+    samples = (steady = n -> salinity,
+               drifting = n -> salinity .+ 1e-6 * n,
+               oscillating = n -> salinity .* (1 + sinpi(n / 60) / 2),
+               zero_mean = n -> velocity .* sinpi(n / 60),
+               small_mean = n -> velocity .* (1e-3 + sinpi(n / 60)))
+
+    for FT in (Float32, Float64), sample in samples, N in (240, 4000)
+        @test windowed_time_average_error(arch, FT, sample; N) < 1
+    end
+
+    return nothing
 end
 
 #####
@@ -310,6 +345,7 @@ end
         @testset "WindowedTimeAverage [$(typeof(arch))]" begin
             run_instantiate_windowed_time_average_tests(model)
             @test time_step_with_windowed_time_average(model)
+            test_windowed_time_average_accuracy(arch)
             @test_throws ArgumentError AveragedTimeInterval(1.0, window=1.1)
         end
     end
