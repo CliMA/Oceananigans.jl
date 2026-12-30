@@ -1,7 +1,7 @@
 using Oceananigans.Fields: Fields, compute_at!, set!
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: ZStarCoordinate
 using Oceananigans.OutputWriters: OutputWriters, WindowedTimeAverage, _saveproperty!, serializeproperty!,
-                                  accumulate_average!, set_average!
+                                  accumulate_integral!, average_integral!, set_average!
 
 # This is working just fine at the moment?
 # But it will be veeeeery slow, as reconstruct_global_field is not
@@ -17,8 +17,11 @@ Fields.set!(mrf::MultiRegionField, wta::WindowedTimeAverage) = set!(mrf, wta.res
 # Time averages of panel fields accumulate the parent arrays of each region
 OutputWriters.set_average!(result::MultiRegionObject, value) = apply_regionally!(set_average!, result, value)
 
-OutputWriters.accumulate_average!(result::MultiRegionObject, integrand::MultiRegionObject, previous_weight, integrand_weight) =
-    apply_regionally!(accumulate_average!, result, integrand, previous_weight, integrand_weight)
+OutputWriters.accumulate_integral!(integral::MultiRegionObject, residual, integrand, Δt) =
+    apply_regionally!(accumulate_integral!, integral, residual, integrand, Δt)
+
+OutputWriters.average_integral!(integral::MultiRegionObject, residual, T, δT) =
+    apply_regionally!(average_integral!, integral, residual, T, δT)
 
 OutputWriters.saveproperty!(file, address, p::Union{MultiRegionObject, MultiRegionField}) = _saveproperty!(file, address, p)
 

@@ -1738,7 +1738,7 @@ function test_changed_averaged_time_interval(arch)
     partial_average = only(values(partial_simulation.output_writers[:averaged].outputs))
     @test partial_average.schedule.collecting
     @test partial_average.previous_collection_time - partial_average.window_start_time == 0.5days
-    @test only(Array(partial_average.result)) ≈ 0.3days
+    @test only(Array(partial_average.result)) / partial_average.collected_time ≈ 0.3days
 
     restored_model = NonhydrostaticModel(grid)
     restored_simulation = Simulation(restored_model; Δt=0.1days, stop_time=2days, verbose=false)
@@ -1753,7 +1753,7 @@ function test_changed_averaged_time_interval(arch)
     @test_logs pickup_log set!(restored_simulation; checkpoint="$(prefix)_iteration5.jld2")
     restored_cache = only(values(restored_simulation.output_writers[:averaged].outputs))
     @test restored_cache.previous_collection_time - restored_cache.window_start_time == 0.5days
-    @test only(Array(restored_cache.result)) ≈ 0.3days
+    @test only(Array(restored_cache.result)) / restored_cache.collected_time ≈ 0.3days
 
     @test_nowarn run!(restored_simulation)
 

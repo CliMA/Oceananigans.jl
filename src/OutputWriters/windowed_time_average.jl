@@ -1,4 +1,5 @@
 using Dates: Period, Second, value, AbstractDateTime
+using KernelAbstractions: @index, @kernel, get_backend
 
 using Oceananigans: Oceananigans, prognostic_state, restore_prognostic_state!
 using Oceananigans.Diagnostics: AbstractDiagnostic
@@ -173,10 +174,12 @@ Oceananigans.restore_prognostic_state!(::AveragedTimeInterval, ::Nothing) = noth
 
 mutable struct WindowedTimeAverage{OP, R, T, S} <: AbstractDiagnostic
                       result :: R
+                    residual :: R
                      operand :: OP
            window_start_time :: T
       window_start_iteration :: Int
     previous_collection_time :: T
+              collected_time :: Float64
                     schedule :: S
                fetch_operand :: Bool
 end
@@ -197,6 +200,10 @@ During the collection period, averages are computed every `schedule.stride` iter
 `operand` may be a `Oceananigans.Field` or a function that returns an array or scalar.
 
 Calling `wta(model)` for `wta::WindowedTimeAverage` object returns `wta.result`.
+
+During a window `wta.result` holds the time integral of `operand` over the window so far, and `wta.residual`
+the round-off that the sums into it have lost. At the end of the window the integral plus its residual is divided
+by `wta.collected_time`, the time integrated over, which leaves the average in `wta.result`.
 """
 function WindowedTimeAverage(operand, model=nothing; schedule, fetch_operand=true)
 
@@ -209,9 +216,12 @@ function WindowedTimeAverage(operand, model=nothing; schedule, fetch_operand=tru
         result .= operand
     end
 
+    residual = similar(result)
+    set_average!(residual, 0)
+
     time = isnothing(model) ? get_default_time(schedule) : model.clock.time
 
-    return WindowedTimeAverage(result, operand, time, 0, time, schedule, fetch_operand)
+    return WindowedTimeAverage(result, residual, operand, time, 0, time, zero(Float64), schedule, fetch_operand)
 end
 
 # Helper functions to get default time based on schedule type
@@ -247,18 +257,12 @@ period_to_number(p::Period) = value(p)
 period_to_number(n::Number) = n
 
 function accumulate_result!(wta, clock::Clock, integrand=wta.operand)
-    # Time increment:
-    Δt = period_to_number(clock.time - wta.previous_collection_time)
-    # Time intervals:
-    T_current = period_to_number(clock.time - wta.window_start_time)
-    T_previous = period_to_number(wta.previous_collection_time - wta.window_start_time)
-
-    FT = eltype(wta.result)
-    previous_weight = convert(FT, T_previous / T_current)
-    integrand_weight = convert(FT, Δt / T_current)
+    # Time increment, as the kernel multiplies by it:
+    Δt = convert(eltype(wta.result), period_to_number(clock.time - wta.previous_collection_time))
 
     # Accumulate right Riemann sum
-    accumulate_average!(wta.result, integrand, previous_weight, integrand_weight)
+    accumulate_integral!(wta.result, wta.residual, integrand, Δt)
+    wta.collected_time += Δt
 
     # Save time of integrand collection
     wta.previous_collection_time = clock.time
@@ -266,10 +270,55 @@ function accumulate_result!(wta, clock::Clock, integrand=wta.operand)
     return nothing
 end
 
+# Divide the integral by the time integrated over. The device holds that time as two numbers of its float type.
+function finish_average!(wta)
+    FT = eltype(wta.result)
+    T = convert(FT, wta.collected_time)
+    δT = convert(FT, wta.collected_time - T)
+    average_integral!(wta.result, wta.residual, T, δT)
+    wta.collected_time = 0
+    return nothing
+end
+
 set_average!(result, value) = result .= value
 
-accumulate_average!(result, integrand, previous_weight, integrand_weight) =
-    @. result = result * previous_weight + integrand * integrand_weight
+function accumulate_integral!(integral, residual, integrand, Δt)
+    integral = parent(integral)
+    kernel! = _accumulate_integral!(get_backend(integral))
+    kernel!(integral, parent(residual), parent(integrand), Δt; ndrange=length(integral))
+    return nothing
+end
+
+function average_integral!(integral, residual, T, δT)
+    integral = parent(integral)
+    kernel! = _average_integral!(get_backend(integral))
+    kernel!(integral, parent(residual), T, δT; ndrange=length(integral))
+    return nothing
+end
+
+# A compensated sum: the residual collects the round-off of the product (through `fma`) and of the sum
+# (through the error-free two-sum of Knuth, which holds whichever of the integral and the increment is larger)
+@kernel function _accumulate_integral!(integral, residual, integrand, Δt)
+    n = @index(Global, Linear)
+    @inbounds begin
+        increment = integrand[n] * Δt
+        total = integral[n] + increment
+        added = total - integral[n]
+        sum_error = (integral[n] - (total - added)) + (increment - added)
+        residual[n] += fma(integrand[n], Δt, -increment) + sum_error
+        integral[n] = total
+    end
+end
+
+@kernel function _average_integral!(integral, residual, T, δT)
+    n = @index(Global, Linear)
+    @inbounds begin
+        average = integral[n] / T
+        remainder = fma(-average, T, integral[n]) + (residual[n] - average * δT)
+        integral[n] = average + remainder / T
+        residual[n] = 0
+    end
+end
 
 function advance_time_average!(wta::WindowedTimeAverage, model)
 
@@ -289,6 +338,7 @@ function advance_time_average!(wta::WindowedTimeAverage, model)
 
         if end_of_window(wta.schedule, model.clock)
             accumulate_result!(wta, model)
+            finish_average!(wta)
             # Save averaging start time and the initial data collection time
             wta.schedule.collecting = false
             wta.schedule.actuations += 1
@@ -321,6 +371,7 @@ function advance_time_average!(wta::SpecifiedWindowedTimeAverage, model)
 
         if end_of_window(wta.schedule, model.clock)
             accumulate_result!(wta, model)
+            finish_average!(wta)
             # Save averaging start time and the initial data collection time
             wta.schedule.collecting = false
             wta.schedule.specified_times.previous_actuation += 1
@@ -341,6 +392,8 @@ Oceananigans.run_diagnostic!(wta::WindowedTimeAverage, model) = advance_time_ave
 
 function Oceananigans.prognostic_state(wta::WindowedTimeAverage)
     return (result = prognostic_state(wta.result),
+            residual = prognostic_state(wta.residual),
+            collected_time = wta.collected_time,
             window_start_time = wta.window_start_time,
             window_start_iteration = wta.window_start_iteration,
             previous_collection_time = wta.previous_collection_time,
@@ -349,6 +402,16 @@ end
 
 function Oceananigans.restore_prognostic_state!(restored::WindowedTimeAverage, from)
     restore_prognostic_state!(restored.result, from.result)
+
+    if hasproperty(from, :residual)
+        restore_prognostic_state!(restored.residual, from.residual)
+        restored.collected_time = from.collected_time
+    elseif from.schedule.collecting # a running mean from before the average was accumulated as an integral
+        T = convert(eltype(restored.result), period_to_number(from.previous_collection_time - from.window_start_time))
+        restored.collected_time = T
+        restored.result .*= T
+    end
+
     restored.window_start_time = from.window_start_time
     restored.window_start_iteration = from.window_start_iteration
     restored.previous_collection_time = from.previous_collection_time
