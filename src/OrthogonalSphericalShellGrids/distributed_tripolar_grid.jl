@@ -164,7 +164,7 @@ function distribute_tripolar_grid(arch::Distributed, global_grid)
     FT      = eltype(global_grid)
     z_faces = cpu_face_constructor_z(global_grid)
     _, z    = generate_coordinate(FT, (LX, LY, Bounded), (nx, ny, Nz), (Hx, Hy, Hz), z_faces, :z, 3, CPU())
-    
+
     grid = OrthogonalSphericalShellGrid{LX, LY, Bounded}(arch,
                                                          nx, ny, Nz,
                                                          Hx, Hy, Hz,
