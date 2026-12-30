@@ -9,7 +9,6 @@ using Oceananigans.Architectures: cpu_architecture, on_architecture
 using Oceananigans.DistributedComputations: Distributed, Partition
 using Oceananigans.Models.LagrangianParticleTracking: ParticleMigration
 using Oceananigans.TimeSteppers: AbstractLagrangianParticles, materialize_lagrangian_particles, update_lagrangian_particle_state!
-using Oceananigans.Operators: Δyᵃᶠᵃ
 using NCDatasets
 
 # # Distributed Lagrangian particle tests
@@ -250,9 +249,19 @@ end
         update_lagrangian_particle_state!(particles, (; grid))
         @test only(on_architecture(CPU(), particles.properties.c)) ≈ x + 3y
 
-        j = rj == 1 ? grid.Ny + 1 : 1
+        # Every local node and spacing, halos included, matches the global coordinate.
         local_grid = on_architecture(cpu_architecture(arch), grid)
-        @test Δyᵃᶠᵃ(1, j, 1, local_grid) == Δyᵃᶠᵃ(1, grid.Ny + 1, 1, reference)
+        names = constructor === RectilinearGrid ?
+            ((:xᶠᵃᵃ, :xᶜᵃᵃ, :Δxᶠᵃᵃ, :Δxᶜᵃᵃ), (:yᵃᶠᵃ, :yᵃᶜᵃ, :Δyᵃᶠᵃ, :Δyᵃᶜᵃ)) :
+            ((:λᶠᵃᵃ, :λᶜᵃᵃ, :Δλᶠᵃᵃ, :Δλᶜᵃᵃ), (:φᵃᶠᵃ, :φᵃᶜᵃ, :Δφᵃᶠᵃ, :Δφᵃᶜᵃ))
+
+        for (offset, dimension_names) in zip(((ri - 1) * grid.Nx, (rj - 1) * grid.Ny), names), name in dimension_names
+            # Distributed latitudes carry an extra halo point, so compare by index where both are defined.
+            local_values = getproperty(local_grid, name)
+            global_values = getproperty(reference, name)
+            indices = filter(i -> i + offset ∈ axes(global_values, 1), axes(local_values, 1))
+            @test all(local_values[i] == global_values[i + offset] for i in indices)
+        end
     end
 end
 

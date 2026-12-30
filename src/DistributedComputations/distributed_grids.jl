@@ -27,6 +27,12 @@ function Grids.generate_coordinate(FT, topo::AbstractTopology, n, H, p::Partitio
     end
 end
 
+"""
+    PartitionedCoordinate(faces, topology, N, offset)
+
+The part of a variably-spaced coordinate that starts `offset` cells into the whole coordinate, which has `N` cells,
+global `topology`, and interfaces given by `faces`.
+"""
 struct PartitionedCoordinate{C, T}
     faces :: C
     topology :: T
@@ -44,6 +50,7 @@ end
 
 function Grids.generate_stretched_coordinate(FT, topo, n, H, p::PartitionedCoordinate, coordinate_name, arch)
     # Only global boundaries extrapolate or wrap. Internal halos need the neighbor's actual nodes and spacings.
+    # Every rank therefore builds the whole one-dimensional coordinate on the CPU (cheap) and keeps its own slice.
     _, F, C, Δᶠ, Δᶜ = generate_stretched_coordinate(FT, p.topology, p.N, H, p.faces, coordinate_name, CPU())
     L = FT(get_face_node(p.faces, p.offset + n + 1)) - FT(get_face_node(p.faces, p.offset + 1))
     TF = total_length(Face(), topo, n, H)

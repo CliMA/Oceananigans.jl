@@ -1239,6 +1239,34 @@ end
         end
     end
 
+    @testset "Interpolation across periodic boundaries of stretched grids" begin
+        @info "  Testing interpolation across periodic boundaries of stretched grids..."
+
+        # Points in the outer half of the first or last cell lie between an interior node and a halo node.
+        rectilinear = RectilinearGrid(size=(4, 1, 1), x=[0, 1, 3, 6, 10], y=(0, 1), z=(0, 1),
+                                      topology=(Periodic, Periodic, Bounded))
+
+        spherical = LatitudeLongitudeGrid(size=(4, 1, 1), longitude=[0, 60, 180, 300, 360],
+                                          latitude=(-10, 10), z=(0, 1), topology=(Periodic, Bounded, Bounded))
+
+        for (grid, points) in ((rectilinear, ((9.0, 4 + 1/2.5), (0.2, 2.2/2.5))),
+                               (spherical, ((350.0, 4 + 20/60), (10.0, 40/60))))
+
+            c = CenterField(grid)
+            set!(c, reshape([1, 2, 3, 4], 4, 1, 1))
+            fill_halo_regions!(c)
+
+            for (ξ, expected_index) in points
+                fi = FractionalIndices((ξ, 0.5, 0.5), grid, Center(), Center(), Center())
+                @test fi.i ≈ expected_index
+
+                # Linear interpolation between c[4] (at index 0 or 4) and c[1] (at index 1 or 5).
+                expected = expected_index > 1 ? 4 + (expected_index - 4) * (1 - 4) : 4 + expected_index * (1 - 4)
+                @test @allowscalar interpolate((ξ, 0.5, 0.5), c) ≈ expected
+            end
+        end
+    end
+
     @testset "Field utils" begin
         @info "  Testing field utils..."
 
