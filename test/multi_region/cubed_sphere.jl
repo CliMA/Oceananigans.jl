@@ -1115,37 +1115,46 @@ end
 
         # MultiRegionField as a top boundary condition regularizes via axes_indices
         top_flux = Field{Center, Center, Nothing}(grid)
-        set!(top_flux, 1.0)
+        for r in 1:6
+            set!(getregion(top_flux, r), Float64(r))
+        end
         reg_bcs = Oceananigans.BoundaryConditions.regularize_field_boundary_conditions(
             FieldBoundaryConditions(top = FluxBoundaryCondition(top_flux)), grid, :c)
         c_flux = CenterField(grid; boundary_conditions = reg_bcs)
-        @test getregion(c_flux.boundary_conditions, 1).top.condition isa Field
 
         # Regional slicing of IMEXFlux, forcings, and turbulence closures
         imex = Oceananigans.BoundaryConditions.IMEXFlux(top_flux, top_flux)
-        @test getregion(imex, 1).explicit_flux isa Field
-        @test getregion(imex, 1).implicit_coefficient isa Field
 
         @inline dummy_forcing(i, j, k, grid, clock, fields, p) = @inbounds p[i, j, 1]
         df = Forcing(dummy_forcing; discrete_form=true, parameters=top_flux)
         mf = Oceananigans.Forcings.MultipleForcings((df, df))
-        @test getregion(df, 1).parameters isa Field
-        @test getregion(mf, 1).forcings[1].parameters isa Field
 
         catke = Oceananigans.TurbulenceClosures.with_penetrative_radiation(
             Oceananigans.TurbulenceClosures.CATKEVerticalDiffusivity(), top_flux)
-        @test getregion(catke, 1).penetrative_radiation isa Field
 
         tked = Oceananigans.TurbulenceClosures.TKEDissipationVerticalDiffusivity()
         @test getregion(tked, 1) === tked
 
         sd = Oceananigans.TurbulenceClosures.ScalarDiffusivity(ν = top_flux, κ = top_flux)
-        @test getregion(sd, 1).ν isa Field
-        @test getregion(sd, 1).κ isa Field
         @test Oceananigans.TurbulenceClosures.stencil_order(getregion(sd, 1)) === Val(2)
 
         ddf = Oceananigans.TurbulenceClosures.ScalarDiffusivity(ν = dummy_forcing, discrete_form = true, parameters = top_flux).ν
-        @test getregion(ddf, 1).parameters isa Field
+
+        for r in 1:6
+            panel_fluxes = (getregion(c_flux.boundary_conditions, r).top.condition,
+                            getregion(imex, r).explicit_flux,
+                            getregion(imex, r).implicit_coefficient,
+                            getregion(df, r).parameters,
+                            getregion(mf, r).forcings[1].parameters,
+                            getregion(mf, r).forcings[2].parameters,
+                            getregion(catke, r).penetrative_radiation,
+                            getregion(sd, r).ν,
+                            getregion(sd, r).κ,
+                            getregion(ddf, r).parameters)
+            for flux in panel_fluxes
+                @test all(==(r), Array(interior(flux)))
+            end
+        end
 
         # Float32 panel interpolation preserves Float32 on Bool-valued functions (e.g. active_weighted_ℑxy*)
         grid32 = ConformalCubedSphereGrid(arch, Float32;
