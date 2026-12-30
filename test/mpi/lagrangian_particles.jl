@@ -5,10 +5,11 @@ MPI.Init(threadlevel=:multiple)
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using StructArrays
-using Oceananigans.Architectures: on_architecture
+using Oceananigans.Architectures: cpu_architecture, on_architecture
 using Oceananigans.DistributedComputations: Distributed, Partition
 using Oceananigans.Models.LagrangianParticleTracking: ParticleMigration
-using Oceananigans.TimeSteppers: AbstractLagrangianParticles, materialize_lagrangian_particles
+using Oceananigans.TimeSteppers: AbstractLagrangianParticles, materialize_lagrangian_particles, update_lagrangian_particle_state!
+using Oceananigans.Operators: Δyᵃᶠᵃ
 using NCDatasets
 
 # # Distributed Lagrangian particle tests
@@ -221,6 +222,37 @@ end
             test_distributed_particles(Partition(2, 2), :RungeKutta3, diagonal; topology, boundary_conditions)
             test_distributed_particles(Partition(2, 2), :QuasiAdamsBashforth2, sheared; topology, boundary_conditions)
         end
+    end
+end
+
+@testset "Particle interpolation across stretched grid partitions" begin
+    arch = Distributed(child_arch; partition=Partition(2, 2))
+    faces = [-4, -3, -2, -1, 0, 2, 4, 6, 8]
+    kwargs = (; size=(8, 8, 4), halo=(2, 2, 2), z=(0, 1))
+    cartesian = (; kwargs..., x=faces, y=faces, topology=(Periodic, Bounded, Bounded))
+    spherical = (; kwargs..., longitude=faces, latitude=faces)
+
+    # One particle per rank, each within a half-cell of both partition boundaries.
+    ri, rj, _ = arch.local_index
+    x = ri == 1 ? -0.25 : 0.25
+    y = rj == 1 ? -0.25 : 0.25
+
+    for (constructor, parameters) in ((RectilinearGrid, cartesian), (LatitudeLongitudeGrid, spherical))
+        grid = constructor(arch; parameters...)
+        reference = constructor(CPU(); parameters...)
+        c = CenterField(grid)
+        set!(c, (x, y, z) -> x + 3y)
+        fill_halo_regions!(c)
+
+        values = map(a -> on_architecture(child_arch, a), ([x], [y], [0.5], [0.0]))
+        properties = StructArray{TrackingParticle{Float64}}(values)
+        particles = LagrangianParticles(properties; tracked_fields=(; c))
+        update_lagrangian_particle_state!(particles, (; grid))
+        @test only(on_architecture(CPU(), particles.properties.c)) ≈ x + 3y
+
+        j = rj == 1 ? grid.Ny + 1 : 1
+        local_grid = on_architecture(cpu_architecture(arch), grid)
+        @test Δyᵃᶠᵃ(1, j, 1, local_grid) == Δyᵃᶠᵃ(1, grid.Ny + 1, 1, reference)
     end
 end
 
