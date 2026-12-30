@@ -71,12 +71,13 @@ end
             @test all(0 .< u .< 1e-2)
         end
 
-        @testset "Implicit relaxation of turbulent tracers [$(typeof(arch)), $(nameof(typeof(closure)))]" for (closure, names) in
-                ((CATKEVerticalDiffusivity(), (:e,)), (TKEDissipationVerticalDiffusivity(), (:e, :ϵ)))
+        @testset "Implicit relaxation of turbulent tracers [$(typeof(arch)), $(nameof(typeof(closure)))]" for (closure, names, timestepper) in
+                ((CATKEVerticalDiffusivity(), (:e,), :SplitRungeKutta3),
+                 (TKEDissipationVerticalDiffusivity(), (:e, :ϵ), :QuasiAdamsBashforth2))
             grid = RectilinearGrid(arch; size=8, z=(-8, 0), topology=(Flat, Flat, Bounded))
             target = 1e-3
             relaxation = Relaxation(; rate=1000, target, time_discretization=IMEXTimeDiscretization())
-            model = HydrostaticFreeSurfaceModel(grid; closure, buoyancy=BuoyancyTracer(), tracers=:b,
+            model = HydrostaticFreeSurfaceModel(grid; closure, timestepper, buoyancy=BuoyancyTracer(), tracers=:b,
                                                 forcing=NamedTuple{names}(ntuple(Returns(relaxation), length(names))))
             set!(model, b = z -> 1e-5 * z)
             for _ in 1:10
@@ -89,8 +90,9 @@ end
 
         # The turbulent tracers match the fully explicit result only if the implicit part of the vertical advection
         # is included, with the same drift velocity as the explicit part.
-        @testset "Implicit vertical advection of turbulent tracers [$(typeof(arch)), $(nameof(typeof(closure)))]" for (closure, names) in
-                ((CATKEVerticalDiffusivity(), (:e,)), (TKEDissipationVerticalDiffusivity(), (:e, :ϵ)))
+        @testset "Implicit vertical advection of turbulent tracers [$(typeof(arch)), $(nameof(typeof(closure)))]" for (closure, names, timestepper) in
+                ((CATKEVerticalDiffusivity(), (:e,), :SplitRungeKutta3),
+                 (TKEDissipationVerticalDiffusivity(), (:e, :ϵ), :QuasiAdamsBashforth2))
             grid = RectilinearGrid(arch; size=8, z=(-8, 0), topology=(Flat, Flat, Bounded))
             Δt = 1
             uniform_values = (e=1e-6, ϵ=1e-10)
@@ -101,7 +103,7 @@ end
             stepped_tracers = map((1e-6, 1e6)) do cfl
                 time_discretization = AdaptiveVerticallyImplicitDiscretization(; cfl)
                 tracer_advection = UpwindBiased(; order=1, time_discretization)
-                model = HydrostaticFreeSurfaceModel(grid; closure, tracer_advection, buoyancy=BuoyancyTracer(), tracers=:b, forcing)
+                model = HydrostaticFreeSurfaceModel(grid; closure, timestepper, tracer_advection, buoyancy=BuoyancyTracer(), tracers=:b, forcing)
                 set!(model; uniform_values[names]...)
                 time_step!(model, Δt)
                 return map(name -> Array(interior(model.tracers[name])), names)

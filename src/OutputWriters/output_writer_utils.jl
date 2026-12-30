@@ -35,8 +35,8 @@ has_initial_output(schedule) = true
     write_to_disk!(write_data, writer)
 
 Call `write_data()`, on a background task if `writer.asynchronous`.
-The task runs on the interactive threadpool when Julia is started with interactive threads
-(for example `julia -t 4,1`), so disk writes don't compete with threads doing computation.
+The task runs on the interactive threadpool when Julia is started with more than one interactive
+thread (for example `julia -t 4,2`), so disk writes don't compete with threads doing computation.
 Otherwise it runs on the default threadpool.
 """
 function write_to_disk!(write_data, writer)
@@ -49,11 +49,9 @@ function write_to_disk!(write_data, writer)
 end
 
 function spawn_write(write_data)
-    if Threads.nthreads(:interactive) > 0
-        return Threads.@spawn :interactive write_data()
-    else
-        return Threads.@spawn write_data()
-    end
+    # A single interactive thread is the main thread itself, so the write goes to the default pool
+    pool = Threads.nthreads(:interactive) > 1 ? :interactive : :default
+    return Threads.@spawn pool write_data()
 end
 
 """
@@ -121,15 +119,6 @@ function update_file_splitting_schedule!(schedule::FileSizeLimit, filepath)
 end
 
 validate_file_splitting(schedule, args...) = nothing
-
-"""
-$(TYPEDSIGNATURES)
-
-Return the file extension for the output writer or output
-writer type `ow`.
-"""
-ext(ow::Type{AbstractOutputWriter}) = throw("Extension for $ow is not implemented.")
-ext(ow::AbstractOutputWriter) = ext(typeof(ow))
 
 """
 $(TYPEDSIGNATURES)
@@ -248,16 +237,8 @@ function serializeproperty!(file, address, f::Field)
     return nothing
 end
 
-# Special serializeproperty! for AB2 time stepper struct used by the checkpointer so
-# it only saves the fields and not the tendency BCs or χ value (as they can be
-# constructed by the `Model` constructor).
-function serializeproperty!(file, address, ts::RungeKutta3TimeStepper)
-    serializeproperty!(file, address * "/Gⁿ", ts.Gⁿ)
-    serializeproperty!(file, address * "/G⁻", ts.G⁻)
-    return nothing
-end
-
-function serializeproperty!(file, address, ts::QuasiAdamsBashforth2TimeStepper)
+# Save only the tendency fields of a time stepper: the `Model` constructor rebuilds everything else
+function serializeproperty!(file, address, ts::Union{QuasiAdamsBashforth2TimeStepper, RungeKutta3TimeStepper})
     serializeproperty!(file, address * "/Gⁿ", ts.Gⁿ)
     serializeproperty!(file, address * "/G⁻", ts.G⁻)
     return nothing
@@ -267,8 +248,6 @@ serializeproperty!(file, address, p::NamedTuple) = [serializeproperty!(file, add
 serializeproperty!(file, address, s::StructArray) = (file[address] = replace_storage(Array, s))
 
 saveproperties!(file, structure, ps) = [saveproperty!(file, "$p", getproperty(structure, p)) for p in ps]
-serializeproperties!(file, structure, ps) = [serializeproperty!(file, "$p", getproperty(structure, p)) for p in ps]
-serializeproperties!(file, structure, ps, addr) = [serializeproperty!(file, "$addr/$p", getproperty(structure, p)) for p in ps]
 
 # Don't check arrays because we don't need that noise.
 has_reference(T, ::AbstractArray{<:Number}) = false

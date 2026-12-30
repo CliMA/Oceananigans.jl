@@ -11,8 +11,6 @@ using Oceananigans.Utils: launch!, TYPEDSIGNATURES
 ##### Generic fallbacks for biogeochemistry
 #####
 
-@inline biogeochemistry_rhs(i, j, k, grid, ::Nothing, val_tracer_name, clock, fields) = zero(grid)
-
 """
 $(TYPEDSIGNATURES)
 

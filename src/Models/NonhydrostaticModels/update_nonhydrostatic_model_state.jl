@@ -7,7 +7,6 @@ using Oceananigans.BoundaryConditions: FieldBoundaryConditions, compute_x_bcs!, 
 using Oceananigans.BuoyancyFormulations: compute_buoyancy_gradients!
 using Oceananigans.Fields: compute!
 using Oceananigans.Forcings: compute_forcing!
-using Oceananigans.Grids: surface_kernel_parameters
 using Oceananigans.ImmersedBoundaries: mask_immersed_field!
 using Oceananigans.Models: update_model_field_time_series!
 using Oceananigans.StokesDrifts: compute_stokes_drift!
@@ -68,7 +67,7 @@ function TimeSteppers.update_state!(model::NonhydrostaticModel, callbacks=[])
     return nothing
 end
 
-function compute_auxiliaries!(model::NonhydrostaticModel; p_parameters = surface_kernel_parameters(model.grid),
+function compute_auxiliaries!(model::NonhydrostaticModel; p_parameters = horizontally_extended_surface_kernel_parameters(model.grid),
                                                           κ_parameters = Val(:xyz))
 
     grid = model.grid

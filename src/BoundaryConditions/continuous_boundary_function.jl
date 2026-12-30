@@ -214,9 +214,6 @@ end
 ##### Utils
 #####
 
-# Don't re-convert ContinuousBoundaryFunctions passed to BoundaryCondition constructor
-BoundaryCondition(Classification::DataType, condition::ContinuousBoundaryFunction) = BoundaryCondition(Classification(), condition)
-
 # TODO: show parameter, field dependencies, etc
 function Base.summary(bf::ContinuousBoundaryFunction)
     loc = location(bf)

@@ -174,15 +174,6 @@ end
     return ConditionalOperation(operand; func, condition, mask)
 end
 
-
-@inline materialize_condition!(c::ConditionalOperation) = set!(c.operand, c)
-
-function materialize_condition(c::ConditionalOperation)
-    f = similar(c.operand)
-    set!(f, c)
-    return f
-end
-
 @inline function conditional_one(c::ConditionalOperation, mask)
     LX, LY, LZ = location(c)
     co_indices = indices(c)
@@ -201,7 +192,6 @@ end
 end
 
 @inline Fields.conditional_length(c::ConditionalOperation) = sum(conditional_one(c, 0))
-@inline Fields.conditional_length(c::ConditionalOperation, ::Colon) = conditional_length(c)
 @inline Fields.conditional_length(c::ConditionalOperation, dims::Int) = sum(conditional_one(c, 0); dims)
 @inline Fields.conditional_length(c::ConditionalOperation, dims::Tuple) = sum(conditional_one(c, 0); dims)
 

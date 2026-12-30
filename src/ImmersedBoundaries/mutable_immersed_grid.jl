@@ -130,12 +130,6 @@ for LX in (:ᶠ, :ᶜ), LY in (:ᶠ, :ᶜ), LZ in (:ᶠ, :ᶜ)
 end
 
 #####
-##### Chain-rule-correct horizontal derivatives for MutableImmersedGrid
-#####
-##### Forward to underlying grid which has the actual chain-rule implementation.
-#####
-
-#####
 ##### Generalized coordinate derivatives for mutable vertical grids
 #####
 ##### For z-star coordinates where z(ξ, η, r, t) = η_fs + σ·r, derivatives transform as:
