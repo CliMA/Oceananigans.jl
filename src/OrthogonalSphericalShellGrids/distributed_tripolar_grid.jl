@@ -134,7 +134,6 @@ function distribute_tripolar_grid(arch::Distributed, global_grid)
     ny = nylocal[ry]
     nx = nxlocal[rx]
 
-    z = on_architecture(arch, global_grid.z)
     radius = global_grid.radius
 
     # Fix corners halos passing in case workers[1] != 1
@@ -162,7 +161,10 @@ function distribute_tripolar_grid(arch::Distributed, global_grid)
         end
     end
 
-    FT   = eltype(global_grid)
+    FT      = eltype(global_grid)
+    z_faces = cpu_face_constructor_z(global_grid)
+    _, z    = generate_coordinate(FT, (LX, LY, Bounded), (nx, ny, Nz), (Hx, Hy, Hz), z_faces, :z, 3, CPU())
+
     grid = OrthogonalSphericalShellGrid{LX, LY, Bounded}(arch,
                                                          nx, ny, Nz,
                                                          Hx, Hy, Hz,
@@ -331,6 +333,7 @@ function Fields.Field(loc::Tuple{<:LX, <:LY, <:LZ}, grid::MPITripolarGridOfSomeK
     validate_field_data(loc, data, grid, indices)
     validate_boundary_conditions(loc, grid, global_bcs)
     local_bcs = inject_halo_communication_boundary_conditions(global_bcs, loc, grid)
+    local_bcs = FieldBoundaryConditions(indices, local_bcs) # window bcs if necessary
     buffers = communication_buffers(grid, data, local_bcs, (LX(), LY(), LZ()))
     return Field{LX, LY, LZ}(grid, data, local_bcs, indices, op, status, buffers)
 end
