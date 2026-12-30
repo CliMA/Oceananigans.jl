@@ -35,8 +35,8 @@ has_initial_output(schedule) = true
     write_to_disk!(write_data, writer)
 
 Call `write_data()`, on a background task if `writer.asynchronous`.
-The task runs on the interactive threadpool when Julia is started with interactive threads
-(for example `julia -t 4,1`), so disk writes don't compete with threads doing computation.
+The task runs on the interactive threadpool when Julia is started with more than one interactive
+thread (for example `julia -t 4,2`), so disk writes don't compete with threads doing computation.
 Otherwise it runs on the default threadpool.
 """
 function write_to_disk!(write_data, writer)
@@ -49,11 +49,9 @@ function write_to_disk!(write_data, writer)
 end
 
 function spawn_write(write_data)
-    if Threads.nthreads(:interactive) > 0
-        return Threads.@spawn :interactive write_data()
-    else
-        return Threads.@spawn write_data()
-    end
+    # A single interactive thread is the main thread itself, so the write goes to the default pool
+    pool = Threads.nthreads(:interactive) > 1 ? :interactive : :default
+    return Threads.@spawn pool write_data()
 end
 
 """
