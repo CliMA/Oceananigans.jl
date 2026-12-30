@@ -55,11 +55,7 @@ Adapt.adapt_structure(to, f::KernelField{LX, LY, LZ}) where {LX, LY, LZ} =
     KernelField{LX, LY, LZ}(adapt(to, f.data), f.indices)
 Adapt.parent_type(::Type{<:KernelField{LX, LY, LZ, I, D}}) where {LX, LY, LZ, I, D} = D
 
-@propagate_inbounds Base.getindex(f::KernelField, inds...) = getindex(f.data, inds...)
-@propagate_inbounds Base.setindex!(f::KernelField, val, i, j, k) = setindex!(f.data, val, i, j, k)
-@propagate_inbounds Base.lastindex(f::KernelField) = lastindex(f.data)
-@propagate_inbounds Base.lastindex(f::KernelField, dim) = lastindex(f.data, dim)
-@inline Base.parent(f::KernelField) = parent(f.data)
+const FieldOrKernelField{LX, LY, LZ} = Union{Field{LX, LY, LZ}, KernelField{LX, LY, LZ}}
 
 #####
 ##### Constructor utilities
@@ -440,17 +436,16 @@ ReactantCore.materialize_traced_array(f::Field) =
     ReactantCore.materialize_traced_array(interior(f))
 
 # Don't use axes(f) to checkbounds; use axes(f.data)
-Base.checkbounds(f::Field, I...) = Base.checkbounds(f.data, I...)
-Base.checkbounds(f::KernelField, I...) = Base.checkbounds(f.data, I...)
+Base.checkbounds(f::FieldOrKernelField, I...) = Base.checkbounds(f.data, I...)
 
-@propagate_inbounds Base.getindex(f::Field, inds...) = getindex(f.data, inds...)
+@propagate_inbounds Base.getindex(f::FieldOrKernelField, inds...) = getindex(f.data, inds...)
 @propagate_inbounds Base.getindex(f::Field, i::Int)  = parent(f)[i]
-@propagate_inbounds Base.setindex!(f::Field, val, i, j, k) = setindex!(f.data, val, i, j, k)
-@propagate_inbounds Base.lastindex(f::Field) = lastindex(f.data)
-@propagate_inbounds Base.lastindex(f::Field, dim) = lastindex(f.data, dim)
+@propagate_inbounds Base.setindex!(f::FieldOrKernelField, val, i, j, k) = setindex!(f.data, val, i, j, k)
+@propagate_inbounds Base.lastindex(f::FieldOrKernelField) = lastindex(f.data)
+@propagate_inbounds Base.lastindex(f::FieldOrKernelField, dim) = lastindex(f.data, dim)
 
 @inline Base.fill!(f::Field, val) = fill!(parent(f), val)
-@inline Base.parent(f::Field) = parent(f.data)
+@inline Base.parent(f::FieldOrKernelField) = parent(f.data)
 Adapt.adapt_structure(to, f::Field) = Adapt.adapt(to, f.data)
 Adapt.parent_type(::Type{<:Field{LX, LY, LZ, O, G, I, D}}) where {LX, LY, LZ, O, G, I, D} = D
 
@@ -565,8 +560,6 @@ compute_at!(field::Field, ::Nothing) = compute!(field, nothing)
 #####
 ##### Fields that are reduced along one or more dimensions
 #####
-
-const FieldOrKernelField{LX, LY, LZ} = Union{Field{LX, LY, LZ}, KernelField{LX, LY, LZ}}
 
 const XReducedField = FieldOrKernelField{Nothing}
 const YReducedField = FieldOrKernelField{<:Any, Nothing}
