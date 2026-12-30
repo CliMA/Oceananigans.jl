@@ -1,5 +1,5 @@
 using Oceananigans.Fields: Fields, AbstractField, FieldStatus, compute!, compute_at!, set_status!
-using Oceananigans.Grids: λnode, φnode, cpu_face_constructor_z, halo_size, new_data
+using Oceananigans.Grids: λnode, φnode, cpu_face_constructor_z, new_data
 using Oceananigans.ImmersedBoundaries: GridFittedBottom, PartialCellBottom
 
 #####

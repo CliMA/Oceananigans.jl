@@ -26,6 +26,9 @@ using .Grids
 include("Fields.jl")
 using .Fields
 
+include("YinYangHalos.jl")
+using .YinYangHalos
+
 include("TimeSteppers.jl")
 using .TimeSteppers
 
