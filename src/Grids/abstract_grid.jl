@@ -115,6 +115,7 @@ function same_horizontal_cells(grid1::AbstractGrid, grid2::AbstractGrid)
     grid2 isa unparameterized_type(typeof(grid1)) || return false
 
     topology(grid1, 1) === topology(grid2, 1) && topology(grid1, 2) === topology(grid2, 2) || return false
+    size(grid1)[1:2] == size(grid2)[1:2] || return false
     halo_size(grid1)[1:2] == halo_size(grid2)[1:2] || return false
 
     x1, y1, _ = nodes(grid1, (Face(), Face(), Face()))
