@@ -90,6 +90,8 @@ When materialized (see [`materialize_free_surface`](@ref)), a `SplitExplicitFree
   * `η̅`: Filtered free surface displacement field.
   * `U̅`, `V̅`: Filtered barotropic velocities.
   * `Ũ`, `Ṽ`: complementary filtered transport barotropic velocities, used as transport barotropic velocities for tracer advection.
+  * `ū`, `v̄`, `Aˣ`, `Aʸ`, `η⁰`, `η⁻`: on moving grids only, the fields that carry the column velocity across the change
+    of the column depth during the substeps.
 
 - `gravitational_acceleration`: Gravitational acceleration constant (of type `FloatType`).
 
@@ -297,7 +299,9 @@ function HydrostaticFreeSurfaceModels.materialize_free_surface(free_surface::Spl
     Ũ = Field{Face, Center, Nothing}(maybe_extended_grid, boundary_conditions = bcs.U)
     Ṽ = Field{Center, Face, Nothing}(maybe_extended_grid, boundary_conditions = bcs.V)
 
+    thickness_advection = materialize_thickness_advection(maybe_extended_grid, velocities, free_surface, bcs)
     filtered_state = (η̅ = η̅, U̅ = U̅, V̅ = V̅, Ũ = Ũ, Ṽ = Ṽ)
+    filtered_state = merge(filtered_state, thickness_advection)
     barotropic_velocities = (U = U, V = V)
     boundary_transport = materialize_barotropic_boundary_transport(U, V, maybe_extended_grid)
 
