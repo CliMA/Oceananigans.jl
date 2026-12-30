@@ -12,11 +12,11 @@ inject_halo_communication_boundary_conditions(::Missing, loc, local_rank, connec
 
 function inject_halo_communication_boundary_conditions(field_bcs, loc, local_rank, connectivity)
     communicating = communicating_sides(connectivity, local_rank, loc)
-    communication = DistributedCommunicationBoundaryCondition(nothing)
+    communication_bc = DistributedCommunicationBoundaryCondition(nothing)
 
-    west  = communicating.west  ? communication : field_bcs.west
-    east  = communicating.east  ? communication : field_bcs.east
-    south = communicating.south ? communication : field_bcs.south
+    west  = communicating.west  ? communication_bc : field_bcs.west
+    east  = communicating.east  ? communication_bc : field_bcs.east
+    south = communicating.south ? communication_bc : field_bcs.south
     north = communicating.north ? DistributedCommunicationBoundaryCondition(zipper_sign(field_bcs.north)) : field_bcs.north
 
     return FieldBoundaryConditions(west, east, south, north, field_bcs.bottom, field_bcs.top, field_bcs.immersed)

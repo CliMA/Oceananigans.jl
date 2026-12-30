@@ -2,7 +2,7 @@ using Oceananigans.BoundaryConditions: DefaultBoundaryCondition, pivot_shift
 using Oceananigans.DistributedComputations:
     DistributedComputations,
     Distributed,
-    HaloImage,
+    HaloRegion,
     RankConnectivity,
     ReactantMPI,
     child_architecture,
@@ -150,11 +150,11 @@ function partition_tripolar_metric(global_grid, metric_name, irange, jrange)
 end
 
 #####
-##### Halo images across the fold
+##### Halo regions across the fold
 #####
 
-# Below the fold the halo cells are copies, beyond the fold they copy their mirror image (i, j) ↦ (ox - i, oy - j)
-function DistributedComputations.halo_images(grid::MPITripolarGridOfSomeKind, loc)
+# Below the fold the halo cells are copies, beyond the fold they take their mirror value (i, j) ↦ (shift[1] - i, shift[2] - j)
+function DistributedComputations.halo_regions(grid::MPITripolarGridOfSomeKind, loc)
     connectivity = architecture(grid).connectivity
     Hx, Hy, _ = halo_size(grid)
     Nx, Ny, _ = connectivity.size
@@ -165,29 +165,28 @@ function DistributedComputations.halo_images(grid::MPITripolarGridOfSomeKind, lo
     rows = 1 - Hy : Ny + Hy + 1
 
     # A fold held by a single rank is filled by the zipper
-    Rx == 1 && return [HaloImage((columns, rows), 1, 0, 0)]
+    Rx == 1 && return [HaloRegion((columns, rows), false, (0, 0))]
 
-    ox = Nx + 1 + pivot_shift(fold_pivot(grid)) + (loc[1] isa Face)
-    oy = 2Ny + (TY === RightFaceFolded) + (loc[2] isa Face)
+    shift = (Nx + 1 + pivot_shift(fold_pivot(grid)) + (loc[1] isa Face), 2Ny + (TY === RightFaceFolded) + (loc[2] isa Face))
 
-    # The fold maps row oy ÷ 2 onto itself when oy is even
-    rows_below = first(rows) : cld(oy, 2) - 1
-    rows_above = oy ÷ 2 + 1 : last(rows)
-    fold_row = cld(oy, 2) : oy ÷ 2
+    # The fold maps row shift[2] ÷ 2 onto itself when shift[2] is even
+    rows_below = first(rows) : cld(shift[2], 2) - 1
+    rows_above = shift[2] ÷ 2 + 1 : last(rows)
+    fold_row = cld(shift[2], 2) : shift[2] ÷ 2
 
-    # The redundant part of the fold row copies its mirror image: i > i′, or i > Nx ÷ 2 with an F pivot
-    redundant = filter(i -> TY === RightFaceFolded ? i > Nx ÷ 2 : i > mod1(ox - i, Nx), 1:Nx)
+    # The redundant part of the fold row takes its mirror value: i > i′, or i > Nx ÷ 2 with an F pivot
+    redundant = filter(i -> TY === RightFaceFolded ? i > Nx ÷ 2 : i > mod1(shift[1] - i, Nx), 1:Nx)
     i₁, i₂ = first(redundant), last(redundant)
 
-    images = [HaloImage((columns, rows_below), 1, 0, 0), HaloImage((columns, rows_above), -1, ox, oy)]
+    regions = [HaloRegion((columns, rows_below), false, (0, 0)), HaloRegion((columns, rows_above), true, shift)]
 
-    for Δx in (-Nx, 0, Nx)
-        push!(images, HaloImage((1 + Δx : i₁ - 1 + Δx, fold_row), 1, 0, 0))
-        push!(images, HaloImage((i₁ + Δx : i₂ + Δx, fold_row), -1, ox, oy))
-        push!(images, HaloImage((i₂ + 1 + Δx : Nx + Δx, fold_row), 1, 0, 0))
+    for x_shift in (-Nx, 0, Nx)
+        push!(regions, HaloRegion((1 + x_shift : i₁ - 1 + x_shift, fold_row), false, (0, 0)))
+        push!(regions, HaloRegion((i₁ + x_shift : i₂ + x_shift, fold_row), true, shift))
+        push!(regions, HaloRegion((i₂ + 1 + x_shift : Nx + x_shift, fold_row), false, (0, 0)))
     end
 
-    return images
+    return regions
 end
 
 #####

@@ -127,36 +127,36 @@ struct ReactantRequests
 end
 
 # MPI.UnsafeMultiRequest is not supported in Reactant
-DistributedComputations.buffer_requests(::AnyConcreteReactantArray) = ReactantRequests([], [])
+DistributedComputations.message_requests(::AnyConcreteReactantArray) = ReactantRequests([], [])
 
 # The generic methods submit! a HaloMessage to the progress-worker thread - not
 # supported on Reactant. Post the call directly on the calling thread instead.
-DistributedComputations.isend!(state, array, rank, tag, communicator, side::ReactantRequests) = push!(side.requests, MPI.Isend(array, rank, tag, communicator))
-DistributedComputations.irecv!(state, array, rank, tag, communicator, side::ReactantRequests) = push!(side.requests, MPI.Irecv!(array, rank, tag, communicator))
+DistributedComputations.isend!(state, array, rank, tag, communicator, message::ReactantRequests) = push!(message.requests, MPI.Isend(array, rank, tag, communicator))
+DistributedComputations.irecv!(state, array, rank, tag, communicator, message::ReactantRequests) = push!(message.requests, MPI.Irecv!(array, rank, tag, communicator))
 
 # Outside a trace messages go through host copies and regular MPI.jl
-DistributedComputations.isend!(state, array::AnyConcreteReactantArray, rank, tag, communicator, side::ReactantRequests) =
-    push!(side.requests, MPI.Isend(Array(array), rank, tag, communicator))
+DistributedComputations.isend!(state, array::AnyConcreteReactantArray, rank, tag, communicator, message::ReactantRequests) =
+    push!(message.requests, MPI.Isend(Array(array), rank, tag, communicator))
 
-function DistributedComputations.irecv!(state, array::AnyConcreteReactantArray, rank, tag, communicator, side::ReactantRequests)
+function DistributedComputations.irecv!(state, array::AnyConcreteReactantArray, rank, tag, communicator, message::ReactantRequests)
     host_array = Array{eltype(array)}(undef, size(array))
-    push!(side.host_receives, (array, host_array))
-    push!(side.requests, MPI.Irecv!(host_array, rank, tag, communicator))
+    push!(message.host_receives, (array, host_array))
+    push!(message.requests, MPI.Irecv!(host_array, rank, tag, communicator))
     return nothing
 end
 
-# One `Waitall` for all sides lets Reactant fuse (dag fusion of jit calls) each pass's sends, receives and
+# One `Waitall` for all messages lets Reactant fuse (dag fusion of jit calls) each pass's sends, receives and
 # wait into a single call.
-function DistributedComputations.waitall_requests!(sides::Tuple{Vararg{Union{Nothing, ReactantRequests}}})
-    active_sides = filter(side -> side isa ReactantRequests, sides)
-    requests = [request for side in active_sides for request in side.requests]
+function DistributedComputations.waitall_requests!(messages::Tuple{Vararg{Union{Nothing, ReactantRequests}}})
+    active_messages = filter(message -> message isa ReactantRequests, messages)
+    requests = [request for message in active_messages for request in message.requests]
     isempty(requests) || MPI.Waitall(requests)
 
-    for side in active_sides
-        foreach(((device_array, host_array),) -> copyto!(device_array, host_array), side.host_receives)
+    for message in active_messages
+        foreach(((device_array, host_array),) -> copyto!(device_array, host_array), message.host_receives)
         # cleanup requests and host buffers
-        empty!(side.requests)
-        empty!(side.host_receives)
+        empty!(message.requests)
+        empty!(message.host_receives)
     end
 
     return nothing
