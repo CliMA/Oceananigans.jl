@@ -366,7 +366,7 @@ function horizontal_view(field::Field, k)
     offset_z  = first(axes(field.data, 3)) - 1
     level     = view(parent(field.data), :, :, k - offset_z:k - offset_z)
     data      = StaticStridesOffsetArray(level, offset_x, offset_y, 0)
-    return Field{LX, LY, Nothing}(field.grid; data, boundary_conditions = nothing)
+    return Field{LX, LY, Nothing}(field.grid; data, indices = (field.indices[1], field.indices[2], :), boundary_conditions = nothing)
 end
 
 Oceananigans.boundary_conditions(not_field) = nothing
