@@ -86,7 +86,8 @@ function nodes(grid::UnstructuredGrid, ℓx, ℓy, ℓz; reshape=false, with_hal
     return (λ, φ, z)
 end
 
-surface_kernel_parameters(grid::UnstructuredGrid) = KernelParameters(1:grid.Nx, 1:1)
+surface_kernel_parameters(grid::UnstructuredGrid) = KernelParameters(1:size(grid, 1), 1:1)
+volume_kernel_parameters(grid::UnstructuredGrid)  = KernelParameters(1:size(grid, 1), 1:1, 1:size(grid, 3))
 
 Base.summary(grid::UnstructuredGrid) = string(grid.Nx, "-cell UnstructuredGrid{", eltype(grid), "} on ", summary(architecture(grid)))
 Base.summary(grid::UnstructuredGrid{<:Any, Bounded}) = string(grid.Nx, "-cell × ", grid.Nz, "-level UnstructuredGrid{", eltype(grid), "} on ", summary(architecture(grid)))
