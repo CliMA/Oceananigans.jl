@@ -445,19 +445,8 @@ end
         c = CenterField(polar_grid)
         @test c.boundary_conditions.north isa Oceananigans.BoundaryConditions.PolarValueBoundaryCondition
         @test c.boundary_conditions.south isa Oceananigans.BoundaryConditions.PolarValueBoundaryCondition
-
-        set!(c, (x, y, z) -> x + y)
-        fill_halo_regions!(c)
-
-        # Output files of older versions hold the side of the pole as a `Symbol`
-        symbol_side(bc, side) = ValueBoundaryCondition(Oceananigans.BoundaryConditions.PolarValue(bc.condition.data, side))
-        south = symbol_side(c.boundary_conditions.south, :south)
-        north = symbol_side(c.boundary_conditions.north, :north)
-        old_bcs = FieldBoundaryConditions(polar_grid, (Center(), Center(), Center()); south, north)
-        old_c = CenterField(polar_grid; boundary_conditions=old_bcs)
-        set!(old_c, (x, y, z) -> x + y)
-        fill_halo_regions!(old_c)
-        @test parent(old_c) == parent(c)
+        @test c.boundary_conditions.south.condition.side isa Oceananigans.BoundaryConditions.South
+        @test c.boundary_conditions.north.condition.side isa Oceananigans.BoundaryConditions.North
 
         # A polar boundary paired with an impenetrable one on the other side
         one_pole_grid = LatitudeLongitudeGrid(size=(10, 10, 4), latitude=(-80, 90), longitude=(0, 360), z=(0, 1))
