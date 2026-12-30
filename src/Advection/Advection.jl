@@ -87,4 +87,12 @@ include("cell_advection_timescale.jl")
 include("adapt_advection_order.jl")
 include("materialize_advection.jl")
 
+"""
+    update_momentum_advection!(scheme, velocities)
+
+Compute the fields that the momentum advection `scheme` reads in its tendency kernels, before those kernels run.
+Most schemes have none. The velocity halos must be filled.
+"""
+update_momentum_advection!(scheme, velocities) = nothing
+
 end # module

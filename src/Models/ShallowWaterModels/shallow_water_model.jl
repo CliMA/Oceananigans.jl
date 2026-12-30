@@ -119,12 +119,12 @@ function ShallowWaterModel(grid;
 
     tracers = tupleit(tracers) # supports tracers=:c keyword argument (for example)
 
-    topology(grid, 3) === Flat ||
+    topology(grid, 3) === Flat || (size(grid, 3) == 1 && !(formulation isa Union{ConservativeFormulation, VectorInvariantFormulation})) ||
         throw(ArgumentError("ShallowWaterModel requires `topology(grid, 3) === Flat`. " *
                             "Use `topology = ($(topology(grid, 1)), $(topology(grid, 2)), Flat)` " *
                             "when constructing `grid`."))
 
-    (typeof(grid) <: RectilinearGrids || formulation == VectorInvariantFormulation()) ||
+    (typeof(grid) <: RectilinearGrids || !(formulation isa ConservativeFormulation)) ||
         throw(ArgumentError("`ConservativeFormulation()` requires a rectilinear `grid`. \n" *
                             "Use `VectorInvariantFormulation()` or change your grid to a rectilinear one."))
 

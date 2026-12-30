@@ -3,6 +3,7 @@ module MultiRegion
 export MultiRegionGrid, MultiRegionField
 export XPartition, YPartition, Connectivity
 export CubedSpherePartition, ConformalCubedSphereGrid, CubedSphereField
+export Circumcentric, save_cubed_sphere_grid
 export YinYangGrid, YinYangConservationFixer, owned_weights
 
 using Adapt: Adapt, adapt
@@ -72,5 +73,12 @@ include("yin_yang_reductions.jl")
 include("multi_region_models.jl")
 include("yin_yang_conservation_fixers.jl")
 include("multi_region_output_writers.jl")
+include("cubed_sphere_corner_vorticity.jl")
+export CubedSphereCornerVorticity, update_corner_vorticity!
+include("cubed_sphere_covariant_operators.jl")
+include("cubed_sphere_covariant_shallow_water.jl")
+include("cubed_sphere_kinetic_energy.jl")
+include("cubed_sphere_vortex_force.jl")
+include("cubed_sphere_vector_invariant.jl")
 
 end #module

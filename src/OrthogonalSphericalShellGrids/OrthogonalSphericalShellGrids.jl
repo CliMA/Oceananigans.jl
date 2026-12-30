@@ -3,7 +3,8 @@ module OrthogonalSphericalShellGrids
 # The only thing we need!
 export TripolarGrid, RotatedLatitudeLongitudeGrid, ConformalCubedSpherePanelGrid,
        ConformalConicGrid, ConformalConic,
-       geographic_to_conformal_conic, conformal_conic_to_geographic, conformal_conic_scale_factor, conformal_conic_rotation_angle
+       geographic_to_conformal_conic, conformal_conic_to_geographic, conformal_conic_scale_factor, conformal_conic_rotation_angle,
+       Circumcentric
 
 using Oceananigans: Oceananigans
 using Oceananigans.AbstractOperations: AbstractOperations
@@ -13,7 +14,9 @@ using Oceananigans.DistributedComputations: DistributedComputations
 using Oceananigans.Fields: Fields
 using Oceananigans.Grids: Grids, Grids, add_halos, fill_metric_halo_regions!, generate_coordinate, halo_size, topology,
                           total_length
-using Oceananigans.Operators: Operators
+using Oceananigans.Operators: Operators, δxᶠᶜᶜ, δyᶜᶠᶜ, Δx⁻¹ᶠᶜᶜ, Δy⁻¹ᶜᶠᶜ
+using Oceananigans.Advection: Advection, VectorInvariantKineticEnergyUpwinding, VectorInvariantSelfVerticalUpwinding,
+                              OnlySelfUpwinding, biased_interpolate_xᶠᶜᶜ, biased_interpolate_yᶜᶠᶜ, bias, Az_Δr_∂t_σ
 using Oceananigans.Utils: SIGNATURES, TYPEDSIGNATURES
 
 using Adapt: Adapt, adapt
@@ -27,7 +30,9 @@ include("right_face_folded_kernel_parameters.jl")
 include("rotated_latitude_longitude_grid.jl")
 include("conformal_conic_grid.jl")
 include("conformal_conic_interpolation.jl")
+include("circumcentric_cubed_sphere.jl")
 include("conformal_cubed_sphere_panel.jl")
+include("conformal_cubed_sphere_kinetic_energy.jl")
 
 # Distributed computations on a tripolar grid
 include("distributed_tripolar_grid.jl")

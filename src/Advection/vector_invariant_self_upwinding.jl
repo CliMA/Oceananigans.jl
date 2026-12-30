@@ -17,7 +17,7 @@ using Oceananigans.Operators: δxᶜᶜᶜ, δxᶠᶠᶜ, δyᶜᶜᶜ, δyᶠ�
 # Divergence smoothness for divergence upwinding
 @inline divergence_smoothness(i, j, k, grid, u, v) = δx_U(i, j, k, grid, u, v) + δy_V(i, j, k, grid, u, v)
 
-@inline function upwinded_divergence_flux_Uᶠᶜᶜ(i, j, k, grid, scheme::VectorInvariantSelfVerticalUpwinding, u, v)
+@inline function self_upwinded_divergence_flux_Uᶠᶜᶜ(i, j, k, grid, scheme::VectorInvariantSelfVerticalUpwinding, u, v)
 
     δU_stencil   = scheme.upwinding.δU_stencil
     cross_scheme = scheme.upwinding.cross_scheme
@@ -29,7 +29,10 @@ using Oceananigans.Operators: δxᶜᶜᶜ, δxᶠᶠᶜ, δyᶜᶜᶜ, δyᶠ�
     return û * (δˢ + δᴿ)
 end
 
-@inline function upwinded_divergence_flux_Vᶜᶠᶜ(i, j, k, grid, scheme::VectorInvariantSelfVerticalUpwinding, u, v)
+@inline upwinded_divergence_flux_Uᶠᶜᶜ(i, j, k, grid, scheme::VectorInvariantSelfVerticalUpwinding, u, v) =
+    self_upwinded_divergence_flux_Uᶠᶜᶜ(i, j, k, grid, scheme, u, v)
+
+@inline function self_upwinded_divergence_flux_Vᶜᶠᶜ(i, j, k, grid, scheme::VectorInvariantSelfVerticalUpwinding, u, v)
 
     δV_stencil   = scheme.upwinding.δV_stencil
     cross_scheme = scheme.upwinding.cross_scheme
@@ -40,6 +43,9 @@ end
 
     return v̂ * (δˢ + δᴿ)
 end
+
+@inline upwinded_divergence_flux_Vᶜᶠᶜ(i, j, k, grid, scheme::VectorInvariantSelfVerticalUpwinding, u, v) =
+    self_upwinded_divergence_flux_Vᶜᶠᶜ(i, j, k, grid, scheme, u, v)
 
 #####
 ##### Vertical flux consistent with the cross term of the divergence flux
@@ -85,7 +91,7 @@ end
 @inline u_smoothness(i, j, k, grid, u, v) = ℑxᶜᵃᵃ(i, j, k, grid, u)
 @inline v_smoothness(i, j, k, grid, u, v) = ℑyᵃᶜᵃ(i, j, k, grid, v)
 
-@inline function bernoulli_head_U(i, j, k, grid, scheme::VectorInvariantKineticEnergyUpwinding, u, v)
+@inline function self_bernoulli_head_U(i, j, k, grid, scheme::VectorInvariantKineticEnergyUpwinding, u, v)
 
     @inbounds û = u[i, j, k]
 
@@ -98,7 +104,10 @@ end
     return (δKuᴿ + δKvˢ) * Δx⁻¹ᶠᶜᶜ(i, j, k, grid)
 end
 
-@inline function bernoulli_head_V(i, j, k, grid, scheme::VectorInvariantKineticEnergyUpwinding, u, v)
+@inline bernoulli_head_U(i, j, k, grid, scheme::VectorInvariantKineticEnergyUpwinding, u, v) =
+    self_bernoulli_head_U(i, j, k, grid, scheme, u, v)
+
+@inline function self_bernoulli_head_V(i, j, k, grid, scheme::VectorInvariantKineticEnergyUpwinding, u, v)
 
     @inbounds v̂ = v[i, j, k]
 
@@ -110,3 +119,6 @@ end
 
     return (δKvᴿ + δKuˢ) * Δy⁻¹ᶜᶠᶜ(i, j, k, grid)
 end
+
+@inline bernoulli_head_V(i, j, k, grid, scheme::VectorInvariantKineticEnergyUpwinding, u, v) =
+    self_bernoulli_head_V(i, j, k, grid, scheme, u, v)

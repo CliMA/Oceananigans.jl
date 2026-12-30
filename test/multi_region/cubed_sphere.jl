@@ -574,7 +574,7 @@ end
             set!(c₁, c₁_data)
             set!(c₂, c₂_data)
 
-            fill_halo_regions!((c₁, c₂))
+            fill_halo_regions!(c₁, c₂)
 
             Hx, Hy, Hz = halo_size(grid)
 
@@ -805,7 +805,7 @@ end
             set!(ψ₁, ψ₁_data)
             set!(ψ₂, ψ₂_data)
 
-            fill_halo_regions!((ψ₁, ψ₂))
+            fill_halo_regions!(ψ₁, ψ₂)
 
             Hx, Hy, Hz = halo_size(grid)
 
