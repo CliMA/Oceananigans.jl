@@ -46,9 +46,6 @@ const UnparameterizedDBF = DiscreteBoundaryFunction{<:Nothing}
 @inline getbc(condition::DiscreteBoundaryFunction, i::Integer, j::Integer, k::Integer, grid::AbstractGrid, clock, model_fields, args...) =
     condition.func(i, j, k, grid, clock, model_fields, condition.parameters)
 
-# Don't re-convert DiscreteBoundaryFunctions passed to BoundaryCondition constructor
-BoundaryCondition(Classification::DataType, condition::DiscreteBoundaryFunction) = BoundaryCondition(Classification(), condition)
-
 Base.summary(bf::DiscreteBoundaryFunction{<:Nothing}) = string("DiscreteBoundaryFunction with ", prettysummary(bf.func, false))
 Base.summary(bf::DiscreteBoundaryFunction) = string("DiscreteBoundaryFunction ", prettysummary(bf.func, false), " with parameters ", prettysummary(bf.parameters, false))
 

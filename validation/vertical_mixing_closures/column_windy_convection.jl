@@ -51,6 +51,7 @@ for closure in closures_to_run
 
     model = HydrostaticFreeSurfaceModel(grid;
                                         closure,
+                                        timestepper = :QuasiAdamsBashforth2,
                                         coriolis,
                                         tracers = (:b,),
                                         buoyancy = BuoyancyTracer(),

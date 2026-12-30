@@ -44,4 +44,6 @@ end
 Oceananigans.Advection.set_adaptive_timestep!(Δt::Base.RefValue{<:ConcreteRNumber{FT}}, new_Δt) where FT =
     Δt[] = ConcreteRNumber(convert(FT, new_Δt); sharding = Δt[].sharding)
 
+include("split_explicit_halo_extents.jl")
+
 end # module

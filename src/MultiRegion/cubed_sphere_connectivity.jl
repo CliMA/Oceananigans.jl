@@ -1,6 +1,6 @@
 using Oceananigans.Grids: cpu_face_constructor_x, cpu_face_constructor_y, cpu_face_constructor_z, default_indices
 
-using Rotations: RotX, RotY, RotZ
+using Rotations: RotX, RotY, RotZ, RotMatrix3
 
 # Rotations of adjacent regions with respect to host region.
 # Transforming host indices into the adjacent region coordinate system
@@ -8,12 +8,15 @@ using Rotations: RotX, RotY, RotZ
 struct ↺ end
 struct ↻ end
 
-default_rotations = (RotX(π/2) * RotY(π/2),
-                     RotY(π) * RotX(-π/2),
-                     RotZ(π),
-                     RotX(π) * RotY(-π/2),
-                     RotY(π/2) * RotX(π/2),
-                     RotZ(π/2) * RotX(π))
+# Normalize all panel rotations to `RotMatrix3{Float64}` so every panel shares one
+# concrete `CubedSphereConformalMapping` / `OrthogonalSphericalShellGrid` type.
+default_rotations = map(RotMatrix3{Float64},
+                        (RotX(π/2) * RotY(π/2),
+                         RotY(π) * RotX(-π/2),
+                         RotZ(π),
+                         RotX(π) * RotY(-π/2),
+                         RotY(π/2) * RotX(π/2),
+                         RotZ(π/2) * RotX(π)))
 
 struct CubedSphereConnectivity{C, R}
     connections :: C
@@ -31,11 +34,34 @@ end
 @inline Utils.getregion(connectivity::CubedSphereConnectivity, r) = _getregion(connectivity.connections, r)
 @inline Utils._getregion(connectivity::CubedSphereConnectivity, r) = getregion(connectivity.connections, r)
 
-"""
-    struct CubedSphereRegionalConnectivity{S, FS, R}
+@inline _encode_cubed_sphere_side(::West)  = UInt8(1)
+@inline _encode_cubed_sphere_side(::East)  = UInt8(2)
+@inline _encode_cubed_sphere_side(::South) = UInt8(3)
+@inline _encode_cubed_sphere_side(::North) = UInt8(4)
 
-The connectivity among various regions for a cubed sphere grid. Parameter `R`
-denotes the rotation of the `from_rank` region to the current region.
+@inline function _decode_cubed_sphere_side(code::UInt8)
+    code == UInt8(1) && return West()
+    code == UInt8(2) && return East()
+    code == UInt8(3) && return South()
+    code == UInt8(4) && return North()
+    throw(ArgumentError("Invalid cubed-sphere side code $code"))
+end
+
+@inline _encode_cubed_sphere_rotation(::Nothing) = UInt8(0)
+@inline _encode_cubed_sphere_rotation(::↺)       = UInt8(1)
+@inline _encode_cubed_sphere_rotation(::↻)       = UInt8(2)
+
+@inline function _decode_cubed_sphere_rotation(code::UInt8)
+    code == UInt8(0) && return nothing
+    code == UInt8(1) && return ↺()
+    code == UInt8(2) && return ↻()
+    throw(ArgumentError("Invalid cubed-sphere rotation code $code"))
+end
+
+"""
+    struct CubedSphereRegionalConnectivity
+
+The connectivity among various regions for a cubed sphere grid.
 
 $(TYPEDFIELDS)
 
@@ -77,32 +103,48 @@ CubedSphereRegionalConnectivity
 └── counter-clockwise rotation ↺
 ```
 """
-struct CubedSphereRegionalConnectivity{S, FS, R} <: AbstractConnectivity
+struct CubedSphereRegionalConnectivity <: AbstractConnectivity
     "the current region rank"
             rank :: Int
     "the region from which boundary condition comes from"
        from_rank :: Int
-    "the current region side"
-            side :: S
-    "the side of the region from which boundary condition comes from"
-       from_side :: FS
-    "rotation of the region from which boundary condition comes from compare to host region"
-        rotation :: R
+    "encoded current region side (`West`/`East`/`South`/`North`)"
+           _side :: UInt8
+    "encoded side of the region from which boundary condition comes from"
+      _from_side :: UInt8
+    "encoded rotation of the region from which boundary condition comes from compared to host region"
+       _rotation :: UInt8
 
-    CubedSphereRegionalConnectivity(rank, from_rank, side, from_side, rotation=nothing) =
-        new{typeof(side), typeof(from_side), typeof(rotation)}(rank, from_rank, side, from_side, rotation)
+    function CubedSphereRegionalConnectivity(rank, from_rank, side, from_side, rotation=nothing)
+        return new(Int(rank), Int(from_rank),
+                   _encode_cubed_sphere_side(side),
+                   _encode_cubed_sphere_side(from_side),
+                   _encode_cubed_sphere_rotation(rotation))
+    end
+end
+
+Base.propertynames(::CubedSphereRegionalConnectivity, private::Bool=false) =
+    private ? fieldnames(CubedSphereRegionalConnectivity) : (:rank, :from_rank, :side, :from_side, :rotation)
+
+@inline function Base.getproperty(c::CubedSphereRegionalConnectivity, name::Symbol)
+    name === :rank      && return getfield(c, :rank)
+    name === :from_rank && return getfield(c, :from_rank)
+    name === :side      && return _decode_cubed_sphere_side(getfield(c, :_side))
+    name === :from_side && return _decode_cubed_sphere_side(getfield(c, :_from_side))
+    name === :rotation  && return _decode_cubed_sphere_rotation(getfield(c, :_rotation))
+    return getfield(c, name)
 end
 
 function Base.summary(c::CubedSphereRegionalConnectivity)
     return "CubedSphereRegionalConnectivity: from $(typeof(c.from_side)) region #$(c.from_rank) → $(typeof(c.side)) region #$(c.rank)"
 end
 
-function Base.show(io::IO, c::CubedSphereRegionalConnectivity{S, FS, R}) where {S, FS, R}
-    rotation_description = if R == Nothing
+function Base.show(io::IO, c::CubedSphereRegionalConnectivity)
+    rotation_description = if c.rotation === nothing
         "no rotation"
-    elseif R == ↺
+    elseif c.rotation isa ↺
         "counter-clockwise rotation ↺"
-    elseif R == ↻
+    elseif c.rotation isa ↻
         "clockwise rotation ↻"
     end
 

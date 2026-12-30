@@ -8,6 +8,7 @@ using Oceananigans: Oceananigans
 using Oceananigans: AbstractModel, Distributed, initialize!
 using Oceananigans.BoundaryConditions: cache_boundary_conditions!, initialize_boundary_conditions!
 using Oceananigans.Architectures: architecture
+using Oceananigans.Utils: kernel_time_step
 using Oceananigans.TimeSteppers:
     TimeSteppers as OceananigansTimeSteppers,
     update_state!,
@@ -103,9 +104,7 @@ Oceananigans.TimeSteppers.maybe_prepare_first_time_step!(::ReactantModel{<:Split
 # Alias them so Reactant's tracer sees one buffer, avoiding XLA buffer donation errors.
 # We use setfield! to bypass the ReactantClock setproperty! override, which would
 # convert through Float64 and create a new ConcreteRNumber (breaking the alias).
-const ConcreteClock = Clock{<:Reactant.ConcreteRNumber}
-
-function Oceananigans.TimeSteppers.materialize_clock!(clock::ConcreteClock, ::QuasiAdamsBashforth2TimeStepper)
+function Oceananigans.TimeSteppers.materialize_clock!(clock::ConcreteReactantClock, ::QuasiAdamsBashforth2TimeStepper)
     setfield!(clock, :last_stage_Δt, getfield(clock, :last_Δt))
     return nothing
 end
@@ -122,6 +121,8 @@ end
 const QAB2TS{FT} = QuasiAdamsBashforth2TimeStepper{FT}
 
 function Oceananigans.TimeSteppers.time_step!(model::ReactantModel{<:QAB2TS{FT}}, Δt; callbacks=[], euler=false) where FT
+    kernel_Δt = kernel_time_step(architecture(model.grid), model.grid, Δt)
+
     # If euler, then set χ = -0.5
     minus_point_five = convert(FT, -0.5)
     ab2_timestepper = model.timestepper
@@ -130,13 +131,13 @@ function Oceananigans.TimeSteppers.time_step!(model::ReactantModel{<:QAB2TS{FT}}
     ab2_timestepper.χ = χ
 
     cache_boundary_conditions!(model)
-    substep_lagrangian_particles!(model, Δt, 1)
-    ab2_step!(model, Δt, callbacks)
+    substep_lagrangian_particles!(model, kernel_Δt, 1)
+    ab2_step!(model, kernel_Δt, callbacks)
     cache_previous_tendencies!(model)
 
     tick!(model.clock, Δt)
 
-    step_closure_prognostics!(model, Δt)
+    step_closure_prognostics!(model, kernel_Δt)
     update_state!(model, callbacks)
 
     # Return χ to initial value
@@ -165,7 +166,7 @@ function Oceananigans.TimeSteppers.first_time_step!(model::ReactantModel{<:Ocean
     return nothing
 end
 
-function Oceananigans.TimeSteppers.tick_time!(clock::Oceananigans.TimeSteppers.Clock{<:Reactant.TracedRNumber}, Δt)
+function Oceananigans.TimeSteppers.tick_time!(clock::TracedReactantClock, Δt)
     t_next = Oceananigans.TimeSteppers.next_time(clock, Δt)
     clock.time.mlir_data = t_next.mlir_data
     return t_next
