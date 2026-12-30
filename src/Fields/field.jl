@@ -40,17 +40,15 @@ end
 """
     KernelField{LX, LY, LZ}(data, indices=nothing)
 
-What is left of a `Field` that reaches a kernel with its location, because it is reduced or because it is a
-boundary condition windowed to a plane. It is immutable, as the arguments of a GPU kernel have to be.
-Any other `Field` reaches a kernel as its `data`.
+Kernel-adapted (immutable) type for reduced `Field`s and for boundary conditions that are `Field`s windowed to a plane.
+Note that any other `Field` does not use this type: it is adapted to its `data`, a `StaticStridesOffsetArray`.
 """
 struct KernelField{LX, LY, LZ, I, D, T} <: AbstractField{LX, LY, LZ, Nothing, T, 3}
-    grid :: Nothing # as for any adapted field
     data :: D
     indices :: I
 
     KernelField{LX, LY, LZ}(data::D, indices::I=nothing) where {LX, LY, LZ, D, I} =
-        new{LX, LY, LZ, I, D, eltype(data)}(nothing, data, indices)
+        new{LX, LY, LZ, I, D, eltype(data)}(data, indices)
 end
 
 Adapt.adapt_structure(to, f::KernelField{LX, LY, LZ}) where {LX, LY, LZ} =
