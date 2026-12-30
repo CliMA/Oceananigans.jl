@@ -1,7 +1,4 @@
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: XFaceField, YFaceField, ZFaceField
-using Oceananigans.Grids: topology
-using Oceananigans.Utils: KernelParameters
 
 #####
 ##### Flux-corrected transport for bounds-preserving WENO
@@ -109,14 +106,6 @@ end
 @inline upwind_face_flux_z(i, j, k, grid, advection, ρ, w, c) =
     @inbounds upwind_biased_product(transport_z(i, j, k, grid, advection, ρ, w), c[i, j, k-1], c[i, j, k])
 
-# The faces the interior cells' divergences read: one more than the cells in every non-Flat direction.
-function face_flux_kernel_parameters(grid)
-    N = size(grid)
-    T = topology(grid)
-    faces = ntuple(d -> T[d] === Flat ? N[d] : N[d] + 1, 3)
-    return KernelParameters(faces, (0, 0, 0))
-end
-
 @kernel function _compute_antidiffusive_face_fluxes!(fluxes, grid, advection, ρ, U, c)
     i, j, k = @index(Global, NTuple)
     @inbounds fluxes.x[i, j, k] = bounded_face_flux_x(i, j, k, grid, advection, ρ, U.u, c) - upwind_face_flux_x(i, j, k, grid, advection, ρ, U.u, c)
@@ -158,6 +147,10 @@ end
 end
 
 # Support for Flat directions, which have no neighbors to index
+@inline limited_face_flux_x(i, j, k, grid::XFlatGrid, advection, ρ, u, c) = zero(grid)
+@inline limited_face_flux_y(i, j, k, grid::YFlatGrid, advection, ρ, v, c) = zero(grid)
+@inline limited_face_flux_z(i, j, k, grid::ZFlatGrid, advection, ρ, w, c) = zero(grid)
+
 @inline limited_tracer_flux_divergence_x(i, j, k, grid::XFlatGrid, advection, ρ, u, c) = zero(grid)
 @inline limited_tracer_flux_divergence_y(i, j, k, grid::YFlatGrid, advection, ρ, v, c) = zero(grid)
 @inline limited_tracer_flux_divergence_z(i, j, k, grid::ZFlatGrid, advection, ρ, w, c) = zero(grid)
@@ -184,6 +177,11 @@ end
 
     return V⁻¹ᶜᶜᶜ(i, j, k, grid) * (div_x + div_y + div_z)
 end
+
+# The fluxes `compute_advective_tracer_fluxes!` stores: the limited face fluxes this `div_Uc` differences
+@inline advective_tracer_face_flux_x(i, j, k, grid, advection::FluxLimitedWENO, U, c) = limited_face_flux_x(i, j, k, grid, advection, 1, U.u, c)
+@inline advective_tracer_face_flux_y(i, j, k, grid, advection::FluxLimitedWENO, U, c) = limited_face_flux_y(i, j, k, grid, advection, 1, U.v, c)
+@inline advective_tracer_face_flux_z(i, j, k, grid, advection::FluxLimitedWENO, U, c) = limited_face_flux_z(i, j, k, grid, advection, 1, U.w, c)
 
 #####
 ##### Fractions
