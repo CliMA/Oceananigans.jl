@@ -61,7 +61,6 @@ Partition(; x = nothing, y = nothing, z = nothing) = Partition(validate_partitio
 function Base.show(io::IO, p::Partition)
     r = Rx, Ry, Rz = ranks(p)
     Nr = prod(r)
-    last_rank = Nr - 1
 
     rank_info = if Nr == 1
         "1 rank"
@@ -486,7 +485,6 @@ function Base.show(io::IO, arch::Distributed)
     print(io, "├── local_rank: ", local_rank, " of 0-$last_rank", '\n')
 
     ix, iy, iz = arch.local_index
-    index_info = string("index [$ix, $iy, $iz]")
 
     c = arch.connectivity
     connectivity_info = if c isa NeighboringRanks

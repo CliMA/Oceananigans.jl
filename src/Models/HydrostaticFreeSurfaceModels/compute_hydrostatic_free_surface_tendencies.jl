@@ -87,14 +87,6 @@ end
 # Fallback
 compute_free_surface_tendency!(grid, model, free_surface, Δt) = nothing
 
-@inline function top_tracer_boundary_conditions(grid, tracers)
-    names = propertynames(tracers)
-    values = Tuple(tracers[c].boundary_conditions.top for c in names)
-
-    # Some shenanigans for type stability?
-    return NamedTuple{tuple(names...)}(tuple(values...))
-end
-
 """
     compute_hydrostatic_tracer_tendencies!(model, kernel_parameters)
 
