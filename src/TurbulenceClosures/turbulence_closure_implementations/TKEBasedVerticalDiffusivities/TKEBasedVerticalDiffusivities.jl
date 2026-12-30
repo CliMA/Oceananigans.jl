@@ -159,6 +159,7 @@ include("penetrative_radiation.jl")
 include("tke_top_boundary_condition.jl")
 include("catke_vertical_diffusivity.jl")
 include("catke_mixing_length.jl")
+include("catke_v2_mixing_length.jl")
 include("catke_equation.jl")
 include("time_step_catke_equation.jl")
 
@@ -169,6 +170,7 @@ include("tke_dissipation_full_stability_functions.jl")
 include("tke_dissipation_equations.jl")
 
 for S in (:CATKEMixingLength,
+          :CATKEv2MixingLength,
           :CATKEEquation,
           :StratifiedDisplacementScale,
           :ConstantStabilityFunctions,
