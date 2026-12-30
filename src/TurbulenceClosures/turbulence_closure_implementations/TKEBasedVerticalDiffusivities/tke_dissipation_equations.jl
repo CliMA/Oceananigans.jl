@@ -16,6 +16,31 @@ end
 
 Adapt.@adapt_structure TKEDissipationEquations
 
+Base.summary(::TKEDissipationEquations{FT}) where FT = "TKEDissipationEquations{$FT}"
+
+summarize_dissipation_equations(eq::TKEDissipationEquations) =
+    string(summary(eq), '\n',
+           "│   ├── Cᵋϵ: ", prettysummary(eq.Cᵋϵ),  '\n',
+           "│   ├── Cᴾϵ: ", prettysummary(eq.Cᴾϵ),  '\n',
+           "│   ├── Cᵇϵ⁺: ", prettysummary(eq.Cᵇϵ⁺),  '\n',
+           "│   ├── Cᵇϵ⁻: ", prettysummary(eq.Cᵇϵ⁻),  '\n',
+           "│   ├── Cᵂu★: ", prettysummary(eq.Cᵂu★), '\n',
+           "│   └── CᵂwΔ: ", prettysummary(eq.CᵂwΔ), '\n')
+
+# Coefficients of the dissipation equation at cell centers: constants, with the buoyancy coefficient
+# switching on the sign of N²
+@inline function dissipation_equation_coefficientsᶜᶜᶜ(i, j, k, grid, eq::TKEDissipationEquations,
+                                                      closure, velocities, tracers, buoyancy)
+    N² = ℑzᵃᵃᶜ(i, j, k, grid, ∂z_b, buoyancy, tracers)
+    Cᵇϵ = ifelse(N² ≥ 0, eq.Cᵇϵ⁺, eq.Cᵇϵ⁻)
+    return eq.Cᴾϵ, eq.Cᵋϵ, Cᵇϵ
+end
+
+const DissipationEquations = Union{TKEDissipationEquations, StabilityDependentDissipationEquations}
+
+# Normalized dissipation diffusivity at the neutral wall equilibrium, which sets the surface dissipation flux
+neutral_dissipation_stability_function(s) = s.𝕊u₀^4 / s.Cσϵ
+
 get_time_step(closure::TKEDissipationVerticalDiffusivity) = closure.tke_dissipation_time_step
 
 function time_step_tke_dissipation_equations!(model, Δt)
@@ -140,12 +165,8 @@ end
     wb⁻_e = wb⁻ / eⁱʲᵏ * (eⁱʲᵏ > eᵐⁱⁿ)
 
     # Patankar trick for ϵ-equation
-    Cᵋϵ = closure_ij.tke_dissipation_equations.Cᵋϵ
-    Cᵇϵ⁺ = closure_ij.tke_dissipation_equations.Cᵇϵ⁺
-    Cᵇϵ⁻ = closure_ij.tke_dissipation_equations.Cᵇϵ⁻
-
-    N² = ℑzᵃᵃᶜ(i, j, k, grid, ∂z_b, buoyancy, tracers)
-    Cᵇϵ = ifelse(N² ≥ 0, Cᵇϵ⁺, Cᵇϵ⁻)
+    Cᴾϵ, Cᵋϵ, Cᵇϵ = dissipation_equation_coefficientsᶜᶜᶜ(i, j, k, grid, closure_ij.tke_dissipation_equations,
+                                                       closure_ij, next_velocities, tracers, buoyancy)
 
     Cᵇϵ_wb⁻ = min(Cᵇϵ * wb, zero(grid))
     Cᵇϵ_wb⁺ = max(Cᵇϵ * wb, zero(grid))
@@ -160,7 +181,6 @@ end
     uⁿ = previous_velocities.u
     vⁿ = previous_velocities.v
     κu = closure_fields.κu
-    Cᴾϵ = closure_ij.tke_dissipation_equations.Cᴾϵ
 
     # TODO: correctly handle closure / diffusivity tuples
     # TODO: the shear_production is actually a slow term so we _could_ precompute.
@@ -212,7 +232,7 @@ end
 end
 
 @inline function _top_tke_flux(i, j, grid, clock, fields,
-                               parameters::TKEDissipationEquations, closure::TDVD,
+                               parameters::DissipationEquations, closure::TDVD,
                                buoyancy, top_tracer_bcs, top_velocity_bcs)
 
     wΔ³ = top_convective_turbulent_velocity_cubed(i, j, grid, clock, fields, buoyancy, top_tracer_bcs)
@@ -235,11 +255,10 @@ end
                                  buoyancy, top_tracer_bcs, top_velocity_bcs)
 end
 
-@inline function _top_dissipation_flux(i, j, grid, clock, fields, parameters::TKEDissipationEquations,
+@inline function _top_dissipation_flux(i, j, grid, clock, fields, parameters::DissipationEquations,
                                        closure::TDVD, buoyancy, top_tracer_bcs, top_velocity_bcs)
 
-    𝕊u₀ = closure.stability_functions.𝕊u₀
-    σϵ = closure.stability_functions.Cσϵ
+    𝕊ϵ₀ = neutral_dissipation_stability_function(closure.stability_functions)
 
     u★ = friction_velocity(i, j, grid, clock, fields, top_velocity_bcs)
     α = parameters.Cᵂα
@@ -254,7 +273,7 @@ end
     z = znode(i, j, k, grid, c, c, c)
     d = - z
 
-    return - 𝕊u₀^4 / σϵ * e★^2 / (d + ℓᵣ)
+    return - 𝕊ϵ₀ * e★^2 / (d + ℓᵣ)
 end
 
 #####

@@ -164,13 +164,16 @@ include("time_step_catke_equation.jl")
 
 include("tke_dissipation_vertical_diffusivity.jl")
 include("tke_dissipation_stability_functions.jl")
+include("tke_dissipation_simple_stability_functions.jl")
+include("tke_dissipation_full_stability_functions.jl")
 include("tke_dissipation_equations.jl")
 
 for S in (:CATKEMixingLength,
           :CATKEEquation,
           :StratifiedDisplacementScale,
           :ConstantStabilityFunctions,
-          :VariableStabilityFunctions)
+          :VariableStabilityFunctions,
+          :SimpleStabilityFunctions)
 
     @eval @inline convert_eltype(::Type{FT}, s::$S) where FT =
         $S{FT}(; Dict(p => getproperty(s, p) for p in propertynames(s))...)
