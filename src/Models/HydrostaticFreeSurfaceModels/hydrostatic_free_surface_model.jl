@@ -59,7 +59,7 @@ function default_vertical_coordinate(grid)
 end
 
 mutable struct HydrostaticFreeSurfaceModel{TS, E, A<:AbstractArchitecture, S,
-                                           G, CL, V, B, R, F, P, BGC, U, W, C, Φ, K, AF, Z, BM} <: AbstractModel{TS, A}
+                                           G, CL, V, B, R, F, P, BGC, U, W, C, Φ, K, AF, Z, BM, VF} <: AbstractModel{TS, A}
 
     architecture :: A          # Computer `Architecture` on which `Model` is run
     grid :: G                  # Grid of physical points on which `Model` is solved
@@ -81,6 +81,7 @@ mutable struct HydrostaticFreeSurfaceModel{TS, E, A<:AbstractArchitecture, S,
     auxiliary_fields :: AF     # User-specified auxiliary fields for forcing functions and boundary conditions
     vertical_coordinate :: Z   # Rulesets that define the time-evolution of the grid
     boundary_transport :: BM # Transport fields for targeted open boundary conditions (or `nothing`)
+    volume_fluxes :: VF        # Velocities normal to the faces, where they differ from `velocities` (or `nothing`)
 end
 
 supported_timesteppers = (:QuasiAdamsBashforth2, :SplitRungeKutta2, :SplitRungeKutta3, :SplitRungeKutta4, :SplitRungeKutta5, :SSPRungeKutta3, :ModifiedRungeKutta4)
@@ -329,6 +330,7 @@ function build_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, timeste
     cached_state = previous_hydrostatic_state_fields(timestepper, velocities, free_surface, tracers)
     timestepper = TimeStepper(timestepper, grid, prognostic_fields; implicit_solver, Gⁿ, G⁻, cached_state...)
     validate_timestepper_free_surface(timestepper, free_surface)
+    volume_fluxes = materialize_volume_fluxes(grid, velocities, free_surface, vertical_coordinate)
     validate_timestepper_closure(timestepper, closure)
     particles = materialize_lagrangian_particles(particles, timestepper)
     materialize_clock!(clock, timestepper)
@@ -347,7 +349,7 @@ function build_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, timeste
     model = HydrostaticFreeSurfaceModel(arch, grid, clock, advection, buoyancy, coriolis,
                                         free_surface, forcing, closure, particles, biogeochemistry, velocities, transport_velocities,
                                         tracers, pressure, closure_fields, timestepper, auxiliary_fields, vertical_coordinate,
-                                        boundary_transport)
+                                        boundary_transport, volume_fluxes)
 
     materialize_clock!(clock, timestepper)
     update_state!(model)
@@ -390,7 +392,8 @@ copy_velocity(w::Field{<:Center, <:Center, <:Face}) = ZFaceField(w.grid; boundar
 copy_velocity(c) = c
 
 # A generic free surface transports with the stashed pre-step velocity, so there is nothing left to do
-compute_transport_velocities!(model, free_surface) = nothing
+compute_transport_velocities!(model, free_surface) =
+    replace_transport_velocities!(model.transport_velocities, model.volume_fluxes)
 
 # Nothing to copy if the transport velocities are the velocities themselves
 function update_transport_velocities!(transport_velocities, velocities, free_surface)

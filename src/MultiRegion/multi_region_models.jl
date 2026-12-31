@@ -125,7 +125,8 @@ Advection.WENO(mrg::MultiRegionGrid, args...; kwargs...) = construct_regionally(
                                _getregion(t.vertical_advection_scheme, r),
                                _getregion(t.kinetic_energy_gradient_scheme, r),
                                _getregion(t.divergence_scheme, r),
-                               _getregion(t.upwinding, r))
+                               _getregion(t.upwinding, r),
+                               _getregion(t.reconstruction_geometry, r))
 
 @inline Utils._getregion(t::VectorInvariant{N, FT, TD}, r) where {N, FT, TD} =
     VectorInvariant{N, FT, TD}(getregion(t.vorticity_scheme, r),
@@ -133,7 +134,8 @@ Advection.WENO(mrg::MultiRegionGrid, args...; kwargs...) = construct_regionally(
                                getregion(t.vertical_advection_scheme, r),
                                getregion(t.kinetic_energy_gradient_scheme, r),
                                getregion(t.divergence_scheme, r),
-                               getregion(t.upwinding, r))
+                               getregion(t.upwinding, r),
+                               getregion(t.reconstruction_geometry, r))
 
 # The bounds-preserving limiter of a WENO scheme on a multi-region grid is a multi-region field
 @inline Utils.getregion(weno::WENO{N, FT, WCT}, r) where {N, FT, WCT} =

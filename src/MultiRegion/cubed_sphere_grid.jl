@@ -62,6 +62,10 @@ The connectivity between the `ConformalCubedSphereGrid` panels is depicted below
 
 The North Pole of the sphere lies in the center of panel 3 (P3) and the South Pole in the center of panel 6 (P6).
 
+The `volume_flux_operator` keyword argument is an operator that computes the volume fluxes through the faces from the
+evolved velocities, such as [`StarVolumeFlux`](@ref). By default it is `nothing`: the evolved velocities are taken as the
+velocities normal to the faces.
+
 The `partition` keyword argument prescribes the partitioning in regions within each panel; see
 [`CubedSpherePartition`](@ref). For example, a `CubedSpherePartition(; R=2)` implies that each of the panels are
 partitioned into 2 regions in each dimension; this adds up, e.g., to 24 regions for the  whole sphere. In the depiction
@@ -187,6 +191,7 @@ function ConformalCubedSphereGrid(arch::AbstractArchitecture=CPU(),
                                   non_uniform_conformal_mapping = false,
                                   spacing = GeometricSpacing(),
                                   provided_conformal_mapping = nothing,
+                                  volume_flux_operator = nothing,
                                   partition = CubedSpherePartition(; R = 1))
 
     Nx, Ny, _ = panel_size
@@ -253,6 +258,8 @@ function ConformalCubedSphereGrid(arch::AbstractArchitecture=CPU(),
 
     fill_halo_regions!(grid)
 
+    volume_flux_operator = materialize_volume_flux_operator(volume_flux_operator, grid)
+
     # Now convert to user-prescribed architecture.
     region_grids = grid.region_grids
     @apply_regionally new_region_grids = on_architecture(arch, region_grids)
@@ -261,7 +268,8 @@ function ConformalCubedSphereGrid(arch::AbstractArchitecture=CPU(),
     new_grid = MultiRegionGrid{FT, region_topology..., CZ}(arch,
                                                            partition,
                                                            connectivity,
-                                                           new_region_grids)
+                                                           new_region_grids,
+                                                           on_architecture(arch, volume_flux_operator))
 
     return new_grid
 end
@@ -430,7 +438,8 @@ function Grids.with_halo(new_halo, csg::ConformalCubedSphereGrid{FT, TX, TY, TZ}
     new_grid = MultiRegionGrid{FT, TX, TY, TZ, CZ}(arch,
                                                    partition,
                                                    connectivity,
-                                                   new_region_grids)
+                                                   new_region_grids,
+                                                   volume_flux_operator(csg))
 
     return new_grid
 end
