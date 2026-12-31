@@ -25,7 +25,8 @@ using MuladdMacro: @muladd
 
 using Oceananigans: Oceananigans, fully_supported_float_types
 using Oceananigans.Architectures: Architectures, architecture, on_architecture
-using Oceananigans.Grids: Grids, AbstractGrid, AbstractUnderlyingGrid, Center, Face, Flat, Periodic, horizontally_extended_interior_kernel_parameters,
+using Oceananigans.Grids: Grids, AbstractGrid, AbstractUnderlyingGrid, Bounded, Center, Closed, Face, Flat, Open, Periodic, TwoSided,
+                          horizontally_extended_interior_kernel_parameters,
                           required_halo_size_x, required_halo_size_y, required_halo_size_z,
                           XFlatGrid, YFlatGrid, ZFlatGrid
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, AGFBIBG, LaterallyVaryingΔzGrid, bottom_cell

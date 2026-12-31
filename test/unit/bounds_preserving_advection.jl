@@ -2,9 +2,11 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Oceananigans.Advection: div_Uc, materialize_advection, update_advection!, update_flux_limiter!,
                               update_bounds_preserving_limiter!, bounds_preserving_limiter,
-                              UnresolvedMinimumWeight
+                              UnresolvedMinimumWeight, upwind_face_value_z
 using Oceananigans.TimeSteppers: AdaptiveVerticallyImplicitDiscretization
 using Oceananigans.Operators: Vᶜᶜᶜ
+using Oceananigans.Models.HydrostaticFreeSurfaceModels: PrescribedVelocityFields
+using Oceananigans.MultiRegion: MultiRegionGrid, XPartition, reconstruct_global_field
 using Random
 
 function periodic_advection_setup(order, bounds, N)
@@ -109,7 +111,7 @@ end
                     fill_halo_regions!(field)
                 end
 
-                update_advection!(scheme, (; grid), c)
+                update_advection!(scheme, (; grid, velocities=U), c)
 
                 @test abs(sum(div_Uc(i, j, k, grid, scheme, U, c) * Vᶜᶜᶜ(i, j, k, grid)
                               for i in 1:N, j in 1:N, k in 1:N)) < 1e-12
@@ -182,6 +184,19 @@ end
                 @test cᵐᵃˣ ≤ 1 + 1e-12
                 @test sum(interior(c)) ≈ tracer_content
             end
+
+            # Without the rescaling θ the flux limiter alone keeps the bounds
+            for initial_condition in (sharp_cube, sharp_hole)
+                grid, scheme, c, U = periodic_advection_setup(5, BoundsPreservation(0, 1; flux_limiter=true, rescaling=false), N)
+                set!(c, initial_condition)
+                tracer_content = sum(interior(c))
+                cᵐⁱⁿ, cᵐᵃˣ = advect_forward_euler!(grid, scheme, c, U, N, 50, courant_number)
+                @test cᵐⁱⁿ ≥ -1e-12
+                @test cᵐᵃˣ ≤ 1 + 1e-12
+                @test sum(interior(c)) ≈ tracer_content
+            end
+
+            @test_throws ArgumentError BoundsPreservation(0, 1; rescaling=false)
 
             # A nonzero lower bound: the limiter acts on the fluxes of c - cᵐⁱⁿ
             grid, scheme, c, U = periodic_advection_setup(5, BoundsPreservation(2, 3; flux_limiter=true), N)
@@ -324,6 +339,97 @@ end
         c = CenterField(grid)
         c[9, 1, 1] = 4.615384f-20 # cell 8 rests on the lower bound and undershoots by ε₂ = 1e-20
         @test isfinite(bounds_preserving_limiter(8, 1, 1, grid, scheme, c, nothing, nothing))
+    end
+
+    @testset "Stored z face values follow the sign of the flux velocity" begin
+        # Sedimenting tracers are fluxed with `w` plus a fall speed, which can point against the model's `w`.
+        grid = RectilinearGrid(CPU(), size=(8, 8, 16), x=(0, 1), y=(0, 1), z=(0, 1),
+                               topology=(Periodic, Periodic, Bounded), halo=(6, 6, 6))
+
+        scheme = materialize_advection(WENO(order=5, bounds=(0, 1)), grid)
+        c = CenterField(grid)
+        U = (u = XFaceField(grid), v = YFaceField(grid), w = ZFaceField(grid))
+
+        Random.seed!(1234)
+        set!(c, (x, y, z) -> rand())
+        set!(U.u, 0.1)
+        set!(U.w, 0.3)
+        for field in (c, U.u, U.v, U.w)
+            fill_halo_regions!(field)
+        end
+
+        update_bounds_preserving_limiter!(scheme, grid, c, U, 0.01)
+        θ = scheme.bounds.reconstruction_limiter
+        ĉ = scheme.bounds.upwind_face_values
+
+        for w̃ in (0.3, -0.5), i in 1:8, j in 1:8, k in 2:16
+            stored = upwind_face_value_z(i, j, k, grid, scheme, ĉ, θ, w̃, c)
+            computed = upwind_face_value_z(i, j, k, grid, scheme, nothing, θ, w̃, c)
+            @test stored ≈ computed atol=10eps()
+        end
+    end
+
+    @testset "Order adaptation keeps one bounds-preserving scheme" begin
+        bounds = BoundsPreservation(0, 1; flux_limiter=true)
+
+        # A single Bounded cell needs no reduction: the stencil continues past the boundary by extrapolation
+        grid = RectilinearGrid(CPU(), size=(64, 1), x=(0, 1), z=(0, 1), halo=(7, 3), topology=(Periodic, Flat, Bounded))
+        model = HydrostaticFreeSurfaceModel(grid; velocities=PrescribedVelocityFields(u=1), tracers=:c, buoyancy=nothing,
+                                            tracer_advection=WENO(order=5; bounds), timestepper=:SSPRungeKutta3)
+        @test model.advection.c isa WENO{3}
+        @test model.advection.c.bounds.flux_limiter isa FluxLimiter
+
+        set!(model, c=(x, z) -> 0.6 < x < 0.9 ? 1.0 : 0.0)
+        for _ in 1:64
+            time_step!(model, 0.8 / 64)
+        end
+        @test minimum(interior(model.tracers.c)) ≥ 0
+        @test maximum(interior(model.tracers.c)) ≤ 1
+
+        # A short periodic direction lowers the order of the whole scheme and keeps its bounds
+        grid = RectilinearGrid(CPU(), size=(16, 2, 4), extent=(1, 1, 1), halo=(4, 2, 4))
+        scheme = Oceananigans.Advection.adapt_advection_order(WENO(order=7; bounds), grid)
+        @test scheme isa WENO{2}
+        @test scheme.bounds.flux_limiter isa FluxLimiter
+    end
+
+    @testset "Flux limiter on multi-region grids" begin
+        bounds = BoundsPreservation(0, 1; flux_limiter=true)
+        u(x, y, z, t) = 1.0
+        v(x, y, z, t) = 0.6
+        initial_patch(x, y, z) = (0.3 < x < 0.6) && (0.3 < y < 0.7) ? 1.0 : 0.0
+
+        function advected_patch(grid)
+            model = HydrostaticFreeSurfaceModel(grid; velocities=PrescribedVelocityFields(; u, v), tracers=:c, buoyancy=nothing,
+                                                tracer_advection=WENO(order=5; bounds), timestepper=:SSPRungeKutta3)
+            set!(model, c=initial_patch)
+            for _ in 1:20
+                time_step!(model, 0.01)
+            end
+            c = model.tracers.c
+            return c.grid isa MultiRegionGrid ? Array(interior(reconstruct_global_field(c))) : Array(interior(c))
+        end
+
+        # Regions see the same limited fluxes as one grid, including at the region boundaries
+        kw = (size=(32, 32, 4), x=(0, 1), y=(0, 1), z=(0, 1), halo=(7, 7, 7), topology=(Periodic, Periodic, Bounded))
+        single = advected_patch(RectilinearGrid(CPU(); kw...))
+        multi = advected_patch(MultiRegionGrid(RectilinearGrid(CPU(); kw...), partition=XPartition(2)))
+        @test multi ≈ single atol=1e-13
+        @test minimum(multi) ≥ 0
+        @test maximum(multi) ≤ 1
+
+        # Flow across the panel edges of a cubed sphere
+        grid = ConformalCubedSphereGrid(CPU(); panel_size=(16, 16, 2), z=(-1, 0), radius=1,
+                                        horizontal_direction_halo=7, z_halo=7)
+        model = HydrostaticFreeSurfaceModel(grid; tracers=:c, buoyancy=nothing, momentum_advection=nothing,
+                                            tracer_advection=WENO(order=5; bounds), timestepper=:SSPRungeKutta3,
+                                            free_surface=ExplicitFreeSurface(gravitational_acceleration=0))
+        set!(model, c=(λ, φ, z) -> (abs(λ) < 30) && (abs(φ) < 30) ? 1.0 : 0.0, u=(λ, φ, z) -> cosd(φ))
+        for _ in 1:20
+            time_step!(model, 0.02)
+        end
+        @test minimum(model.tracers.c) ≥ 0
+        @test maximum(model.tracers.c) ≤ 1
     end
 
     @testset "Halo covers the limiter's extended range" begin
