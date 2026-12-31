@@ -615,8 +615,8 @@ end
 #####
 ##### The "ColumnwiseTridiagonalPreconditioner" (Marshall et al. 1997, §4)
 #####
-##### Block-diagonal preconditioner M = Lz⁻¹: for each horizontal column (i, j) the vertical
-##### sub-system of V∇² is solved exactly while horizontal couplings are discarded.
+##### Block-diagonal preconditioner M = T⁻¹, where T is the tridiagonal part of V∇² that couples
+##### the cells of each column (i, j), including the full diagonal of V∇².
 #####
 
 struct ColumnwiseTridiagonalPreconditioner{S}
@@ -635,24 +635,21 @@ struct ColumnwiseTridiagonalUpperDiagonal end
 end
 
 @inline function columnwise_tridiagonal_diagonal(i, j, k, grid)
-    inactive_self  = inactive_cell(i, j, k,   grid)
-    inactive_below = inactive_cell(i, j, k-1, grid)
-    inactive_above = inactive_cell(i, j, k+1, grid)
+    x_flat = topology(grid, 1) === Flat
+    y_flat = topology(grid, 2) === Flat
 
-    az⁻ = ifelse(inactive_below, zero(grid), Azᶜᶜᶠ(i, j, k,   grid) * Δz⁻¹ᶜᶜᶠ(i, j, k,   grid))
-    az⁺ = ifelse(inactive_above, zero(grid), Azᶜᶜᶠ(i, j, k+1, grid) * Δz⁻¹ᶜᶜᶠ(i, j, k+1, grid))
+    ax⁻ = ifelse(x_flat | inactive_cell(i-1, j, k, grid), zero(grid), Ax⁻(i, j, k, grid))
+    ax⁺ = ifelse(x_flat | inactive_cell(i+1, j, k, grid), zero(grid), Ax⁺(i, j, k, grid))
+    ay⁻ = ifelse(y_flat | inactive_cell(i, j-1, k, grid), zero(grid), Ay⁻(i, j, k, grid))
+    ay⁺ = ifelse(y_flat | inactive_cell(i, j+1, k, grid), zero(grid), Ay⁺(i, j, k, grid))
+    az⁻ = ifelse(inactive_cell(i, j, k-1, grid), zero(grid), Az⁻(i, j, k, grid))
+    az⁺ = ifelse(inactive_cell(i, j, k+1, grid), zero(grid), Az⁺(i, j, k, grid))
+    Σa = ax⁻ + ax⁺ + ay⁻ + ay⁺ + az⁻ + az⁺
 
-    # Multiplicative regularization breaks the singular Neumann–Neumann null space by
-    # shifting every diagonal by ε, large enough to lift the Thomas pivot above its
-    # guard threshold yet small enough to leave the preconditioner approximation intact.
-    ε = convert(eltype(grid), 1//100)
+    # A column segment without horizontal neighbors is singular; this shift keeps its pivots nonzero
+    ε = sqrt(eps(eltype(grid)))
 
-    # A vertically-isolated active cell (both neighbors inactive) has az⁻ = az⁺ = 0, so its
-    # regularized diagonal collapses to zero and the Thomas pivot vanishes; act as the
-    # identity there (b = 1) since there is no vertical sub-system to invert.
-    isolated = inactive_below & inactive_above
-
-    return ifelse(inactive_self | isolated, one(grid), -(az⁻ + az⁺) * (1 + ε))
+    return ifelse(inactive_cell(i, j, k, grid) | iszero(Σa), -one(grid), -Σa * (1 + ε))
 end
 
 @inline get_coefficient(i, j, k, grid, ::ColumnwiseTridiagonalLowerDiagonal, p, ::ZDirection, args...) = columnwise_tridiagonal_offdiagonal(i, j, k, grid)
@@ -662,29 +659,22 @@ end
 """
     ColumnwiseTridiagonalPreconditioner(grid)
 
-Construct a block-diagonal preconditioner for the `ConjugateGradientPoissonSolver` that, for
-each horizontal column `(i, j)`, exactly solves the vertical tridiagonal sub-system of the
-symmetric volume-weighted Laplacian `V∇²` while discarding horizontal couplings
-([Marshall et al., 1997](@cite Marshall97FV), §4).
+Construct a block-diagonal preconditioner for the `ConjugateGradientPoissonSolver` that solves,
+in each horizontal column `(i, j)`, the tridiagonal part of the symmetric volume-weighted Laplacian
+`V∇²` ([Marshall et al., 1997](@cite Marshall97FV), §4).
 
 For each horizontal column `(i, j)` the preconditioning system solved is
 
 ```math
-L_z \\, p = r ,
+A_z^- \\, p_{k-1} + A^c_k \\, p_k + A_z^+ \\, p_{k+1} = r_k ,
 ```
 
-where `Lz` is the vertical (`k`-direction) part of `V∇²`, i.e. the tridiagonal operator
+where `Ac = -(Ax⁻ + Ax⁺ + Ay⁻ + Ay⁺ + Az⁻ + Az⁺)` is the full diagonal of `V∇²`, with, for example,
+`Az⁻ = Azᶜᶜᶠ(i, j, k) / Δzᶜᶜᶠ(i, j, k)`. Coefficients of faces on domain and immersed boundaries are zero.
+The couplings to neighboring columns are discarded, so the preconditioner is applied as one batched
+Thomas sweep per column.
 
-```math
-(L_z p)_k = A_z^- \\, p_{k-1} - (A_z^- + A_z^+) \\, p_k + A_z^+ \\, p_{k+1} ,
-```
-
-with `Az⁻ = Azᶜᶜᶠ(i, j, k) / Δzᶜᶜᶠ(i, j, k)` and `Az⁺ = Azᶜᶜᶠ(i, j, k+1) / Δzᶜᶜᶠ(i, j, k+1)`.
-The preconditioner is therefore `M = Lz⁻¹`, applied as one batched Thomas sweep per column.
-
-This preconditioner is more well-suited for hydrostatic problems (`(Δz/Δx)²Nz² ≪ 1`) as it allows
-convergence in ~4--5x fewer iterations. For isotropic grids (`Δz/Δx ≈ 1`) the conditioning is worse
-than no preconditioner.
+This preconditioner is best suited for thin cells (`Δz ≪ Δx`), where the vertical coefficients dominate.
 
 In general, using the FFT preconditioner is recommended as it requires much fewer iterations than the
 `ColumnwiseTridiagonalPreconditioner` or the [`DiagonallyDominantPreconditioner`](@ref DiagonallyDominantPreconditioner)
