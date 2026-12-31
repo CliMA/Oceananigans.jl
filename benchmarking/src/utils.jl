@@ -98,7 +98,10 @@ function benchmark_time_stepping(model;
     if verbose
         @info "  Running warmup..."
     end
-    many_time_steps!(model, Δt, warmup_steps)
+    # The first step compiles most kernels
+    first_step_seconds = @elapsed time_step!(model, Δt)
+    verbose && @info "  First time step: $(round(first_step_seconds, digits=1)) s"
+    many_time_steps!(model, Δt, warmup_steps - 1)
 
     # Synchronize device before timing
     sync_device!(arch)
@@ -439,7 +442,10 @@ function run_io_benchmark(model;
     if verbose
         @info "  Running warmup..."
     end
-    many_time_steps!(model, Δt, warmup_steps)
+    # The first step compiles most kernels
+    first_step_seconds = @elapsed time_step!(model, Δt)
+    verbose && @info "  First time step: $(round(first_step_seconds, digits=1)) s"
+    many_time_steps!(model, Δt, warmup_steps - 1)
     sync_device!(arch)
 
     model.clock.iteration = 0
