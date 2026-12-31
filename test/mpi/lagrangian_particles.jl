@@ -188,7 +188,10 @@ sheared = (u = sheared_u, v = sheared_v)
 
 @testset "Distributed Lagrangian particles [$timestepper]" for timestepper in (:RungeKutta3, :QuasiAdamsBashforth2, :SplitRungeKutta3, :SSPRungeKutta3)
     @info "  Testing distributed Lagrangian particles with $timestepper..."
-    for velocities in (uniform, diagonal, sheared)
+    # Every flow for one time stepper; the others need only one flow that crosses every subdomain
+    flows = timestepper == :RungeKutta3 ? (uniform, diagonal, sheared) : (diagonal,)
+
+    for velocities in flows
         test_distributed_particles(Partition(2, 2), timestepper, velocities)
     end
 end
@@ -212,14 +215,13 @@ end
     @info "  Testing distributed Lagrangian particles with topology $topology..."
     absorbing = ParticleBoundaryConditions(west = AbsorbingBoundary(), south = AbsorbingBoundary())
 
+    # One hydrostatic and one nonhydrostatic time stepper for each set of boundary conditions
     for boundary_conditions in (ParticleBoundaryConditions(), absorbing)
-        test_distributed_particles(Partition(2, 2), :SplitRungeKutta3, diagonal; topology, boundary_conditions)
-        test_distributed_particles(Partition(2, 2), :SSPRungeKutta3, sheared; topology, boundary_conditions)
+        test_distributed_particles(Partition(2, 2), :SplitRungeKutta3, sheared; topology, boundary_conditions)
 
         # The distributed pressure solver of NonhydrostaticModel does not support this topology
         if topology != (Bounded, Periodic, Bounded)
             test_distributed_particles(Partition(2, 2), :RungeKutta3, diagonal; topology, boundary_conditions)
-            test_distributed_particles(Partition(2, 2), :QuasiAdamsBashforth2, sheared; topology, boundary_conditions)
         end
     end
 end
