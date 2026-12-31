@@ -25,7 +25,7 @@ end
 
 random_field!(field) = set_and_fill_halos!(field, (args...) -> rand() - 1/2)
 
-# Tracers for the bounds (0, 1): within them, at them in a third of the cells, and outside them
+# Tracers for the bounds (0, 1): within them, at them in two thirds of the cells, and outside them
 random_tracer!(c, ::Val{:unbounded}) = random_field!(c)
 random_tracer!(c, ::Val{:within_bounds}) = set_and_fill_halos!(c, (args...) -> rand())
 random_tracer!(c, ::Val{:at_bounds}) = set_and_fill_halos!(c, (args...) -> rand((0, 1, rand())))
