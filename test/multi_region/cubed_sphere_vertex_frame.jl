@@ -3,12 +3,15 @@ using KernelAbstractions: @kernel, @index
 using Oceananigans
 using Oceananigans.Advection: KineticEnergyUpwinding, materialize_advection, update_momentum_advection!, U_dot_∇u, U_dot_∇v
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: RungeKutta3Scheme
+using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: RungeKutta3Scheme, advance_barotropic_state!, initialize_free_surface_state!,
+                                                                                  iterate_split_explicit!
 using Oceananigans.MultiRegion: CubedSphereVertexFrames, StarVolumeFluxes, StarVolumeFlux, VertexFrames, set_line_mean_velocity!,
                                  compute_face_normal_velocities!, volume_flux_operator
+using Oceananigans.MultiRegion.BarotropicSolvers: center_location, vector_locations
+using Oceananigans.MultiRegion.PanelExchanges: exchange!, panel_exchange
 using Oceananigans.MultiRegion.StarVolumeFluxes: apply_star!, cartesian
 using Oceananigans.Operators: Δxᶠᶜᶜ, Δyᶜᶠᶜ, Δxᶜᶠᶜ, Δyᶠᶜᶜ, Azᶜᶜᶜ, ζ₃ᶠᶠᶜ, δxᶠᶜᶜ, δyᶜᶠᶜ
-using Oceananigans.Utils: getregion, launch!
+using Oceananigans.Utils: @apply_regionally, getregion, launch!
 
 const Ω = (0.37, -0.81, 0.45) ./ norm((0.37, -0.81, 0.45))
 rotation(r) = (Ω[2] * r[3] - Ω[3] * r[2], Ω[3] * r[1] - Ω[1] * r[3], Ω[1] * r[2] - Ω[2] * r[1])
@@ -433,6 +436,67 @@ cell_distance(i, j, N) = min(steps(i, N + 1), steps(i + 1, N + 1)) + min(steps(j
         end
         @info "Flux operator, panels against joined mesh" faces error
         @test error < 1e-10
+    end
+
+    @testset "Exchange of halos in one launch" begin
+        grid = test_grid(16; Nz = 3, H = 6)
+        for (fields, locations) in (((XFaceField(grid), YFaceField(grid)), vector_locations),
+                                    ((CenterField(grid),), center_location),
+                                    ((Field{Face, Center, Nothing}(grid), Field{Center, Face, Nothing}(grid)), vector_locations))
+            Random.seed!(1)
+            for field in fields, r in 1:6
+                rand!(interior(getregion(field, r)))
+            end
+            one_launch = map(deepcopy, fields)
+            fill_halo_regions!(length(fields) == 1 ? first(fields) : fields)
+            exchange!(panel_exchange(grid, locations), one_launch)
+            for (a, b) in zip(fields, one_launch), r in 1:6
+                a, b = getregion(a, r), getregion(b, r)
+                @test all(a[i, j, k] == b[i, j, k] for k in 1:size(a, 3), j in -5:22, i in -5:22)
+            end
+        end
+    end
+
+    @testset "Free surface on all panels at once, timestepper = $timestepper" for timestepper in (:SplitRungeKutta3, :QuasiAdamsBashforth2)
+        grid = test_grid(16; Nz = 3, H = 6)
+        model = HydrostaticFreeSurfaceModel(grid; timestepper, momentum_advection = nothing, buoyancy = nothing,
+                                            free_surface = SplitExplicitFreeSurface(substeps = 10, extend_halos = false, gravitational_acceleration = 1))
+        set_line_mean_velocity!(model.velocities, r -> 0.1 .* (sin(3r[2]) + r[3], r[1] * r[3] - r[1], cos(2r[1])))
+        time_step!(model, 5e-3)
+        time_step!(model, 5e-3)
+
+        (; free_surface, volume_fluxes, clock) = model
+        (; barotropic_velocities, filtered_state, substepping) = free_surface
+        Δt, Δτ = 5e-3, substepping.fractional_step_size * 5e-3
+        averages = (filtered_state.η̅, filtered_state.U̅, filtered_state.V̅, filtered_state.Ũ, filtered_state.Ṽ)
+        initial_state = (free_surface.displacement, barotropic_velocities...)
+        start = map(field -> [copy(parent(getregion(field, r))) for r in 1:6], initial_state)
+        values() = map(field -> cat((Array(interior(getregion(field, r), :, :, 1)) for r in 1:6)...; dims = 3), averages)
+
+        # after the first substeps, and the averages over all of them
+        N = length(substepping.averaging_weights)
+        last_of(M) = ntuple(m -> m == M ? 1.0 : 0.0, M)
+        for (M, weights, transport_weights) in ((1, last_of(1), last_of(1)), (2, last_of(2), last_of(2)), (5, last_of(5), last_of(5)),
+                                                (N, substepping.averaging_weights, substepping.transport_weights))
+            @test advance_barotropic_state!(volume_fluxes, free_surface, model, model.timestepper, Δτ, Δt, weights, transport_weights)
+            on_all_panels = values()
+
+            for (field, data) in zip(initial_state, start), r in 1:6
+                copyto!(parent(getregion(field, r)), data[r])
+            end
+            @apply_regionally initialize_free_surface_state!(free_surface, model.timestepper, free_surface.timestepper)
+            iterate_split_explicit!(free_surface, grid, model.timestepper.Gⁿ.U, model.timestepper.Gⁿ.V, Δτ, Δt, model.forcing.η, clock,
+                                    weights, transport_weights, model.timestepper, M, clock.time, volume_fluxes)
+
+            for (a, b) in zip(on_all_panels, values())
+                @test maximum(abs, b) > 0
+                @test maximum(abs, a .- b) < 1e-13 * maximum(abs, b)
+            end
+
+            for (field, data) in zip(initial_state, start), r in 1:6
+                copyto!(parent(getregion(field, r)), data[r])
+            end
+        end
     end
 
     @testset "HydrostaticFreeSurfaceModel" begin
