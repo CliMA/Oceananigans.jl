@@ -198,7 +198,7 @@ function Oceananigans.Architectures.on_architecture(arch::ReactantState, grid::L
                   if n ∉ (:architecture, :Nx, :Ny, :Nz, :Hx, :Hy, :Hz, :Lx, :Ly, :Lz, :radius, :south_pole, :north_pole, :rotation))
     return LatitudeLongitudeGrid{TX, TY, TZ}(arch,
         grid.Nx, grid.Ny, grid.Nz, grid.Hx, grid.Hy, grid.Hz,
-        grid.Lx, grid.Ly, grid.Lz, props..., grid.radius, grid.south_pole, grid.north_pole, on_architecture(arch, grid.rotation))
+        grid.Lx, grid.Ly, grid.Lz, props..., grid.radius, grid.south_pole, grid.north_pole, grid.rotation)
 end
 
 function Oceananigans.Architectures.on_architecture(new_arch::ShardedDistributed, old_grid::LatitudeLongitudeGrid)

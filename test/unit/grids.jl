@@ -11,8 +11,7 @@ using Oceananigans.OrthogonalSphericalShellGrids: RotatedLatitudeLongitudeGrid, 
 using Oceananigans.Operators: Δx, Δy, Δz, Δλ, Δφ, Ax, Ay, Az, volume
 using Oceananigans.Operators: Δxᶠᶜᵃ, Δxᶜᶠᵃ, Δxᶠᶠᵃ, Δxᶜᶜᵃ, Δyᶠᶜᵃ, Δyᶜᶠᵃ, Azᶠᶜᵃ, Azᶜᶠᵃ, Azᶠᶠᵃ, Azᶜᶜᵃ,
                              Δx⁻¹ᶠᶜᶜ, Az⁻¹ᶜᶜᶜ, rotation_angle, intrinsic_vector, extrinsic_vector
-using Oceananigans.Grids: LatitudeLongitudeRotation, RotatedLLG, node, ξnode, ηnode, λnodes, φnodes, constructor_arguments,
-                          sine_latitude, cosine_latitude, cosine_longitude, pole_sine_latitude, pole_cosine_latitude
+using Oceananigans.Grids: LatitudeLongitudeRotation, RotatedLLG, node, ξnode, ηnode, λnodes, φnodes, constructor_arguments
 using Oceananigans.Coriolis: fᶠᶠᵃ, fᶜᶜᵃ
 using Adapt: Adapt
 
@@ -1358,14 +1357,14 @@ end
 
             grid = LatitudeLongitudeGrid(arch, FT; rotation, kw...)
             @test grid isa RotatedLLG
+            @test LatitudeLongitudeGrid(arch, FT; rotation, precompute_metrics = false, kw...) isa RotatedLLG
             @test grid.rotation.north_pole == north_pole
-            @test constructor_arguments(grid)[2][:rotation] == rotation
-            @test contains(sprint(show, grid), "rotated: north pole at (λ, φ) = (70, 55)")
+            @test constructor_arguments(grid)[2][:rotation].north_pole == north_pole
+            @test contains(sprint(show, grid), "rotated: north pole at (λ, φ) = (70.0, 55.0)")
             @test with_halo((4, 4, 4), grid).rotation.north_pole == north_pole
             @test on_architecture(CPU(), grid).rotation.north_pole == north_pole
-            adapted_rotation = Adapt.adapt(Array, grid).rotation
-            @test adapted_rotation.north_pole == north_pole
-            @test adapted_rotation.trigonometry isa Array
+            @test Adapt.adapt(Array, grid).rotation === grid.rotation
+            @test isbits(grid.rotation)
             @test_throws ArgumentError LatitudeLongitudeGrid(arch, FT; rotation = LatitudeLongitudeRotation((0, 91)), kw...)
 
             cpu_grid = on_architecture(CPU(), grid)
@@ -1374,14 +1373,8 @@ end
             points = [(i, j) for i in 1-H:Nx+H, j in 1-H:Ny+H]
             C, F = Center(), Face()
 
-            # the rotation holds the trigonometric functions of the pole's latitude and of the grid's own coordinates
-            r = cpu_grid.rotation
-            @test (pole_sine_latitude(r), pole_cosine_latitude(r)) == sincospi(FT(55) / 180)
-            for ℓ in (C, F)
-                @test all(sine_latitude(r, j, ℓ) == sinpi(φnode(j, cpu_grid, ℓ) / 180) for j in 1-H:Ny+H)
-                @test all(cosine_latitude(r, j, ℓ) == cospi(φnode(j, cpu_grid, ℓ) / 180) for j in 1-H:Ny+H)
-                @test all(cosine_longitude(r, i, ℓ) == cospi(λnode(i, cpu_grid, ℓ) / 180) for i in 1-H:Nx+H)
-            end
+            # the rotation holds the sine and cosine of the pole's latitude
+            @test (cpu_grid.rotation.sinφ₀, cpu_grid.rotation.cosφ₀) == sincospi(FT(55) / 180)
 
             # the shell grid rotates coordinates through Cartesian rotation matrices, so they agree to a few ulps
             node_tolerance = 16 * eps(FT(180))

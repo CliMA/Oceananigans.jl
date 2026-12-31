@@ -51,7 +51,7 @@ struct LatitudeLongitudeGrid{FT, TX, TY, TZ, Z, DXF, DXC, XF, XC, DYF, DYC, YF, 
     # so both stay on the host when the latitudes are traced
     south_pole :: SP
     north_pole :: NP
-    # `nothing`, or a `PrecomputedRotation` when the grid's longitude and latitude are rotated from the geographic ones
+    # `nothing`, or a `GridRotation` when the grid's longitude and latitude are rotated from the geographic ones
     rotation :: R
 end
 
@@ -116,7 +116,7 @@ function LatitudeLongitudeGrid{TX, TY, TZ, SZ}(architecture, Nλ, Nφ, Nz, Hλ, 
 
     # metrics computed on the fly are `nothing`, and so are their reciprocals
     reciprocal_metrics = map(m -> isnothing(m) ? nothing : on_architecture(architecture, reciprocal_metric(on_architecture(CPU(), m))), metrics)
-    rotation = precompute_rotation(rotation, typeof(radius), architecture, λᶠᵃᵃ, λᶜᵃᵃ, φᵃᶠᵃ, φᵃᶜᵃ)
+    rotation = grid_rotation(typeof(radius), rotation)
 
     return LatitudeLongitudeGrid{TX, TY, TZ, SZ}(architecture, Nλ, Nφ, Nz, Hλ, Hφ, Hz, Lλ, Lφ, Lz,
                                                  Δλᶠᵃᵃ, Δλᶜᵃᵃ, λᶠᵃᵃ, λᶜᵃᵃ,
@@ -144,7 +144,7 @@ const LLG = LatitudeLongitudeGrid
 # A latitude-longitude grid whose longitude and latitude are rotated from the geographic ones
 const RotatedLLG = LatitudeLongitudeGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any,
                                          <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any,
-                                         <:PrecomputedRotation}
+                                         <:GridRotation}
 
 # Metrics computed on the fly (OTF), arbitrary xy spacing
 #                                   ↓↓ FT     TX     TY     TZ     Z      DXF  DXC  XF     XC     DYF  DYC, YF,    YC,
@@ -271,6 +271,7 @@ function LatitudeLongitudeGrid(architecture::AbstractArchitecture = CPU(),
         validate_lat_lon_grid_args(topology, size, halo, FT, latitude, longitude, z, precompute_metrics)
 
     validate_rotation(rotation)
+    rotation = grid_rotation(FT, rotation)
 
     Nλ, Nφ, Nz = size
     Hλ, Hφ, Hz = halo
@@ -567,7 +568,7 @@ function Adapt.adapt_structure(to, grid::LatitudeLongitudeGrid)
                                                       Adapt.adapt(to, grid.radius),
                                                       grid.south_pole,
                                                       grid.north_pole,
-                                                      Adapt.adapt(to, grid.rotation))
+                                                      grid.rotation)
 end
 
 #####
@@ -880,10 +881,9 @@ end
 # The grid's own Cartesian position, rotated about the y-axis by 90° - φ₀, has longitude λ - λ₀ and latitude φ
 @inline function geographic_node(i, j, grid::RotatedLLG, ℓx, ℓy)
     r = grid.rotation
-    sinφ₀, cosφ₀ = pole_sine_latitude(r), pole_cosine_latitude(r)
-    sinφ′, cosφ′ = sine_latitude(r, j, ℓy), cosine_latitude(r, j, ℓy)
-    cosλ′ = cosine_longitude(r, i, ℓx)
-    sinλ′ = sind(λnode(i, grid, ℓx))
+    sinφ₀, cosφ₀ = r.sinφ₀, r.cosφ₀
+    sinφ′, cosφ′ = sincospi(φnode(j, grid, ℓy) / 180)
+    sinλ′, cosλ′ = sincospi(λnode(i, grid, ℓx) / 180)
     x = sinφ₀ * cosφ′ * cosλ′ + cosφ₀ * sinφ′
     y = cosφ′ * sinλ′
     z = sinφ₀ * sinφ′ - cosφ₀ * cosφ′ * cosλ′
@@ -893,11 +893,8 @@ end
     return λ, φ
 end
 
-# The sine of the geographic latitude, sin φ₀ sin φ′ - cos φ₀ cos φ′ cos λ′ with the grid's own longitude λ′ and latitude φ′
-@inline function geographic_sine_latitude(i, j, grid::RotatedLLG, ℓx, ℓy)
-    r = grid.rotation
-    return pole_sine_latitude(r) * sine_latitude(r, j, ℓy) - pole_cosine_latitude(r) * cosine_latitude(r, j, ℓy) * cosine_longitude(r, i, ℓx)
-end
+@inline geographic_sine_latitude(i, j, grid::RotatedLLG, ℓx, ℓy) =
+    geographic_sine_latitude(grid.rotation, λnode(i, grid, ℓx), φnode(j, grid, ℓy))
 
 @inline λnode(i, j, grid::RotatedLLG, ℓx, ℓy) = first(geographic_node(i, j, grid, ℓx, ℓy))
 @inline φnode(i, j, grid::RotatedLLG, ℓx, ℓy) = last(geographic_node(i, j, grid, ℓx, ℓy))
