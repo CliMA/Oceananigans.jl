@@ -51,7 +51,7 @@ struct LatitudeLongitudeGrid{FT, TX, TY, TZ, Z, DXF, DXC, XF, XC, DYF, DYC, YF, 
     # so both stay on the host when the latitudes are traced
     south_pole :: SP
     north_pole :: NP
-    # `nothing`, or a `LatitudeLongitudeRotation` when the grid's longitude and latitude are rotated from the geographic ones
+    # `nothing`, or a `PrecomputedRotation` when the grid's longitude and latitude are rotated from the geographic ones
     rotation :: R
 end
 
@@ -116,6 +116,7 @@ function LatitudeLongitudeGrid{TX, TY, TZ, SZ}(architecture, Nλ, Nφ, Nz, Hλ, 
 
     # metrics computed on the fly are `nothing`, and so are their reciprocals
     reciprocal_metrics = map(m -> isnothing(m) ? nothing : on_architecture(architecture, reciprocal_metric(on_architecture(CPU(), m))), metrics)
+    rotation = precompute_rotation(rotation, typeof(radius), architecture, λᶠᵃᵃ, λᶜᵃᵃ, φᵃᶠᵃ, φᵃᶜᵃ)
 
     return LatitudeLongitudeGrid{TX, TY, TZ, SZ}(architecture, Nλ, Nφ, Nz, Hλ, Hφ, Hz, Lλ, Lφ, Lz,
                                                  Δλᶠᵃᵃ, Δλᶜᵃᵃ, λᶠᵃᵃ, λᶜᵃᵃ,
@@ -143,7 +144,7 @@ const LLG = LatitudeLongitudeGrid
 # A latitude-longitude grid whose longitude and latitude are rotated from the geographic ones
 const RotatedLLG = LatitudeLongitudeGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any,
                                          <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any,
-                                         <:LatitudeLongitudeRotation}
+                                         <:PrecomputedRotation}
 
 # Metrics computed on the fly (OTF), arbitrary xy spacing
 #                                   ↓↓ FT     TX     TY     TZ     Z      DXF  DXC  XF     XC     DYF  DYC, YF,    YC,
@@ -428,7 +429,7 @@ function Base.show(io::IO, grid::LatitudeLongitudeGrid, withsummary=true)
 end
 
 rotation_summary(::Nothing) = ""
-rotation_summary(rotation::LatitudeLongitudeRotation) =
+rotation_summary(rotation) =
     string("├── rotated: north pole at (λ, φ) = (", prettysummary(rotation.north_pole[1]), ", ",
            prettysummary(rotation.north_pole[2]), ")\n")
 
@@ -458,7 +459,7 @@ function constructor_arguments(grid::LatitudeLongitudeGrid)
                   :radius => grid.radius,
                   :precompute_metrics => metrics_precomputed(grid))
 
-    isnothing(grid.rotation) || (kwargs[:rotation] = grid.rotation)
+    isnothing(grid.rotation) || (kwargs[:rotation] = LatitudeLongitudeRotation(grid.rotation.north_pole))
 
     return args, kwargs
 end
@@ -511,7 +512,7 @@ function slice(grid::LatitudeLongitudeGrid, i, j, k;
                                :precompute_metrics => metrics_precomputed(grid),
                                :longitude => longitude′, :latitude => latitude′, :z => z′)
 
-    isnothing(grid.rotation) || (kwargs[:rotation] = grid.rotation)
+    isnothing(grid.rotation) || (kwargs[:rotation] = LatitudeLongitudeRotation(grid.rotation.north_pole))
 
     return LatitudeLongitudeGrid(arch, FT; kwargs...)
 end
@@ -566,7 +567,7 @@ function Adapt.adapt_structure(to, grid::LatitudeLongitudeGrid)
                                                       Adapt.adapt(to, grid.radius),
                                                       grid.south_pole,
                                                       grid.north_pole,
-                                                      grid.rotation)
+                                                      Adapt.adapt(to, grid.rotation))
 end
 
 #####
@@ -879,6 +880,12 @@ end
 @inline function geographic_node(i, j, grid::RotatedLLG, ℓx, ℓy)
     λ₀, φ₀ = grid.rotation.north_pole
     return rotate_coordinates(λnode(i, grid, ℓx), φnode(j, grid, ℓy), λ₀, φ₀)
+end
+
+# The sine of the geographic latitude, sin φ₀ sin φ′ - cos φ₀ cos φ′ cos λ′ with the grid's own longitude λ′ and latitude φ′
+@inline function geographic_sine_latitude(i, j, grid::RotatedLLG, ℓx, ℓy)
+    r = grid.rotation
+    return pole_sine_latitude(r) * sine_latitude(r, j, ℓy) - pole_cosine_latitude(r) * cosine_latitude(r, j, ℓy) * cosine_longitude(r, i, ℓx)
 end
 
 @inline λnode(i, j, grid::RotatedLLG, ℓx, ℓy) = first(geographic_node(i, j, grid, ℓx, ℓy))
