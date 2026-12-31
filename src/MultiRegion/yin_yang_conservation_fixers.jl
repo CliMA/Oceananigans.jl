@@ -2,10 +2,10 @@ using Oceananigans: fields, TracerTendencyCallsite
 using Oceananigans.Advection: Centered, _advective_tracer_flux_x, _advective_tracer_flux_y
 using Oceananigans.Fields: OneField
 using Oceananigans.Grids: immersed_inactive_node, static_column_depthᶜᶜᵃ
-using Oceananigans.Models.HydrostaticFreeSurfaceModels: ZStarCoordinate, tracer_advecting_velocities
+using Oceananigans.Models.HydrostaticFreeSurfaceModels: ZStarCoordinate
 using Oceananigans.Operators: Azᶜᶜᶜ, Δrᶜᶜᶜ, Ax_qᶠᶜᶜ, Ay_qᶜᶠᶜ
 using Oceananigans.Simulations: Simulations, Callback, add_callback!
-using Oceananigans.TurbulenceClosures: _diffusive_flux_x, _diffusive_flux_y, closure_required_tracers
+using Oceananigans.TurbulenceClosures: _diffusive_flux_x, _diffusive_flux_y, closure_required_tracers, tracer_advecting_velocities
 
 """
     YinYangConservationFixer(model::HydrostaticFreeSurfaceModel)
@@ -229,6 +229,7 @@ end
 # before the stage; `QuasiAdamsBashforth2` records its step after it, so `last_Δt` is the step before
 substep_time_step(::SplitRungeKuttaTimeStepper, clock) = clock.last_stage_Δt
 substep_time_step(::QuasiAdamsBashforth2TimeStepper, clock) = clock.last_Δt
+substep_time_step(ts::SSPRungeKutta3TimeStepper, clock) = last(ts.coefficients[clock.stage]) * clock.last_stage_Δt
 
 # Executed at the `TracerTendencyCallsite` of every substep
 function (fixer::YinYangConservationFixer)(model)

@@ -72,7 +72,9 @@ function Field(scan::Scan;
     scan_field = Field(loc, grid, data, boundary_conditions, indices, scan, status)
 
     if compute
-         compute!(scan_field)
+        # The location depends on the values of `scan.dims`, so `scan_field` cannot be inferred:
+        # stop inference here instead of following `compute!` with abstract field types.
+        compute!(Base.inferencebarrier(scan_field))
     end
 
     return scan_field

@@ -319,7 +319,7 @@ function Base.getindex(fts::FieldTimeSeries, time_index::Time)
 
     ψ₂ = fts[n₂]
     ψ₁ = fts[n₁]
-    ψ̃  = Field(ψ₂ * ñ + ψ₁ * (1 - ñ); status)
+    ψ̃  = Field(ψ₂ * ñ + ψ₁ * (1 - ñ); status, boundary_conditions = fts.boundary_conditions)
 
     # Compute the field and return it
     return compute!(ψ̃)
@@ -470,7 +470,7 @@ function update_field_time_series!(fts::PartlyInMemoryFTS, first_time::Time, las
     Nt = length(fts.times)
 
     min(n₂, Nt) - n₁ < Nm ||
-        throw(ArgumentError("times $(first_time.time) to $(last_time.time) span time indices $n₁ to $n₂, " *
+        throw(ArgumentError("$(summary(fts)): times $(first_time.time) to $(last_time.time) span time indices $n₁ to $n₂, " *
                             "more than the $Nm held in memory; increase `time_indices_in_memory`."))
 
     return update_field_time_series!(fts, n₁, n₂)

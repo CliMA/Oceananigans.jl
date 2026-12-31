@@ -150,7 +150,7 @@ function step_free_surface!(free_surface::ImplicitFreeSurface, model, timesteppe
     return nothing
 end
 
-function step_free_surface!(free_surface::ImplicitFreeSurface, model, timestepper::SplitRungeKuttaTimeStepper, Δt)
+function step_free_surface!(free_surface::ImplicitFreeSurface, model, timestepper::MultiStageTimeStepper, Δt)
     set!(free_surface.displacement, timestepper.Ψ⁻.η)
     step_free_surface!(free_surface, model, nothing, Δt)
     return nothing
@@ -167,7 +167,7 @@ function compute_transport_velocities!(model, free_surface::ImplicitFreeSurface)
     ũ, ṽ, w̃ = model.transport_velocities
 
     launch!(architecture(grid), grid, surface_kernel_parameters(grid), _compute_implicit_transport_velocities!, ũ, ṽ, grid, u, v)
-    update_vertical_velocities!(model.transport_velocities, model.grid, model)
+    update_vertical_velocities!(model.transport_velocities, model.vertical_coordinate, model.grid, model)
 
     return nothing
 end

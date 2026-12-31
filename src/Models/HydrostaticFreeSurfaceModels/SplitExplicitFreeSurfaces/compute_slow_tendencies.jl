@@ -17,9 +17,9 @@
     @inbounds Gⱽ[i, j, 1] = δV / Δt
 end
 
-# Note that for AB2, `transport_velocities` holds the value of the prognostic velocities at `tⁿ`
+# The state the step's increment is added to: stashed in `transport_velocities`, or the cached `Ψ⁻` for split Runge-Kutta stages
+@inline baseline_velocities(model, timestepper) = model.transport_velocities
 @inline baseline_velocities(model, ::SplitRungeKuttaTimeStepper) = model.timestepper.Ψ⁻
-@inline baseline_velocities(model, ::QuasiAdamsBashforth2TimeStepper) = model.transport_velocities
 
 function HydrostaticFreeSurfaceModels.compute_free_surface_tendency!(grid, model, free_surface::SplitExplicitFreeSurface, Δt)
     GUⁿ = model.timestepper.Gⁿ.U
@@ -32,6 +32,8 @@ function HydrostaticFreeSurfaceModels.compute_free_surface_tendency!(grid, model
     @apply_regionally launch!(architecture(grid), grid, :xy, _compute_realized_barotropic_tendency!, GUⁿ, GVⁿ, grid, u, v, u⁻, v⁻, Δt)
 
     fill_halo_regions!((GUⁿ, GVⁿ); async=true)
+
+    @apply_regionally store_stage_slow_forcing!(free_surface.slow_forcing, grid, GUⁿ, GVⁿ, model.pressure.pHY′, model.clock.stage)
 
     return nothing
 end

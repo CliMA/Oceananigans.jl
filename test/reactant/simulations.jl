@@ -42,7 +42,7 @@ end
     vi = randn(size(model.velocities.v)...)
     set!(model, u=ui, v=vi)
 
-    @jit simple_tendency!(model)
+    @jit compile_options=reactant_compile_options(raise=false, raise_first=false) simple_tendency!(model)
 
     Gu = model.timestepper.Gⁿ.u
     Gv = model.timestepper.Gⁿ.v
@@ -130,7 +130,7 @@ end
     r_simulation = Simulation(r_model; Δt, stop_iteration, verbose=false)
     r_total = Reactant.to_rarray(zeros(1))
     add_callback!(r_simulation, energy_callback(r_total); name=:energy)
-    compiled_run! = @compile run!(r_simulation)
+    compiled_run! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) run!(r_simulation)
     compiled_run!(r_simulation)
 
     @test iteration(r_simulation) == stop_iteration
@@ -157,7 +157,7 @@ end
         simulation = Simulation(model; Δt, stop_iteration=5, verbose=false)
         r_simulation = Simulation(r_model; Δt, stop_iteration=5, verbose=false)
         run!(simulation)
-        compiled_run! = @compile run!(r_simulation)
+        compiled_run! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) run!(r_simulation)
         compiled_run!(r_simulation)
 
         @test iteration(r_simulation) == 5
@@ -190,7 +190,7 @@ end
         automatic_differentiation = (; checkpointing=Reactant.Binomial(2))
         r_simulation = Simulation(r_model; Δt, stop_iteration=first(chunks), verbose=false, automatic_differentiation)
         @test r_simulation.stop_iteration isa ConcreteRNumber{Int}
-        compiled_run! = @compile run!(r_simulation)
+        compiled_run! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) run!(r_simulation)
         for n in chunks
             r_simulation.stop_iteration = n
             compiled_run!(r_simulation)
@@ -240,7 +240,7 @@ end
     @test r_simulation.callbacks[:energy].schedule isa IterationInterval
     @test r_simulation.callbacks[:energy].schedule.interval == 2
 
-    compiled_run! = @compile run!(r_simulation)
+    compiled_run! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) run!(r_simulation)
     compiled_run!(r_simulation)
 
     @test iteration(r_simulation) == 4
@@ -259,7 +259,7 @@ end
     @test r_simulation.stop_time isa OceananigansReactantExt.Simulations.RemainderStep
     @test r_simulation.stop_time.Δt ≈ 0.5Δt
 
-    compiled_run! = @compile run!(r_simulation)
+    compiled_run! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) run!(r_simulation)
     compiled_run!(r_simulation)
 
     @test iteration(r_simulation) == 4
@@ -319,7 +319,7 @@ end
     @test Array(r_schedule.times) == times.times
     @test times.times isa Vector   # the eager schedule was copied, not moved
 
-    compiled_run! = @compile run!(r_simulation)
+    compiled_run! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) run!(r_simulation)
     compiled_run!(r_simulation)
 
     @test iteration(r_simulation) == 4
@@ -373,7 +373,7 @@ Oceananigans.Simulations.finalize!(bookends::EnergyBookends, sim) = (bookends.fi
     r_simulation = Simulation(r_model; Δt, stop_iteration, verbose=false)
     r_bookends = EnergyBookends(Reactant.to_rarray)
     add_callback!(r_simulation, Callback(r_bookends, IterationInterval(1)); name=:bookends)
-    compiled_run! = @compile run!(r_simulation)
+    compiled_run! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) run!(r_simulation)
     compiled_run!(r_simulation)
 
     r_initial = Array(r_bookends.initial)[1]
@@ -450,7 +450,7 @@ end
                                       AutomaticDifferentiation(checkpointing=Reactant.Binomial(2)))
         r_model = fresh_model(ReactantState())
         r_simulation = Simulation(r_model; Δt, stop_iteration, verbose=false, automatic_differentiation)
-        compiled_run! = @compile run!(r_simulation)
+        compiled_run! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) run!(r_simulation)
         compiled_run!(r_simulation)
         @test iteration(r_simulation) == stop_iteration
         @test Array(interior(r_model.velocities.u)) ≈ Array(interior(model.velocities.u))

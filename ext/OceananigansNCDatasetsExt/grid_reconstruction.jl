@@ -131,10 +131,8 @@ function OutputWriters.reconstruct_grid(ds; grid_index=1, architecture=nothing)
 
     # Read back the grid reconstruction metadata. The positional arguments are splatted into the
     # grid constructor, so they are kept in the order they were written, which `Dict` would not preserve.
-    underlying_grid_reconstruction_args   = ds.group["$(prefix)underlying_grid_reconstruction_args"].attrib |> materialize_from_netcdf
-    if !isnothing(architecture)
-        underlying_grid_reconstruction_args[:architecture] = architecture
-    end
+    args = materialize_grid_arguments(materialize_from_netcdf, ds.group["$(prefix)underlying_grid_reconstruction_args"].attrib, architecture)
+    underlying_grid_reconstruction_args   = OrderedDict(args)
     underlying_grid_reconstruction_kwargs = ds.group["$(prefix)underlying_grid_reconstruction_kwargs"].attrib |> materialize_from_netcdf
     grid_reconstruction_metadata          = ds.group["$(prefix)grid_reconstruction_metadata"].attrib |> materialize_from_netcdf
 
