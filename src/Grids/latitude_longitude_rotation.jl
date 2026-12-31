@@ -10,53 +10,30 @@ struct LatitudeLongitudeRotation{FT}
     north_pole :: FT
 end
 
-# The rotation of a `LatitudeLongitudeGrid` with the trigonometric functions of the latitude of its north pole and of the
-# grid's own coordinates, from which the sine of the geographic latitude of its nodes follows without them. Every kernel
-# receives the grid, whose size adds to the cost of compiling it, so they are held in one vector: sin φ₀ and cos φ₀, then
-# sin φ′ and cos φ′ at the `Nφᶜ` centers and the `Nφᶠ` faces, then cos λ′ at the `Nλᶜ` centers and at the faces, which
-# start at the grid's indices `j = φ_offset + 1` and `i = λ_offset + 1`.
-struct PrecomputedRotation{P, V}
-    north_pole :: P
-    trigonometry :: V
-    φ_offset :: Int
-    λ_offset :: Int
-    Nφᶜ :: Int
-    Nφᶠ :: Int
-    Nλᶜ :: Int
+# The rotation held by a `LatitudeLongitudeGrid`: its north pole, in degrees, and the sine and cosine of the pole's latitude
+struct GridRotation{FT}
+    north_pole :: Tuple{FT, FT}
+    sinφ₀ :: FT
+    cosφ₀ :: FT
 end
 
-precompute_rotation(::Nothing, args...) = nothing
-precompute_rotation(rotation::PrecomputedRotation, args...) = rotation
-
-function precompute_rotation(rotation::LatitudeLongitudeRotation, FT, arch, λᶠᵃᵃ, λᶜᵃᵃ, φᵃᶠᵃ, φᵃᶜᵃ)
-    φ, φᶠ, λ, λᶠ = map(ξ -> on_architecture(CPU(), ξ), (φᵃᶜᵃ, φᵃᶠᵃ, λᶜᵃᵃ, λᶠᵃᵃ))
-    first(axes(φ, 1)) == first(axes(φᶠ, 1)) && first(axes(λ, 1)) == first(axes(λᶠ, 1)) ||
-        throw(ArgumentError("The center and face coordinates of a rotated grid must start at the same index."))
-    nodes(ξ) = [ξ[i] for i in first(axes(ξ, 1)):last(axes(ξ, 1))]
-    sine(ξ) = sinpi(ξ / 180)
-    cosine(ξ) = cospi(ξ / 180)
-    φ₀ = convert(FT, last(rotation.north_pole))
-    trigonometry = vcat(sine(φ₀), cosine(φ₀), sine.(nodes(φ)), cosine.(nodes(φ)), sine.(nodes(φᶠ)), cosine.(nodes(φᶠ)),
-                        cosine.(nodes(λ)), cosine.(nodes(λᶠ)))
-    return PrecomputedRotation(rotation.north_pole, on_architecture(arch, trigonometry),
-                               first(axes(φ, 1)) - 1, first(axes(λ, 1)) - 1, length(φ), length(φᶠ), length(λ))
+function GridRotation(FT, rotation::LatitudeLongitudeRotation)
+    λ₀, φ₀ = convert.(FT, rotation.north_pole)
+    sinφ₀, cosφ₀ = sincospi(φ₀ / 180)
+    return GridRotation((λ₀, φ₀), sinφ₀, cosφ₀)
 end
 
-with_trigonometry(r::PrecomputedRotation, trigonometry) = PrecomputedRotation(r.north_pole, trigonometry, r.φ_offset, r.λ_offset, r.Nφᶜ, r.Nφᶠ, r.Nλᶜ)
+grid_rotation(FT, ::Nothing) = nothing
+grid_rotation(FT, rotation::GridRotation) = GridRotation(FT, LatitudeLongitudeRotation(rotation.north_pole))
+grid_rotation(FT, rotation::LatitudeLongitudeRotation) = GridRotation(FT, rotation)
 
-Adapt.adapt_structure(to, r::PrecomputedRotation) = with_trigonometry(r, Adapt.adapt(to, r.trigonometry))
-Architectures.on_architecture(arch::AbstractSerialArchitecture, r::PrecomputedRotation) = with_trigonometry(r, on_architecture(arch, r.trigonometry))
-
-# The trigonometric functions of the latitude of the north pole, and of the grid's own latitude at row `j` and longitude
-# at column `i`
-@inline pole_sine_latitude(r::PrecomputedRotation) = @inbounds r.trigonometry[1]
-@inline pole_cosine_latitude(r::PrecomputedRotation) = @inbounds r.trigonometry[2]
-@inline sine_latitude(r::PrecomputedRotation, j, ::Center) = @inbounds r.trigonometry[2 + j - r.φ_offset]
-@inline cosine_latitude(r::PrecomputedRotation, j, ::Center) = @inbounds r.trigonometry[2 + r.Nφᶜ + j - r.φ_offset]
-@inline sine_latitude(r::PrecomputedRotation, j, ::Face) = @inbounds r.trigonometry[2 + 2r.Nφᶜ + j - r.φ_offset]
-@inline cosine_latitude(r::PrecomputedRotation, j, ::Face) = @inbounds r.trigonometry[2 + 2r.Nφᶜ + r.Nφᶠ + j - r.φ_offset]
-@inline cosine_longitude(r::PrecomputedRotation, i, ::Center) = @inbounds r.trigonometry[2 + 2r.Nφᶜ + 2r.Nφᶠ + i - r.λ_offset]
-@inline cosine_longitude(r::PrecomputedRotation, i, ::Face) = @inbounds r.trigonometry[2 + 2r.Nφᶜ + 2r.Nφᶠ + r.Nλᶜ + i - r.λ_offset]
+# The sine of the geographic latitude of the point at the grid's own longitude λ′ and latitude φ′ (degrees),
+# sin φ = sin φ₀ sin φ′ - cos φ₀ cos φ′ cos λ′
+@inline function geographic_sine_latitude(r::GridRotation, λ′, φ′)
+    sinφ′, cosφ′ = sincospi(φ′ / 180)
+    cosλ′ = cospi(λ′ / 180)
+    return r.sinφ₀ * sinφ′ - r.cosφ₀ * cosφ′ * cosλ′
+end
 
 # Convert from Spherical to Cartesian
 function spherical_to_cartesian(φ, λ; radius = 1, check_latitude_bounds = true)
