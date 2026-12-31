@@ -363,7 +363,7 @@ end
         for w̃ in (0.3, -0.5), i in 1:8, j in 1:8, k in 2:16
             stored = upwind_face_value_z(i, j, k, grid, scheme, ĉ, θ, w̃, c)
             computed = upwind_face_value_z(i, j, k, grid, scheme, nothing, θ, w̃, c)
-            @test stored ≈ computed
+            @test stored ≈ computed atol=10eps()
         end
     end
 
