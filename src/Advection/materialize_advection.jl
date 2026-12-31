@@ -51,7 +51,7 @@ materialize_rescaling(::NoRescaling, grid) = NoRescaling()
 materialize_rescaling(θ, grid) = CenterField(grid)
 
 materialize_upwind_face_values(::NoRescaling, grid) = nothing
-materialize_upwind_face_values(θ, grid) = (x = XFaceField(grid), y = YFaceField(grid), z = ZFaceField(grid))
+materialize_upwind_face_values(θ, grid) = (x = XFaceField(grid), y = YFaceField(grid), z⁻ = CenterField(grid), z⁺ = CenterField(grid))
 
 materialize_flux_limiter(::Nothing, grid) = nothing
 

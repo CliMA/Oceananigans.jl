@@ -297,11 +297,11 @@ end
     return θ, ((c⁻ˣ, c⁺ˣ), (c⁻ʸ, c⁺ʸ), (c⁻ᶻ, c⁺ᶻ))
 end
 
-# Each face has one upwind cell, which writes its rescaled reconstruction there; no two cells write the same face.
-# Faces without flow are not written: their flux vanishes whatever value they hold.
+# Each x and y face has one upwind cell, which writes its rescaled reconstruction there; no two cells write the same
+# face. Faces without flow are not written: their flux vanishes whatever value they hold.
 @inline store_upwind_face_values_x!(ĉ, i, j, k, grid::XFlatGrid, u, cᵢ, θ, c⁻, c⁺) = nothing
 @inline store_upwind_face_values_y!(ĉ, i, j, k, grid::YFlatGrid, v, cᵢ, θ, c⁻, c⁺) = nothing
-@inline store_upwind_face_values_z!(ĉ, i, j, k, grid::ZFlatGrid, w, cᵢ, θ, c⁻, c⁺) = nothing
+@inline store_face_values_z!(ĉ, i, j, k, grid::ZFlatGrid, cᵢ, θ, c⁻, c⁺) = nothing
 
 @inline function store_upwind_face_values_x!(ĉ, i, j, k, grid, u, cᵢ, θ, c⁻, c⁺)
     @inbounds begin
@@ -319,10 +319,12 @@ end
     return nothing
 end
 
-@inline function store_upwind_face_values_z!(ĉ, i, j, k, grid, w, cᵢ, θ, c⁻, c⁺)
+# Every cell writes both its bottom (z⁻) and top (z⁺) values, because the z flux may be computed with a velocity
+# other than the model's `w` (for example, with a sedimentation speed added) whose sign picks the other cell.
+@inline function store_face_values_z!(ĉ, i, j, k, grid, cᵢ, θ, c⁻, c⁺)
     @inbounds begin
-        w[i, j, k]   < 0 && (ĉ[i, j, k]   = θ * (c⁻ - cᵢ) + cᵢ)
-        w[i, j, k+1] > 0 && (ĉ[i, j, k+1] = θ * (c⁺ - cᵢ) + cᵢ)
+        ĉ.z⁻[i, j, k] = θ * (c⁻ - cᵢ) + cᵢ
+        ĉ.z⁺[i, j, k] = θ * (c⁺ - cᵢ) + cᵢ
     end
     return nothing
 end
@@ -334,7 +336,7 @@ end
     cᵢ = @inbounds c[i, j, k]
     store_upwind_face_values_x!(ĉ.x, i, j, k, grid, U.u, cᵢ, θᵢ, faces[1]...)
     store_upwind_face_values_y!(ĉ.y, i, j, k, grid, U.v, cᵢ, θᵢ, faces[2]...)
-    store_upwind_face_values_z!(ĉ.z, i, j, k, grid, U.w, cᵢ, θᵢ, faces[3]...)
+    store_face_values_z!(ĉ, i, j, k, grid, cᵢ, θᵢ, faces[3]...)
 end
 
 update_bounds_preserving_limiter!(scheme, grid, c, U, Δt) = nothing
@@ -472,7 +474,8 @@ end
 
 @inline upwind_face_value_x(i, j, k, grid, advection, ĉ::NamedTuple, θ, ũ, c) = @inbounds ĉ.x[i, j, k]
 @inline upwind_face_value_y(i, j, k, grid, advection, ĉ::NamedTuple, θ, ṽ, c) = @inbounds ĉ.y[i, j, k]
-@inline upwind_face_value_z(i, j, k, grid::AbstractGrid{<:Any, <:Any, <:Any, Bounded}, advection, ĉ::NamedTuple, θ, w̃, c) = @inbounds ĉ.z[i, j, k]
+@inline upwind_face_value_z(i, j, k, grid::AbstractGrid{<:Any, <:Any, <:Any, Bounded}, advection, ĉ::NamedTuple, θ, w̃, c) =
+    @inbounds ifelse(w̃ > 0, ĉ.z⁺[i, j, k-1], ĉ.z⁻[i, j, k])
 
 # The advective flux of `c` through the face (i, j, k), weighted by the density `ρ` (`1` for `div_Uc`), built
 # from the upwind reconstruction only, rescaled by θ of the upwind cell.

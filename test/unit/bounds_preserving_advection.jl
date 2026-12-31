@@ -2,7 +2,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Oceananigans.Advection: div_Uc, materialize_advection, update_advection!, update_flux_limiter!,
                               update_bounds_preserving_limiter!, bounds_preserving_limiter,
-                              UnresolvedMinimumWeight, minimum_weight_x
+                              UnresolvedMinimumWeight, minimum_weight_x, upwind_face_value_z
 using Oceananigans.TimeSteppers: AdaptiveVerticallyImplicitDiscretization
 using Oceananigans.Operators: Vᶜᶜᶜ
 using Random
@@ -357,6 +357,34 @@ end
         c = CenterField(grid)
         c[9, 1, 1] = 4.615384f-20 # cell 8 rests on the lower bound and undershoots by ε₂ = 1e-20
         @test isfinite(bounds_preserving_limiter(8, 1, 1, grid, scheme, c, nothing, nothing))
+    end
+
+    @testset "Stored z face values follow the sign of the flux velocity" begin
+        # Sedimenting tracers are fluxed with `w` plus a fall speed, which can point against the model's `w`.
+        grid = RectilinearGrid(CPU(), size=(8, 8, 16), x=(0, 1), y=(0, 1), z=(0, 1),
+                               topology=(Periodic, Periodic, Bounded), halo=(6, 6, 6))
+
+        scheme = materialize_advection(WENO(order=5, bounds=(0, 1)), grid)
+        c = CenterField(grid)
+        U = (u = XFaceField(grid), v = YFaceField(grid), w = ZFaceField(grid))
+
+        Random.seed!(1234)
+        set!(c, (x, y, z) -> rand())
+        set!(U.u, 0.1)
+        set!(U.w, 0.3)
+        for field in (c, U.u, U.v, U.w)
+            fill_halo_regions!(field)
+        end
+
+        update_bounds_preserving_limiter!(scheme, grid, c, U, 0.01)
+        θ = scheme.bounds.reconstruction_limiter
+        ĉ = scheme.bounds.upwind_face_values
+
+        for w̃ in (0.3, -0.5), i in 1:8, j in 1:8, k in 2:16
+            stored = upwind_face_value_z(i, j, k, grid, scheme, ĉ, θ, w̃, c)
+            computed = upwind_face_value_z(i, j, k, grid, scheme, nothing, θ, w̃, c)
+            @test stored ≈ computed
+        end
     end
 
     @testset "Halo covers the limiter's extended range" begin
