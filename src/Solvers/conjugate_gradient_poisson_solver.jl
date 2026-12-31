@@ -472,7 +472,7 @@ function ConjugateGradientPoissonSolver(grid;
         if grid isa ImmersedBoundaryGrid && grid.underlying_grid isa GridWithFFTSolver
             preconditioner = fft_poisson_solver(grid.underlying_grid)
         else
-            preconditioner = DiagonallyDominantPreconditioner()
+            preconditioner = DiagonallyDominantPreconditioner(grid)
         end
     end
 
@@ -525,44 +525,33 @@ end
 ##### The "DiagonallyDominantPreconditioner" (Marshall et al 1997)
 #####
 
+struct DiagonallyDominantPreconditioner{D, X, Y, Z}
+    diagonal :: D
+    x_weights :: X
+    y_weights :: Y
+    z_weights :: Z
+end
+
+Base.summary(::DiagonallyDominantPreconditioner) = "DiagonallyDominantPreconditioner"
+
 """
-    DiagonallyDominantPreconditioner()
+    DiagonallyDominantPreconditioner(grid)
 
-Construct a pointwise (Jacobi-like) approximate-inverse preconditioner for the
-`ConjugateGradientPoissonSolver`, following the "diagonally dominant" approximation of
-[Marshall et al. (1997)](@cite Marshall97FV), §4.2. It approximates `M ≈ (V∇²)⁻¹` with a single sparse sweep that
-keeps all seven points of the stencil but never solves a coupled system, so it is cheap and
-applies uniformly to any topology and grid aspect ratio.
-
-The symmetric volume-weighted Laplacian `V∇²` has, at cell `(i, j, k)`, the seven-point stencil
-with off-diagonal coefficients (geometric face-area × inverse spacing, no `V⁻¹` factor)
+Construct an approximate-inverse preconditioner for the `ConjugateGradientPoissonSolver` that extends
+to three dimensions the preconditioner that MITgcm uses for its two-dimensional surface pressure
+equation ([Marshall et al., 1997](@cite Marshall97FV), §4.2.1). It is applied in one sweep over the
+seven-point stencil of the symmetric volume-weighted Laplacian `V∇²`,
 
 ```math
-A_x^\\pm = A_x^{fcc}\\,\\Delta x^{-1}, \\quad
-A_y^\\pm = A_y^{cfc}\\,\\Delta y^{-1}, \\quad
-A_z^\\pm = A_z^{ccf}\\,\\Delta z^{-1},
+p_c = \\frac{r_c}{A_c} - \\sum_n \\frac{a_n}{\\left [ θ \\left ( A_c + A_n \\right ) \\right ]^2} \\, r_n ,
 ```
 
-and diagonal `Ac = -(Ax⁻ + Ax⁺ + Ay⁻ + Ay⁺ + Az⁻ + Az⁺)`. Rather than inverting this stencil,
-the preconditioner applies the truncated Neumann series `M = D⁻¹ - D⁻¹ O D⁻¹` of the splitting
-`V∇² = D + O` into its diagonal and off-diagonal parts,
+where the sum runs over the six neighbors `n` of cell `c`, `aₙ` is the area of the shared face divided by
+the distance between the cell centers, `A = -Σₙ aₙ` is the diagonal of `V∇²`, and `θ = 0.51`.
+Coefficients of faces on domain and immersed boundaries are zero. The coefficients are computed once, when the
+preconditioner is constructed.
 
-```math
-p_{ijk} = \\frac{1}{|A^c_{ijk}|}
-          \\left( r_{ijk} + \\sum_{\\text{nb}} \\frac{A^{\\text{nb}}_{ijk}}{|A^c_{\\text{nb}}|}\\, r_{\\text{nb}} \\right),
-```
-
-where the sum runs over the six face neighbors `nb`. Because the face coupling `Aⁿᵇ` is shared by
-the two cells it connects, the resulting `M` is symmetric (`M_nb,c = Aⁿᵇ / (|Ac| |Ac_nb|) = M_c,nb`)
-and positive definite, as the conjugate gradient iteration requires; an asymmetric approximate
-inverse causes the residual to stagnate on stretched or partial-cell grids where `Ac` varies
-between neighboring cells.
-
-For strongly anisotropic, ocean-like grids (`(Δz/Δx)²Nz² ≫ 1`) the [`ColumnwiseTridiagonalPreconditioner`](@ref),
-which inverts the vertical sub-system exactly, is also another viable option.
-
-However the FFT-based preconditioner is the recommended option over the `DiagonallyDominantPreconditioner`
-or the [`ColumnwiseTridiagonalPreconditioner`](@ref) as it converges in much fewer iterations for most scenarios.
+In general, using the FFT preconditioner is recommended as it requires much fewer iterations.
 
 References
 ==========
@@ -570,46 +559,70 @@ References
   incompressible Navier Stokes model for studies of the ocean on parallel computers."
   Journal of Geophysical Research: Oceans, 102(C3), 5753-5766.
 """
-struct DiagonallyDominantPreconditioner end
-Base.summary(::DiagonallyDominantPreconditioner) = "DiagonallyDominantPreconditioner"
+function DiagonallyDominantPreconditioner(grid::AbstractGrid)
+    arch = architecture(grid)
+    diagonal = CenterField(grid)
+    launch!(arch, grid, :xyz, _compute_laplacian_diagonal!, diagonal, grid)
+    fill_halo_regions!(diagonal)
 
-@inline function precondition!(p, ::DiagonallyDominantPreconditioner, r, args...)
+    weights = (XFaceField(grid), YFaceField(grid), ZFaceField(grid))
+    launch!(arch, grid, :xyz, _compute_neighbor_weights!, weights..., grid, diagonal)
+    fill_halo_regions!(weights)
+
+    return DiagonallyDominantPreconditioner(diagonal, weights...)
+end
+
+@inline function precondition!(p, preconditioner::DiagonallyDominantPreconditioner, r, args...)
     grid = r.grid
     arch = architecture(p)
     fill_halo_regions!(r)
-    launch!(arch, grid, :xyz, _diagonally_dominant_precondition!, p, grid, r)
+    launch!(arch, grid, :xyz, _diagonally_dominant_precondition!, p, r,
+            preconditioner.diagonal, preconditioner.x_weights, preconditioner.y_weights, preconditioner.z_weights)
 
     return p
 end
 
-# Kernels that calculate coefficients for the preconditioner
-@inline Ax⁻(i, j, k, grid) = Axᶠᶜᶜ(i,   j, k, grid) * Δx⁻¹ᶠᶜᶜ(i,   j, k, grid)
-@inline Ax⁺(i, j, k, grid) = Axᶠᶜᶜ(i+1, j, k, grid) * Δx⁻¹ᶠᶜᶜ(i+1, j, k, grid)
-@inline Ay⁻(i, j, k, grid) = Ayᶜᶠᶜ(i, j,   k, grid) * Δy⁻¹ᶜᶠᶜ(i, j,   k, grid)
-@inline Ay⁺(i, j, k, grid) = Ayᶜᶠᶜ(i, j+1, k, grid) * Δy⁻¹ᶜᶠᶜ(i, j+1, k, grid)
-@inline Az⁻(i, j, k, grid) = Azᶜᶜᶠ(i, j, k,   grid) * Δz⁻¹ᶜᶜᶠ(i, j, k,   grid)
-@inline Az⁺(i, j, k, grid) = Azᶜᶜᶠ(i, j, k+1, grid) * Δz⁻¹ᶜᶜᶠ(i, j, k+1, grid)
+# Off-diagonal coefficients of V∇², which vanish on domain and immersed boundaries and along directions with a single cell
+@inline Ax⁻(i, j, k, grid) = ifelse((grid.Nx == 1) | inactive_cell(i-1, j, k, grid), zero(grid), Axᶠᶜᶜ(i,   j, k, grid) * Δx⁻¹ᶠᶜᶜ(i,   j, k, grid))
+@inline Ax⁺(i, j, k, grid) = ifelse((grid.Nx == 1) | inactive_cell(i+1, j, k, grid), zero(grid), Axᶠᶜᶜ(i+1, j, k, grid) * Δx⁻¹ᶠᶜᶜ(i+1, j, k, grid))
+@inline Ay⁻(i, j, k, grid) = ifelse((grid.Ny == 1) | inactive_cell(i, j-1, k, grid), zero(grid), Ayᶜᶠᶜ(i, j,   k, grid) * Δy⁻¹ᶜᶠᶜ(i, j,   k, grid))
+@inline Ay⁺(i, j, k, grid) = ifelse((grid.Ny == 1) | inactive_cell(i, j+1, k, grid), zero(grid), Ayᶜᶠᶜ(i, j+1, k, grid) * Δy⁻¹ᶜᶠᶜ(i, j+1, k, grid))
+@inline Az⁻(i, j, k, grid) = ifelse(inactive_cell(i, j, k-1, grid), zero(grid), Azᶜᶜᶠ(i, j, k,   grid) * Δz⁻¹ᶜᶜᶠ(i, j, k,   grid))
+@inline Az⁺(i, j, k, grid) = ifelse(inactive_cell(i, j, k+1, grid), zero(grid), Azᶜᶜᶠ(i, j, k+1, grid) * Δz⁻¹ᶜᶜᶠ(i, j, k+1, grid))
 
-@inline Ac(i, j, k, grid) = - Ax⁻(i, j, k, grid) - Ax⁺(i, j, k, grid) -
-                              Ay⁻(i, j, k, grid) - Ay⁺(i, j, k, grid) -
-                              Az⁻(i, j, k, grid) - Az⁺(i, j, k, grid)
+# Diagonal of V∇², or -1 in inactive cells and in cells without active neighbors
+@inline function laplacian_diagonal(i, j, k, grid)
+    Σa = Ax⁻(i, j, k, grid) + Ax⁺(i, j, k, grid) +
+         Ay⁻(i, j, k, grid) + Ay⁺(i, j, k, grid) +
+         Az⁻(i, j, k, grid) + Az⁺(i, j, k, grid)
 
-# Truncated Neumann series M = D⁻¹ - D⁻¹ O D⁻¹: the off-diagonal weight Aⁿᵇ / (|Ac| |Ac_nb|) is
-# symmetric in the two cells sharing the face, which CG requires; the previous harmonic-mean
-# form 2Aⁿᵇ / (Ac + Ac_nb) is asymmetric wherever Ac varies (stretched or partial-cell grids)
-# and makes the iteration stagnate there.
-@inline heuristic_residual(i, j, k, grid, r) =
-    @inbounds 1 / abs(Ac(i, j, k, grid)) * (r[i, j, k] - Ax⁻(i, j, k, grid) / Ac(i-1, j, k, grid) * r[i-1, j, k] -
-                                                         Ax⁺(i, j, k, grid) / Ac(i+1, j, k, grid) * r[i+1, j, k] -
-                                                         Ay⁻(i, j, k, grid) / Ac(i, j-1, k, grid) * r[i, j-1, k] -
-                                                         Ay⁺(i, j, k, grid) / Ac(i, j+1, k, grid) * r[i, j+1, k] -
-                                                         Az⁻(i, j, k, grid) / Ac(i, j, k-1, grid) * r[i, j, k-1] -
-                                                         Az⁺(i, j, k, grid) / Ac(i, j, k+1, grid) * r[i, j, k+1])
+    return ifelse(inactive_cell(i, j, k, grid) | iszero(Σa), -one(grid), -Σa)
+end
 
-@kernel function _diagonally_dominant_precondition!(p, grid, r)
+@kernel function _compute_laplacian_diagonal!(diagonal, grid)
+    i, j, k = @index(Global, NTuple)
+    @inbounds diagonal[i, j, k] = laplacian_diagonal(i, j, k, grid)
+end
+
+@inline neighbor_weight(a, Aᶜ, Aⁿ) = a / (convert(typeof(a), 51//100) * (Aᶜ + Aⁿ))^2
+
+@kernel function _compute_neighbor_weights!(wx, wy, wz, grid, A)
     i, j, k = @index(Global, NTuple)
     active = !inactive_cell(i, j, k, grid)
-    @inbounds p[i, j, k] = heuristic_residual(i, j, k, grid, r) * active
+
+    @inbounds begin
+        wx[i, j, k] = active * neighbor_weight(Ax⁻(i, j, k, grid), A[i, j, k], A[i-1, j, k])
+        wy[i, j, k] = active * neighbor_weight(Ay⁻(i, j, k, grid), A[i, j, k], A[i, j-1, k])
+        wz[i, j, k] = active * neighbor_weight(Az⁻(i, j, k, grid), A[i, j, k], A[i, j, k-1])
+    end
+end
+
+@kernel function _diagonally_dominant_precondition!(p, r, A, wx, wy, wz)
+    i, j, k = @index(Global, NTuple)
+    @inbounds p[i, j, k] = r[i, j, k] / A[i, j, k] -
+                           wx[i, j, k] * r[i-1, j, k] - wx[i+1, j, k] * r[i+1, j, k] -
+                           wy[i, j, k] * r[i, j-1, k] - wy[i, j+1, k] * r[i, j+1, k] -
+                           wz[i, j, k] * r[i, j, k-1] - wz[i, j, k+1] * r[i, j, k+1]
 end
 
 #####
@@ -629,29 +642,12 @@ struct ColumnwiseTridiagonalLowerDiagonal end
 struct ColumnwiseTridiagonalDiagonal end
 struct ColumnwiseTridiagonalUpperDiagonal end
 
-@inline function columnwise_tridiagonal_offdiagonal(i, j, k, grid)
-    az⁺ = ifelse(inactive_cell(i, j, k+1, grid), zero(grid), Azᶜᶜᶠ(i, j, k+1, grid) * Δz⁻¹ᶜᶜᶠ(i, j, k+1, grid))
-    return ifelse(inactive_cell(i, j, k, grid), zero(grid), az⁺)
-end
+@inline columnwise_tridiagonal_offdiagonal(i, j, k, grid) =
+    ifelse(inactive_cell(i, j, k, grid), zero(grid), Az⁺(i, j, k, grid))
 
-@inline function columnwise_tridiagonal_diagonal(i, j, k, grid)
-    # There is no flux along a direction with a single cell
-    no_x_flux = grid.Nx == 1
-    no_y_flux = grid.Ny == 1
-
-    ax⁻ = ifelse(no_x_flux | inactive_cell(i-1, j, k, grid), zero(grid), Ax⁻(i, j, k, grid))
-    ax⁺ = ifelse(no_x_flux | inactive_cell(i+1, j, k, grid), zero(grid), Ax⁺(i, j, k, grid))
-    ay⁻ = ifelse(no_y_flux | inactive_cell(i, j-1, k, grid), zero(grid), Ay⁻(i, j, k, grid))
-    ay⁺ = ifelse(no_y_flux | inactive_cell(i, j+1, k, grid), zero(grid), Ay⁺(i, j, k, grid))
-    az⁻ = ifelse(inactive_cell(i, j, k-1, grid), zero(grid), Az⁻(i, j, k, grid))
-    az⁺ = ifelse(inactive_cell(i, j, k+1, grid), zero(grid), Az⁺(i, j, k, grid))
-    Σa = ax⁻ + ax⁺ + ay⁻ + ay⁺ + az⁻ + az⁺
-
-    # A column segment without horizontal neighbors is singular; this shift keeps its pivots nonzero
-    ε = sqrt(eps(eltype(grid)))
-
-    return ifelse(inactive_cell(i, j, k, grid) | iszero(Σa), -one(grid), -Σa * (1 + ε))
-end
+# A column segment without horizontal neighbors is singular; the shift keeps its pivots nonzero
+@inline columnwise_tridiagonal_diagonal(i, j, k, grid) =
+    laplacian_diagonal(i, j, k, grid) * (1 + sqrt(eps(eltype(grid))))
 
 @inline get_coefficient(i, j, k, grid, ::ColumnwiseTridiagonalLowerDiagonal, p, ::ZDirection, args...) = columnwise_tridiagonal_offdiagonal(i, j, k, grid)
 @inline get_coefficient(i, j, k, grid, ::ColumnwiseTridiagonalUpperDiagonal, p, ::ZDirection, args...) = columnwise_tridiagonal_offdiagonal(i, j, k, grid)

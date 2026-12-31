@@ -389,17 +389,17 @@ end
 
         for (underlying_grid_name, underlying_grid) in underlying_grids
             @testset "Conjugate gradient Poisson solver unit tests on a $underlying_grid_name [$(typeof(arch))]" begin
-                test_conjugate_gradient_basic_functionality(underlying_grid, DiagonallyDominantPreconditioner())
+                test_conjugate_gradient_basic_functionality(underlying_grid, DiagonallyDominantPreconditioner(underlying_grid))
                 test_conjugate_gradient_basic_functionality(underlying_grid, fft_poisson_solver(underlying_grid))
             end
 
             @testset "Conjugate gradient solver with NonhydrostaticModel on a $underlying_grid_name [$(typeof(arch))]" begin
-                test_conjugate_gradient_with_nonhydrostatic_model(underlying_grid, DiagonallyDominantPreconditioner())
+                test_conjugate_gradient_with_nonhydrostatic_model(underlying_grid, DiagonallyDominantPreconditioner(underlying_grid))
                 test_conjugate_gradient_with_nonhydrostatic_model(underlying_grid, fft_poisson_solver(underlying_grid))
             end
 
             @testset "Conjugate gradient solver with ImmersedBoundaryGrid on a $underlying_grid_name and flux boundary condition [$(typeof(arch))]" begin
-                test_conjugate_gradient_with_immersed_boundary_grid_and_flux_boundary_condition(underlying_grid, DiagonallyDominantPreconditioner())
+                test_conjugate_gradient_with_immersed_boundary_grid_and_flux_boundary_condition(underlying_grid, DiagonallyDominantPreconditioner(underlying_grid))
                 test_conjugate_gradient_with_immersed_boundary_grid_and_flux_boundary_condition(underlying_grid, fft_poisson_solver(underlying_grid))
             end
         end
@@ -412,7 +412,7 @@ end
             bottom = GridFittedBottom(-0.6)
             for (underlying_grid_name, underlying_grid) in open_underlying_grids
                 @info "  Testing $underlying_grid_name with different bottom types and open boundary conditions [$(typeof(arch))]..."
-                @test test_cgsolver_with_immersed_boundary_and_open_boundaries(underlying_grid, DiagonallyDominantPreconditioner(), bottom)
+                @test test_cgsolver_with_immersed_boundary_and_open_boundaries(underlying_grid, DiagonallyDominantPreconditioner(ImmersedBoundaryGrid(underlying_grid, bottom)), bottom)
                 @test test_cgsolver_with_immersed_boundary_and_open_boundaries(underlying_grid, fft_poisson_solver(underlying_grid), bottom)
             end
         end
@@ -420,7 +420,7 @@ end
         @testset "Conjugate gradient solver with ImmersedBoundaryGrid, a PartialCellBottom and open boundary conditions [$(typeof(arch))]" begin
             bottom = PartialCellBottom(-0.5)
             for (underlying_grid_name, underlying_grid) in open_underlying_grids
-                @test test_cgsolver_with_immersed_boundary_and_open_boundaries(underlying_grid, DiagonallyDominantPreconditioner(), bottom)
+                @test test_cgsolver_with_immersed_boundary_and_open_boundaries(underlying_grid, DiagonallyDominantPreconditioner(ImmersedBoundaryGrid(underlying_grid, bottom)), bottom)
                 @test test_cgsolver_with_immersed_boundary_and_open_boundaries(underlying_grid, fft_poisson_solver(underlying_grid), bottom)
             end
         end
@@ -429,7 +429,7 @@ end
             sinusoidal_bottom(x, y) = -0.8 + 0.1 * sin(2π * x) * cos(2π * y)
             bottom = GridFittedBottom(sinusoidal_bottom)
             for (underlying_grid_name, underlying_grid) in open_underlying_grids
-                @test test_cgsolver_with_immersed_boundary_and_open_boundaries(underlying_grid, DiagonallyDominantPreconditioner(), bottom)
+                @test test_cgsolver_with_immersed_boundary_and_open_boundaries(underlying_grid, DiagonallyDominantPreconditioner(ImmersedBoundaryGrid(underlying_grid, bottom)), bottom)
                 @test test_cgsolver_with_immersed_boundary_and_open_boundaries(underlying_grid, fft_poisson_solver(underlying_grid), bottom)
             end
         end
@@ -444,7 +444,7 @@ end
                                                 size=(Nh, Nh, Nz), x=(0, Lh), y=(0, Lh), z=stretched_aniso_z))
 
         # (ug, g) -> preconditioner, given the underlying grid ug and the (possibly immersed) grid g
-        preconditioner_builders = [(ug, g) -> DiagonallyDominantPreconditioner(),
+        preconditioner_builders = [(ug, g) -> DiagonallyDominantPreconditioner(g),
                                    (ug, g) -> fft_poisson_solver(ug),
                                    (ug, g) -> ColumnwiseTridiagonalPreconditioner(g)]
 

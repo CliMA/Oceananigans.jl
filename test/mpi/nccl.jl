@@ -266,7 +266,7 @@ function nccl_conjugate_gradient_poisson_solution(grid_points, ranks, topo, prec
     arch = NCCLDistributed(GPU(); partition=Partition(ranks...))
     grid = RectilinearGrid(arch; topology=topo, size=grid_points, x=(0, 2π), y=(0, 2π), z=(0, 2π))
 
-    preconditioner = preconditioner_type == :fft ? fft_poisson_solver(grid) : DiagonallyDominantPreconditioner()
+    preconditioner = preconditioner_type == :fft ? fft_poisson_solver(grid) : DiagonallyDominantPreconditioner(grid)
     solver = ConjugateGradientPoissonSolver(grid; preconditioner, reltol=eps(eltype(grid)), abstol=eps(eltype(grid)), maxiter=10_000)
 
     ϕ   = CenterField(grid)
