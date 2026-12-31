@@ -6,6 +6,7 @@ using Oceananigans.Advection: div_Uc, materialize_advection, update_advection!, 
 using Oceananigans.TimeSteppers: AdaptiveVerticallyImplicitDiscretization
 using Oceananigans.Operators: Vᶜᶜᶜ
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: PrescribedVelocityFields
+using Oceananigans.MultiRegion: MultiRegionGrid, XPartition, reconstruct_global_field
 using Random
 
 function periodic_advection_setup(order, bounds, N)
@@ -390,6 +391,45 @@ end
         scheme = Oceananigans.Advection.adapt_advection_order(WENO(order=7; bounds), grid)
         @test scheme isa WENO{2}
         @test scheme.bounds.flux_limiter isa FluxLimiter
+    end
+
+    @testset "Flux limiter on multi-region grids" begin
+        bounds = BoundsPreservation(0, 1; flux_limiter=true)
+        u(x, y, z, t) = 1.0
+        v(x, y, z, t) = 0.6
+        initial_patch(x, y, z) = (0.3 < x < 0.6) && (0.3 < y < 0.7) ? 1.0 : 0.0
+
+        function advected_patch(grid)
+            model = HydrostaticFreeSurfaceModel(grid; velocities=PrescribedVelocityFields(; u, v), tracers=:c, buoyancy=nothing,
+                                                tracer_advection=WENO(order=5; bounds), timestepper=:SSPRungeKutta3)
+            set!(model, c=initial_patch)
+            for _ in 1:20
+                time_step!(model, 0.01)
+            end
+            c = model.tracers.c
+            return c.grid isa MultiRegionGrid ? Array(interior(reconstruct_global_field(c))) : Array(interior(c))
+        end
+
+        # Regions see the same limited fluxes as one grid, including at the region boundaries
+        kw = (size=(32, 32, 4), x=(0, 1), y=(0, 1), z=(0, 1), halo=(7, 7, 7), topology=(Periodic, Periodic, Bounded))
+        single = advected_patch(RectilinearGrid(CPU(); kw...))
+        multi = advected_patch(MultiRegionGrid(RectilinearGrid(CPU(); kw...), partition=XPartition(2)))
+        @test multi ≈ single atol=1e-13
+        @test minimum(multi) ≥ 0
+        @test maximum(multi) ≤ 1
+
+        # Flow across the panel edges of a cubed sphere
+        grid = ConformalCubedSphereGrid(CPU(); panel_size=(16, 16, 2), z=(-1, 0), radius=1,
+                                        horizontal_direction_halo=7, z_halo=7)
+        model = HydrostaticFreeSurfaceModel(grid; tracers=:c, buoyancy=nothing, momentum_advection=nothing,
+                                            tracer_advection=WENO(order=5; bounds), timestepper=:SSPRungeKutta3,
+                                            free_surface=ExplicitFreeSurface(gravitational_acceleration=0))
+        set!(model, c=(λ, φ, z) -> (abs(λ) < 30) && (abs(φ) < 30) ? 1.0 : 0.0, u=(λ, φ, z) -> cosd(φ))
+        for _ in 1:20
+            time_step!(model, 0.02)
+        end
+        @test minimum(model.tracers.c) ≥ 0
+        @test maximum(model.tracers.c) ≤ 1
     end
 
     @testset "Halo covers the limiter's extended range" begin
