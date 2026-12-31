@@ -21,17 +21,7 @@ using KernelAbstractions: @index, @kernel
 ##### Tracer advection operator
 #####
 
-"""
-$(TYPEDSIGNATURES)
-
-Calculate the divergence of the flux of a tracer quantity ``c`` being advected by
-a velocity field, ``𝛁⋅(𝐯 c)``,
-
-```
-1/V * [δxᶜᵃᵃ(Ax * u * ℑxᶠᵃᵃ(c)) + δyᵃᶜᵃ(Ay * v * ℑyᵃᶠᵃ(c)) + δzᵃᵃᶜ(Az * w * ℑzᵃᵃᶠ(c))]
-```
-which ends up at the location `ccc`.
-"""
+# Divergence of advective tracer `fluxes` computed once per face, at `ccc`
 @inline function div_Uc(i, j, k, grid, advection, U, c)
     δF = (δxᶜᵃᵃ(i, j, k, grid, _advective_tracer_flux_x, advection, U.u, c) +
           δyᵃᶜᵃ(i, j, k, grid, _advective_tracer_flux_y, advection, U.v, c) +
@@ -62,13 +52,7 @@ end
 @inline advective_tracer_face_flux_y(i, j, k, grid, advection, U, c) = _advective_tracer_flux_y(i, j, k, grid, advection, U.v, c)
 @inline advective_tracer_face_flux_z(i, j, k, grid, advection, U, c) = _advective_tracer_flux_z(i, j, k, grid, advection, U.w, c)
 
-"""
-$(TYPEDSIGNATURES)
-
-Return `(; x, y, z)` with new fields at `(Face, Center, Center)`, `(Center, Face, Center)` and
-`(Center, Center, Face)` on `grid`, to hold the advective fluxes of one tracer through every cell face
-for [`compute_advective_tracer_fluxes!`](@ref).
-"""
+# Fields at the x, y and z faces of `grid` to hold the advective fluxes of one tracer
 advective_tracer_flux_fields(grid) = (x = XFaceField(grid), y = YFaceField(grid), z = ZFaceField(grid))
 
 # The faces the interior cells' divergences read: one more than the cells in every non-Flat direction
@@ -86,22 +70,10 @@ end
     end
 end
 
-"""
-$(TYPEDSIGNATURES)
-
-Compute the advective fluxes of tracer `c` by velocities `U` through every cell face of `grid`, once per face,
-into `fluxes = (; x, y, z)`: fields at `(Face, Center, Center)`, `(Center, Face, Center)` and `(Center, Center, Face)`
-that the caller allocates and keeps, for instance with [`advective_tracer_flux_fields`](@ref). No model holds
-such fields: `div_Uc(i, j, k, grid, advection, U, c)` computes the fluxes through both faces of each cell in
-place, so each face is computed twice, and stores none. (The face fields of a [`FluxLimiter`](@ref) hold only
-the antidiffusive part of the fluxes, for the limiter's own use.)
-
-`div_Uc(i, j, k, grid, fluxes)` is then the divergence that `div_Uc(i, j, k, grid, advection, U, c)` computes.
-This includes [`WENO`](@ref) with `bounds`, whose fluxes are built from the reconstructions rescaled by the
-limiter, and from the fractions of a [`FluxLimiter`](@ref). As for `div_Uc`, the scheme's limiters must have
-been refreshed for `c` and `U` first, with `update_bounds_preserving_limiter!` and `update_flux_limiter!`.
-With an adaptive vertically implicit time discretization the fluxes are the explicit part, as in `div_Uc`.
-"""
+# Compute the advective fluxes of `c` through every face of `grid` once, into `fluxes = (; x, y, z)`.
+# `div_Uc(i, j, k, grid, fluxes)` then equals `div_Uc(i, j, k, grid, advection, U, c)`, which computes
+# each face twice. Bounds-preserving limiters must be updated for `c` and `U` first. With an adaptive
+# vertically implicit discretization the fluxes are the explicit part, as in `div_Uc`.
 function compute_advective_tracer_fluxes!(fluxes, grid, advection, U, c)
     launch!(architecture(grid), grid, face_flux_kernel_parameters(grid), _compute_advective_tracer_fluxes!,
             fluxes.x, fluxes.y, fluxes.z, grid, advection, U, c)
