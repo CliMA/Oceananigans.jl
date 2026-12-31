@@ -26,6 +26,9 @@ using .Grids
 include("Fields.jl")
 using .Fields
 
+include("Advection.jl")
+using .Advection
+
 include("YinYangHalos.jl")
 using .YinYangHalos
 
