@@ -72,7 +72,7 @@ function earth_ocean(arch = CPU();
         grid = underlying_grid
     elseif startswith(grid_type, "immersed_") && grid_type[10:end] in idealized
         # The same bathymetry on every grid; regridded bathymetry exists only for lat-lon and tripolar grids
-        grid = ImmersedBoundaryGrid(underlying_grid, PartialCellBottom(idealized_bottom_height); active_cells_map = true)
+        grid = ImmersedBoundaryGrid(underlying_grid, PartialCellBottom(idealized_bottom_height(grid_type)); active_cells_map = true)
     else
         type_str = grid_type == "tripolar" ? "tripolar" : "latlon"
         filename = "bathymetry_$(type_str)_$(Nx)x$(Ny).jld2"
@@ -188,4 +188,17 @@ function latitude_longitude_rotation(north_pole)
     isdefined(Oceananigans.Grids, :LatitudeLongitudeRotation) ||
         error("This version of Oceananigans has no rotated LatitudeLongitudeGrid.")
     return Oceananigans.Grids.LatitudeLongitudeRotation(north_pole)
+end
+
+# The rotated grids receive geographic coordinates; their bathymetry is evaluated in the grids' own coordinates,
+# so that every latitude-longitude grid, rotated or not, has the same wet cells
+idealized_bottom_height(grid_type) =
+    contains(grid_type, "rotated") ? (λ, φ) -> idealized_bottom_height(unrotate(λ, φ, rotated_north_pole)...) : idealized_bottom_height
+
+# The longitude and latitude, in the frame whose north pole is at the geographic (λ₀, φ₀), of the geographic point (λ, φ)
+function unrotate(λ, φ, (λ₀, φ₀))
+    x, y, z = cosd(φ) * cosd(λ - λ₀), cosd(φ) * sind(λ - λ₀), sind(φ)
+    x′ = sind(φ₀) * x - cosd(φ₀) * z
+    z′ = cosd(φ₀) * x + sind(φ₀) * z
+    return atand(y, x′), asind(clamp(z′, -1, 1))
 end
