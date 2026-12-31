@@ -17,7 +17,7 @@ using Oceananigans: Oceananigans, AbstractModel, initialize!
 using Oceananigans.Architectures: Architectures, CPU, GPU, architecture, child_architecture
 using Oceananigans.DistributedComputations:
     Distributed, DistributedGrid, global_barrier, mpi_rank, mpi_initialized,
-    global_communicator, concatenate_local_sizes
+    global_communicator, concatenate_local_sizes, all_reduce
 using Oceananigans.Fields: AbstractField, location, indices, interior
 using Oceananigans.Grids:
     OrthogonalSphericalShellGrid, Center, Face, TwoSided,
