@@ -51,7 +51,7 @@ function materialize_flux_limiter(limiter::FluxLimiter, grid)
     incoming_fraction = CenterField(grid)
     fill!(outgoing_fraction, 1)
     fill!(incoming_fraction, 1)
-    fluxes = (x = XFaceField(grid), y = YFaceField(grid), z = ZFaceField(grid))
+    fluxes = advective_tracer_flux_fields(grid)
     return FluxLimiter(outgoing_fraction, incoming_fraction, fluxes)
 end
 

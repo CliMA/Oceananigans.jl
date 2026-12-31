@@ -376,3 +376,8 @@ end
 
 @inline bounded_tracer_flux_divergence_z(i, j, k, grid, advection::BoundsPreservingWENO, ρ, w, c) =
     bounded_face_flux_z(i, j, k+1, grid, advection, ρ, w, c) - bounded_face_flux_z(i, j, k, grid, advection, ρ, w, c)
+
+# The fluxes `compute_advective_tracer_fluxes!` stores: the bounded face fluxes this `div_Uc` differences
+@inline advective_tracer_face_flux_x(i, j, k, grid, advection::BoundsPreservingWENO, U, c) = bounded_face_flux_x(i, j, k, grid, advection, 1, U.u, c)
+@inline advective_tracer_face_flux_y(i, j, k, grid, advection::BoundsPreservingWENO, U, c) = bounded_face_flux_y(i, j, k, grid, advection, 1, U.v, c)
+@inline advective_tracer_face_flux_z(i, j, k, grid, advection::BoundsPreservingWENO, U, c) = bounded_face_flux_z(i, j, k, grid, advection, 1, U.w, c)
