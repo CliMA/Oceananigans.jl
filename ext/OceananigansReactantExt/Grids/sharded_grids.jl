@@ -41,8 +41,7 @@ else
     Reactant.to_rarray(a; sharding)
 end
 
-# A function to shard the z-direction (needs to be replicated around
-# TODO: add a method for `MutableVerticalDiscretization`
+# A function to shard the z-direction (needs to be replicated around)
 function sharded_z_direction(z::StaticVerticalDiscretization; sharding = Sharding.NoSharding())
     cᵃᵃᶠ = maybe_shard(z.cᵃᵃᶠ, sharding)
     cᵃᵃᶜ = maybe_shard(z.cᵃᵃᶜ, sharding)
@@ -54,6 +53,21 @@ function sharded_z_direction(z::StaticVerticalDiscretization; sharding = Shardin
     Δ⁻¹ᵃᵃᶜ = Reactant.to_rarray(z.Δ⁻¹ᵃᵃᶜ; sharding)
 
     return StaticVerticalDiscretization(cᵃᵃᶠ, cᵃᵃᶜ, Δᵃᵃᶠ, Δᵃᵃᶜ, Δ⁻¹ᵃᵃᶠ, Δ⁻¹ᵃᵃᶜ)
+end
+
+# The reference coordinate is replicated like a static one. The free surface and the scalings
+# vary in the horizontal, and are sharded in x and y like the fields.
+function sharded_z_direction(z::MutableVerticalDiscretization; sharding)
+    r = sharded_z_direction(StaticVerticalDiscretization(z.cᵃᵃᶠ, z.cᵃᵃᶜ, z.Δᵃᵃᶠ, z.Δᵃᵃᶜ, z.Δ⁻¹ᵃᵃᶠ, z.Δ⁻¹ᵃᵃᶜ); sharding)
+
+    xysharding = Sharding.DimsSharding(sharding.mesh, (1, 2), (:x, :y))
+    shard(a) = Reactant.to_rarray(a; sharding = xysharding)
+
+    return MutableVerticalDiscretization(r.cᵃᵃᶠ, r.cᵃᵃᶜ, r.Δᵃᵃᶠ, r.Δᵃᵃᶜ, r.Δ⁻¹ᵃᵃᶠ, r.Δ⁻¹ᵃᵃᶜ,
+                                         shard(z.ηⁿ),
+                                         shard(z.σᶜᶜⁿ), shard(z.σᶠᶜⁿ), shard(z.σᶜᶠⁿ), shard(z.σᶠᶠⁿ),
+                                         shard(z.σ⁻¹ᶜᶜⁿ), shard(z.σ⁻¹ᶠᶜⁿ), shard(z.σ⁻¹ᶜᶠⁿ), shard(z.σ⁻¹ᶠᶠⁿ),
+                                         shard(z.σᶜᶜ⁻), shard(z.∂t_σ))
 end
 
 # XLA's SpmdPartitioner sizes each sharded dimension independently to `cld(D, R)` per rank.

@@ -231,7 +231,8 @@ function test_output_buffer_reuse(Writer, arch, FT)
     grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
     model = NonhydrostaticModel(grid; tracers=(:c, :b))
     c, b = model.tracers
-    writer = Writer(model, model.tracers; dir, filename="buffer_reuse", schedule=IterationInterval(1), array_type=Array{FT})
+    writer = Writer(model, model.tracers; dir, filename="buffer_reuse", schedule=IterationInterval(1),
+                    array_type=Array{FT}, with_halos=true)
 
     set!(model, c=1/3, b=2)
     first_c = fetch_and_convert_output(c, model, writer)

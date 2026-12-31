@@ -422,3 +422,14 @@ function doubly_extended_interior_kernel_parameters(grid)
     jj = ifelse(Ty == Flat, 1:Ny, -1:Ny+2)
     return KernelParameters(ii, jj, 1:Nz)
 end
+
+# The scheme-wise hook `update_advection!(scheme, model, tracer)` knows no tracer name, so, as for an adaptive
+# weight, the flux limiter transports with the model's `velocities`.
+update_flux_limiter!(scheme, model, tracer) = nothing
+
+update_flux_limiter!(scheme::FluxFormAdvection, model, tracer) = update_flux_limiter!(scheme.z, model, tracer)
+
+function update_flux_limiter!(scheme::FluxLimitedWENO, model, tracer)
+    Δt = flux_limiter_timestep(model.timestepper, model.clock)
+    return update_flux_limiter!(scheme, model.grid, tracer, model.velocities, Δt)
+end

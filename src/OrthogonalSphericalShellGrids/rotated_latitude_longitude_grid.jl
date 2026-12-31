@@ -14,14 +14,7 @@ const RotatedLatitudeLongitudeGrid{FT, TX, TY, TZ, Z} =
 # Helper function (TODO: define Operators before grids...)
 @inline lat_lon_metric(m, i, j) = @inbounds m[i, j]
 @inline lat_lon_metric(m::AbstractVector, i, j) = @inbounds m[j]
-@inline lat_lon_metric(m::Number, j) = m
 @inline lat_lon_metric(m::Number, i, j) = m
-
-function latitude_longitude_shift((λ₀, φ₀))
-    Δλ = - λ₀
-    Δφ = - φ₀
-    return Δλ, Δφ
-end
 
 """
 $(SIGNATURES)
@@ -135,11 +128,6 @@ function cartesian_to_spherical(X)
     return cartesian_to_spherical(x, y, z)
 end
 
-# Rotation about x-axis by dλ (Change in Longitude)
-x_rotation_matrix(dλ) = @SMatrix [1        0       0
-                                  0  cos(dλ) -sin(dλ)
-                                  0  sin(dλ)  cos(dλ)]
-
 # Rotation about y-axis by dφ (Change in Latitude)
 y_rotation_matrix(dφ) = @SMatrix [ cos(dφ)  0  sin(dφ)
                                    0        1  0
@@ -160,7 +148,7 @@ geographic pole, then maps the rotated point back to geographic coordinates.
 """
 function rotate_coordinates(λ′, φ′, λ₀, φ₀)
     FT = typeof(float(λ′))
-    λ′, φ′, dλ, φ₀ = map(x -> deg2rad(convert(FT, x)), (λ′, φ′, λ₀, φ₀))
+    λ′, φ′, dλ, φ₀ = deg2rad(convert(FT, λ′)), deg2rad(convert(FT, φ′)), deg2rad(convert(FT, λ₀)), deg2rad(convert(FT, φ₀))
     dφ = convert(FT, π) / 2 - φ₀
     X′ = SVector(spherical_to_cartesian(φ′, λ′; check_latitude_bounds = false)...)
     X = z_rotation_matrix(dλ) * y_rotation_matrix(dφ) * X′
@@ -172,7 +160,7 @@ end
 # pole is at `(λ₀, φ₀)` (degrees), with the convention of `Operators.rotation_angle`: the bearing of the frame's pole.
 @inline function rotated_basis_angle(λ, φ, λ₀, φ₀)
     FT = typeof(deg2rad(λ))
-    λ, φ, λ₀, φ₀ = map(x -> deg2rad(convert(FT, x)), (λ, φ, λ₀, φ₀))
+    λ, φ, λ₀, φ₀ = deg2rad(convert(FT, λ)), deg2rad(convert(FT, φ)), deg2rad(convert(FT, λ₀)), deg2rad(convert(FT, φ₀))
     sinθ = cos(φ₀) * sin(λ₀ - λ)
     cosθ = cos(φ) * sin(φ₀) - sin(φ) * cos(φ₀) * cos(λ - λ₀)
     return atan(sinθ, cosθ)

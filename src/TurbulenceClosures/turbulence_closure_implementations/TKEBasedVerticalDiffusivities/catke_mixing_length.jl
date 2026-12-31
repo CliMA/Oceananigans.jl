@@ -106,7 +106,6 @@ end
 end
 
 @inline three_halves_tkeᶜᶜᶜ(i, j, k, grid, closure, e) = turbulent_velocityᶜᶜᶜ(i, j, k, grid, closure, e)^3
-@inline squared_tkeᶜᶜᶜ(i, j, k, grid, closure, e) = turbulent_velocityᶜᶜᶜ(i, j, k, grid, closure, e)^2
 
 @inline function convective_length_scaleᶜᶜᶠ(i, j, k, grid, closure, Cᶜ::Number, Cᵉ::Number, Cˢᵖ::Number,
                                             velocities, tracers, buoyancy, closure_fields)
@@ -132,12 +131,6 @@ end
     ℓᶜ = ifelse(isnan(ℓᶜ), zero(grid), ℓᶜ)
 
     # Model for shear-convection interaction
-    # w★² = ℑzᵃᵃᶠ(i, j, k, grid, squared_tkeᶜᶜᶜ, closure, tracers.e)
-    # Sp = sqrt(S²) * w★² / (Jᵇ + Jᵇᵋ) # Sp = "Sheared convection number"
-    # ϵˢᵖ = 1 - Cˢᵖ * Sp               # ϵ = Sheared convection factor
-    # ℓᶜ = clip(ϵˢᵖ * ℓᶜ)              # ensure non-negativity
-
-    # Model for shear-convection interaction
     d = depthᶜᶜᶠ(i, j, k, grid)
     Riᶠ = d * w★ * S² / (Jᵉ + Jᵇᵋ) # Riᶠ = Flux Ri number
     ϵˢᵖ = 1 - Cˢᵖ * Riᶠ            # ϵ = Sheared convection factor
@@ -146,13 +139,6 @@ end
     # "Entrainment length"
     # Ensures that w′b′ ~ Jᵇ at entrainment depth
     ℓᵉ = Cᵉ * Jᵉ / (w★ * N² + Jᵇᵋ)
-
-    #=
-    w★² = ℑzᵃᵃᶠ(i, j, k, grid, squared_tkeᶜᶜᶜ, closure, tracers.e)
-    Riᶠ = w★² * S² / sqrt(N²) / (Jᵇ + Jᵇᵋ) # Riᶠ = Flux Ri number
-    ϵˢᵖ = 1 - Cˢᵖ * Riᶠ                    # ϵ = Sheared convection factor
-    ℓᵉ = clip(ϵˢᵖ * ℓᵉ)
-    =#
 
     # Figure out which mixing length applies
     convecting = (Jᵇ > Jᵇᵋ) & (N² < 0)
@@ -191,11 +177,6 @@ end
     convecting = (Jᵇ > Jᵇᵋ) & (N² < 0)
 
     # Model for shear-convection interaction
-    # w★² = turbulent_velocityᶜᶜᶜ(i, j, k, grid, closure, tracers.e)^2
-    # Sp = sqrt(S²) * w★² / (Jᵇ + Jᵇᵋ) # Sp = "Sheared convection number"
-    # ϵˢᵖ = 1 - Cˢᵖ * Sp        # ϵ = Sheared convection factor
-
-    # Model for shear-convection interaction
     d = depthᶜᶜᶜ(i, j, k, grid)
     Riᶠ = d * S² * w★ / (Jᵉ + Jᵇᵋ) # Riᶠ = Flux Ri number
     ϵˢᵖ = 1 - Cˢᵖ * Riᶠ            # ϵ = Sheared convection factor
@@ -204,11 +185,6 @@ end
     # "Entrainment length"
     # Ensures that w′b′ ~ Jᵇ at entrainment depth
     ℓᵉ = Cᵉ * Jᵉ / (w★ * N² + Jᵇᵋ)
-
-    # w★² = turbulent_velocityᶜᶜᶜ(i, j, k, grid, closure, tracers.e)^2
-    # Riᶠ = w★² / sqrt(N²) / (Jᵇ + Jᵇᵋ) # Riᶠ = Flux Ri number
-    # ϵˢᵖ = 1 - Cˢᵖ * Riᶠ               # ϵ = Sheared convection factor
-    # ℓᵉ = clip(ϵˢᵖ * ℓᵉ)
 
     entraining = (Jᵇ > Jᵇᵋ) & (N² > 0) & (N²_above < 0)
 

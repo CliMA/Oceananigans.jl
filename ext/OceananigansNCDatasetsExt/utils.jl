@@ -33,9 +33,3 @@ OutputWriters.materialize_from_netcdf(x::Number) = x
 OutputWriters.materialize_from_netcdf(x::Array) = Tuple(x)
 OutputWriters.materialize_from_netcdf(x::String) = materialize_serialized_output(x)
 OutputWriters.materialize_from_netcdf(x) = x
-
-#####
-##### Extension utilities
-#####
-
-ext(::Type{NetCDFWriter}) = ".nc"

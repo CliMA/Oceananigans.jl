@@ -80,9 +80,6 @@ architecture(::Type{Array}) = CPU()
 
 # Utils for sparse matrix manipulation
 @inline sparse_matrix_constructors(::CPU, A::SparseMatrixCSC) = (A.m, A.n, A.colptr, A.rowval, A.nzval)
-@inline sparse_matrix_constructors(::CPU, m::Number, n::Number, constr::Tuple) = (m, n, constr...)
-@inline sparse_matrix_constructors(::GPU, m::Number, n::Number, constr::Tuple) = (constr..., (m, n))
-@inline sparse_matrix(::CPU, constr::Tuple) = SparseMatrixCSC(constr...)
 
 """
 $(TYPEDSIGNATURES)
@@ -122,9 +119,7 @@ const ReshapedHostArray{T} = Base.ReshapedArray{T, <:Any, <:Union{Array{T}, SubA
 on_architecture(arch::AbstractSerialArchitecture, a::ReshapedHostArray{<:Union{Missing, Real}}) =
     reshape(on_architecture(arch, parent(a)), size(a))
 
-cpu_architecture(::CPU) = CPU()
-cpu_architecture(::GPU) = CPU()
-cpu_architecture(::ReactantState) = CPU()
+cpu_architecture(::AbstractSerialArchitecture) = CPU()
 
 Base.summary(::CPU) = "CPU"
 Base.summary(gpu::GPU) = "GPU{$(typeof(gpu.device))}"

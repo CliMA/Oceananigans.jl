@@ -446,8 +446,6 @@ function Base.summary(grid::ConformalCubedSphereGridOfSomeKind{FT}) where FT
                   " with ", size_summary(halo_size(grid)), " halo")
 end
 
-radius(mrg::ConformalCubedSphereGridOfSomeKind) = first(mrg).radius
-
 Grids.grid_name(mrg::ConformalCubedSphereGridOfSomeKind) = "ConformalCubedSphereGrid"
 
 function SplitExplicitFreeSurfaces.maybe_extend_halos(TX, TY, grid::ConformalCubedSphereGridOfSomeKind, substepping::FixedSubstepNumber; stages = 1)
