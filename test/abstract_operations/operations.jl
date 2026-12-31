@@ -138,6 +138,9 @@ for arch in archs
             @test op isa MultiaryOperation
             @test @allowscalar op[2, 2, 2] == 4
 
+            # Fields without a location have the same value at every location
+            @test (@at (Face, Center, Center) ConstantField(2)) == ConstantField(2)
+
             # Multiary operations between numbers
             op = @at (Center, Center, Center) (1 + 2 + 3) * c
             @test op isa BinaryOperation
@@ -192,6 +195,8 @@ for arch in archs
                 @test op(ψ, ϕ) isa BinaryOperation
             end
             @test @allowscalar Field(c * 3)[2, 2, 2] == 6
+            @test @allowscalar Field(min(c, 1))[2, 2, 2] == 1
+            @test @allowscalar Field(max(c, 3))[2, 2, 2] == 3
             @test @allowscalar Field(c * Δz)[2, 2, 2] == 2
             @test @allowscalar Field(c * generic_function)[2, 2, 2] == 2 * sum(node(2, 2, 2, c))
             @test_throws MethodError c * on_architecture(arch, ones(size(c)))

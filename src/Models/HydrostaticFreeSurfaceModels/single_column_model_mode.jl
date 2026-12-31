@@ -22,17 +22,13 @@ const SingleColumnGrid = AbstractGrid{<:AbstractFloat, <:Flat, <:Flat, <:Bounded
 
 Models.materialize_free_surface(::ExplicitFreeSurface{Nothing}, velocities,                 ::SingleColumnGrid, bcs) = nothing
 Models.materialize_free_surface(::ImplicitFreeSurface{Nothing}, velocities,                 ::SingleColumnGrid, bcs) = nothing
-Models.materialize_free_surface(::SplitExplicitFreeSurface,     velocities,                 ::SingleColumnGrid, bcs) = nothing
 Models.materialize_free_surface(::ExplicitFreeSurface{Nothing}, ::PrescribedVelocityFields, ::SingleColumnGrid, bcs) = nothing
 Models.materialize_free_surface(::ImplicitFreeSurface{Nothing}, ::PrescribedVelocityFields, ::SingleColumnGrid, bcs) = nothing
-Models.materialize_free_surface(::SplitExplicitFreeSurface,     ::PrescribedVelocityFields, ::SingleColumnGrid, bcs) = nothing
 
 free_surface_names(::ExplicitFreeSurface{Nothing}, velocities,                 ::SingleColumnGrid) = tuple()
 free_surface_names(::ImplicitFreeSurface{Nothing}, velocities,                 ::SingleColumnGrid) = tuple()
-free_surface_names(::SplitExplicitFreeSurface,     velocities,                 ::SingleColumnGrid) = tuple()
 free_surface_names(::ExplicitFreeSurface{Nothing}, ::PrescribedVelocityFields, ::SingleColumnGrid) = tuple()
 free_surface_names(::ImplicitFreeSurface{Nothing}, ::PrescribedVelocityFields, ::SingleColumnGrid) = tuple()
-free_surface_names(::SplitExplicitFreeSurface,     ::PrescribedVelocityFields, ::SingleColumnGrid) = tuple()
 
 function hydrostatic_velocity_fields(::Nothing, grid::SingleColumnGrid, clock, bcs=NamedTuple())
     u = XFaceField(grid, boundary_conditions=bcs.u)
@@ -53,10 +49,6 @@ compute_w_from_continuity!(::PrescribedVelocityFields, ::SingleColumnGrid, args.
 #####
 ##### Time-step optimizations
 #####
-
-# Disambiguation
-compute_free_surface_tendency!(::SingleColumnGrid, model, ::ExplicitFreeSurface, Δt)      = nothing
-compute_free_surface_tendency!(::SingleColumnGrid, model, ::SplitExplicitFreeSurface, Δt) = nothing
 
 # Fast state update and halo filling
 

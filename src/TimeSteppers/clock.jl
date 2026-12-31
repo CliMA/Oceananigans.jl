@@ -134,6 +134,8 @@ Clock(grid::AbstractGrid{FT}) where {FT} = Clock{Float64}(; time=0, kernel_time_
 
 kernel_time_type(::Clock{TT, KT, DT, IT, S}) where {TT, KT, DT, IT, S} = KT
 
+Base.zero(clock::Clock{TT}) where TT = Clock{TT}(time=0, kernel_time_type=kernel_time_type(clock))
+
 function Base.summary(clock::Clock)
     TT = typeof(clock.time)
     DT = typeof(clock.last_Δt)

@@ -2,7 +2,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Statistics: mean
 using Oceananigans.Operators
-using Oceananigans.Operators: rotation_angle
+using Oceananigans.Operators: intrinsic_frame_is_extrinsic, rotation_angle
 using Distances: haversine
 
 # To be used in the test below as `KernelFunctionOperation`s
@@ -182,6 +182,16 @@ end
             @test any(interior(model.velocities.v) .!= 0) # rotated in the northern cap
             @test interior(immersed_model.velocities.u) == interior(model.velocities.u)
             @test interior(immersed_model.velocities.v) == interior(model.velocities.v)
+        end
+
+        @testset "Grids whose intrinsic frame is extrinsic [$(typeof(arch))]" begin
+            latitude_longitude_grid = LatitudeLongitudeGrid(arch; size=(4, 4, 1), longitude=(0, 40), latitude=(0, 40), z=(-1, 0))
+            tripolar_grid = TripolarGrid(arch; size=(40, 40, 1), z=(-1, 0))
+            immersed_tripolar_grid = ImmersedBoundaryGrid(tripolar_grid, GridFittedBottom((λ, φ) -> -2))
+
+            @test intrinsic_frame_is_extrinsic(latitude_longitude_grid)
+            @test !intrinsic_frame_is_extrinsic(tripolar_grid)
+            @test !intrinsic_frame_is_extrinsic(immersed_tripolar_grid)
         end
     end
 end

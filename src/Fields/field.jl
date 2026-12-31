@@ -379,6 +379,17 @@ Base.view(f::Field, I::Vararg{Colon}) = f
 Base.view(f::Field, i) = view(f, i, :, :)
 Base.view(f::Field, i, j) = view(f, i, j, :)
 
+# The level `k` of `field` as a field located at `Nothing` in `z` that shares the memory of `field`
+function horizontal_view(field::Field, k)
+    LX, LY, _ = location(field)
+    offset_x  = first(axes(field.data, 1)) - 1
+    offset_y  = first(axes(field.data, 2)) - 1
+    offset_z  = first(axes(field.data, 3)) - 1
+    level     = view(parent(field.data), :, :, k - offset_z:k - offset_z)
+    data      = StaticStridesOffsetArray(level, offset_x, offset_y, 0)
+    return Field{LX, LY, Nothing}(field.grid; data, indices = (field.indices[1], field.indices[2], :), boundary_conditions = nothing)
+end
+
 Oceananigans.boundary_conditions(not_field) = nothing
 
 @inline Oceananigans.boundary_conditions(f::Field) = f.boundary_conditions

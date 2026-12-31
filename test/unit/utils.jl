@@ -1,6 +1,6 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
-using Oceananigans.Utils: TabulatedFunction, foreach_name, SumOfArrays
+using Oceananigans.Utils: TabulatedFunction, foreach_name, getvalue, SumOfArrays
 
 record_name!(visited, ::Val{n}, ::Val{name}) where {n, name} = push!(visited, (n, name))
 
@@ -79,6 +79,16 @@ foreach_name_allocations(counts, weights, names) =
         foreach_name_allocations(counts, weights, weights)
         @test foreach_name_allocations(counts, weights, weights) == 0
         @test counts == 2 .* [1, 2, 3, 4]
+    end
+
+    @testset "getvalue of a NamedTuple of more than 32 entries" begin
+        grid = RectilinearGrid(size=(2, 2, 2), extent=(1, 1, 1))
+        c = CenterField(grid)
+        set!(c, 3)
+        names = ntuple(n -> Symbol(:a, n), 33)
+        values = NamedTuple{names}(ntuple(n -> isodd(n) ? c : n, 33))
+        expected = NamedTuple{names}(ntuple(n -> isodd(n) ? 3.0 : n, 33))
+        @test @inferred(getvalue(values, 1, 1, 1, grid)) == expected
     end
 
     @testset "SumOfArrays" begin

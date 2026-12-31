@@ -25,6 +25,9 @@ end
 
 north_fold_boundary_condition(grid::TripolarGridOfSomeKind, sign = 1) = BoundaryCondition(Zipper{fold_pivot(grid)}(), sign)
 
+BoundaryConditions.vector_component_boundary_conditions(grid::TripolarGridOfSomeKind, location) =
+    FieldBoundaryConditions(grid, location; north = north_fold_boundary_condition(grid, -1))
+
 const SerialTRG = TripolarGridOfSomeKind{<:Any, <:Any, <:SerialFoldedTopology}
 
 #####

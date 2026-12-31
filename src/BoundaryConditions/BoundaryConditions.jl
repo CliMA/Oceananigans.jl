@@ -26,7 +26,7 @@ using KernelAbstractions: @index, @kernel
 using Oceananigans: Oceananigans, defaults
 using Oceananigans.Architectures: Architectures, CPU, GPU, architecture, on_architecture
 using Oceananigans.Grids: Grids, AbstractGrid, Center, CenterFolded, CenterFoldConnected, Closed, Connected, Face, FaceFolded,
-                          FaceFoldConnected, Flat, LatitudeLongitudeGrid, Open, TwoSided,
+                          FaceFoldConnected, Flat, LatitudeLongitudeGrid, Open, TwoSided, UnstructuredGrid,
                           connected_range, open_boundary_range, halo_size, left_domain_halo, node, Pole, right_domain_halo, λnode, φnode, λnodes, φnodes, topology
 using Oceananigans.Operators: Ax, Ay, Az, V⁻¹, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ
 using Oceananigans.Utils: ExplicitTimeDiscretization, IMEXTimeDiscretization, StaticStridesOffsetArray, launch!, named_tuple, SIGNATURES, TYPEDSIGNATURES

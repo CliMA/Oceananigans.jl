@@ -503,6 +503,8 @@ end
 @inline Azᶠᶠᵃ(i, j, k, grid::LLGFX) = @inbounds grid.radius^2 * deg2rad(grid.Δλᶠᵃᵃ) * (hack_sind(grid.φᵃᶜᵃ[j])   - hack_sind(grid.φᵃᶜᵃ[j-1]))
 @inline Azᶜᶜᵃ(i, j, k, grid::LLGFX) = @inbounds grid.radius^2 * deg2rad(grid.Δλᶜᵃᵃ) * (hack_sind(grid.φᵃᶠᵃ[j+1]) - hack_sind(grid.φᵃᶠᵃ[j]))
 
+@inline Azᶜᶜᵃ(i, j, k, grid::UnstructuredGrid) = @inbounds grid.Az[i]
+
 for LX in (:ᶠ, :ᶜ), LY in (:ᶠ, :ᶜ)
 
     z_area_2D = Symbol(:Az, LX, LY, :ᵃ)

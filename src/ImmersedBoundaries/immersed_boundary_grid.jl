@@ -149,3 +149,5 @@ function Base.:(==)(grid1::IBG, grid2::IBG)
 
     return equal_underlying_grids && equal_immersed_boundaries
 end
+
+Grids.same_horizontal_cells(grid1::IBG, grid2::IBG) = halo_size(grid1)[1:2] == halo_size(grid2)[1:2] && grid1 == grid2

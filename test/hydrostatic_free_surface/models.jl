@@ -101,6 +101,22 @@ reduced_z_advection_log = (:info, "Using the advection scheme UpwindBiased(order
         end
     end
 
+    @testset "SplitExplicitFreeSurface on a $topo_1d grid" begin
+        for arch in archs
+            grid = RectilinearGrid(arch, topology=topo_1d, size=4, extent=1)
+            free_surface = SplitExplicitFreeSurface(substeps=10)
+            model = HydrostaticFreeSurfaceModel(grid; free_surface, coriolis=FPlane(f=0.2))
+            @test model.free_surface isa SplitExplicitFreeSurface
+
+            # An inertial oscillation: u = cos(f t) at t = 1
+            set!(model, u=1)
+            for n in 1:100
+                time_step!(model, 0.01)
+            end
+            @test all(Array(interior(model.velocities.u)) .≈ cos(0.2))
+        end
+    end
+
     @testset "reset! for $topo_1d models" begin
         for arch in archs, (closure, timestepper) in ((nothing, :SplitRungeKutta3),
                                                       (CATKEVerticalDiffusivity(), :SplitRungeKutta3),

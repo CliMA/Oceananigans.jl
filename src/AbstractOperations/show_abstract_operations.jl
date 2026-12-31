@@ -1,12 +1,7 @@
 using Oceananigans: summary
 using Oceananigans.Fields: show_location
 
-for op_string in ("UnaryOperation", "BinaryOperation", "MultiaryOperation", "Derivative", "KernelFunctionOperation")
-    op = eval(Symbol(op_string))
-    @eval begin
-        operation_name(::$op) = $op_string
-    end
-end
+operation_name(operation::AbstractOperation) = string(nameof(typeof(operation)))
 
 function show_interp(op)
     op_str = string(op)

@@ -3,6 +3,7 @@ using Dates: Dates, AbstractTime
 using Adapt: Adapt, adapt
 using GPUArraysCore: @allowscalar
 
+using Oceananigans: location
 using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: BoundaryConditions
 using Oceananigans.DistributedComputations: child_architecture, Distributed
@@ -264,6 +265,13 @@ BoundaryConditions.net_inflow_value(f::FTS0, time) = @allowscalar f[1, 1, 1, Tim
 # Valid for all flavors of FTS
 @inline Base.getindex(fts::FlavorOfFTS, i::Int, j::Int, k::Int, time_index::Time) =
     interpolating_getindex(fts, i, j, k, time_index)
+
+# A series reduced along x or y has one value along it, as a reduced field does
+@inline function Base.getindex(fts::Union{FlavorOfFTS{Nothing}, FlavorOfFTS{<:Any, Nothing}}, i::Int, j::Int, k::Int, time_index::Time)
+    i′ = ifelse(location(fts, 1) === Nothing, 1, i)
+    j′ = ifelse(location(fts, 2) === Nothing, 1, j)
+    return interpolating_getindex(fts, i′, j′, k, time_index)
+end
 
 @inline function interpolating_getindex(fts, i, j, k, time_index)
     ñ, n₁, n₂ = interpolating_time_indices(fts.time_indexing, fts.times, time_index.time)
