@@ -22,10 +22,13 @@ using Oceananigans.Grids: Center, Face, topology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels, ExplicitFreeSurface, PrescribedVelocityFields, ZCoordinate
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: CompleteHaloFilling, ForwardBackwardScheme,
-                                                                                  SplitExplicitFreeSurface
+                                                                                  FrozenSlowForcing, SplitExplicitFreeSurface
 using Oceananigans.Operators
+using Oceananigans.TimeSteppers: MultiStageTimeStepper, SSPRungeKutta3TimeStepper
 using Oceananigans.Utils: Utils, getregion, launch!
 
+using ..BarotropicSolvers: BarotropicSolver, center_location, solve_barotropic!, supports_forcing, vector_locations
+using ..PanelExchanges: exchange!, panel_exchange, supports_exchange
 using ..MultiRegion: MultiRegion, MultiRegionGrids, number_of_regions, volume_flux_operator
 
 """
@@ -230,12 +233,16 @@ grid with a [`StarVolumeFlux`](@ref). `ũ Δyᶠᶜᶜ` and `ṽ Δxᶜᶠᶜ` a
 must be filled, and those of `ũ` and `ṽ` are filled on return.
 """
 function compute_face_normal_velocities!(ũ, ṽ, u, v)
+    apply_star!(ũ, ṽ, u, v)
+    fill_halo_regions!((ũ, ṽ))
+    return nothing
+end
+
+function apply_star!(ũ, ṽ, u, v)
     grid = u.grid
     H = volume_flux_operator(grid)
     isnothing(H) && throw(ArgumentError("the grid has no `volume_flux_operator`"))
-    apply_star!(ũ, ṽ, H, u, v, size(getregion(grid, 1), 3))
-    fill_halo_regions!((ũ, ṽ))
-    return nothing
+    return apply_star!(ũ, ṽ, H, u, v, size(getregion(grid, 1), 3))
 end
 
 #####
@@ -244,17 +251,19 @@ end
 
 const HFSM = HydrostaticFreeSurfaceModels
 
-struct StarVolumeFluxFields{H, V, B}
+struct StarVolumeFluxFields{H, V, B, X, S}
     operator :: H
     velocities :: V              # the normal velocities `(ũ, ṽ)` of the last `update_state!`
     barotropic_velocities :: B   # the depth integrals of `ũ` and `ṽ`, for the substeps of the free surface
+    exchange :: X                # of the halos of the normal velocities
+    barotropic_solver :: S       # advances the free surface on all panels at once; `nothing` without a split-explicit one
 end
 
 Base.summary(::StarVolumeFluxFields) = "StarVolumeFluxFields"
 Base.show(io::IO, fluxes::StarVolumeFluxFields) = print(io, summary(fluxes))
 
 # Regional copies hold only the velocities
-Utils.getregion(fluxes::StarVolumeFluxFields, r) = StarVolumeFluxFields(nothing, map(u -> getregion(u, r), fluxes.velocities), nothing)
+Utils.getregion(fluxes::StarVolumeFluxFields, r) = StarVolumeFluxFields(nothing, map(u -> getregion(u, r), fluxes.velocities), nothing, nothing, nothing)
 Utils._getregion(fluxes::StarVolumeFluxFields, r) = getregion(fluxes, r)
 
 supports_volume_fluxes(free_surface) = false
@@ -273,12 +282,25 @@ function HFSM.materialize_volume_fluxes(grid::MultiRegionGrids, velocities, free
                                    "with extend_halos = false and timestepper = ForwardBackwardScheme()")))
 
     barotropic_velocities = (Field{Face, Center, Nothing}(grid), Field{Center, Face, Nothing}(grid))
-    return StarVolumeFluxFields(H, (XFaceField(grid), YFaceField(grid)), barotropic_velocities)
+    velocities = (XFaceField(grid), YFaceField(grid))
+    supports_exchange(grid) || return StarVolumeFluxFields(H, velocities, barotropic_velocities, nothing, nothing)
+
+    exchange = panel_exchange(grid, vector_locations)
+    solver = free_surface isa SplitExplicitFreeSurface ?
+        BarotropicSolver(grid, H.weights, panel_exchange(grid, center_location), exchange) : nothing
+
+    return StarVolumeFluxFields(H, velocities, barotropic_velocities, exchange, solver)
 end
 
+# Nothing in the model reads the normal velocities above the top or below the bottom, so those halos are not filled
 function HFSM.compute_volume_flux_velocities!(fluxes::StarVolumeFluxFields, velocities)
     ũ, ṽ = fluxes.velocities
-    compute_face_normal_velocities!(ũ, ṽ, velocities.u, velocities.v)
+    if isnothing(fluxes.exchange)
+        compute_face_normal_velocities!(ũ, ṽ, velocities.u, velocities.v)
+    else
+        apply_star!(ũ, ṽ, velocities.u, velocities.v)
+        exchange!(fluxes.exchange, (ũ, ṽ))
+    end
     return (u = ũ, v = ṽ, w = velocities.w)
 end
 
@@ -297,6 +319,21 @@ function HFSM.compute_barotropic_fluxes!(fluxes::StarVolumeFluxFields, U, V)
     Uᶠ, Vᶠ = fluxes.barotropic_velocities
     apply_star!(Uᶠ, Vᶠ, fluxes.operator, U, V, 1)
     return nothing
+end
+
+function HFSM.advance_barotropic_state!(fluxes::StarVolumeFluxFields, free_surface, model, timestepper, Δτᴮ, Δt, weights, transport_weights)
+    solver = fluxes.barotropic_solver
+    supported = !isnothing(solver) && supports_forcing(model.forcing.η) &&
+                free_surface.slow_forcing isa FrozenSlowForcing && !(timestepper isa SSPRungeKutta3TimeStepper)
+    supported || return false
+
+    state = (η = free_surface.displacement, U = free_surface.barotropic_velocities.U, V = free_surface.barotropic_velocities.V)
+    initial_state = timestepper isa MultiStageTimeStepper ? (; timestepper.Ψ⁻.η, timestepper.Ψ⁻.U, timestepper.Ψ⁻.V) : state
+    slow_forcing = (timestepper.Gⁿ.U, timestepper.Gⁿ.V)
+
+    solve_barotropic!(solver, state, free_surface.filtered_state, initial_state, slow_forcing,
+                      free_surface.gravitational_acceleration, Δτᴮ, weights, transport_weights)
+    return true
 end
 
 #####

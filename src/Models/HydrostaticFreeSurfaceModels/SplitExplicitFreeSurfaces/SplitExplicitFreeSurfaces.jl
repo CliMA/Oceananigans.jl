@@ -21,6 +21,7 @@ using Oceananigans.ImmersedBoundaries: IBG, column_depthTᶜᶠᵃ, column_depth
 using Oceananigans.Models: update_model_field_time_series!
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels,
                                                         AbstractFreeSurface,
+                                                        advance_barotropic_state!,
                                                         barotropic_flux_velocities,
                                                         compute_barotropic_fluxes!,
                                                         free_surface_displacement_field,

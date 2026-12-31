@@ -24,6 +24,8 @@ using Oceananigans.Grids: Grids, Center, Face
 using Oceananigans.Operators
 using Oceananigans.Utils: Utils, MultiRegionObject, getregion, launch!
 
+using ..BarotropicSolvers: center_location
+using ..PanelExchanges: array_position, exchange!, level_parameters, panel_arrays, panel_exchange, supports_exchange
 using ..MultiRegion: ConformalCubedSphereGrid, MultiRegionGrids, volume_flux_operator
 using ..StarVolumeFluxes: Point, StarVolumeFlux, apply_star!, arc, cartesian, cross³, dot³, flux_piece, norm³, set_line_mean_velocity!,
                           tangent_basis, tangent³, three_gauss_points, triangle_area, unit³, vector
@@ -88,7 +90,7 @@ Keyword arguments
   plain mean of four volume fluxes. A change close to the vertices creates a vorticity error that does not converge.
 - `planetary_vorticity`: a Coriolis object whose `f` is added to `ζ`; the model's `coriolis` must then be `nothing`.
 """
-struct VertexFrames{C, P, T, K, Q}
+struct VertexFrames{C, P, T, K, Q, X}
     planetary_vorticity :: C
     radius :: Int
     fade_radius :: Int
@@ -97,12 +99,13 @@ struct VertexFrames{C, P, T, K, Q}
     transport_weights :: T   # per panel, `(tu, tv)`, each 7 × N × N: from normal velocities to transports across center lines
     kinetic_energy :: K
     vorticity_flux :: Q      # `(; u, v)`: F ζ divided by the spacing between the cell centers
+    exchange :: X            # of the first halo point of `kinetic_energy`
 end
 
 function VertexFrames(; radius = 20, fade_radius = radius, transport_radius = Inf, planetary_vorticity = nothing)
     radius >= 4 || throw(ArgumentError("radius must be at least 4: nearer the vertices, native stencils do not exist"))
     fade_radius >= radius || throw(ArgumentError("fade_radius must be at least radius"))
-    return VertexFrames(planetary_vorticity, radius, fade_radius, Float64(transport_radius), nothing, nothing, nothing, nothing)
+    return VertexFrames(planetary_vorticity, radius, fade_radius, Float64(transport_radius), nothing, nothing, nothing, nothing, nothing)
 end
 
 Base.summary(s::VertexFrames) = string("VertexFrames(radius=", s.radius, ", fade_radius=", s.fade_radius,
@@ -133,7 +136,8 @@ function Advection.materialize_reconstruction_geometry(s::VertexFrames, scheme, 
     patch = VertexPatch(grid, s.radius, s.fade_radius, s.transport_radius, s.planetary_vorticity)
     vorticity_flux = (u = XFaceField(grid), v = YFaceField(grid))
     return VertexFrames(s.planetary_vorticity, s.radius, s.fade_radius, s.transport_radius, patch,
-                        build_transport_weights(grid, s.transport_radius), CenterField(grid), vorticity_flux)
+                        build_transport_weights(grid, s.transport_radius), CenterField(grid), vorticity_flux,
+                        supports_exchange(grid) ? panel_exchange(grid, center_location; rings = 1) : nothing)
 end
 
 # A model may first have split the scheme into regional copies
@@ -143,13 +147,13 @@ Advection.materialize_advection(s::MultiRegionObject{<:Tuple{Vararg{VectorInvari
 # The regional copy that tendency kernels read
 regional_frames(s::VertexFrames, r) =
     VertexFrames(nothing, s.radius, s.fade_radius, s.transport_radius, nothing, nothing,
-                 getregion(s.kinetic_energy, r), getregion(s.vorticity_flux, r))
+                 getregion(s.kinetic_energy, r), getregion(s.vorticity_flux, r), nothing)
 
 Utils.getregion(s::VertexFrames, r)  = isnothing(s.patch) ? s : regional_frames(s, r)
 Utils._getregion(s::VertexFrames, r) = isnothing(s.patch) ? s : regional_frames(s, r)
 
 Adapt.adapt_structure(to, s::VertexFrames) =
-    VertexFrames(nothing, s.radius, s.fade_radius, s.transport_radius, nothing, nothing, adapt(to, s.kinetic_energy), adapt(to, s.vorticity_flux))
+    VertexFrames(nothing, s.radius, s.fade_radius, s.transport_radius, nothing, nothing, adapt(to, s.kinetic_energy), adapt(to, s.vorticity_flux), nothing)
 
 # Fields and weights are built on the grid's architecture
 Architectures.on_architecture(to, s::VertexFrames) = s
@@ -227,15 +231,10 @@ end
     return value
 end
 
-# `field` values to buffer rows, and back
-@kernel function _gather!(buffer, field, points)
+# Values of the fields on the panels to buffer rows
+@kernel function _gather!(buffer, arrays, points, stride, levels_below)
     n, k = @index(Global, NTuple)
-    @inbounds buffer[points[3, n], k] = field[points[1, n], points[2, n], k]
-end
-
-@kernel function _scatter!(field, buffer, points)
-    n, k = @index(Global, NTuple)
-    @inbounds field[points[1, n], points[2, n], k] = buffer[points[3, n], k]
+    @inbounds buffer[n, k] = arrays[points[1, n]][points[2, n] + stride * (k + levels_below - 1)]
 end
 
 @kernel function _compute_patch_vorticity!(ζ, circulation, f, velocity)
@@ -243,21 +242,21 @@ end
     @inbounds ζ[q, k] = apply_row(circulation, q, velocity, k) + f[q]
 end
 
-@kernel function _compute_patch_vorticity_flux!(Q, transport, samples, correction, velocity, ζ)
+@kernel function _compute_patch_vorticity_flux!(Q, targets, stride, levels_below, transport, samples, correction, velocity, ζ)
     e, k = @index(Global, NTuple)
     F = apply_row(transport, e, velocity, k)
     z = ntuple(n -> apply_row(samples, 6 * (e - 1) + n, ζ, k), Val(6))
     ζᶠ = upwind_reconstruction(F >= 0, z...) + apply_row(correction, e, ζ, k)
-    @inbounds Q[e, k] = F * ζᶠ
+    @inbounds Q[targets[1, e]][targets[2, e] + stride * (k + levels_below - 1)] = F * ζᶠ
 end
 
-@kernel function _compute_patch_kinetic_energy!(K, samples, velocity)
+@kernel function _compute_patch_kinetic_energy!(K, targets, stride, levels_below, samples, velocity)
     c, k = @index(Global, NTuple)
     s = ntuple(n -> apply_row(samples, 12 * (c - 1) + n, velocity, k), Val(6))
     t = ntuple(n -> apply_row(samples, 12 * (c - 1) + 6 + n, velocity, k), Val(6))
     Kˢ = upwind_reconstruction(s[3] + s[4] >= 0, map(abs2, s)...)
     Kᵗ = upwind_reconstruction(t[3] + t[4] >= 0, map(abs2, t)...)
-    @inbounds K[c, k] = (Kˢ + Kᵗ) / 2
+    @inbounds K[targets[1, c]][targets[2, c] + stride * (k + levels_below - 1)] = (Kˢ + Kᵗ) / 2
 end
 
 @kernel function _apply_stencils!(result, stencils, q)
@@ -267,25 +266,12 @@ end
 
 grid_levels(grid) = size(getregion(grid, 1), 3)
 
-function gather!(buffer, field, points, grid)
-    for r in 1:6
-        n = size(points[r], 2)
-        n > 0 && launch!(architecture(grid), getregion(grid, r), (n, grid_levels(grid)), _gather!, buffer, getregion(field, r), points[r])
-    end
-    return nothing
-end
-
-function scatter!(field, buffer, points, grid)
-    for r in 1:6
-        n = size(points[r], 2)
-        n > 0 && launch!(architecture(grid), getregion(grid, r), (n, grid_levels(grid)), _scatter!, getregion(field, r), buffer, points[r])
-    end
-    return nothing
-end
-
+# All panels at once
 function gather_velocity!(patch, grid, u, v)
-    gather!(patch.velocity, u, patch.u_points, grid)
-    gather!(patch.velocity, v, patch.v_points, grid)
+    arrays = panel_arrays((u, v))
+    stride, levels, levels_below = level_parameters(grid, first(arrays))
+    launch!(architecture(grid), getregion(grid, 1), (size(patch.velocity, 1), levels), _gather!,
+            patch.velocity, arrays, patch.velocity_points, stride, levels_below)
     return nothing
 end
 
@@ -311,17 +297,15 @@ function Advection.update_reconstruction_geometry!(s::VertexFrames, velocities, 
     panel, Nz = getregion(grid, 1), grid_levels(grid)
     launch!(arch, panel, (size(patch.vorticity, 1), Nz), _compute_patch_vorticity!,
             patch.vorticity, patch.circulation, patch.planetary_vorticity, patch.velocity)
-    launch!(arch, panel, (size(patch.vorticity_flux, 1), Nz), _compute_patch_vorticity_flux!,
-            patch.vorticity_flux, patch.transport, patch.vorticity_samples, patch.vorticity_correction,
+    flux_arrays, energy_arrays = panel_arrays((Q.u, Q.v)), panel_arrays((K,))
+    stride, _, levels_below = level_parameters(grid, first(energy_arrays))
+    launch!(arch, panel, (size(patch.face_targets, 2), Nz), _compute_patch_vorticity_flux!,
+            flux_arrays, patch.face_targets, stride, levels_below, patch.transport, patch.vorticity_samples, patch.vorticity_correction,
             patch.velocity, patch.vorticity)
-    launch!(arch, panel, (size(patch.kinetic_energy, 1), Nz), _compute_patch_kinetic_energy!,
-            patch.kinetic_energy, patch.velocity_samples, patch.velocity)
+    launch!(arch, panel, (size(patch.kinetic_energy_targets, 2), Nz), _compute_patch_kinetic_energy!,
+            energy_arrays, patch.kinetic_energy_targets, stride, levels_below, patch.velocity_samples, patch.velocity)
 
-    scatter!(Q.u, patch.vorticity_flux, patch.u_targets, grid)
-    scatter!(Q.v, patch.vorticity_flux, patch.v_targets, grid)
-    scatter!(K, patch.kinetic_energy, patch.cell_targets, grid)
-
-    fill_halo_regions!(K)
+    isnothing(s.exchange) ? fill_halo_regions!(K) : exchange!(s.exchange, (K,))
     return nothing
 end
 

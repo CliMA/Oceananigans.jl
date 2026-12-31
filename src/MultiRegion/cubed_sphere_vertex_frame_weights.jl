@@ -445,7 +445,7 @@ end
 
 Adapt.adapt_structure(to, s::FixedStencils) = FixedStencils(adapt(to, s.columns), adapt(to, s.weights))
 
-struct VertexPatch{S, L, A, F}
+struct VertexPatch{S, L, T, A, F}
     circulation :: S             # line-mean velocities to relative vorticity
     transport :: S               # line-mean velocities to the transport across the center line over the grid's spacing
     vorticity_samples :: S       # six rows per face
@@ -456,19 +456,30 @@ struct VertexPatch{S, L, A, F}
     u_targets :: L               # ... and where the results go
     v_targets :: L
     cell_targets :: L
+    velocity_points :: T         # the same for all panels at once, one column per buffer row: `array_position`
+    face_targets :: T
+    kinetic_energy_targets :: T
     planetary_vorticity :: F
     velocity :: A                # buffers, (row, k)
     vorticity :: A
-    vorticity_flux :: A
-    kinetic_energy :: A
 end
 
-Base.summary(p::VertexPatch) = string("VertexPatch with ", size(p.vorticity_flux, 1), " faces and ",
-                                      size(p.kinetic_energy, 1), " cells")
+Base.summary(p::VertexPatch) = string("VertexPatch with ", size(p.transport.columns, 2), " faces and ",
+                                      size(p.velocity_samples.columns, 2) ÷ 12, " cells")
 Base.show(io::IO, p::VertexPatch) = print(io, summary(p))
 
 panel_points(arch, entries) =
     ntuple(p -> on_architecture(arch, reshape(Int32[x for (r, i, j, n) in entries if r == p for x in (i, j, n)], 3, :)), 6)
+
+# Column n of the table belongs to buffer row n
+function array_points(grid, number, entries)
+    table = zeros(Int32, 2, number)
+    for (field, list) in enumerate(entries), (p, i, j, n) in list
+        table[:, n] .= array_position(grid, i, j, p, field)
+    end
+    all(>(0), table) || error("a row near a vertex has no point on the panels")
+    return on_architecture(architecture(grid), table)
+end
 
 renumbering(rows...) = Dict(old => new for (new, old) in enumerate(sort!(unique(first(e) for list in rows for row in list for e in row))))
 
@@ -538,6 +549,8 @@ function VertexPatch(grid, radius, fade_radius, transport_radius, planetary_vort
     targets(d) = [(p, i, j, n) for (n, f) in enumerate(faces) for (p, i, j, e) in (m.face_owners[f],) if e == d]
     all(o -> o[2] <= N && o[3] <= N, m.face_owners[collect(keys(face_numbers))]) || error("a face near a vertex has no owner")
 
+    cell_points = [(m.cell_owners[c]..., n) for (n, c) in enumerate(cells)]
+
     stencils(rows, numbers) = FixedStencils(arch, FT, rows, numbers)
     buffer(n) = on_architecture(arch, zeros(FT, n, Nz))
 
@@ -546,9 +559,12 @@ function VertexPatch(grid, radius, fade_radius, transport_radius, planetary_vort
                        stencils(velocity_samples, face_numbers),
                        panel_points(arch, sort!(points(1))), panel_points(arch, sort!(points(2))),
                        panel_points(arch, targets(1)), panel_points(arch, targets(2)),
-                       panel_points(arch, [(m.cell_owners[c]..., n) for (n, c) in enumerate(cells)]),
+                       panel_points(arch, cell_points),
+                       array_points(grid, length(face_numbers), (points(1), points(2))),
+                       array_points(grid, length(faces), (targets(1), targets(2))),
+                       array_points(grid, length(cells), (cell_points,)),
                        on_architecture(arch, FT.(f_vertices)),
-                       buffer(length(face_numbers)), buffer(length(vertices)), buffer(length(faces)), buffer(length(cells)))
+                       buffer(length(face_numbers)), buffer(length(vertices)))
 end
 
 #####

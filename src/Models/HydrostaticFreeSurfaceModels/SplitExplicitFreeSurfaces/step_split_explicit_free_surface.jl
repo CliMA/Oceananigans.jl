@@ -536,6 +536,9 @@ function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExpl
     # Wait for setup step to finish.
     wait_free_surface_communication!(free_surface, model, architecture(free_surface_grid))
 
+    advance_barotropic_state!(model.volume_fluxes, free_surface, model, baroclinic_timestepper, Δτᴮ, Δt, weights, transport_weights) &&
+        return nothing
+
     # Reset the filtered fields and the barotropic timestepper to zero.
     @apply_regionally initialize_free_surface_state!(free_surface, baroclinic_timestepper, barotropic_timestepper)
 

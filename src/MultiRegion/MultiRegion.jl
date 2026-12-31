@@ -72,6 +72,8 @@ include("yin_yang_reductions.jl")
 include("multi_region_models.jl")
 include("yin_yang_conservation_fixers.jl")
 include("multi_region_output_writers.jl")
+include("cubed_sphere_panel_exchange.jl")
+include("cubed_sphere_barotropic_solver.jl")
 include("cubed_sphere_star_volume_flux.jl")
 using .StarVolumeFluxes: StarVolumeFlux, set_line_mean_velocity!, compute_face_normal_velocities!
 export StarVolumeFlux, set_line_mean_velocity!, compute_face_normal_velocities!

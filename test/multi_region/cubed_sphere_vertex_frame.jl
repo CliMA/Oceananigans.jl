@@ -99,9 +99,9 @@ cell_distance(i, j, N) = min(steps(i, N + 1), steps(i + 1, N + 1)) + min(steps(j
         linear_vorticity = [sum(patch.vorticity_correction.weights[l, e] * patch.vorticity[patch.vorticity_correction.columns[l, e], 1]
                                 for l in axes(patch.vorticity_correction.weights, 1)) +
                             sum(patch.vorticity_samples.weights[l, 6 * (e - 1) + n] * patch.vorticity[patch.vorticity_samples.columns[l, 6 * (e - 1) + n], 1]
-                                for l in axes(patch.vorticity_samples.weights, 1), n in 3:4) / 2 for e in axes(patch.vorticity_flux, 1)]
+                                for l in axes(patch.vorticity_samples.weights, 1), n in 3:4) / 2 for e in axes(patch.transport.columns, 2)]
         transport = [sum(patch.transport.weights[l, e] * patch.velocity[patch.transport.columns[l, e], 1]
-                         for l in axes(patch.transport.weights, 1)) for e in axes(patch.vorticity_flux, 1)]
+                         for l in axes(patch.transport.weights, 1)) for e in axes(patch.transport.columns, 2)]
         error = 0.0
         for r in 1:6, (targets, d) in ((patch.u_targets[r], 1), (patch.v_targets[r], 2)), n in axes(targets, 2)
             i, j, e = targets[:, n]
@@ -225,7 +225,7 @@ cell_distance(i, j, N) = min(steps(i, N + 1), steps(i + 1, N + 1)) + min(steps(j
 
         # Fitted faces use the same transport, computed on the mesh with the panels joined
         update!(scheme, U)
-        fitted = [sum(patch.transport.weights[l, e] * patch.velocity[patch.transport.columns[l, e], 1] for l in axes(patch.transport.weights, 1)) for e in axes(patch.vorticity_flux, 1)]
+        fitted = [sum(patch.transport.weights[l, e] * patch.velocity[patch.transport.columns[l, e], 1] for l in axes(patch.transport.weights, 1)) for e in axes(patch.transport.columns, 2)]
         error = 0.0
         for r in 1:6, (d, targets) in enumerate((patch.u_targets[r], patch.v_targets[r])), n in axes(targets, 2)
             i, j, e = targets[:, n]
