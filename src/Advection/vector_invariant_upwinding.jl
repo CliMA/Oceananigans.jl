@@ -9,6 +9,35 @@ struct OnlySelfUpwinding{A, U, V, U2, V2} <: AbstractUpwindingTreatment
     δv²_stencil     :: V2 # stencil used for assessing v²-y-difference smoothness
 end
 
+"""
+    KineticEnergyUpwinding()
+
+Upwinding treatment for the Vector Invariant formulation in which the whole kinetic energy is upwinded and the horizontal
+divergence is not. The kinetic energy has one value per cell,
+
+```math
+K = (u²ˣ + v²ʸ) / 2
+```
+
+where ``u²ˣ`` is the reconstruction of ``u²`` along ``x``, biased by the flow along ``x``, and ``v²ʸ`` that of ``v²`` along
+``y``, both with the `vorticity_scheme`, which must be upwind-biased. Because the momentum equations take differences of a
+single `K`, its gradient creates no vorticity. Vertical advection is ``w ∂_z u``, with `u` reconstructed by the
+`vertical_advection_scheme`. The `kinetic_energy_gradient_scheme` and `divergence_scheme` are not used.
+
+Example
+=======
+
+```jldoctest
+julia> using Oceananigans
+
+julia> using Oceananigans.Advection: KineticEnergyUpwinding
+
+julia> WENOVectorInvariant(vorticity_order=5, upwinding=KineticEnergyUpwinding()).upwinding
+KineticEnergyUpwinding()
+```
+"""
+struct KineticEnergyUpwinding <: AbstractUpwindingTreatment end
+
 struct CrossAndSelfUpwinding{A, D, U, V} <: AbstractUpwindingTreatment
     cross_scheme       :: A # advection scheme for cross-reconstructed terms in the kinetic energy gradient
     divergence_stencil :: D # stencil used for assessing divergence smoothness
@@ -79,6 +108,7 @@ CrossAndSelfUpwinding(; cross_scheme       = Centered(),
 
 Base.summary(a::OnlySelfUpwinding)     = "OnlySelfUpwinding"
 Base.summary(a::CrossAndSelfUpwinding) = "CrossAndSelfUpwinding"
+Base.summary(::KineticEnergyUpwinding) = "KineticEnergyUpwinding"
 
 Base.show(io::IO, a::OnlySelfUpwinding) =
     print(io, summary(a), " \n",
