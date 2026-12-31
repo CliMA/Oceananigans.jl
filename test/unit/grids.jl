@@ -11,7 +11,7 @@ using Oceananigans.OrthogonalSphericalShellGrids: RotatedLatitudeLongitudeGrid, 
 using Oceananigans.Operators: Δx, Δy, Δz, Δλ, Δφ, Ax, Ay, Az, volume
 using Oceananigans.Operators: Δxᶠᶜᵃ, Δxᶜᶠᵃ, Δxᶠᶠᵃ, Δxᶜᶜᵃ, Δyᶠᶜᵃ, Δyᶜᶠᵃ, Azᶠᶜᵃ, Azᶜᶠᵃ, Azᶠᶠᵃ, Azᶜᶜᵃ,
                              Δx⁻¹ᶠᶜᶜ, Az⁻¹ᶜᶜᶜ, rotation_angle, intrinsic_vector, extrinsic_vector
-using Oceananigans.Grids: LatitudeLongitudeRotation, RotatedLLG, ξnode, ηnode, λnodes, φnodes, constructor_arguments,
+using Oceananigans.Grids: LatitudeLongitudeRotation, RotatedLLG, node, ξnode, ηnode, λnodes, φnodes, constructor_arguments,
                           sine_latitude, cosine_latitude, cosine_longitude, pole_sine_latitude, pole_cosine_latitude
 using Oceananigans.Coriolis: fᶠᶠᵃ, fᶜᶜᵃ
 using Adapt: Adapt
@@ -1383,20 +1383,31 @@ end
                 @test all(cosine_longitude(r, i, ℓ) == cospi(λnode(i, cpu_grid, ℓ) / 180) for i in 1-H:Nx+H)
             end
 
+            # the shell grid rotates coordinates through Cartesian rotation matrices, so they agree to a few ulps
+            node_tolerance = 16 * eps(FT(180))
+            angle_tolerance = 32 * eps(FT)
+            close_nodes(a, b) = size(a) == size(b) && all(abs(x - y) ≤ node_tolerance for (x, y) in zip(a, b))
+
             for (ℓx, ℓy) in ((C, C), (F, C), (C, F), (F, F))
                 # metrics and the grid's own coordinates are those of the unrotated grid
                 @test all(λnode(i, cpu_grid, ℓx) == λnode(i, unrotated, ℓx) for (i, j) in points)
                 @test all(φnode(j, cpu_grid, ℓy) == φnode(j, unrotated, ℓy) for (i, j) in points)
 
                 # the nodes indexed by `i` and `j` are geographic, as on the shell grid, also where functions are evaluated
-                @test all(λnode(i, j, 1, cpu_grid, ℓx, ℓy, C) == λnode(i, j, 1, shell, ℓx, ℓy, C) for (i, j) in points)
-                @test all(φnode(i, j, 1, cpu_grid, ℓx, ℓy, C) == φnode(i, j, 1, shell, ℓx, ℓy, C) for (i, j) in points)
-                @test all(ξnode(i, j, 1, cpu_grid, ℓx, ℓy, C) == λnode(i, j, 1, shell, ℓx, ℓy, C) for (i, j) in points)
-                @test all(ηnode(i, j, 1, cpu_grid, ℓx, ℓy, C) == φnode(i, j, 1, shell, ℓx, ℓy, C) for (i, j) in points)
-                @test parent(λnodes(cpu_grid, ℓx, ℓy)) == λnodes(shell, ℓx, ℓy)
-                @test parent(φnodes(cpu_grid, ℓx, ℓy)) == φnodes(shell, ℓx, ℓy)
+                λ_shell = [λnode(i, j, 1, shell, ℓx, ℓy, C) for (i, j) in points]
+                φ_shell = [φnode(i, j, 1, shell, ℓx, ℓy, C) for (i, j) in points]
+                @test close_nodes([λnode(i, j, 1, cpu_grid, ℓx, ℓy, C) for (i, j) in points], λ_shell)
+                @test close_nodes([φnode(i, j, 1, cpu_grid, ℓx, ℓy, C) for (i, j) in points], φ_shell)
+                @test close_nodes([ξnode(i, j, 1, cpu_grid, ℓx, ℓy, C) for (i, j) in points], λ_shell)
+                @test close_nodes([ηnode(i, j, 1, cpu_grid, ℓx, ℓy, C) for (i, j) in points], φ_shell)
+                @test [node(i, j, 1, cpu_grid, ℓx, ℓy, C) for (i, j) in points] ==
+                      [(λnode(i, j, 1, cpu_grid, ℓx, ℓy, C), φnode(i, j, 1, cpu_grid, ℓx, ℓy, C), znode(1, cpu_grid, C)) for (i, j) in points]
+                @test close_nodes(λnodes(cpu_grid, ℓx, ℓy), λnodes(shell, ℓx, ℓy))
+                @test close_nodes(φnodes(cpu_grid, ℓx, ℓy), φnodes(shell, ℓx, ℓy))
 
-                @test all(rotation_angle(i, j, cpu_grid, ℓx, ℓy) == rotation_angle(i, j, shell, ℓx, ℓy) for (i, j) in points)
+                # the basis angle is undefined at the poles of the grid's own frame
+                off_pole = [(i, j) for (i, j) in points if abs(φnode(j, cpu_grid, ℓy)) < 90]
+                @test all(abs(rotation_angle(i, j, cpu_grid, ℓx, ℓy) - rotation_angle(i, j, shell, ℓx, ℓy)) ≤ angle_tolerance for (i, j) in off_pole)
             end
 
             interior_points = [(i, j) for i in 1:Nx, j in 1:Ny]
@@ -1410,8 +1421,9 @@ end
 
             # velocities convert between the grid's and the geographic basis as on the shell grid
             u, v = FT(0.3), FT(-0.2)
-            @test all(intrinsic_vector(i, j, 1, cpu_grid, u, v) == intrinsic_vector(i, j, 1, shell, u, v) for (i, j) in interior_points)
-            @test all(extrinsic_vector(i, j, 1, cpu_grid, u, v) == extrinsic_vector(i, j, 1, shell, u, v) for (i, j) in interior_points)
+            vector_tolerance = 32 * eps(u)
+            @test all(maximum(abs, intrinsic_vector(i, j, 1, cpu_grid, u, v) .- intrinsic_vector(i, j, 1, shell, u, v)) ≤ vector_tolerance for (i, j) in interior_points)
+            @test all(maximum(abs, extrinsic_vector(i, j, 1, cpu_grid, u, v) .- extrinsic_vector(i, j, 1, shell, u, v)) ≤ vector_tolerance for (i, j) in interior_points)
 
             # the Coriolis parameter is that of the geographic latitude, from a closed form of its sine
             coriolis = HydrostaticSphericalCoriolis(FT)

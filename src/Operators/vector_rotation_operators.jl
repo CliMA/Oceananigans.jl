@@ -1,4 +1,4 @@
-using Oceananigans.Grids: λnode, φnode, rotated_basis_angle
+using Oceananigans.Grids: geographic_node, λnode, φnode, rotated_basis_angle
 
 # Grids whose intrinsic directions are rotated from the geographic ones
 const RotatedSphericalGrid = Union{OrthogonalSphericalShellGrid, RotatedLLG}
@@ -150,8 +150,7 @@ end
 
 # The closed-form angle between the intrinsic and geographic bases at the node `(i, j)` at `(ℓx, ℓy)`
 @inline function rotation_angle(i, j, grid::RotatedLLG, ℓx, ℓy)
-    λ = λnode(i, j, grid, ℓx, ℓy)
-    φ = φnode(i, j, grid, ℓx, ℓy)
+    λ, φ = geographic_node(i, j, grid, ℓx, ℓy)
     λ₀, φ₀ = grid.rotation.north_pole
     return rotated_basis_angle(λ, φ, λ₀, φ₀)
 end

@@ -877,9 +877,20 @@ end
 # The one-dimensional `λnode(i, grid, ℓx)` and `φnode(j, grid, ℓy)` give the grid's own longitude and latitude, from which
 # its metrics are computed. The nodes indexed by `i` and `j` together, which functions of position receive, are geographic.
 
+# The grid's own Cartesian position, rotated about the y-axis by 90° - φ₀, has longitude λ - λ₀ and latitude φ
 @inline function geographic_node(i, j, grid::RotatedLLG, ℓx, ℓy)
-    λ₀, φ₀ = grid.rotation.north_pole
-    return rotate_coordinates(λnode(i, grid, ℓx), φnode(j, grid, ℓy), λ₀, φ₀)
+    r = grid.rotation
+    sinφ₀, cosφ₀ = pole_sine_latitude(r), pole_cosine_latitude(r)
+    sinφ′, cosφ′ = sine_latitude(r, j, ℓy), cosine_latitude(r, j, ℓy)
+    cosλ′ = cosine_longitude(r, i, ℓx)
+    sinλ′ = sind(λnode(i, grid, ℓx))
+    x = sinφ₀ * cosφ′ * cosλ′ + cosφ₀ * sinφ′
+    y = cosφ′ * sinλ′
+    z = sinφ₀ * sinφ′ - cosφ₀ * cosφ′ * cosλ′
+    λ = atand(y, x) + first(r.north_pole)
+    λ = ifelse(λ > 180, λ - 360, ifelse(λ ≤ -180, λ + 360, λ))
+    φ = atand(z, sqrt(x^2 + y^2))
+    return λ, φ
 end
 
 # The sine of the geographic latitude, sin φ₀ sin φ′ - cos φ₀ cos φ′ cos λ′ with the grid's own longitude λ′ and latitude φ′
@@ -895,13 +906,17 @@ end
 @inline ξnode(i, j, k, grid::RotatedLLG, ℓx, ℓy, ℓz) = λnode(i, j, grid, ℓx, ℓy)
 @inline ηnode(i, j, k, grid::RotatedLLG, ℓx, ℓy, ℓz) = φnode(i, j, grid, ℓx, ℓy)
 
+const HorizontalLocation = Union{Center, Face}
+@inline _node(i, j, k, grid::RotatedLLG, ℓx::HorizontalLocation, ℓy::HorizontalLocation, ℓz) =
+    (geographic_node(i, j, grid, ℓx, ℓy)..., znode(i, j, k, grid, ℓx, ℓy, ℓz))
+@inline _node(i, j, k, grid::RotatedLLG, ℓx::HorizontalLocation, ℓy::HorizontalLocation, ℓz::Nothing) =
+    geographic_node(i, j, grid, ℓx, ℓy)
+
 # The geographic longitudes and latitudes of the nodes at `(ℓx, ℓy)`, with the axes of the grid's own nodes
 function geographic_nodes(grid::RotatedLLG, ℓx, ℓy, with_halos)
-    λ′ = on_architecture(CPU(), λnodes(grid, ℓx; with_halos))
-    φ′ = on_architecture(CPU(), φnodes(grid, ℓy; with_halos))
-    λ₀, φ₀ = grid.rotation.north_pole
-    nodes = [rotate_coordinates(λ′[i], φ′[j], λ₀, φ₀) for i in eachindex(λ′), j in eachindex(φ′)]
-    node_axes = (axes(λ′, 1), axes(φ′, 1))
+    cpu_grid = on_architecture(CPU(), grid)
+    node_axes = map(UnitRange, (axes(λnodes(cpu_grid, ℓx; with_halos), 1), axes(φnodes(cpu_grid, ℓy; with_halos), 1)))
+    nodes = [geographic_node(i, j, cpu_grid, ℓx, ℓy) for i in node_axes[1], j in node_axes[2]]
     λ = OffsetArrays.OffsetArray(first.(nodes), node_axes...)
     φ = OffsetArrays.OffsetArray(last.(nodes), node_axes...)
     return on_architecture(architecture(grid), λ), on_architecture(architecture(grid), φ)
