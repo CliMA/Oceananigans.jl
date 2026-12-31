@@ -635,13 +635,14 @@ struct ColumnwiseTridiagonalUpperDiagonal end
 end
 
 @inline function columnwise_tridiagonal_diagonal(i, j, k, grid)
-    x_flat = topology(grid, 1) === Flat
-    y_flat = topology(grid, 2) === Flat
+    # There is no flux along a direction with a single cell
+    no_x_flux = grid.Nx == 1
+    no_y_flux = grid.Ny == 1
 
-    ax⁻ = ifelse(x_flat | inactive_cell(i-1, j, k, grid), zero(grid), Ax⁻(i, j, k, grid))
-    ax⁺ = ifelse(x_flat | inactive_cell(i+1, j, k, grid), zero(grid), Ax⁺(i, j, k, grid))
-    ay⁻ = ifelse(y_flat | inactive_cell(i, j-1, k, grid), zero(grid), Ay⁻(i, j, k, grid))
-    ay⁺ = ifelse(y_flat | inactive_cell(i, j+1, k, grid), zero(grid), Ay⁺(i, j, k, grid))
+    ax⁻ = ifelse(no_x_flux | inactive_cell(i-1, j, k, grid), zero(grid), Ax⁻(i, j, k, grid))
+    ax⁺ = ifelse(no_x_flux | inactive_cell(i+1, j, k, grid), zero(grid), Ax⁺(i, j, k, grid))
+    ay⁻ = ifelse(no_y_flux | inactive_cell(i, j-1, k, grid), zero(grid), Ay⁻(i, j, k, grid))
+    ay⁺ = ifelse(no_y_flux | inactive_cell(i, j+1, k, grid), zero(grid), Ay⁺(i, j, k, grid))
     az⁻ = ifelse(inactive_cell(i, j, k-1, grid), zero(grid), Az⁻(i, j, k, grid))
     az⁺ = ifelse(inactive_cell(i, j, k+1, grid), zero(grid), Az⁺(i, j, k, grid))
     Σa = ax⁻ + ax⁺ + ay⁻ + ay⁺ + az⁻ + az⁺

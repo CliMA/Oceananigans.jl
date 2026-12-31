@@ -460,8 +460,10 @@ end
             z = [-1 + (k / 8)^1.3 for k in 0:8]
             three_dimensional_grid = RectilinearGrid(arch; size=(8, 8, 8), x=(0, 1), y=(0, 1), z, topology=(Periodic, Bounded, Bounded))
             two_dimensional_grid = RectilinearGrid(arch; size=(8, 8), x=(0, 1), z, topology=(Bounded, Flat, Bounded))
+            single_periodic_cell_grid = RectilinearGrid(arch; size=(8, 1, 8), halo=(1, 1, 1), x=(0, 1), y=(0, 0.01), z, topology=(Bounded, Periodic, Bounded))
             test_columnwise_tridiagonal_preconditioner(ImmersedBoundaryGrid(three_dimensional_grid, PartialCellBottom((x, y) -> -0.7 + 0.2 * sin(2π * x) * y)))
             test_columnwise_tridiagonal_preconditioner(ImmersedBoundaryGrid(two_dimensional_grid, GridFittedBottom(x -> -0.7 + 0.2 * x)))
+            test_columnwise_tridiagonal_preconditioner(single_periodic_cell_grid)
         end
 
         @testset "Conjugate gradient solver with a PartialCellBottom [$(typeof(arch))]" begin
