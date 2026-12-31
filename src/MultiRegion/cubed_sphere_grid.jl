@@ -321,7 +321,8 @@ function BoundaryConditions.fill_halo_regions!(grid::ConformalCubedSphereGridOfS
         end
 
         if TX == TwoSided{Connected, Connected}
-            fill_halo_regions!((field₁, field₂); signed = false)
+            # Two metrics that trade places across rotated panel edges, so they are filled as an unsigned pair
+            fill_halo_regions!(field₁, field₂; signed = false)
         end
 
         for region in 1:number_of_regions(grid)
