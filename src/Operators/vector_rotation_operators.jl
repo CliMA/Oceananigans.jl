@@ -151,6 +151,6 @@ end
 # The closed-form angle between the intrinsic and geographic bases at the node `(i, j)` at `(ℓx, ℓy)`
 @inline function rotation_angle(i, j, grid::RotatedLLG, ℓx, ℓy)
     λ, φ = geographic_node(i, j, grid, ℓx, ℓy)
-    λ₀, φ₀ = grid.rotation.north_pole
+    λ₀, φ₀ = grid.orientation.north_pole
     return rotated_basis_angle(λ, φ, λ₀, φ₀)
 end

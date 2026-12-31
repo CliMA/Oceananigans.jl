@@ -51,8 +51,8 @@ struct LatitudeLongitudeGrid{FT, TX, TY, TZ, Z, DXF, DXC, XF, XC, DYF, DYC, YF, 
     # so both stay on the host when the latitudes are traced
     south_pole :: SP
     north_pole :: NP
-    # `nothing`, or a `GridRotation` when the grid's longitude and latitude are rotated from the geographic ones
-    rotation :: R
+    # `nothing` when the grid's poles are the geographic poles, or a `GridRotation` that orients the grid on the sphere
+    orientation :: R
 end
 
 LatitudeLongitudeGrid{TX, TY, TZ}(arch, Nλ, Nφ, Nz, Hλ, Hφ, Hz, args...) where {TX, TY, TZ} =
@@ -78,7 +78,7 @@ function LatitudeLongitudeGrid{TX, TY, TZ, SZ}(architecture::Arch,
                                                radius :: FT,
                                                south_pole :: SP = find_south_pole(TY, φᵃᶠᵃ),
                                                north_pole :: NP = find_north_pole(TY, Nφ, φᵃᶠᵃ),
-                                               rotation :: R = nothing) where {SZ, Arch, FT, TX, TY, TZ, Z,
+                                               orientation :: R = nothing) where {SZ, Arch, FT, TX, TY, TZ, Z,
                                                                     DXF, DXC, XF, XC,
                                                                     DYF, DYC, YF, YC,
                                                                     DXFC, DXCF,
@@ -100,7 +100,7 @@ function LatitudeLongitudeGrid{TX, TY, TZ, SZ}(architecture::Arch,
                                                           Δx⁻¹ᶜᶜᵃ, Δx⁻¹ᶠᶜᵃ, Δx⁻¹ᶜᶠᵃ, Δx⁻¹ᶠᶠᵃ,
                                                           Δy⁻¹ᶠᶜᵃ, Δy⁻¹ᶜᶠᵃ,
                                                           Az⁻¹ᶜᶜᵃ, Az⁻¹ᶠᶜᵃ, Az⁻¹ᶜᶠᵃ, Az⁻¹ᶠᶠᵃ, radius,
-                                                          south_pole, north_pole, rotation)
+                                                          south_pole, north_pole, orientation)
 end
 
 function LatitudeLongitudeGrid{TX, TY, TZ, SZ}(architecture, Nλ, Nφ, Nz, Hλ, Hφ, Hz, Lλ, Lφ, Lz,
@@ -110,18 +110,18 @@ function LatitudeLongitudeGrid{TX, TY, TZ, SZ}(architecture, Nλ, Nφ, Nz, Hλ, 
                                                Azᶜᶜᵃ, Azᶠᶜᵃ, Azᶜᶠᵃ, Azᶠᶠᵃ, radius,
                                                south_pole = find_south_pole(TY, φᵃᶠᵃ),
                                                north_pole = find_north_pole(TY, Nφ, φᵃᶠᵃ),
-                                               rotation = nothing) where {TX, TY, TZ, SZ}
+                                               orientation = nothing) where {TX, TY, TZ, SZ}
 
     metrics = (Δxᶜᶜᵃ, Δxᶠᶜᵃ, Δxᶜᶠᵃ, Δxᶠᶠᵃ, Δyᶠᶜᵃ, Δyᶜᶠᵃ, Azᶜᶜᵃ, Azᶠᶜᵃ, Azᶜᶠᵃ, Azᶠᶠᵃ)
 
     # metrics computed on the fly are `nothing`, and so are their reciprocals
     reciprocal_metrics = map(m -> isnothing(m) ? nothing : on_architecture(architecture, reciprocal_metric(on_architecture(CPU(), m))), metrics)
-    rotation = grid_rotation(typeof(radius), rotation)
+    orientation = grid_orientation(typeof(radius), orientation)
 
     return LatitudeLongitudeGrid{TX, TY, TZ, SZ}(architecture, Nλ, Nφ, Nz, Hλ, Hφ, Hz, Lλ, Lφ, Lz,
                                                  Δλᶠᵃᵃ, Δλᶜᵃᵃ, λᶠᵃᵃ, λᶜᵃᵃ,
                                                  Δφᵃᶠᵃ, Δφᵃᶜᵃ, φᵃᶠᵃ, φᵃᶜᵃ, z,
-                                                 metrics..., reciprocal_metrics..., radius, south_pole, north_pole, rotation)
+                                                 metrics..., reciprocal_metrics..., radius, south_pole, north_pole, orientation)
 end
 
 """
@@ -271,7 +271,7 @@ function LatitudeLongitudeGrid(architecture::AbstractArchitecture = CPU(),
         validate_lat_lon_grid_args(topology, size, halo, FT, latitude, longitude, z, precompute_metrics)
 
     validate_rotation(rotation)
-    rotation = grid_rotation(FT, rotation)
+    rotation = grid_orientation(FT, rotation)
 
     Nλ, Nφ, Nz = size
     Hλ, Hφ, Hz = halo
@@ -340,7 +340,7 @@ function with_precomputed_metrics(grid)
                                              grid.z,
                                              Δxᶜᶜᵃ, Δxᶠᶜᵃ, Δxᶜᶠᵃ, Δxᶠᶠᵃ, Δyᶠᶜᵃ, Δyᶜᶠᵃ,
                                              Azᶜᶜᵃ, Azᶠᶜᵃ, Azᶜᶠᵃ, Azᶠᶠᵃ, grid.radius,
-                                             grid.south_pole, grid.north_pole, grid.rotation)
+                                             grid.south_pole, grid.north_pole, grid.orientation)
 end
 
 validate_rotation(::Nothing) = nothing
@@ -423,7 +423,7 @@ function Base.show(io::IO, grid::LatitudeLongitudeGrid, withsummary=true)
         print(io, summary(grid), "\n")
     end
 
-    return print(io, rotation_summary(grid.rotation),
+    return print(io, rotation_summary(grid.orientation),
                      "├── ", x_summary, "\n",
                      "├── ", y_summary, "\n",
                      "└── ", z_summary)
@@ -460,7 +460,7 @@ function constructor_arguments(grid::LatitudeLongitudeGrid)
                   :radius => grid.radius,
                   :precompute_metrics => metrics_precomputed(grid))
 
-    isnothing(grid.rotation) || (kwargs[:rotation] = LatitudeLongitudeRotation(grid.rotation.north_pole))
+    isnothing(grid.orientation) || (kwargs[:rotation] = LatitudeLongitudeRotation(grid.orientation.north_pole))
 
     return args, kwargs
 end
@@ -513,7 +513,7 @@ function slice(grid::LatitudeLongitudeGrid, i, j, k;
                                :precompute_metrics => metrics_precomputed(grid),
                                :longitude => longitude′, :latitude => latitude′, :z => z′)
 
-    isnothing(grid.rotation) || (kwargs[:rotation] = LatitudeLongitudeRotation(grid.rotation.north_pole))
+    isnothing(grid.orientation) || (kwargs[:rotation] = LatitudeLongitudeRotation(grid.orientation.north_pole))
 
     return LatitudeLongitudeGrid(arch, FT; kwargs...)
 end
@@ -568,7 +568,7 @@ function Adapt.adapt_structure(to, grid::LatitudeLongitudeGrid)
                                                       Adapt.adapt(to, grid.radius),
                                                       grid.south_pole,
                                                       grid.north_pole,
-                                                      grid.rotation)
+                                                      grid.orientation)
 end
 
 #####
@@ -880,7 +880,7 @@ end
 
 # The grid's own Cartesian position, rotated about the y-axis by 90° - φ₀, has longitude λ - λ₀ and latitude φ
 @inline function geographic_node(i, j, grid::RotatedLLG, ℓx, ℓy)
-    r = grid.rotation
+    r = grid.orientation
     sinφ₀, cosφ₀ = r.sinφ₀, r.cosφ₀
     sinφ′, cosφ′ = sincospi(φnode(j, grid, ℓy) / 180)
     sinλ′, cosλ′ = sincospi(λnode(i, grid, ℓx) / 180)
@@ -894,7 +894,7 @@ end
 end
 
 @inline geographic_sine_latitude(i, j, grid::RotatedLLG, ℓx, ℓy) =
-    geographic_sine_latitude(grid.rotation, λnode(i, grid, ℓx), φnode(j, grid, ℓy))
+    geographic_sine_latitude(grid.orientation, λnode(i, grid, ℓx), φnode(j, grid, ℓy))
 
 @inline λnode(i, j, grid::RotatedLLG, ℓx, ℓy) = first(geographic_node(i, j, grid, ℓx, ℓy))
 @inline φnode(i, j, grid::RotatedLLG, ℓx, ℓy) = last(geographic_node(i, j, grid, ℓx, ℓy))

@@ -23,9 +23,9 @@ function GridRotation(FT, rotation::LatitudeLongitudeRotation)
     return GridRotation((λ₀, φ₀), sinφ₀, cosφ₀)
 end
 
-grid_rotation(FT, ::Nothing) = nothing
-grid_rotation(FT, rotation::GridRotation) = GridRotation(FT, LatitudeLongitudeRotation(rotation.north_pole))
-grid_rotation(FT, rotation::LatitudeLongitudeRotation) = GridRotation(FT, rotation)
+grid_orientation(FT, ::Nothing) = nothing
+grid_orientation(FT, rotation::GridRotation) = GridRotation(FT, LatitudeLongitudeRotation(rotation.north_pole))
+grid_orientation(FT, rotation::LatitudeLongitudeRotation) = GridRotation(FT, rotation)
 
 # The sine of the geographic latitude of the point at the grid's own longitude λ′ and latitude φ′ (degrees),
 # sin φ = sin φ₀ sin φ′ - cos φ₀ cos φ′ cos λ′
