@@ -1358,13 +1358,13 @@ end
             grid = LatitudeLongitudeGrid(arch, FT; rotation, kw...)
             @test grid isa RotatedLLG
             @test LatitudeLongitudeGrid(arch, FT; rotation, precompute_metrics = false, kw...) isa RotatedLLG
-            @test grid.rotation.north_pole == north_pole
+            @test grid.orientation.north_pole == north_pole
             @test constructor_arguments(grid)[2][:rotation].north_pole == north_pole
             @test contains(sprint(show, grid), "rotated: north pole at (λ, φ) = (70.0, 55.0)")
-            @test with_halo((4, 4, 4), grid).rotation.north_pole == north_pole
-            @test on_architecture(CPU(), grid).rotation.north_pole == north_pole
-            @test Adapt.adapt(Array, grid).rotation === grid.rotation
-            @test isbits(grid.rotation)
+            @test with_halo((4, 4, 4), grid).orientation.north_pole == north_pole
+            @test on_architecture(CPU(), grid).orientation.north_pole == north_pole
+            @test Adapt.adapt(Array, grid).orientation === grid.orientation
+            @test isbits(grid.orientation)
             @test_throws ArgumentError LatitudeLongitudeGrid(arch, FT; rotation = LatitudeLongitudeRotation((0, 91)), kw...)
 
             cpu_grid = on_architecture(CPU(), grid)
@@ -1374,7 +1374,7 @@ end
             C, F = Center(), Face()
 
             # the rotation holds the sine and cosine of the pole's latitude
-            @test (cpu_grid.rotation.sinφ₀, cpu_grid.rotation.cosφ₀) == sincospi(FT(55) / 180)
+            @test (cpu_grid.orientation.sinφ₀, cpu_grid.orientation.cosφ₀) == sincospi(FT(55) / 180)
 
             for (ℓx, ℓy) in ((C, C), (F, C), (C, F), (F, F))
                 # metrics and the grid's own coordinates are those of the unrotated grid

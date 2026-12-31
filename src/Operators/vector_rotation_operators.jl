@@ -152,6 +152,6 @@ end
 @inline function rotation_angle(i, j, grid::RotatedLLG, ℓx, ℓy)
     λ = λnode(i, j, grid, ℓx, ℓy)
     φ = φnode(i, j, grid, ℓx, ℓy)
-    λ₀, φ₀ = grid.rotation.north_pole
+    λ₀, φ₀ = grid.orientation.north_pole
     return rotated_basis_angle(λ, φ, λ₀, φ₀)
 end
