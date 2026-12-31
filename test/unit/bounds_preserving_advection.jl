@@ -5,6 +5,7 @@ using Oceananigans.Advection: div_Uc, materialize_advection, update_advection!, 
                               UnresolvedMinimumWeight, upwind_face_value_z
 using Oceananigans.TimeSteppers: AdaptiveVerticallyImplicitDiscretization
 using Oceananigans.Operators: Vᶜᶜᶜ
+using Oceananigans.Models.HydrostaticFreeSurfaceModels: PrescribedVelocityFields
 using Random
 
 function periodic_advection_setup(order, bounds, N)
@@ -365,6 +366,30 @@ end
             computed = upwind_face_value_z(i, j, k, grid, scheme, nothing, θ, w̃, c)
             @test stored ≈ computed atol=10eps()
         end
+    end
+
+    @testset "Order adaptation keeps one bounds-preserving scheme" begin
+        bounds = BoundsPreservation(0, 1; flux_limiter=true)
+
+        # A single Bounded cell needs no reduction: the stencil continues past the boundary by extrapolation
+        grid = RectilinearGrid(CPU(), size=(64, 1), x=(0, 1), z=(0, 1), halo=(7, 3), topology=(Periodic, Flat, Bounded))
+        model = HydrostaticFreeSurfaceModel(grid; velocities=PrescribedVelocityFields(u=1), tracers=:c, buoyancy=nothing,
+                                            tracer_advection=WENO(order=5; bounds), timestepper=:SSPRungeKutta3)
+        @test model.advection.c isa WENO{3}
+        @test model.advection.c.bounds.flux_limiter isa FluxLimiter
+
+        set!(model, c=(x, z) -> 0.6 < x < 0.9 ? 1.0 : 0.0)
+        for _ in 1:64
+            time_step!(model, 0.8 / 64)
+        end
+        @test minimum(interior(model.tracers.c)) ≥ 0
+        @test maximum(interior(model.tracers.c)) ≤ 1
+
+        # A short periodic direction lowers the order of the whole scheme and keeps its bounds
+        grid = RectilinearGrid(CPU(), size=(16, 2, 4), extent=(1, 1, 1), halo=(4, 2, 4))
+        scheme = Oceananigans.Advection.adapt_advection_order(WENO(order=7; bounds), grid)
+        @test scheme isa WENO{2}
+        @test scheme.bounds.flux_limiter isa FluxLimiter
     end
 
     @testset "Halo covers the limiter's extended range" begin

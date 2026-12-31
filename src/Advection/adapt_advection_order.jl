@@ -93,3 +93,30 @@ function adapt_advection_order(advection::WENO{B}, N::Int, grid::AbstractGrid) w
         return WENO(eltype(grid); order=2N-1)
     end
 end
+
+#####
+##### Bounds-preserving WENO
+#####
+
+# A bounds-preserving WENO limits the three directions together, with one rescaling factor and one flux limiter
+# per cell, so it is never split into a `FluxFormAdvection`. Where the boundaries are Closed or Open the stencil
+# continues past them by extrapolation and needs no reduction. Elsewhere (periodic, connected or folded) the halo
+# is filled from the interior, and a direction shorter than the stencil lowers the order of the whole scheme.
+@inline extrapolated_side(side) = false
+@inline extrapolated_side(::Type{Closed}) = true
+@inline extrapolated_side(::Type{Open}) = true
+
+stencil_wraps(topology) = true
+stencil_wraps(::Type{Flat}) = false
+stencil_wraps(::Type{TwoSided{L, R}}) where {L, R} = !(extrapolated_side(L) & extrapolated_side(R))
+
+function adapt_advection_order(advection::BoundsPreservingWENO{B, FT, WCT}, grid::AbstractGrid) where {B, FT, WCT}
+    N = minimum((size(grid, d) for d in 1:3 if stencil_wraps(topology(grid, d))); init=B)
+    N >= B && return advection
+
+    order = max(2N - 1, 3)
+    @info "Using bounds-preserving WENO of order $order in every direction because a periodic or connected direction has only $N cells"
+    return WENO(FT; order, bounds=advection.bounds, weight_computation=WCT,
+                boundary_extrapolation=advection.boundary_extrapolation,
+                time_discretization=advection.time_discretization)
+end
