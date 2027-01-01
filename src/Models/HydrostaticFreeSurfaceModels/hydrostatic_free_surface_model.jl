@@ -210,8 +210,6 @@ function HydrostaticFreeSurfaceModel(grid;
 
     validate_buoyancy(buoyancy, tracernames(tracers))
 
-    !isnothing(particles) && arch isa Distributed && error("LagrangianParticles are not supported on Distributed architectures.")
-
     # Tracer and timestepper names become type parameters from here on, so that the
     # containers built from them can be inferred. `invokelatest` keeps the compiler from
     # inferring `materialize_hydrostatic_free_surface_model` with the names unknown as well.
@@ -330,7 +328,7 @@ function build_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, timeste
     timestepper = TimeStepper(timestepper, grid, prognostic_fields; implicit_solver, Gⁿ, G⁻, cached_state...)
     validate_timestepper_free_surface(timestepper, free_surface)
     validate_timestepper_closure(timestepper, closure)
-    particles = materialize_lagrangian_particles(particles, timestepper)
+    particles = materialize_lagrangian_particles(particles, timestepper, grid)
     materialize_clock!(clock, timestepper)
 
     # Materialize forcing for model tracer and velocity fields.

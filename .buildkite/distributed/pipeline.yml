@@ -16,6 +16,7 @@ definitions:
   test_groups: &test_groups
     - "🐉 distributed"
     - "🦾 distributed_solvers"
+    - "🫧 distributed_lagrangian_particles"
     - "🤿 distributed_hydrostatic_regression"
     - "🤺 distributed_hydrostatic_model"
     - "🦍 distributed_nonhydrostatic_regression"
@@ -115,6 +116,7 @@ steps:
         group:
           - "🐉 distributed"
           - "🦾 distributed_solvers"
+          - "🫧 distributed_lagrangian_particles"
           - "🤿 distributed_hydrostatic_regression"
           - "🤺 distributed_hydrostatic_model"
           - "🦍 distributed_nonhydrostatic_regression"
