@@ -282,25 +282,22 @@ function schedule_aligned_time_step(schedule::SpecifiedTimes, clock, Δt)
     return min(Δt, δt)
 end
 
-function specified_times_str(st)
-    str_elems = ["$(prettytime(t)), " for t in st.times]
-    str = string("[", str_elems...)
-
-    # Remove final separator ", "
-    str = str[1:end-2]
-
-    # Add closing bracket
-    return string(str, "]")
-end
+specified_times_str(st) = string("[", join(map(prettytime, st.times), ", "), "]")
 
 Base.copy(st::SpecifiedTimes) = SpecifiedTimes(copy(st.times), st.previous_actuation)
 
 function Oceananigans.prognostic_state(schedule::SpecifiedTimes)
-    return (; previous_actuation = schedule.previous_actuation)
+    return (; previous_actuation = schedule.previous_actuation, times = schedule.times)
 end
 
 function Oceananigans.restore_prognostic_state!(restored::SpecifiedTimes, from)
     restored.previous_actuation = from.previous_actuation
+
+    if hasproperty(from, :times) && from.previous_actuation > 0
+        last_actuation_time = from.times[from.previous_actuation]
+        restored.previous_actuation = count(≤(last_actuation_time), restored.times)
+    end
+
     return restored
 end
 

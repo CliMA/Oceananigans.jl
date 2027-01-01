@@ -152,15 +152,10 @@ function materialize_parameterized_output_type(expression)
     base_type = materialize_serialized_output(first(expression.args))
     parameters = map(materialize_serialized_output, expression.args[2:end])
 
-    if base_type === Tuple
-        return Tuple{parameters...}
-    elseif base_type === ColumnEnsembleSize
-        return ColumnEnsembleSize{parameters...}
-    elseif base_type === TwoSided
-        return TwoSided{parameters...}
-    end
+    base_type in (Tuple, ColumnEnsembleSize, TwoSided) ||
+        throw(ArgumentError("Unsupported serialized parametric type: $base_type"))
 
-    throw(ArgumentError("Unsupported serialized parametric type: $base_type"))
+    return base_type{parameters...}
 end
 
 function materialize_serialized_output_call(expression)
@@ -196,6 +191,20 @@ function materialize_serialized_output_range(arguments)
     length(arguments) == 2 && return arguments[1]:arguments[2]
     length(arguments) == 3 && return arguments[1]:arguments[2]:arguments[3]
     throw(ArgumentError("A serialized range must contain two or three values"))
+end
+
+# A grid's positional arguments read back from a file by `materialize`, as ordered `(name, value)`
+# pairs, with `architecture` in place of the one the file records when it is given: the file's
+# architecture is never materialized then, so a file written on a GPU is read where there is none.
+function materialize_grid_arguments(materialize, pairs, architecture)
+    return [materialize_grid_argument(materialize, Symbol(key), value, architecture) for (key, value) in pairs]
+end
+
+materialize_grid_argument(materialize, key, value, ::Nothing) = (key, materialize(value))
+
+function materialize_grid_argument(materialize, key, value, architecture)
+    argument = key === :architecture ? architecture : materialize(value)
+    return (key, argument)
 end
 
 #####

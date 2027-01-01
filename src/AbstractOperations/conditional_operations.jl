@@ -113,14 +113,14 @@ function validate_condition(cond::AbstractArray, operand::AbstractField)
 end
 
 function ConditionalOperation(c::ConditionalOperation;
-                              func = c.func,
+                              func = nothing,
                               condition = c.condition,
                               mask = c.mask)
     condition = validate_condition(condition, c.operand)
     LX, LY, LZ = location(c)
-    compined_func = func ∘ c.func
+    combined_func = isnothing(func) ? c.func : func ∘ c.func
 
-    return ConditionalOperation{LX, LY, LZ}(c.operand, compined_func, c.grid, condition, mask)
+    return ConditionalOperation{LX, LY, LZ}(c.operand, combined_func, c.grid, condition, mask)
 end
 
 function ConditionalOperation(c::NoFuncCO;
@@ -159,7 +159,7 @@ end
 
 @inline Fields.condition_operand(func, op, condition, mask) = ConditionalOperation(op; func, condition, mask)
 
-@inline Fields.condition_operand(func, op::ConditionalOperation, ::Nothing, mask) = op
+@inline Fields.condition_operand(func, op::ConditionalOperation, ::Nothing, mask) = ConditionalOperation(op; func)
 @inline Fields.condition_operand(::typeof(identity), op::ConditionalOperation, ::Nothing, mask) = op
 @inline Fields.condition_operand(::Nothing, op::ConditionalOperation, ::Nothing, mask) = op
 @inline Fields.condition_operand(op::ConditionalOperation, ::Nothing, mask) = op
@@ -172,15 +172,6 @@ end
     condition = validate_condition(condition, operand)
     condition = on_architecture(architecture(operand.grid), condition)
     return ConditionalOperation(operand; func, condition, mask)
-end
-
-
-@inline materialize_condition!(c::ConditionalOperation) = set!(c.operand, c)
-
-function materialize_condition(c::ConditionalOperation)
-    f = similar(c.operand)
-    set!(f, c)
-    return f
 end
 
 @inline function conditional_one(c::ConditionalOperation, mask)
@@ -201,7 +192,6 @@ end
 end
 
 @inline Fields.conditional_length(c::ConditionalOperation) = sum(conditional_one(c, 0))
-@inline Fields.conditional_length(c::ConditionalOperation, ::Colon) = conditional_length(c)
 @inline Fields.conditional_length(c::ConditionalOperation, dims::Int) = sum(conditional_one(c, 0); dims)
 @inline Fields.conditional_length(c::ConditionalOperation, dims::Tuple) = sum(conditional_one(c, 0); dims)
 
@@ -232,3 +222,50 @@ Base.show(io::IO, operation::ConditionalOperation) =
               "├── func: ", summary(operation.func), '\n',
               "├── condition: ", summary(operation.condition), '\n',
               "└── mask: ", operation.mask)
+
+#####
+##### Dot products
+#####
+
+@inline field_product(i, j, k, grid, a, b) = @inbounds a[i, j, k] * b[i, j, k]
+
+# The condition of `condition_operand(a, condition, 0) * condition_operand(b, condition, 0)`:
+# `condition` is evaluated with each conditioned operand, as it is when `a` and `b` are conditioned separately
+struct OperandPairCondition{C, A, B} <: Function
+    condition :: C
+    a :: A
+    b :: B
+end
+
+@inline evaluate_condition(pc::OperandPairCondition, i, j, k, grid, args...) =
+    evaluate_condition(pc.condition, i, j, k, grid, pc.a) & evaluate_condition(pc.condition, i, j, k, grid, pc.b)
+
+Adapt.adapt_structure(to, pc::OperandPairCondition) =
+    OperandPairCondition(adapt(to, pc.condition), adapt(to, pc.a), adapt(to, pc.b))
+
+Architectures.on_architecture(to, pc::OperandPairCondition) =
+    OperandPairCondition(on_architecture(to, pc.condition), on_architecture(to, pc.a), on_architecture(to, pc.b))
+
+Base.summary(pc::OperandPairCondition) = string("OperandPairCondition(", summary(pc.condition), ")")
+
+# Conditions that do not depend on the operand need not be evaluated per operand
+product_condition(::Nothing, a, b) = nothing
+product_condition(condition::AbstractArray, a, b) = condition
+product_condition(condition, a, b) = OperandPairCondition(condition, condition_operand(a, condition, 0),
+                                                                      condition_operand(b, condition, 0))
+
+# For two fields at the same location, the masks of `a` and `b` (immersed and `condition`) hold at
+# the same points, so the product is conditioned once rather than each operand: `ifelse(c, a * b, 0)`
+# equals `ifelse(c, a, 0) * ifelse(c, b, 0)`. This also avoids building a `BinaryOperation`, whose
+# interpolation operators are not inferrable.
+function Fields.dot_operand(a::Field, b::Field, condition)
+    if instantiated_location(a) != instantiated_location(b) || a.grid !== b.grid
+        return condition_operand(a, condition, 0) * condition_operand(b, condition, 0)
+    end
+
+    LX, LY, LZ = location(a)
+    T = Base.promote_op(*, eltype(a), eltype(b))
+    ab = KernelFunctionOperation{LX, LY, LZ}(field_product, a.grid, (a, b), T)
+
+    return condition_operand(ab, product_condition(condition, a, b), zero(T))
+end

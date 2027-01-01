@@ -35,15 +35,15 @@ export
     Distributed, Partition,
 
     # Advection schemes
-    Centered, UpwindBiased, WENO,
+    Centered, UpwindBiased, WENO, MinmodExtrapolation, ContinuedExtrapolation, BottomExtrapolation,
     VectorInvariant, WENOVectorInvariant, FluxFormAdvection,
-    AdaptiveImplicitVerticalAdvection,
+    AdaptiveImplicitVerticalAdvection, BoundsPreservation, FluxLimiter,
 
     # Boundary conditions
     BoundaryCondition,
     FluxBoundaryCondition, ValueBoundaryCondition, GradientBoundaryCondition, NormalFlowBoundaryCondition, GravityWaveRadiationBoundaryCondition,
-    IMEXFluxTimeDiscretization, IMEXFluxBoundaryCondition,
-    PerturbationAdvection, BalancedTransport, GravityWaveRadiation, NormalRadiation, SurfaceWaveRadiation,
+    IMEXFluxBoundaryCondition,
+    PerturbationAdvection, BalancedTransport, GravityWaveRadiation, NormalRadiation, SurfaceWaveRadiation, NetInflow,
     TidalHarmonics, tidal_forcing, tidal_boundary_conditions, tidal_atlas_constants,
     FieldBoundaryConditions,
 
@@ -81,6 +81,7 @@ export
     TKEDissipationVerticalDiffusivity,
     RiBasedVerticalDiffusivity,
     ExplicitTimeDiscretization,
+    IMEXTimeDiscretization,
     VerticallyImplicitTimeDiscretization,
     AdaptiveVerticallyImplicitDiscretization,
     viscosity, diffusivity,
@@ -94,7 +95,7 @@ export
     ConservativeFormulation, VectorInvariantFormulation,
     PressureField, fields, ZCoordinate, ZStarCoordinate,
     BulkDrag, LinearFormulation, QuadraticFormulation,
-    BoundaryConditionOperation,
+    BoundaryConditionOperation, TopPressure, top_pressure_potential,
 
     # Hydrostatic free surface model stuff
     VectorInvariant, ExplicitFreeSurface, ImplicitFreeSurface, SplitExplicitFreeSurface,
@@ -234,7 +235,6 @@ fields(::Nothing) = NamedTuple()
 prognostic_fields(::Nothing) = NamedTuple()
 function prognostic_state end
 function restore_prognostic_state! end
-function tracer_tendency_kernel_function end
 function boundary_conditions end
 
 # Plotting placeholders; methods added by OceananigansMakieExt when Makie is loaded.
@@ -268,18 +268,7 @@ include("OutputReaders/OutputReaders.jl")
 include("OutputWriters/OutputWriters.jl")
 include("Simulations/Simulations.jl")
 
-# TODO:
-# include("Diagnostics/Diagnostics.jl") # or just delete
-# include("OutputWriters/OutputWriters.jl")
-
-# TODO: move here
-#include("MultiRegion/MultiRegion.jl")
-
 # Physics, time-stepping, and models
-# TODO: move here
-# include("Advection/Advection.jl")
-# include("TimeSteppers/TimeSteppers.jl")
-# include("Solvers/Solvers.jl")
 include("Coriolis/Coriolis.jl")
 include("BuoyancyFormulations/BuoyancyFormulations.jl")
 include("StokesDrifts.jl")
@@ -287,7 +276,6 @@ include("Forcings/Forcings.jl")
 include("TurbulenceClosures/TurbulenceClosures.jl")
 include("Biogeochemistry.jl")
 
-# TODO: move above
 include("Models/Models.jl")
 
 # Abstractions for distributed and multi-region models
@@ -314,7 +302,6 @@ using .OutputReaders
 using .Forcings
 using .ImmersedBoundaries
 using .DistributedComputations
-using .OrthogonalSphericalShellGrids
 using .Models
 using .TimeSteppers
 using .Diagnostics

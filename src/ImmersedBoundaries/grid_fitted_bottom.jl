@@ -332,13 +332,26 @@ end
 @inline bottom_cell(i, j, grid, ib::GridFittedVerticalBoundaries) = height_value(i, j, ib.bottom_cell_index, 1)
 @inline    top_cell(i, j, grid, ib::GridFittedVerticalBoundaries) = height_value(i, j, ib.top_cell_index, size(grid, 3))
 
-@inline function bottom_height(i, j, ibg::GFBIBG)
-    kᵇ = bottom_cell(i, j, ibg.underlying_grid, ibg.immersed_boundary)
-    return rnode(i, j, kᵇ, ibg.underlying_grid, c, c, f)
+@inline bottom_height(i, j, ibg::GFBIBG) =
+    _bottom_height(i, j, ibg.underlying_grid, ibg.immersed_boundary, ibg.immersed_boundary.bottom_height)
+
+@inline _bottom_height(i, j, grid, ib, height::AbstractArray) = @inbounds height[i, j, 1]
+@inline function _bottom_height(i, j, grid, ib, ::Nothing)
+    kᵇ = bottom_cell(i, j, grid, ib)
+    return rnode(i, j, kᵇ, grid, c, c, f)
 end
 
 # AbstractGridFittedBottomImmersedBoundaryGrid
 const AGFBIBG = ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:AbstractGridFittedBottom}
+
+@inline top_height(i, j, ibg::GFBIBG) =
+    _top_height(i, j, ibg.underlying_grid, ibg.immersed_boundary, ibg.immersed_boundary.top_height)
+
+@inline _top_height(i, j, grid, ib, height::AbstractArray) = @inbounds height[i, j, 1]
+@inline function _top_height(i, j, grid, ib, ::Nothing)
+    kᵗ = top_cell(i, j, grid, ib)
+    return rnode(i, j, kᵗ+1, grid, c, c, f)
+end
 
 @inline function top_height(i, j, ibg::AGFBIBG)
     kᵗ = top_cell(i, j, ibg.underlying_grid, ibg.immersed_boundary)
@@ -368,24 +381,16 @@ end
 #####
 
 @inline Grids.static_column_depthᶜᶜᵃ(i, j, ibg::AGFBIBG) = top_height(i, j, ibg) - bottom_height(i, j, ibg)
-@inline Grids.static_column_depthᶜᶠᵃ(i, j, ibg::AGFBIBG) = face_column_depth(i, j, i, j-1, ibg, ibg.immersed_boundary)
-@inline Grids.static_column_depthᶠᶜᵃ(i, j, ibg::AGFBIBG) = face_column_depth(i, j, i-1, j, ibg, ibg.immersed_boundary)
+@inline Grids.static_column_depthᶜᶠᵃ(i, j, ibg::AGFBIBG) = face_column_depth(i, j, i, j-1, ibg)
+@inline Grids.static_column_depthᶠᶜᵃ(i, j, ibg::AGFBIBG) = face_column_depth(i, j, i-1, j, ibg)
 @inline Grids.static_column_depthᶠᶠᵃ(i, j, ibg::AGFBIBG) = min(static_column_depthᶠᶜᵃ(i, j-1, ibg), static_column_depthᶠᶜᵃ(i, j, ibg))
 
-# Without a top, adjacent columns share their top, so the shallower column depth is the open depth of the face
-@inline face_column_depth(i, j, i⁻, j⁻, ibg, ::GridFittedBottom) = min(static_column_depthᶜᶜᵃ(i⁻, j⁻, ibg), static_column_depthᶜᶜᵃ(i, j, ibg))
-
-# Beneath a top only the overlap of columns (i⁻, j⁻) and (i, j) is open.
-@inline function face_column_depth(i, j, i⁻, j⁻, ibg, ib)
-    ug = ibg.underlying_grid
-    k⁻ = max(bottom_cell(i⁻, j⁻, ug, ib), bottom_cell(i, j, ug, ib))
-    k⁺ = min(   top_cell(i⁻, j⁻, ug, ib),    top_cell(i, j, ug, ib))
-    H  = rnode(i, j, k⁺+1, ug, c, c, f) - rnode(i, j, k⁻, ug, c, c, f)
-
-    bottom_deficit = Δrᶜᶜᶜ(i, j, k⁻, ug) - min(Δrᶜᶜᶜ(i⁻, j⁻, k⁻, ibg), Δrᶜᶜᶜ(i, j, k⁻, ibg))
-    top_deficit    = Δrᶜᶜᶜ(i, j, k⁺, ug) - min(Δrᶜᶜᶜ(i⁻, j⁻, k⁺, ibg), Δrᶜᶜᶜ(i, j, k⁺, ibg))
-
-    return max(H - bottom_deficit - ifelse(k⁺ > k⁻, top_deficit, zero(H)), zero(H))
+# A face is open over the overlap of its two columns' tops and bottoms; without a top,
+# every column shares the same top, so this reduces to the shallower of the two depths
+@inline function face_column_depth(i, j, i⁻, j⁻, ibg)
+    zᵇ = max(bottom_height(i⁻, j⁻, ibg), bottom_height(i, j, ibg))
+    zᵗ = min(top_height(i⁻, j⁻, ibg), top_height(i, j, ibg))
+    return max(zᵗ - zᵇ, zero(ibg))
 end
 
 # Make sure column_height works for horizontally-Flat topologies.
@@ -398,6 +403,11 @@ const XYFlatAGFIBG = ImmersedBoundaryGrid{<:Any, <:Flat, <:Flat, <:Any, <:Any, <
 @inline Grids.static_column_depthᶠᶠᵃ(i, j, ibg::XFlatAGFIBG) = static_column_depthᶜᶠᵃ(i, j, ibg)
 @inline Grids.static_column_depthᶠᶠᵃ(i, j, ibg::YFlatAGFIBG) = static_column_depthᶠᶜᵃ(i, j, ibg)
 @inline Grids.static_column_depthᶠᶠᵃ(i, j, ibg::XYFlatAGFIBG) = static_column_depthᶜᶜᵃ(i, j, ibg)
+
+# Flat directions have no halo, so their index collapses to 1 as in `immersed_cell`
+@inline Grids.static_column_depthᶜᶜᵃ(i, j, ibg::XFlatAGFIBG)  = top_height(1, j, ibg) - bottom_height(1, j, ibg)
+@inline Grids.static_column_depthᶜᶜᵃ(i, j, ibg::YFlatAGFIBG)  = top_height(i, 1, ibg) - bottom_height(i, 1, ibg)
+@inline Grids.static_column_depthᶜᶜᵃ(i, j, ibg::XYFlatAGFIBG) = top_height(1, 1, ibg) - bottom_height(1, 1, ibg)
 
 function Grids.constructor_arguments(grid::AGFBIBG)
     underlying_grid_args, underlying_grid_kwargs = constructor_arguments(grid.underlying_grid)

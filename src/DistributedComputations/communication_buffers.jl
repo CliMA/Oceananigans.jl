@@ -104,7 +104,8 @@ data to be communicated in a single pass along with the edge data.
 
 `OneDBuffer` is also used in two-dimensional parallelizations for processes at domain
 edges (directions connected on one side only), where
-corner communication is not needed in that direction.
+corner communication is not needed in that direction, and for fields that are reduced
+in the other horizontal direction, which have no corners.
 
 # Size
 For x-direction: `(Hx, Ty, Tz)` where `Hx` is the halo size in x, `Ty` includes all y points (with halos)
@@ -174,7 +175,7 @@ function x_communication_buffer(arch::Distributed, grid::AbstractGrid{<:Any, TX,
     _, Ty, Tz = size(parent(data))
     Ny = size(grid, 2)
     FT = eltype(data)
-    if (ranks(arch)[2] == 1) || ((TY <: TwoSided{<:CommunicatingSide}) != (TY <: TwoSided{<:Any, <:CommunicatingSide}))
+    if (Ty == 1) || (ranks(arch)[2] == 1) || ((TY <: TwoSided{<:CommunicatingSide}) != (TY <: TwoSided{<:Any, <:CommunicatingSide}))
         send = communication_buffer_array(arch, FT, H, Ty, Tz)
         recv = communication_buffer_array(arch, FT, H, Ty, Tz)
         return OneDBuffer(send, recv)
@@ -189,7 +190,7 @@ function y_communication_buffer(arch::Distributed, grid::AbstractGrid{<:Any, TX,
     Tx, _, Tz = size(parent(data))
     FT = eltype(data)
     Nx = size(grid, 1)
-    if (ranks(arch)[1] == 1) || ((TX <: TwoSided{<:CommunicatingSide}) != (TX <: TwoSided{<:Any, <:CommunicatingSide}))
+    if (Tx == 1) || (ranks(arch)[1] == 1) || ((TX <: TwoSided{<:CommunicatingSide}) != (TX <: TwoSided{<:Any, <:CommunicatingSide}))
         send = communication_buffer_array(arch, FT, Tx, H, Tz)
         recv = communication_buffer_array(arch, FT, Tx, H, Tz)
         return OneDBuffer(send, recv)
@@ -231,7 +232,8 @@ corner_communication_buffer(arch::Distributed, grid, data, Hx, Hy, xedge, ::Noth
 
 # CornerBuffer are used only  in the two-dimensional partitioning case, in all other cases they are equal to `nothing`
 function corner_communication_buffer(arch::Distributed, grid, data, Hx, Hy, xedge, yedge)
-    Tz = size(parent(data), 3)
+    Tx, Ty, Tz = size(parent(data))
+    (Tx == 1 || Ty == 1) && return nothing # fields reduced in x or y have no corners
     FT = eltype(data)
     send = communication_buffer_array(arch, FT, Hx, Hy, Tz)
     recv = communication_buffer_array(arch, FT, Hx, Hy, Tz)
@@ -396,7 +398,7 @@ recv_from_buffers!(c::AbstractOffsetArray, buff::CommunicationBuffers, grid, ::B
     @inbounds c[I] = recv[I]
 end
 
-copy_from_buffer!(c, recv) = _copy_from_buffer!(get_backend(recv))(c, recv; ndrange = size(c))
+copy_from_buffer!(c, recv) = isempty(c) ? nothing : _copy_from_buffer!(get_backend(recv))(c, recv; ndrange = size(c))
 
 for dir in (:west, :east, :south, :north, :southwest, :southeast, :northwest, :northeast)
     _fill_send_buffer! = Symbol(:_fill_, dir, :_send_buffer!)
@@ -445,6 +447,8 @@ _recv_from_northeast_buffer!(c, buff::CornerBuffer, Hx, Hy, Nx, Ny) = copy_from_
 
 # Pass throughs to communication state
 wait_for_messages!(buff::CommunicationBuffers) = wait_for_messages!(buff.state)
+mark_unpack_pending!(buff::CommunicationBuffers) = mark_unpack_pending!(buff.state)
+take_unpack_pending!(buff::CommunicationBuffers) = take_unpack_pending!(buff.state)
 
 posted_by_main_thread(buff::CommunicationBuffers) =
     CommunicationBuffers(buff.west, buff.east, buff.south, buff.north,

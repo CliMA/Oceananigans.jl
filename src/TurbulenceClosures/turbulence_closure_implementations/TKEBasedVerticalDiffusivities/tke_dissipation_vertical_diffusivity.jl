@@ -46,6 +46,9 @@ const TDVD{TD} = TKEDissipationVerticalDiffusivity{TD} where TD
 const TDVDArray{TD} = AbstractArray{<:TDVD{TD}} where TD
 const FlavorOfTD{TD} = Union{TDVD{TD}, TDVDArray{TD}} where TD
 
+# The stability functions evaluate N² at several neighboring points
+TurbulenceClosures.materialize_buoyancy_gradients(::FlavorOfTD) = true
+
 @inline Base.eltype(::TKEDissipationVerticalDiffusivity{<:Any, <:Any, <:Any, <:Any, FT}) where FT = FT
 
 # Adapting the parameters lets them be device (or traced) numbers, eg for differentiating with respect to them
@@ -189,16 +192,7 @@ struct TKEDissipationClosureFields{K, L, U, KC, LC}
     _tupled_implicit_linear_coefficients :: LC
 end
 
-Adapt.adapt_structure(to, tke_dissipation_closure_fields::TKEDissipationClosureFields) =
-    TKEDissipationClosureFields(adapt(to, tke_dissipation_closure_fields.κu),
-                                    adapt(to, tke_dissipation_closure_fields.κc),
-                                    adapt(to, tke_dissipation_closure_fields.κe),
-                                    adapt(to, tke_dissipation_closure_fields.κϵ),
-                                    adapt(to, tke_dissipation_closure_fields.Le),
-                                    adapt(to, tke_dissipation_closure_fields.Lϵ),
-                                    adapt(to, tke_dissipation_closure_fields.previous_velocities),
-                                    adapt(to, tke_dissipation_closure_fields._tupled_tracer_diffusivities),
-                                    adapt(to, tke_dissipation_closure_fields._tupled_implicit_linear_coefficients))
+Adapt.@adapt_structure TKEDissipationClosureFields
 
 function BoundaryConditions.fill_halo_regions!(tke_dissipation_closure_fields::TKEDissipationClosureFields, args...; kw...)
     fields_with_halos_to_fill = (tke_dissipation_closure_fields.κu,

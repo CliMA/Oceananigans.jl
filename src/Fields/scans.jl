@@ -72,7 +72,9 @@ function Field(scan::Scan;
     scan_field = Field(loc, grid, data, boundary_conditions, indices, scan, status)
 
     if compute
-         compute!(scan_field)
+        # The location depends on the values of `scan.dims`, so `scan_field` cannot be inferred:
+        # stop inference here instead of following `compute!` with abstract field types.
+        compute!(Base.inferencebarrier(scan_field))
     end
 
     return scan_field
@@ -235,9 +237,6 @@ struct Reverse end
 # we need to somehow find the neutral element for `op`
 Base.accumulate!(op, B::Field, A::AbstractField; dims::Integer) =
     directional_accumulate!(op, B, A, dims, Forward())
-
-reverse_accumulate!(op, B::Field, A::AbstractField; dims::Integer) =
-    directional_accumulate!(op, B, A, dims, Reverse())
 
 function Base.cumsum!(B::Field, A::AbstractField; dims, condition=nothing, mask=get_neutral_mask(Base.sum!))
     Ac = condition_operand(A, condition, mask)

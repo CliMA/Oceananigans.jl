@@ -60,8 +60,6 @@ end
 
 # Convenience constructors for boundary condition passing classification types
 BoundaryCondition(Classification::Type, args...; kwargs...) = BoundaryCondition(Classification(), args...; kwargs...)
-BoundaryCondition(::Type{NormalFlow}, args...; kwargs...)   = BoundaryCondition(NormalFlow(nothing), args...; kwargs...)
-BoundaryCondition(::Type{Value}, args...; kwargs...)        = BoundaryCondition(Value(nothing),      args...; kwargs...)
 
 # Adapt boundary condition struct to be GPU friendly and passable to GPU kernels.
 Adapt.adapt_structure(to, b::BoundaryCondition) =
@@ -132,7 +130,7 @@ $(SIGNATURES)
 
 Return a `Flux` `BoundaryCondition` with `flux`.
 
-With an [`IMEXFluxTimeDiscretization`](@ref), the part of the flux linear in the boundary-cell value
+With an [`IMEXTimeDiscretization`](@ref), the part of the flux linear in the boundary-cell value
 is integrated by the vertical tridiagonal solver. This is supported only on `top` and `bottom` boundaries.
 `kwargs` (`parameters`, `discrete_form`, `field_dependencies`) apply to both `flux` and the implicit coefficient.
 """

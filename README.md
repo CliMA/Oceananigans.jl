@@ -134,7 +134,7 @@ It's _deep_ and includes:
 
     If you've got a question or something, anything! to talk about, don't hesitate to [start a new discussion](https://github.com/CliMA/Oceananigans.jl/discussions/new?).
 * The [Oceananigans wiki](https://github.com/CliMA/Oceananigans.jl/wiki) contains practical tips for [getting started with Julia](https://github.com/CliMA/Oceananigans.jl/wiki/Installation-and-getting-started-with-Oceananigans), [accessing and using GPUs](https://github.com/CliMA/Oceananigans.jl/wiki/Accessing-GPUs-and-using-Oceananigans-on-GPUs), and [productive workflows when using Oceananigans](https://github.com/CliMA/Oceananigans.jl/wiki/Productive-Oceananigans-workflows-and-Julia-environments).
-* The [NumericalEarth slack](https://join.slack.com/t/numericalearth/shared_invite/zt-3pwpvky4k-XX7RkgQgHLIUt~wtwGXN~Q) where one may access institutional knowledge stored in the minds of the Oceananigans community!
+* The [NumericalEarth slack](https://tally.so/r/OQPdEg) where one may access institutional knowledge stored in the minds of the Oceananigans community!
 * Consider also joining the [Julia Slack](https://julialang.org/slack/), yet another powerful community resource for the Julia package ecosystem, using GPUs, writing great Julia code, and hanging out.
 * [Issues](https://github.com/CliMA/Oceananigans.jl/issues) and [pull requests](https://github.com/CliMA/Oceananigans.jl/pulls) also contain lots of information about problems we've found, solutions we're trying to implement, and dreams we're dreaming to make tomorrow better 🌈.
 
@@ -144,26 +144,26 @@ If you use Oceananigans for your research, teaching, or fun 🤩, everyone in ou
 if you credit Oceananigans by name.
 
 The community has published a number of articles describing the development of Oceananigans,
-including a recent [preprint submitted to the Journal of Advances in Modeling Earth Systems](https://doi.org/10.48550/arXiv.2502.14148) that presents an overview of all the things that make Oceananigans unique:
+including a recent [preprint to appear in the Journal of Advances in Modeling Earth Systems](https://doi.org/10.48550/arXiv.2502.14148) that presents an overview of all the things that make Oceananigans unique:
 
-> "High-level, high-resolution ocean modeling at all scales with Oceananigans"
+> "High-level, efficient ocean modeling at all scales with Oceananigans"
 >
 > by Gregory L. Wagner, Simone Silvestri, Navid C. Constantinou, Ali Ramadhan, Jean-Michel Campin,
 > Chris Hill, Tomas Chor, Jago Strong-Wright, Xin Kai Lee, Francis Poulin, Andre Souza, Keaton J. Burns,
 > Siddhartha Bishnu, John Marshall, and Raffaele Ferrari
 >
-> submitted to the Journal of Advances in Modeling Earth Systems, arXiv:[2502.14148](https://doi.org/10.48550/arXiv.2502.14148)
+> to appear in the Journal of Advances in Modeling Earth Systems, arXiv:[2502.14148](https://doi.org/10.48550/arXiv.2502.14148)
 
 <details><summary>bibtex</summary>
   <pre><code>@article{Oceananigans-overview-paper-2025,
-  title = {{High-level, high-resolution ocean modeling at all scales with Oceananigans}},
+  title = {{High-level, efficient ocean modeling at all scales with Oceananigans}},
   author = {G. L. Wagner and S. Silvestri and N. C. Constantinou and A. Ramadhan and J.-M. Campin and C. Hill and T. Chor and J. Strong-Wright and X. K. Lee and F. Poulin and A. Souza and K. J. Burns and S. Bishnu and J. Marshall and R. Ferrari},
   journal = {arXiv preprint},
   year = {2025},
   archivePrefix = {arXiv},
   eprint = {2502.14148},
   doi = {10.48550/arXiv.2502.14148},
-  notes = {submitted to the Journal of Advances in Modeling Earth Systems},
+  notes = {to appear in the Journal of Advances in Modeling Earth Systems},
 }</code></pre>
 </details>
 
@@ -177,7 +177,7 @@ the features they describe! Also, if you have developed a new feature in Oceanan
   *This paper describes the development of NORi, a machine-learning-augmented parameterization for ocean boundary layer mixing,
   trained and validated using large eddy simulations with Oceananigans and tested in a centennial double-gyre simulation.*
 
-* **Silvestri et al. (2026), ["A low-storage Runge-Kutta framework for nonlinear free-surface ocean models"](https://doi.org/10.22541/essoar.15002225/v1).**
+* **Silvestri et al. (2026), ["A conservative Runge-Kutta framework for non-linear free-surface ocean models"](https://doi.org/10.22541/essoar.15013755/v1).**
 
   *This paper describes the development of a Runge-Kutta timestepping scheme for the `HydrostaticFreeSurfaceModel`.*
 

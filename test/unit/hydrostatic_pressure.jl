@@ -1,7 +1,9 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
+using Oceananigans.Grids: FaceFolded, horizontally_extended_surface_kernel_parameters, surface_kernel_parameters
 using Oceananigans.Models.NonhydrostaticModels: update_hydrostatic_pressure!
 using Oceananigans.Operators: Δzᶜᶜᶜ
+using Oceananigans.Utils: contiguousrange
 
 function hydrostatic_pressure_test_grid(arch, FT, discretization)
     z_faces = [-100, -60, -30, -10, 0]
@@ -13,7 +15,7 @@ end
 function uniform_buoyancy_hydrostatic_pressure(model, grid, b₀)
     set!(model, b=b₀)
     pressures = model isa NonhydrostaticModel ? model.pressures : model.pressure
-    update_hydrostatic_pressure!(pressures.pHY′, architecture(grid), grid, model.buoyancy, model.tracers)
+    update_hydrostatic_pressure!(pressures.pHY′, architecture(grid), grid, model.buoyancy, model.tracers, nothing)
     return Array(interior(pressures.pHY′))
 end
 
@@ -97,5 +99,47 @@ end
         drift, top_source = energy_drift_and_top_source(CPU(), Float64)
         @test top_source > 0
         @test drift < 1e-4 * top_source
+    end
+
+    @testset "Hydrostatic pressure kernel parameters" begin
+        for arch in archs
+            grid = RectilinearGrid(arch; size=(4, 5, 3), halo=(4, 4, 4), extent=(1, 1, 1),
+                                   topology=(Periodic, Periodic, Bounded))
+            @test contiguousrange(horizontally_extended_surface_kernel_parameters(grid)) == (0:5, 0:6)
+
+            flat_x_grid = RectilinearGrid(arch; size=(5, 3), halo=(4, 4), extent=(1, 1),
+                                          topology=(Flat, Bounded, Bounded))
+            @test contiguousrange(horizontally_extended_surface_kernel_parameters(flat_x_grid)) == (1:1, 0:6)
+
+            tripolar_grid = TripolarGrid(arch; size=(8, 8, 3), halo=(4, 4, 4), z=(-100, 0),
+                                         fold_topology=FaceFolded)
+            @test contiguousrange(horizontally_extended_surface_kernel_parameters(tripolar_grid)) == (0:9, 0:10)
+
+            ibg_active = ImmersedBoundaryGrid(grid, GridFittedBottom((x, y) -> -0.5); active_cells_map=true)
+            # The active columns of the extended surface come first, so they are a contiguous view
+            # of the column map that contains the interior columns and excludes immersed columns
+            extended_columns = horizontally_extended_surface_kernel_parameters(ibg_active)
+            interior_columns = ibg_active.active_z_columns
+            all_columns = parent(surface_kernel_parameters(ibg_active))
+            extended_set = Set(Tuple.(Array(extended_columns)))
+            @test Set(Tuple.(Array(interior_columns))) ⊆ extended_set
+            @test all(((i, j),) -> 0 ≤ i ≤ 5 && 0 ≤ j ≤ 6, extended_set)
+            @test length(extended_columns) < length(all_columns)
+
+            # Verify update_hydrostatic_pressure! populates 0:Nx+1, 0:Ny+1 (plus k=0, Nz+1)
+            # and leaves outer horizontal halos untouched.
+            model = HydrostaticFreeSurfaceModel(grid; buoyancy=BuoyancyTracer(), tracers=:b)
+            set!(model, b=2)
+            parent(model.pressure.pHY′) .= 0
+            update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers, nothing)
+            p_cpu = Array(parent(model.pressure.pHY′))
+            # Halo=4 -> indices -3:8 in x (1:12), -3:9 in y (1:13), -3:7 in z (1:11)
+            # 0:5 in x -> 4:9, 0:6 in y -> 4:10, 0:4 in z -> 4:8
+            @test all(p_cpu[4:9, 4:10, 4:8] .< 0)
+            @test all(p_cpu[1:3, :, :] .== 0)
+            @test all(p_cpu[10:12, :, :] .== 0)
+            @test all(p_cpu[:, 1:3, :] .== 0)
+            @test all(p_cpu[:, 11:13, :] .== 0)
+        end
     end
 end

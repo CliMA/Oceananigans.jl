@@ -24,8 +24,8 @@ convert_for_zarr(x::NTuple{N, Number}) where N  = collect(x)
 convert_for_zarr(::CPU)                         = "CPU()"
 convert_for_zarr(::GPU)                         = "GPU()"
 # A Distributed arch is not serializable in a portable way; record a placeholder.
-# The reader takes `architecture` as a kwarg and substitutes it in via the
-# `args_ordered` override in `reconstruct_zarr_grid`.
+# The reader takes `architecture` as a kwarg and `materialize_grid_arguments`
+# substitutes it in.
 convert_for_zarr(::Distributed)                 = "CPU()"
 convert_for_zarr(z::AbstractVerticalCoordinate) = serialize_vertical_coordinate(z)
 convert_for_zarr(x)                             = string(x)
@@ -39,9 +39,3 @@ materialize_from_zarr(x)                  = x
 zarr_safe_dict(x::OrderedDict) = Dict{String, Any}(x)
 zarr_safe_dict(x::AbstractDict) = Dict{String, Any}(x)
 zarr_safe_dict(x) = x
-
-#####
-##### Extension utilities
-#####
-
-ext(::Type{ZarrWriter}) = ".zarr"

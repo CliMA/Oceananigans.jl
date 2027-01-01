@@ -61,7 +61,6 @@ Partition(; x = nothing, y = nothing, z = nothing) = Partition(validate_partitio
 function Base.show(io::IO, p::Partition)
     r = Rx, Ry, Rz = ranks(p)
     Nr = prod(r)
-    last_rank = Nr - 1
 
     rank_info = if Nr == 1
         "1 rank"
@@ -350,9 +349,6 @@ Architectures.cpu_architecture(arch::Distributed{A, S}) where {A, S} =
                    arch.field_count,
                    nothing) # No devices on the CPU
 
-# Fields of architectures sharing `field_count` (e.g. `twin_grid`s) get distinct tags, as long as all ranks create them in the same order
-next_field_tag!(arch::Distributed) = Threads.atomic_add!(arch.field_count, UInt64(1))
-
 # Fail loudly instead of hanging in the first halo exchange: called where all ranks meet, e.g. `initialize!(::Simulation)`
 check_field_tags(arch) = nothing
 check_field_tags(arch::Distributed) = check_field_tags(arch.communicator, arch.field_count[])
@@ -360,8 +356,7 @@ check_field_tags(communicator, field_count) = nothing # e.g. Reactant meshes
 
 function check_field_tags(communicator::MPI.Comm, field_count)
     MPI.Allreduce(field_count, min, communicator) == MPI.Allreduce(field_count, max, communicator) ||
-        throw(ArgumentError("MPI ranks created different numbers of distributed fields, so their halo exchanges would never match. " *
-                            "All ranks must create the same distributed fields, in the same order."))
+        throw(ArgumentError("MPI ranks exchanged the halos of different numbers of distributed fields, so their halo exchanges would never match."))
     return nothing
 end
 
@@ -395,6 +390,9 @@ mutable struct NeighboringRanks{E, W, N, S, SW, SE, NW, NE}
 end
 
 const NoConnectivity = NeighboringRanks{Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing}
+
+# Communicates through MPI rather than sharding
+const ReactantMPI = Distributed{<:ReactantState, <:Any, <:Any, <:Any, <:Any, <:Any, <:NeighboringRanks}
 
 """
 $(TYPEDSIGNATURES)
@@ -487,7 +485,6 @@ function Base.show(io::IO, arch::Distributed)
     print(io, "├── local_rank: ", local_rank, " of 0-$last_rank", '\n')
 
     ix, iy, iz = arch.local_index
-    index_info = string("index [$ix, $iy, $iz]")
 
     c = arch.connectivity
     connectivity_info = if c isa NeighboringRanks

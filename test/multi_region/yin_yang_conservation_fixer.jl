@@ -12,7 +12,9 @@ include(joinpath(@__DIR__, "..", "setup", "yin_yang_test_utils.jl"))
 
     # The implicit solve is converged to rounding: its residual would change the volume of each column
     for (free_surface, timestepper) in ((SplitExplicitFreeSurface(substeps = 4, extend_halos = false), :SplitRungeKutta3),
+                                        (SplitExplicitFreeSurface(substeps = 4, extend_halos = false), :SSPRungeKutta3),
                                         (ExplicitFreeSurface(), :QuasiAdamsBashforth2),
+                                        (ExplicitFreeSurface(), :SSPRungeKutta3),
                                         (ImplicitFreeSurface(reltol = 1e-14, abstol = 0), :SplitRungeKutta3))
         model = HydrostaticFreeSurfaceModel(grid; free_surface, timestepper, boundary_conditions, momentum_advection = nothing,
                                             buoyancy = nothing, tracers = (:one, :s), forcing = (; s = (λ, φ, z, t) -> source),

@@ -12,6 +12,8 @@ using OffsetArrays: OffsetArrays, AbstractOffsetArray
 deconcretize(obj) = obj # fallback
 deconcretize(a::AbstractOffsetArray) = StaticStridesOffsetArray(Array(parent(a)), OffsetArrays.offsets(a)...)
 
+include("compile_options.jl")
+
 include("Utils.jl")
 using .Utils
 
@@ -24,11 +26,11 @@ using .Grids
 include("Fields.jl")
 using .Fields
 
+include("YinYangHalos.jl")
+using .YinYangHalos
+
 include("TimeSteppers.jl")
 using .TimeSteppers
-
-include("TurbulenceClosures.jl")
-using .TurbulenceClosures
 
 include("Models.jl")
 using .Models
@@ -49,7 +51,7 @@ using .Solvers
 using ConstructionBase: ConstructionBase
 
 ConstructionBase.constructorof(::Type{<:RectilinearGrid{FT, TX, TY, TZ}}) where {FT, TX, TY, TZ} = RectilinearGrid{TX, TY, TZ}
-ConstructionBase.constructorof(::Type{<:VectorInvariant{N, FT, TD, Z, ZS, V, K, D, U, M}}) where {N, FT, TD, Z, ZS, V, K, D, U, M} = VectorInvariant{N, FT, TD, M}
+ConstructionBase.constructorof(::Type{<:VectorInvariant{N, FT, TD}}) where {N, FT, TD} = VectorInvariant{N, FT, TD}
 
 # https://github.com/CliMA/Oceananigans.jl/blob/da9959f3e5d8ee7cf2fb42b74ecc892874ec1687/src/AbstractOperations/conditional_operations.jl#L8
 Base.@nospecializeinfer function Reactant.traced_type_inner(
@@ -311,10 +313,6 @@ end
     s.f(s.t, args...)
 end
 
-function evalcond(c, i, j, k)
-    Oceananigans.AbstractOperations.evaluate_condition(c.condition, i, j, k, c.grid, c)
-end
-
 @inline function Reactant.broadcast_to_size(c::Oceananigans.AbstractOperations.ConditionalOperation, rsize)
     if c == rsize
         return ReactantCore.materialize_traced_array(c)
@@ -404,14 +402,5 @@ end
 end
 
 Base.getindex(array::StaticStridesOffsetArray{T, 1, <:Any, <:Any, <:Reactant.AbstractConcreteArray{T, 1}}, ::Colon) where T = array
-
-
-# These are additional modules that may need to be Reactantified in the future:
-#
-# include("BoundaryConditions.jl")
-# include("MultiRegion.jl")
-#
-# using .BoundaryConditions
-# using .MultiRegion
 
 end # module

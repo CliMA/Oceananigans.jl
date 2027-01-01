@@ -1,7 +1,6 @@
 module OceananigansCUDAExt
 
-using InteractiveUtils: versioninfo
-using CUDA: CUDA, CuArray, CuContext, CuDevice, CuDeviceArray, CuPtr, context,
+using CUDA: CUDA, CuArray, CuDevice, CuDeviceArray, context,
     context!, cu, CUDA.CUDABackend
 # TODO: when we'll support CUDA.jl v6 only, add `cuSPARSE`/`CUDACore`/`cuFFT` to
 # list of triggers of this extensions, and simplify the conditions below.
@@ -30,8 +29,6 @@ using Oceananigans.MultiRegion: MultiRegion as MR
 using Oceananigans.Solvers: Solvers as SO
 using Oceananigans.Utils: Utils as UT, apply_regionally!, linear_expand, __linear_ndrange, MappedCompilerMetadata
 
-const GPUVar = Union{CuArray, CuContext, CuPtr, Ptr}
-
 function __init__()
     if CUDA.functional()
         @debug "CUDA-enabled GPU(s) detected:"
@@ -58,7 +55,6 @@ function AC.GPU()
 end
 
 function UT.versioninfo_with_gpu(::CUDAGPU)
-    s = sprint(versioninfo)
     gpu_name = CUDA.CuDevice(0) |> CUDA.name
     return "CUDA GPU: $gpu_name"
 end
@@ -102,8 +98,6 @@ AC.on_architecture(arch::Distributed, a::CuArray) = AC.on_architecture(AC.child_
 @inline AC.sparse_matrix_constructors(::AC.GPU{CUDABackend}, A::SparseMatrixCSC) = (CuArray(A.colptr), CuArray(A.rowval), CuArray(A.nzval),  (A.m, A.n))
 @inline AC.sparse_matrix_constructors(::AC.CPU, A::CuSparseMatrixCSC) = (A.dims[1], A.dims[2], Int64.(Array(A.colPtr)), Int64.(Array(A.rowVal)), Array(A.nzVal))
 @inline AC.sparse_matrix_constructors(::AC.GPU{CUDABackend}, A::CuSparseMatrixCSC) = (A.colPtr, A.rowVal, A.nzVal,  A.dims)
-
-@inline AC.sparse_matrix(::AC.GPU{CUDABackend}, constr::Tuple) = CuSparseMatrixCSC(constr...)
 
 @inline AC.on_architecture(::AC.CPU, A::CuSparseMatrixCSC)              = SparseMatrixCSC(AC.sparse_matrix_constructors(AC.CPU(), A)...)
 @inline AC.on_architecture(::AC.GPU{CUDABackend}, A::SparseMatrixCSC)   = CuSparseMatrixCSC(AC.sparse_matrix_constructors(AC.GPU(), A)...)

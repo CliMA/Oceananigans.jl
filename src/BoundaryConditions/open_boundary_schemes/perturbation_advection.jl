@@ -128,8 +128,6 @@ Adapt.adapt_structure(to, pe::PerturbationAdvection) =
 radiation_storage(pe::PerturbationAdvection, buffer) =
     PerturbationAdvection(pe.inflow_timescale, pe.outflow_timescale, pe.gravity_wave_speed, pe.density, pe.target_transport, buffer())
 
-Base.summary(::PerturbationAdvection{FT}) where FT = "PerturbationAdvection{$FT}"
-
 function Base.show(io::IO, pe::PerturbationAdvection)
     print(io, summary(pe), '\n')
     print(io, "├── inflow_timescale: ", prettysummary(pe.inflow_timescale), '\n')
@@ -164,6 +162,7 @@ For a callable, calls it with `grid` to recompute the target at the current grid
 get_target_transport(scheme, grid) = get_target_transport(scheme)  # 1-arg fallback for external schemes
 
 _eval_tt(x::Number, grid) = x
+_eval_tt(x::NetInflow, grid) = x
 _eval_tt(f, grid) = f(grid)
 
 # Helper to convert between density-weighted and intensive fields.

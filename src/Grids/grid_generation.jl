@@ -9,19 +9,11 @@ get_face_node(coord::Nothing, i) = 1
 get_face_node(coord::Union{Function, CallableDiscretization}, i) = coord(i)
 get_face_node(coord::AbstractVector, i) = @allowscalar coord[i]
 
-const AT = AbstractTopology
-
 lower_exterior_Δcoordᶠ(::AT,              Fi, Hcoord) = [Fi[end - Hcoord + i] - Fi[end - Hcoord + i - 1] for i = 1:Hcoord]
 lower_exterior_Δcoordᶠ(::FaceExtendedTopology, Fi, Hcoord) = [Fi[2]  - Fi[1] for _ = 1:Hcoord]
 
 upper_exterior_Δcoordᶠ(::AT,              Fi, Hcoord) = [Fi[i + 1] - Fi[i] for i = 1:Hcoord]
 upper_exterior_Δcoordᶠ(::FaceExtendedTopology, Fi, Hcoord) = [Fi[end]   - Fi[end - 1] for _ = 1:Hcoord]
-
-upper_interior_F(::AT, coord, Δ)           = coord - Δ
-upper_interior_F(::FaceExtendedTopology, coord) = coord
-
-total_interior_length(::AT, N)              = N
-total_interior_length(::FaceExtendedTopology, N) = N + 1
 
 bad_coordinate_message(ξ::Function, name) = "The values of $name(index) must increase as the index increases!"
 bad_coordinate_message(ξ::AbstractArray, name) = "The elements of $name must be increasing!"
@@ -32,7 +24,15 @@ generate_coordinate(FT, topology, size, halo, nodes, coordinate_name, dim::Int, 
 
 # generate a variably-spaced coordinate passing the explicit coord faces as vector or function
 function generate_coordinate(FT, topo::AT, N, H, node_generator, coordinate_name, arch)
+    L, F, C, Δᶠ, Δᶜ = generate_stretched_coordinate(FT, topo, N, H, node_generator, coordinate_name, arch)
+    if coordinate_name == :z
+        return L, StaticVerticalDiscretization(F, C, Δᶠ, Δᶜ)
+    else
+        return L, F, C, Δᶠ, Δᶜ
+    end
+end
 
+function generate_stretched_coordinate(FT, topo, N, H, node_generator, coordinate_name, arch)
     # Ensure correct type for F and derived quantities
     interior_face_nodes = zeros(FT, N+1)
 
@@ -87,11 +87,7 @@ function generate_coordinate(FT, topo::AT, N, H, node_generator, coordinate_name
     OF = StaticStridesOffsetArray(on_architecture(arch, parent(OF)), OffsetArrays.offsets(OF)...)
     OC = StaticStridesOffsetArray(on_architecture(arch, parent(OC)), OffsetArrays.offsets(OC)...)
 
-    if coordinate_name == :z
-        return L, StaticVerticalDiscretization(OF, OC, Δᶠ, Δᶜ)
-    else
-        return L, OF, OC, Δᶠ, Δᶜ
-    end
+    return L, OF, OC, Δᶠ, Δᶜ
 end
 
 # Special case for tripolar grids.

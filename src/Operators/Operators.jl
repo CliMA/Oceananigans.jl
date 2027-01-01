@@ -61,9 +61,9 @@ export vorticity_flux_xᶠᶜᶜ, vorticity_flux_yᶜᶠᶜ
 
 using Oceananigans.Grids: LatitudeLongitudeGrid, LLGOTF, XRegLLGOTF, YRegLLGOTF,
                           OrthogonalSphericalShellGrid, RectilinearGrid, XRegularLLG, XRegularRG, YRegularLLG,
-                          YRegularRG, ZRegOrthogonalSphericalShellGrid, ZRegularLLG, ZRegularRG, AbstractGrid,
-                          Center, Face, flip_location
-using Oceananigans.Utils: TYPEDSIGNATURES
+                          YRegularRG, AbstractGrid,
+                          Center, Face, XYFlatGrid, flip_location
+using Oceananigans.Utils: TYPEDSIGNATURES, getvalue
 
 #####
 ##### Convenient aliases
@@ -74,18 +74,12 @@ const AG = AbstractGrid
 const RG  = RectilinearGrid
 const RGX = XRegularRG
 const RGY = YRegularRG
-const RGZ = ZRegularRG
 
 const OSSG  = OrthogonalSphericalShellGrid
-const OSSGZ = ZRegOrthogonalSphericalShellGrid
 
 const LLG  = LatitudeLongitudeGrid
 const LLGX = XRegularLLG
 const LLGY = YRegularLLG
-const LLGZ = ZRegularLLG
-
-# Vertically regular grids
-const ZRG = Union{RGZ, OSSGZ, LLGZ}
 
 const LLGF  = LLGOTF
 const LLGFX = XRegLLGOTF
@@ -106,7 +100,8 @@ include("products_between_fields_and_grid_metrics.jl")
 
 include("derivative_operators.jl")
 include("constant_r_derivative_operators.jl")
-include("fourth_order_derivative_operators.jl")
+include("reconstruction_coefficients.jl")
+include("high_order_operators.jl")
 include("divergence_operators.jl")
 include("topology_aware_operators.jl")
 include("vorticity_operators.jl")
