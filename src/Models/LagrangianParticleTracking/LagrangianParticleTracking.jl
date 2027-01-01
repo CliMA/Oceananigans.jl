@@ -5,11 +5,12 @@ export LagrangianParticles, DroguedParticleDynamics, CountingSort, ComparisonSor
 
 using Adapt: Adapt, adapt
 using KernelAbstractions: @atomic, @index, @kernel
+using KernelAbstractions.NDIteration: DynamicSize, StaticSize
 using Printf: @sprintf
 using StructArrays: StructArray, components
 
 using Oceananigans: Oceananigans, prognostic_state, restore_prognostic_state!
-using Oceananigans.Architectures: architecture, device
+using Oceananigans.Architectures: architecture, convert_to_device, device
 using Oceananigans.Fields: compute!, interpolate, location
 using Oceananigans.Grids: AbstractGrid, Bounded, Center, Face, Flat, LatitudeLongitudeGrid, Periodic, RectilinearGrid,
                           XFlatGrid, XYFlatGrid, XYZFlatGrid, XZFlatGrid, YFlatGrid, YZFlatGrid, ZFlatGrid, grid,
@@ -158,6 +159,14 @@ end
 @inline flattened_node((x, y, z), grid::XZFlatGrid) = tuple(y)
 @inline flattened_node((x, y, z), grid::XYFlatGrid) = tuple(z)
 @inline flattened_node((x, y, z), grid::XYZFlatGrid) = tuple()
+
+# The number of particles is a dynamic size, because a static size compiles a new kernel whenever it changes
+function launch_over_particles!(arch, Np, kernel!, kernel_args::Vararg{Any, N}) where N
+    Np == 0 && return nothing
+    loop! = kernel!(device(arch), StaticSize((256,)), DynamicSize())
+    loop!(convert_to_device(arch, kernel_args)...; ndrange = Np)
+    return nothing
+end
 
 include("update_lagrangian_particle_state.jl")
 include("particle_boundary_conditions.jl")

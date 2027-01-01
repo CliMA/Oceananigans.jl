@@ -246,14 +246,14 @@ function remove_absorbed_particles!(particles::LagrangianParticles, grid)
     resize!(removal.kept, Np)
     resize!(removal.destinations, Np)
 
-    launch!(arch, grid, KernelParameters(1:Np), _flag_kept_particles!, removal.kept, removal.absorbed)
+    launch_over_particles!(arch, Np, _flag_kept_particles!, removal.kept, removal.absorbed)
     cumsum!(removal.destinations, removal.kept)
     Nkept = @allowscalar removal.destinations[Np]
     Nkept == Np && return nothing
 
     for (property, buffer) in zip(components(properties), removal.buffers)
         resize!(buffer, Np)
-        launch!(arch, grid, KernelParameters(1:Np), _compact!, buffer, property, removal.absorbed, removal.destinations)
+        launch_over_particles!(arch, Np, _compact!, buffer, property, removal.absorbed, removal.destinations)
         copyto!(property, 1, buffer, 1, Nkept)
     end
 
