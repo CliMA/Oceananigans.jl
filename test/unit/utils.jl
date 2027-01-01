@@ -1,6 +1,6 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
-using Oceananigans.Utils: TabulatedFunction, foreach_name, SumOfArrays
+using Oceananigans.Utils: KernelParameters, SumOfArrays, TabulatedFunction, foreach_name, launch!
 
 record_name!(visited, ::Val{n}, ::Val{name}) where {n, name} = push!(visited, (n, name))
 
@@ -11,6 +11,12 @@ end
 
 foreach_name_allocations(counts, weights, names) =
     @allocated foreach_name((n, name) -> add_name_index!(counts, weights, n, name), names)
+
+@kernel function _store_group_index!(a)
+    i, j, k = @index(Global, NTuple)
+    n = @index(Group, Linear)
+    @inbounds a[i, j, k] = n
+end
 
 @testset "Utils" begin
     @testset "prettytime" begin
@@ -47,6 +53,22 @@ foreach_name_allocations(counts, weights, names) =
         @test prettysummary(prettysummary, false) == "prettysummary"
         @test contains(prettysummary(prettysummary, true), r"^prettysummary \(generic function with \d+ methods\)$")
         @test contains(prettysummary(x -> x, true), r"^#\d+ \(generic function with 1 method\)$")
+    end
+
+    @testset "launch! with a workgroup [$(typeof(arch))]" for arch in archs
+        grid = RectilinearGrid(arch; size = (9, 6, 4), extent = (1, 1, 1), topology = (Bounded, Periodic, Bounded))
+        workgroup = (4, 2)
+        cases = ((:xyz, false, 1:9, 1:6, 1:4),
+                 (:xyz, true, 2:9, 1:6, 1:4), # without the faces at the ends of x
+                 (KernelParameters(3:9, 2:6, 2:3), false, 3:9, 2:6, 2:3))
+
+        for (workspec, exclude_periphery, indices...) in cases
+            a = XFaceField(grid)
+            launch!(arch, grid, workspec, _store_group_index!, a; workgroup, exclude_periphery)
+            groups = LinearIndices(cld.(length.(indices), (workgroup..., 1)))
+            expected = [groups[cld(i, 4), cld(j, 2), k] for i in eachindex(indices[1]), j in eachindex(indices[2]), k in eachindex(indices[3])]
+            @test Array(interior(a))[indices...] == expected
+        end
     end
 
     @testset "foreach_name" begin
