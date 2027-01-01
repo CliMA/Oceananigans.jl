@@ -33,8 +33,8 @@ end
     return ifelse(h == 0, zero(grid), ω(i, j, k, grid, args...) / ifelse(h == 0, one(h), h))
 end
 
-@inline q_ℑx_Ay_vᶠᶠᶜ(i, j, k, grid, v, ω, args...) = corner_potential_vorticityᶠᶠᶜ(i, j, k, grid, ω, args...) * ℑxᶠᵃᵃ(i, j, k, grid, active_Ay_qᶜᶠᶜ, v)
-@inline q_ℑy_Ax_uᶠᶠᶜ(i, j, k, grid, u, ω, args...) = corner_potential_vorticityᶠᶠᶜ(i, j, k, grid, ω, args...) * ℑyᵃᶠᵃ(i, j, k, grid, active_Ax_qᶠᶜᶜ, u)
+@inline q_ℑx_Ay_vᶠᶠᶜ(i, j, k, grid, v, ω, args...) = corner_potential_vorticityᶠᶠᶜ(i, j, k, grid, ω, args...) * ℑxᶠᶠᵃ(i, j, k, grid, active_Ay_qᶜᶠᶜ, v)
+@inline q_ℑy_Ax_uᶠᶠᶜ(i, j, k, grid, u, ω, args...) = corner_potential_vorticityᶠᶠᶜ(i, j, k, grid, ω, args...) * ℑyᶠᶠᵃ(i, j, k, grid, active_Ax_qᶠᶜᶜ, u)
 
 # Sadourny (1975) energy-conserving flux of q = ω / h for the transports 𝒰 = Aˣ u and 𝒱 = Aʸ v:
 # the work Σ Δx Aˣ u ℑʸ(q ℑˣ𝒱) / Δx - Σ Δy Aʸ v ℑˣ(q ℑʸ𝒰) / Δy cancels corner by corner for any Δz.

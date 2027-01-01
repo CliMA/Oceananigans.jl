@@ -116,14 +116,33 @@ For `Center` locations, this means the direction is `Bounded` and that the
 cell or interface centered on the location is completely outside the active
 region of the grid.
 """
+# The two columns `(i⁻, j⁻)` and `(i⁺, j⁺)` that the x-face or y-face `(i, j)` separates. Every quantity of a face that
+# is built from its two columns goes through these, because on some grids the columns are not the index neighbors:
+# the corner halos of a cubed sphere panel stand for different cells along x and along y.
+@inline x_face_columns(i, j, grid) = (i-1, j, i, j)
+@inline y_face_columns(i, j, grid) = (i, j-1, i, j)
+
+@inline function inactive_cells_of_x_face(i, j, k, grid)
+    i⁻, j⁻, i⁺, j⁺ = x_face_columns(i, j, grid)
+    return inactive_cell(i⁻, j⁻, k, grid), inactive_cell(i⁺, j⁺, k, grid)
+end
+
+@inline function inactive_cells_of_y_face(i, j, k, grid)
+    i⁻, j⁻, i⁺, j⁺ = y_face_columns(i, j, grid)
+    return inactive_cell(i⁻, j⁻, k, grid), inactive_cell(i⁺, j⁺, k, grid)
+end
+
 @inline inactive_node(i, j, k, grid, LX, LY, LZ) = inactive_cell(i, j, k, grid)
 
-@inline inactive_node(i, j, k, grid, ::Face, LY, LZ) = inactive_cell(i, j, k, grid) & inactive_cell(i-1, j, k, grid)
-@inline inactive_node(i, j, k, grid, LX, ::Face, LZ) = inactive_cell(i, j, k, grid) & inactive_cell(i, j-1, k, grid)
+@inline inactive_node(i, j, k, grid, ::Face, LY, LZ) = (&)(inactive_cells_of_x_face(i, j, k, grid)...)
+@inline inactive_node(i, j, k, grid, LX, ::Face, LZ) = (&)(inactive_cells_of_y_face(i, j, k, grid)...)
 @inline inactive_node(i, j, k, grid, LX, LY, ::Face) = inactive_cell(i, j, k, grid) & inactive_cell(i, j, k-1, grid)
 
 @inline inactive_node(i, j, k, grid, ::Face, ::Face, LZ) = inactive_node(i, j, k, grid, c, f, c) & inactive_node(i-1, j, k, grid, c, f, c)
-@inline inactive_node(i, j, k, grid, ::Face, LY, ::Face) = inactive_node(i, j, k, grid, c, c, f) & inactive_node(i-1, j, k, grid, c, c, f)
+@inline function inactive_node(i, j, k, grid, ::Face, LY, ::Face)
+    i⁻, j⁻, i⁺, j⁺ = x_face_columns(i, j, grid)
+    return inactive_node(i⁻, j⁻, k, grid, c, c, f) & inactive_node(i⁺, j⁺, k, grid, c, c, f)
+end
 @inline inactive_node(i, j, k, grid, LX, ::Face, ::Face) = inactive_node(i, j, k, grid, c, f, c) & inactive_node(i, j, k-1, grid, c, f, c)
 
 @inline inactive_node(i, j, k, grid, ::Face, ::Face, ::Face) = inactive_node(i, j, k, grid, c, f, f) & inactive_node(i-1, j, k, grid, c, f, f)
@@ -146,12 +165,15 @@ lies on the boundary between inactive and active cells in a `Bounded` direction.
 """
 @inline peripheral_node(i, j, k, grid, LX, LY, LZ) = inactive_cell(i, j, k, grid)
 
-@inline peripheral_node(i, j, k, grid, ::Face, LY, LZ) = inactive_cell(i, j, k, grid) | inactive_cell(i-1, j, k, grid)
-@inline peripheral_node(i, j, k, grid, LX, ::Face, LZ) = inactive_cell(i, j, k, grid) | inactive_cell(i, j-1, k, grid)
+@inline peripheral_node(i, j, k, grid, ::Face, LY, LZ) = (|)(inactive_cells_of_x_face(i, j, k, grid)...)
+@inline peripheral_node(i, j, k, grid, LX, ::Face, LZ) = (|)(inactive_cells_of_y_face(i, j, k, grid)...)
 @inline peripheral_node(i, j, k, grid, LX, LY, ::Face) = inactive_cell(i, j, k, grid) | inactive_cell(i, j, k-1, grid)
 
 @inline peripheral_node(i, j, k, grid, ::Face, ::Face, LZ) = peripheral_node(i, j, k, grid, c, f, c) | peripheral_node(i-1, j, k, grid, c, f, c)
-@inline peripheral_node(i, j, k, grid, ::Face, LY, ::Face) = peripheral_node(i, j, k, grid, c, c, f) | peripheral_node(i-1, j, k, grid, c, c, f)
+@inline function peripheral_node(i, j, k, grid, ::Face, LY, ::Face)
+    i⁻, j⁻, i⁺, j⁺ = x_face_columns(i, j, grid)
+    return peripheral_node(i⁻, j⁻, k, grid, c, c, f) | peripheral_node(i⁺, j⁺, k, grid, c, c, f)
+end
 @inline peripheral_node(i, j, k, grid, LX, ::Face, ::Face) = peripheral_node(i, j, k, grid, c, f, c) | peripheral_node(i, j, k-1, grid, c, f, c)
 
 @inline peripheral_node(i, j, k, grid, ::Face, ::Face, ::Face) = peripheral_node(i, j, k, grid, c, f, f) | peripheral_node(i-1, j, k, grid, c, f, f)

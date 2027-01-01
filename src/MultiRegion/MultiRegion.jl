@@ -72,5 +72,14 @@ include("yin_yang_reductions.jl")
 include("multi_region_models.jl")
 include("yin_yang_conservation_fixers.jl")
 include("multi_region_output_writers.jl")
+include("cubed_sphere_panel_exchange.jl")
+include("cubed_sphere_star_stencils.jl")
+include("cubed_sphere_barotropic_solver.jl")
+include("cubed_sphere_star_volume_flux.jl")
+using .StarVolumeFluxes: StarVolumeFlux, LinearFlowCorrection, set_line_mean_velocity!, compute_face_normal_velocities!
+export StarVolumeFlux, LinearFlowCorrection, set_line_mean_velocity!, compute_face_normal_velocities!
+include("cubed_sphere_vertex_frame.jl")
+using .CubedSphereVertexFrames: VertexFrames, LevelwiseFitting, ColumnwiseFitting, NoFitting
+export VertexFrames, LevelwiseFitting, ColumnwiseFitting, NoFitting
 
 end #module

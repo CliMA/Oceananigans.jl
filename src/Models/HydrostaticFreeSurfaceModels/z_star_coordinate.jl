@@ -125,8 +125,12 @@ function update_grid_vertical_velocity!(velocities, model, grid::MutableGridOfSo
     # SplitExplicitFreeSurface and are calculated for other free surface models
     # Here we distinguish between the model (prognostic) velocities and the transport velocities
     # used to advect tracers...
+    # Normal velocities of a `volume_flux_operator` are not the evolved ones: their own depth integral is used, so that the
+    # grid's vertical velocity is consistent with the continuity of `w`
     if parent(velocities.u) === parent(model.velocities.u)
         U, V = barotropic_velocities(model.free_surface)
+    elseif are_volume_flux_velocities(model.volume_fluxes, velocities)
+        U, V = nothing, nothing
     else
         U, V = barotropic_transport(model.free_surface)
     end

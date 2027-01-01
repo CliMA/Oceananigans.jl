@@ -114,6 +114,33 @@ fill_vertical_velocity_halos!(w, grid, vertical_coordinate, model) = nothing
 update_transport_velocities!(model, free_surface) =
     update_transport_velocities!(model.transport_velocities, model.velocities, free_surface)
 
+#####
+##### Hooks for grids with an operator that computes the volume fluxes through the faces from the evolved velocities.
+##### Continuity, the free surface and tracer advection then use the velocities normal to the faces, held in
+##### `model.volume_fluxes`. By default there are none: the evolved velocities are the normal velocities.
+#####
+
+# Throws an error if the free surface or the vertical coordinate cannot use separate volume fluxes
+materialize_volume_fluxes(grid, velocities, free_surface, vertical_coordinate) = nothing
+
+# The velocities whose divergence gives `w`. May exchange halos, so it is called outside `@apply_regionally`
+compute_volume_flux_velocities!(::Nothing, velocities) = velocities
+
+# Replace the evolved velocities in `transport_velocities` by the normal velocities, for the same time level
+replace_transport_velocities!(transport_velocities, ::Nothing) = nothing
+
+# The depth-integrated normal velocities, computed on every face that the divergence in the interior reads.
+# The halos of `U` and `V` are filled
+barotropic_flux_velocities(::Nothing, U, V) = (U, V)
+compute_barotropic_fluxes!(::Nothing, U, V) = nothing
+
+# Whether `velocities` are the normal velocities that the volume fluxes are computed from, rather than the evolved ones
+are_volume_flux_velocities(fluxes, velocities) = false
+
+# Advance the barotropic state through all substeps with a solver that belongs to the volume fluxes, and fill its halos.
+# Returns `false`, and does nothing, if there is no such solver for these arguments
+advance_barotropic_state!(volume_fluxes, free_surface, model, timestepper, Δτᴮ, Δt, weights, transport_weights) = false
+
 # Hook for free surfaces that restrict the boundary conditions the user may pass
 validate_free_surface_boundary_conditions(free_surface, boundary_conditions, grid) = nothing
 

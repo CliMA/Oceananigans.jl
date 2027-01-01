@@ -3,8 +3,8 @@ using CubedSphere: GeometricSpacing, conformal_cubed_sphere_mapping,
 using CubedSphere.SphericalGeometry: cartesian_to_lat_lon, lat_lon_to_cartesian, spherical_area_quadrilateral
 using JLD2: jldopen
 using Oceananigans.BoundaryConditions: fill_halo_kernel, select_bc
-using Oceananigans.Grids: Bounded, Connected, offset_data, static_column_depthᶜᶜᵃ, validate_topology, xnodes, ynodes
-using Oceananigans.ImmersedBoundaries: AbstractGridFittedBottom
+using Oceananigans.Grids: Bounded, Connected, λnode, φnode, offset_data, static_column_depthᶜᶜᵃ, validate_topology, xnodes, ynodes
+using Oceananigans.ImmersedBoundaries: ImmersedBoundaries, AbstractGridFittedBottom
 using Oceananigans.Operators: Δx_qᶠᶜᶜ, Δy_qᶜᶠᶜ, δxᶠᶠᶜ, δyᶠᶠᶜ
 using OffsetArrays: OffsetArrays, AbstractOffsetArray
 
@@ -70,6 +70,45 @@ const XFlatAGFIBConformalCubedSpherePanelGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF
 const YFlatAGFIBConformalCubedSpherePanelGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch} =
     ImmersedBoundaryGrid{<:Any, <:Any, <:Flat, <:Any, <:ConformalCubedSpherePanelGrid{FT, TX, TY, TZ, CZ, CC, FC, CF, FF, Arch}, <:AbstractGridFittedBottom}
 
+#####
+##### Location-aware rotation angle
+#####
+
+# Eastward and northward parts, seen from `(λ, φ)`, of the chord from `(λ₁, φ₁)` to `(λ₂, φ₂)` on the unit sphere
+@inline function east_north_chord(λ, φ, λ₁, φ₁, λ₂, φ₂)
+    east = cosd(φ₂) * sind(λ₂ - λ) - cosd(φ₁) * sind(λ₁ - λ)
+    north = north_part(λ, φ, λ₂, φ₂) - north_part(λ, φ, λ₁, φ₁)
+    return east, north
+end
+
+# Northward component, at `(λ, φ)`, of the unit vector to `(λₖ, φₖ)`, written as a sum of small terms so that
+# the difference between two nearby points keeps its precision in `Float32`
+@inline north_part(λ, φ, λₖ, φₖ) = sind(φₖ - φ) + 2 * sind(φ) * cosd(φₖ) * sind((λₖ - λ) / 2)^2
+
+# The velocity at a face is normal to that face's edge, so the basis there follows from the edge's direction.
+# The angle of the neighboring cell center does not: near a cube corner the two differ by a finite angle at
+# every resolution.
+
+# The edge of an x-face points along the grid's ŷ, whose bearing is the rotation angle
+@inline function Operators.rotation_angle(i, j, grid::ConformalCubedSpherePanelGrid, ::Face, ::Center)
+    λ = λnode(i, j, 1, grid, Face(), Center(), Center())
+    φ = φnode(i, j, 1, grid, Face(), Center(), Center())
+    east, north = east_north_chord(λ, φ,
+                                   λnode(i, j,   1, grid, Face(), Face(), Center()), φnode(i, j,   1, grid, Face(), Face(), Center()),
+                                   λnode(i, j+1, 1, grid, Face(), Face(), Center()), φnode(i, j+1, 1, grid, Face(), Face(), Center()))
+    return atan(east, north)
+end
+
+# The edge of a y-face points along the grid's x̂, a quarter turn clockwise from ŷ
+@inline function Operators.rotation_angle(i, j, grid::ConformalCubedSpherePanelGrid, ::Center, ::Face)
+    λ = λnode(i, j, 1, grid, Center(), Face(), Center())
+    φ = φnode(i, j, 1, grid, Center(), Face(), Center())
+    east, north = east_north_chord(λ, φ,
+                                   λnode(i,   j, 1, grid, Face(), Face(), Center()), φnode(i,   j, 1, grid, Face(), Face(), Center()),
+                                   λnode(i+1, j, 1, grid, Face(), Face(), Center()), φnode(i+1, j, 1, grid, Face(), Face(), Center()))
+    return atan(-north, east)
+end
+
 # architecture = CPU() by default, assuming that a DataType positional arg is specifying the floating point type.
 ConformalCubedSpherePanelGrid(FT::DataType; kwargs...) = ConformalCubedSpherePanelGrid(CPU(), FT; kwargs...)
 
@@ -89,6 +128,7 @@ function ConformalCubedSpherePanelGrid(filepath::AbstractString, architecture = 
 
     TX, TY, TZ = topology = validate_topology(topology)
     Hx, Hy, Hz = halo
+    radius = FT(radius) # the grid requires it to have the type of `Lz`
 
     ## Read everything from the file except the z-coordinates.
 
@@ -784,6 +824,20 @@ end
                         ifelse((i < 1) & (j == grid.Ny+1),       f(1, grid.Ny-i+1, k, grid, args...) + f(i, grid.Ny, k, grid, args...),
                                                                  f(i, j, k, grid, args...) + f(i, j-1, k, grid, args...)))))
 
+# The corner branches above are for quantities at centers in the direction along which they do not interpolate, where index
+# `N+1` is a halo. A quantity on faces in that direction lies on the panel's edge at `N+1`, where the plain average is right.
+@inline Operators.ℑxᶠᶠᵃ(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind{FT}, f::F, args...) where {FT, F<:Function} =
+    ifelse(j == grid.Ny+1, FT(0.5) * (f(i, j, k, grid, args...) + f(i-1, j, k, grid, args...)),
+                           Operators.ℑxᶠᵃᵃ(i, j, k, grid, f, args...))
+
+@inline Operators.ℑyᶠᶠᵃ(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind{FT}, f::F, args...) where {FT, F<:Function} =
+    ifelse(i == grid.Nx+1, FT(0.5) * (f(i, j, k, grid, args...) + f(i, j-1, k, grid, args...)),
+                           Operators.ℑyᵃᶠᵃ(i, j, k, grid, f, args...))
+
+# From y-faces to x-faces: first to the centers in y, for the same reason. (`ℑxyᶜᶠᵃ` already interpolates in this order.)
+@inline Operators.ℑxyᶠᶜᵃ(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind, f, args...) =
+    Operators.ℑxᶠᵃᵃ(i, j, k, grid, Operators.ℑyᵃᶜᵃ, f, args...)
+
 @inline Operators.δxTᶠᵃᵃ(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind, f::F, args...) where F<:Function =
     @inbounds ifelse((i == 1) & (j < 1),               f(1, j, k, grid, args...)           - f(j, 1, k, grid, args...),
               ifelse((i == grid.Nx+1) & (j < 1),       f(grid.Nx-j+1, 1, k, grid, args...) - f(grid.Nx, j, k, grid, args...),
@@ -805,12 +859,10 @@ end
               ifelse((i == 1) & (j > grid.Ny),         min(static_column_depthᶜᶜᵃ(1, j, grid), static_column_depthᶜᶜᵃ(grid.Nx-j+1, grid.Ny, grid)),
                                                        min(static_column_depthᶜᶜᵃ(i, j, grid), static_column_depthᶜᶜᵃ(i-1, j, grid))))))
 
-@inline Grids.static_column_depthᶠᶜᵃ(i, j, grid::AGFIBConformalCubedSpherePanelGrid) =
-    @inbounds ifelse((i == 1) & (j < 1),               min(static_column_depthᶜᶜᵃ(1, j, grid), static_column_depthᶜᶜᵃ(j, 1, grid)),
-              ifelse((i == grid.Nx+1) & (j < 1),       min(static_column_depthᶜᶜᵃ(grid.Nx-j+1, 1, grid), static_column_depthᶜᶜᵃ(grid.Nx, j, grid)),
-              ifelse((i == grid.Nx+1) & (j > grid.Ny), min(static_column_depthᶜᶜᵃ(j, grid.Ny, grid), static_column_depthᶜᶜᵃ(grid.Nx, j, grid)),
-              ifelse((i == 1) & (j > grid.Ny),         min(static_column_depthᶜᶜᵃ(1, j, grid), static_column_depthᶜᶜᵃ(grid.Nx-j+1, grid.Ny, grid)),
-                                                       min(static_column_depthᶜᶜᵃ(i, j, grid), static_column_depthᶜᶜᵃ(i-1, j, grid))))))
+@inline function Grids.static_column_depthᶠᶜᵃ(i, j, grid::AGFIBConformalCubedSpherePanelGrid)
+    i⁻, j⁻, i⁺, j⁺ = Grids.x_face_columns(i, j, grid)
+    return ImmersedBoundaries.face_column_depth(i⁺, j⁺, i⁻, j⁻, grid)
+end
 
 @inline Grids.static_column_depthᶠᶜᵃ(i, j, grid::XFlatAGFIBConformalCubedSpherePanelGrid) = static_column_depthᶜᶜᵃ(i, j, grid)
 
@@ -821,12 +873,10 @@ end
               ifelse((i < 1) & (j == grid.Ny+1),       min(static_column_depthᶜᶜᵃ(1, grid.Ny-i+1, grid), static_column_depthᶜᶜᵃ(i, grid.Ny, grid)),
                                                        min(static_column_depthᶜᶜᵃ(i, j, grid), static_column_depthᶜᶜᵃ(i, j-1, grid))))))
 
-@inline Grids.static_column_depthᶜᶠᵃ(i, j, grid::AGFIBConformalCubedSpherePanelGrid) =
-    @inbounds ifelse((i < 1) & (j == 1),               min(static_column_depthᶜᶜᵃ(i, 1, grid), static_column_depthᶜᶜᵃ(1, i, grid)),
-              ifelse((i > grid.Nx) & (j == 1),         min(static_column_depthᶜᶜᵃ(i, 1, grid), static_column_depthᶜᶜᵃ(grid.Nx, grid.Ny+1-i, grid)),
-              ifelse((i > grid.Nx) & (j == grid.Ny+1), min(static_column_depthᶜᶜᵃ(grid.Nx, i, grid), static_column_depthᶜᶜᵃ(i, grid.Ny, grid)),
-              ifelse((i < 1) & (j == grid.Ny+1),       min(static_column_depthᶜᶜᵃ(1, grid.Ny-i+1, grid), static_column_depthᶜᶜᵃ(i, grid.Ny, grid)),
-                                                       min(static_column_depthᶜᶜᵃ(i, j, grid), static_column_depthᶜᶜᵃ(i, j-1, grid))))))
+@inline function Grids.static_column_depthᶜᶠᵃ(i, j, grid::AGFIBConformalCubedSpherePanelGrid)
+    i⁻, j⁻, i⁺, j⁺ = Grids.y_face_columns(i, j, grid)
+    return ImmersedBoundaries.face_column_depth(i⁺, j⁺, i⁻, j⁻, grid)
+end
 
 @inline Grids.static_column_depthᶜᶠᵃ(i, j, grid::YFlatAGFIBConformalCubedSpherePanelGrid) = static_column_depthᶜᶜᵃ(i, j, grid)
 

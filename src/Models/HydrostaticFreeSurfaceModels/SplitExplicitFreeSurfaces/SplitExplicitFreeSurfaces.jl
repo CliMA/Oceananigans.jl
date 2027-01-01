@@ -21,7 +21,11 @@ using Oceananigans.ImmersedBoundaries: IBG, column_depthTᶜᶠᵃ, column_depth
 using Oceananigans.Models: update_model_field_time_series!
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels,
                                                         AbstractFreeSurface,
+                                                        advance_barotropic_state!,
+                                                        barotropic_flux_velocities,
+                                                        compute_barotropic_fluxes!,
                                                         free_surface_displacement_field,
+                                                        replace_transport_velocities!,
                                                         update_vertical_velocities!
 using Oceananigans.Operators: Az⁻¹ᶜᶜᶠ, Δx_qᶜᶠᶠ, Δxᶜᶠᵃ, Δy_qᶠᶜᶠ, Δyᶠᶜᵃ, Δzᶜᶠᶜ, Δzᶠᶜᶜ, δxTᶜᵃᵃ, δxᶜᵃᵃ, δyTᵃᶜᵃ, δyᵃᶜᵃ,
                               ∂xᵣTᶠᶜᶠ, ∂xᵣᶠᶜᶠ, ∂yᵣTᶜᶠᶠ, ∂yᵣᶜᶠᶠ

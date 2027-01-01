@@ -12,7 +12,7 @@ export
     advective_tracer_flux_z,
 
     Centered, UpwindBiased, WENO, MinmodExtrapolation, ContinuedExtrapolation, BottomExtrapolation,
-    VectorInvariant, WENOVectorInvariant,
+    VectorInvariant, WENOVectorInvariant, KineticEnergyUpwinding,
     FluxFormAdvection,
     AdaptiveImplicitVerticalAdvection,
     BoundsPreservation, FluxLimiter,
@@ -32,7 +32,7 @@ using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, AGFBIBG, LaterallyV
 using Oceananigans.Operators: ∂t_σ, Ax_qᶠᶜᶜ, Axᶠᶜᶜ, Ay_qᶜᶠᶜ, Ayᶜᶠᶜ, Az_qᶜᶜᶠ,
                               Ax⁻¹ᶠᶜᶜ, Ay⁻¹ᶜᶠᶜ, Azᶜᶜᶜ, Azᶜᶜᶠ, Az⁻¹ᶜᶠᶜ, Az⁻¹ᶠᶜᶜ, V⁻¹ᶜᶜᶠ, V⁻¹ᶜᶠᶜ, V⁻¹ᶠᶜᶜ,
                               Δx_qᶜᶠᶜ, Δx⁻¹ᶠᶜᶜ, Δy_qᶠᶜᶜ, Δy⁻¹ᶜᶠᶜ,
-                              δxᶜᵃᵃ, δxᶠᵃᵃ, δyᵃᶜᵃ, δyᵃᶠᵃ, δzᵃᵃᶜ, ℑxᶜᵃᵃ, ℑxᶠᵃᵃ, ℑyᵃᶜᵃ, ℑyᵃᶠᵃ, ℑzᵃᵃᶜ, ℑzᵃᵃᶠ,
+                              δxᶜᵃᵃ, δxᶠᵃᵃ, δyᵃᶜᵃ, δyᵃᶠᵃ, δzᵃᵃᶜ, ℑxᶜᵃᵃ, ℑxᶠᵃᵃ, ℑxᶠᶠᵃ, ℑyᵃᶜᵃ, ℑyᵃᶠᵃ, ℑyᶠᶠᵃ, ℑzᵃᵃᶜ, ℑzᵃᵃᶠ,
                               calc_reconstruction_stencil, stencil_coefficients,
                               vorticity_flux_xᶠᶜᶜ, vorticity_flux_yᶜᶠᶜ
 using Oceananigans.Utils: Utils, SIGNATURES, TYPEDSIGNATURES, getvalue
@@ -71,6 +71,7 @@ include("vector_invariant_upwinding.jl")
 include("vector_invariant_advection.jl")
 include("vector_invariant_self_upwinding.jl")
 include("vector_invariant_cross_upwinding.jl")
+include("vector_invariant_kinetic_energy_upwinding.jl")
 include("flux_form_advection.jl")
 include("adaptive_implicit_vertical_advection.jl")
 include("implicit_vertical_advection.jl")
@@ -86,5 +87,22 @@ include("flux_limiter.jl")
 include("cell_advection_timescale.jl")
 include("adapt_advection_order.jl")
 include("materialize_advection.jl")
+
+"""
+    update_momentum_advection!(scheme, velocities)
+
+Compute the fields that the momentum advection `scheme` reads in its tendency kernels, before those kernels run.
+Most schemes have none. The velocity halos must be filled.
+"""
+update_momentum_advection!(scheme, velocities) = nothing
+
+# `volume_flux_velocities` are the velocities the model used in continuity, which differ from `velocities` only
+# on grids where the evolved velocities are not normal to the faces
+update_momentum_advection!(scheme, velocities, volume_flux_velocities) = update_momentum_advection!(scheme, velocities)
+
+update_momentum_advection!(scheme::VectorInvariant, velocities, volume_flux_velocities) =
+    update_reconstruction_geometry!(scheme.reconstruction_geometry, velocities, volume_flux_velocities)
+
+update_reconstruction_geometry!(::Nothing, velocities, volume_flux_velocities) = nothing
 
 end # module

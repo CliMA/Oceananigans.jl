@@ -12,14 +12,16 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces
                                                                                   FixedTimeStepSize,
                                                                                   materialize_kernel_parameters
 
-mutable struct MultiRegionGrid{FT, TX, TY, TZ, CZ, P, C, G, Arch <: AbstractSerialArchitecture} <: AbstractUnderlyingGrid{FT, TX, TY, TZ, CZ, Arch, Nothing}
+mutable struct MultiRegionGrid{FT, TX, TY, TZ, CZ, P, C, G, Arch <: AbstractSerialArchitecture, F} <: AbstractUnderlyingGrid{FT, TX, TY, TZ, CZ, Arch, Nothing}
     const architecture :: Arch
     const partition :: P
     const connectivity :: C
     const region_grids :: G
+    const volume_flux_operator :: F   # from evolved velocities to volume fluxes through the faces (or `nothing`)
 
-    function MultiRegionGrid{FT, TX, TY, TZ, CZ}(arch::A, partition::P, connectivity::C, region_grids::G) where {FT, TX, TY, TZ, CZ, P, C, G, A <: AbstractSerialArchitecture}
-        return new{FT, TX, TY, TZ, CZ, P, C, G, A}(arch, partition, connectivity, region_grids)
+    function MultiRegionGrid{FT, TX, TY, TZ, CZ}(arch::A, partition::P, connectivity::C, region_grids::G,
+                                                 volume_flux_operator::F = nothing) where {FT, TX, TY, TZ, CZ, P, C, G, F, A <: AbstractSerialArchitecture}
+        return new{FT, TX, TY, TZ, CZ, P, C, G, A, F}(arch, partition, connectivity, region_grids, volume_flux_operator)
     end
 end
 
@@ -38,6 +40,19 @@ const MultiRegionGrids{FT, TX, TY, TZ} = Union{MultiRegionGrid{FT, TX, TY, TZ}, 
 @inline Base.first(mrg::MultiRegionGrids) = mrg[1]
 @inline Base.lastindex(mrg::MultiRegionGrids) = length(mrg)
 number_of_regions(mrg::MultiRegionGrids) = lastindex(mrg)
+
+"""
+    volume_flux_operator(grid)
+
+Return the operator with which `grid` computes the volume fluxes through its faces from the evolved velocities, or `nothing`
+if the evolved velocities are the velocities normal to the faces.
+"""
+volume_flux_operator(grid) = nothing
+volume_flux_operator(mrg::MultiRegionGrid) = mrg.volume_flux_operator
+volume_flux_operator(grid::ImmersedMultiRegionGrid) = volume_flux_operator(grid.underlying_grid)
+
+# Compute the weights of a user-specified operator
+materialize_volume_flux_operator(::Nothing, grid) = nothing
 
 Grids.minimum_xspacing(grid::MultiRegionGrid) =
     minimum(minimum_xspacing(grid[r]) for r in 1:number_of_regions(grid))
@@ -259,7 +274,7 @@ function Grids.on_architecture(arch, mrg::MultiRegionGrid{FT, TX, TY, TZ, CZ}) w
     arch == architecture(mrg) && return mrg
     new_grids = on_architecture(arch, mrg.region_grids)
     new_connectivity = on_architecture(arch, mrg.connectivity)
-    return MultiRegionGrid{FT, TX, TY, TZ, CZ}(arch, mrg.partition, new_connectivity, new_grids)
+    return MultiRegionGrid{FT, TX, TY, TZ, CZ}(arch, mrg.partition, new_connectivity, new_grids, on_architecture(arch, volume_flux_operator(mrg)))
 end
 
 Base.summary(mrg::MultiRegionGrids{FT, TX, TY, TZ}) where {FT, TX, TY, TZ} =
@@ -270,6 +285,7 @@ function Base.show(io::IO, mrg::MultiRegionGrids{FT}) where FT
     return print(io, "$(grid_name(mrg)){$FT, $nTX, $nTY, $nTZ} partitioned on $(summary(architecture(mrg))): \n",
                      "├── region_grids: $(summary(mrg.region_grids[1])) \n",
                      "├── partition: $(summary(mrg.partition)) \n",
+                     isnothing(volume_flux_operator(mrg)) ? "" : "├── volume_flux_operator: $(summary(volume_flux_operator(mrg))) \n",
                      "└── connectivity: $(summary(mrg.connectivity))")
 end
 
@@ -303,6 +319,7 @@ const MRG = MultiRegionGrid
 @inline get_multi_property(mrg::MRG, ::Val{:partition})              = getfield(mrg, :partition)
 @inline get_multi_property(mrg::MRG, ::Val{:connectivity})           = getfield(mrg, :connectivity)
 @inline get_multi_property(mrg::MRG, ::Val{:region_grids})           = getfield(mrg, :region_grids)
+@inline get_multi_property(mrg::MRG, ::Val{:volume_flux_operator})   = getfield(mrg, :volume_flux_operator)
 
 @inline multiregion_split_explicit_halos(old_halos, step_halo, ::XPartition) = (max(step_halo, old_halos[1]), old_halos[2], old_halos[3])
 @inline multiregion_split_explicit_halos(old_halos, step_halo, ::YPartition) = (old_halos[1], max(step_halo, old_halos[2]), old_halos[3])

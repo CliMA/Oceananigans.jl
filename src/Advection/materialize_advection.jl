@@ -36,8 +36,15 @@ function materialize_advection(vi::VectorInvariant{N, FT, TD}, grid) where {N, F
                                       materialize_advection(vi.vertical_advection_scheme, grid),
                                       materialize_advection(vi.kinetic_energy_gradient_scheme, grid),
                                       materialize_advection(vi.divergence_scheme, grid),
-                                      materialize_advection(vi.upwinding, grid))
+                                      materialize_advection(vi.upwinding, grid),
+                                      materialize_reconstruction_geometry(vi.reconstruction_geometry, vi, grid))
 end
+
+# A geometry holds only options until its weights and fields are computed for a grid
+materialize_reconstruction_geometry(::Nothing, scheme, grid) = nothing
+
+materialize_reconstruction_geometry(geometry, scheme, grid) =
+    throw(ArgumentError("$(summary(geometry)) does not support $(summary(grid))"))
 
 materialize_bounds(bounds, grid) = bounds
 materialize_bounds(bounds::BoundsPreservation, grid) =
@@ -68,3 +75,5 @@ function materialize_advection(weno::WENO{N, FT, Nothing}, grid) where {N, FT}
                             materialize_advection(weno.advecting_velocity_scheme, grid),
                             on_architecture(architecture(grid), weno.time_discretization))
 end
+# a scheme that holds the planetary vorticity itself rejects a model with `coriolis`
+validate_coriolis(scheme, coriolis) = nothing

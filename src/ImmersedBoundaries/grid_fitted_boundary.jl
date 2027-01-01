@@ -1,3 +1,4 @@
+using Oceananigans.Utils: @apply_regionally
 using Oceananigans.Fields: Field, set!
 using Oceananigans.Grids: Grids, constructor_arguments
 
@@ -21,6 +22,7 @@ function compute_mask(grid, ib)
     mask_field = Field{Center, Center, Center}(grid, Bool)
     set!(mask_field, ib.mask)
     fill_halo_regions!(mask_field)
+    @apply_regionally fill_ownerless_corner_columns!(mask_field, grid)
     return mask_field
 end
 

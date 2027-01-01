@@ -167,7 +167,7 @@ Private = false
 ## MultiRegion
 
 ```@autodocs
-Modules = [Oceananigans.MultiRegion]
+Modules = [Oceananigans.MultiRegion, Oceananigans.MultiRegion.StarVolumeFluxes, Oceananigans.MultiRegion.CubedSphereVertexFrames]
 Private = false
 ```
 

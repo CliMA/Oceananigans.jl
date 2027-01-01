@@ -11,8 +11,8 @@ using Adapt: Adapt
 using Oceananigans: Oceananigans
 using Oceananigans.Grids: AbstractGrid, Center, Face, ynode, znode
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
-using Oceananigans.Operators: ℑxᶜᵃᵃ, ℑxᶠᵃᵃ,
-                              ℑyᵃᶜᵃ, ℑyᵃᶠᵃ,
+using Oceananigans.Operators: ℑxᶜᵃᵃ, ℑxᶠᵃᵃ, ℑxᶠᶠᵃ,
+                              ℑyᵃᶜᵃ, ℑyᵃᶠᵃ, ℑyᶠᶠᵃ,
                               ℑzᵃᵃᶜ, ℑzᵃᵃᶠ,
                               ℑxyᶜᶠᵃ, ℑxyᶠᶜᵃ, ℑxzᶜᵃᶠ,
                               Ay⁻¹ᶠᶜᶜ, Ax⁻¹ᶜᶠᶜ, Δx⁻¹ᶠᶜᶜ, Δy⁻¹ᶜᶠᶜ,

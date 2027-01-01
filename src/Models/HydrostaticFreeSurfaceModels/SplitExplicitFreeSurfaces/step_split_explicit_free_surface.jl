@@ -276,7 +276,8 @@ function barotropic_substepper(timestepper::ForwardBackwardScheme, free_surface,
     η̅, U̅, V̅ = state.η̅, state.U̅, state.V̅
     Ũ, Ṽ    = state.Ũ, state.Ṽ
 
-    (; Δτᴮ, clock, target_time, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w) = substep_arguments
+    (; Δτᴮ, clock, target_time, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w, volume_fluxes) = substep_arguments
+    Uᶠ, Vᶠ = barotropic_flux_velocities(volume_fluxes, U, V)   # what advances η: by default `U` and `V`
 
     filled_halos = substep_filled_halos(free_surface)
 
@@ -285,7 +286,7 @@ function barotropic_substepper(timestepper::ForwardBackwardScheme, free_surface,
     @apply_regionally free_surface_kernel!, _ = configure_kernel(arch, grid, workspec, _split_explicit_free_surface!)
 
     U_args = (grid, filled_halos, Δτᴮ, η, U, V, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w, g, U̅, V̅, timestepper)
-    η_args = (grid, filled_halos, Δτᴮ, η, U, V, F, clock, η̅, Ũ, Ṽ, timestepper)
+    η_args = (grid, filled_halos, Δτᴮ, η, Uᶠ, Vᶠ, F, clock, η̅, Ũ, Ṽ, timestepper)
 
     @apply_regionally converted_U_args = convert_to_device(arch, U_args)
     @apply_regionally converted_η_args = convert_to_device(arch, η_args)
@@ -305,6 +306,7 @@ function barotropic_substepper(timestepper::ForwardBackwardScheme, free_surface,
               free_surface_halos,
               face_pins,
               barotropic_model_fields,
+              volume_fluxes,
               Δτᴮ)
 end
 
@@ -384,6 +386,7 @@ function barotropic_substep!(::ForwardBackwardScheme, substepper, arch, substep_
 
     fill_barotropic_halos!(arch, substep_clock, substepper.velocity_halos, halo_exchange)
     pin_barotropic_faces!(substepper.face_pins)
+    compute_barotropic_fluxes!(substepper.volume_fluxes, U, V)
     @apply_regionally apply_barotropic_kernel!(substepper.free_surface_kernel!, substepper.η_args, averaging_weight, transport_weight)
     @apply_regionally step_boundary_conditions!((η,), substep_clock, barotropic_model_fields, Δτᴮ)
 
@@ -431,7 +434,7 @@ end
 
 # `Δt` is the step of the current baroclinic stage and `Δτᴮ` the barotropic substep.
 function iterate_split_explicit!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, Δt, F::Fη, clock, weights, transport_weights,
-                                 baroclinic_timestepper, Nsubsteps::Int, start_time = clock.time) where Fη
+                                 baroclinic_timestepper, Nsubsteps::Int, start_time = clock.time, volume_fluxes = nothing) where Fη
 
     # Note: `free_surface.displacement.grid` carries the extended halos, where `grid` may not.
     grid        = free_surface.displacement.grid
@@ -443,7 +446,7 @@ function iterate_split_explicit!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, Δt,
     Gᵁᶜ, Gⱽᶜ, w = stage_reconstruction(free_surface.slow_forcing, baroclinic_timestepper, clock.stage, Δt)
 
     target_time = barotropic_target_time(clock, baroclinic_timestepper, Δt)
-    substep_arguments = (; Δτᴮ, clock, target_time, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w)
+    substep_arguments = (; Δτᴮ, clock, target_time, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w, volume_fluxes)
     substepper = barotropic_substepper(timestepper, free_surface, arch, grid, parameters, substep_arguments)
 
     exchange_interval = halo_exchange_interval(free_surface, grid, Nsubsteps)
@@ -533,6 +536,9 @@ function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExpl
     # Wait for setup step to finish.
     wait_free_surface_communication!(free_surface, model, architecture(free_surface_grid))
 
+    advance_barotropic_state!(model.volume_fluxes, free_surface, model, baroclinic_timestepper, Δτᴮ, Δt, weights, transport_weights) &&
+        return nothing
+
     # Reset the filtered fields and the barotropic timestepper to zero.
     @apply_regionally initialize_free_surface_state!(free_surface, baroclinic_timestepper, barotropic_timestepper)
 
@@ -543,7 +549,7 @@ function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExpl
     # Solve for the free surface at tⁿ⁺¹.
     # Substep times start from `t`; the η forcing `F` reads `model.clock`, the time of the stage.
     iterate_split_explicit!(free_surface, free_surface_grid, GUⁿ, GVⁿ, Δτᴮ, Δt, F, model.clock, weights,
-                            transport_weights, baroclinic_timestepper, Nsubsteps, t)
+                            transport_weights, baroclinic_timestepper, Nsubsteps, t, model.volume_fluxes)
 
     # Update eta and velocities for the next timestep. The halos are updated in the `update_state!` function.
     @apply_regionally launch!(architecture(free_surface_grid), free_surface_grid, :xy, _update_split_explicit_state!, η, U, V, free_surface_grid, filtered_state)

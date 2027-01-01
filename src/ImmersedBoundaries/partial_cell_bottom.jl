@@ -1,5 +1,5 @@
 using Oceananigans.Fields: Field, fill_halo_regions!, set!
-using Oceananigans.Grids: Grids, AbstractStaticGrid, constructor_arguments
+using Oceananigans.Grids: Grids, AbstractStaticGrid, constructor_arguments, x_face_columns, y_face_columns
 using Oceananigans.Operators: Δrᶜᶜᶜ, Δrᶜᶜᶠ, Δrᶜᶠᶜ, Δrᶜᶠᶠ, Δrᶠᶜᶜ, Δrᶠᶜᶠ, Δrᶠᶠᶜ, Δrᶠᶠᶠ, Δr⁻¹ᶜᶜᶜ, Δr⁻¹ᶜᶜᶠ, Δr⁻¹ᶜᶠᶜ,
                               Δr⁻¹ᶜᶠᶠ, Δr⁻¹ᶠᶜᶜ, Δr⁻¹ᶠᶜᶠ, Δr⁻¹ᶠᶠᶜ, Δr⁻¹ᶠᶠᶠ
 using Oceananigans.Utils: KernelParameters, prettysummary
@@ -387,13 +387,26 @@ end
     return ifelse(shallow, zero(h), h)
 end
 
-@inline Operators.Δrᶠᶜᶜ(i, j, k, ibg::PCBIBG) = face_spacing(i-1, j, i, j, k, ibg)
-@inline Operators.Δrᶜᶠᶜ(i, j, k, ibg::PCBIBG) = face_spacing(i, j-1, i, j, k, ibg)
+@inline function Operators.Δrᶠᶜᶜ(i, j, k, ibg::PCBIBG)
+    i⁻, j⁻, i⁺, j⁺ = x_face_columns(i, j, ibg)
+    return face_spacing(i⁻, j⁻, i⁺, j⁺, k, ibg)
+end
+
+@inline function Operators.Δrᶜᶠᶜ(i, j, k, ibg::PCBIBG)
+    i⁻, j⁻, i⁺, j⁺ = y_face_columns(i, j, ibg)
+    return face_spacing(i⁻, j⁻, i⁺, j⁺, k, ibg)
+end
 
 @inline Operators.Δrᶠᶠᶜ(i, j, k, ibg::PCBIBG) = min(Δrᶠᶜᶜ(i, j-1, k, ibg), Δrᶠᶜᶜ(i, j, k, ibg))
 
-@inline Operators.Δrᶠᶜᶠ(i, j, k, ibg::PCBIBG) = min(Δrᶜᶜᶠ(i-1, j, k, ibg), Δrᶜᶜᶠ(i, j, k, ibg))
-@inline Operators.Δrᶜᶠᶠ(i, j, k, ibg::PCBIBG) = min(Δrᶜᶜᶠ(i, j-1, k, ibg), Δrᶜᶜᶠ(i, j, k, ibg))
+@inline function Operators.Δrᶠᶜᶠ(i, j, k, ibg::PCBIBG)
+    i⁻, j⁻, i⁺, j⁺ = x_face_columns(i, j, ibg)
+    return min(Δrᶜᶜᶠ(i⁻, j⁻, k, ibg), Δrᶜᶜᶠ(i⁺, j⁺, k, ibg))
+end
+@inline function Operators.Δrᶜᶠᶠ(i, j, k, ibg::PCBIBG)
+    i⁻, j⁻, i⁺, j⁺ = y_face_columns(i, j, ibg)
+    return min(Δrᶜᶜᶠ(i⁻, j⁻, k, ibg), Δrᶜᶜᶠ(i⁺, j⁺, k, ibg))
+end
 @inline Operators.Δrᶠᶠᶠ(i, j, k, ibg::PCBIBG) = min(Δrᶠᶜᶠ(i, j-1, k, ibg), Δrᶠᶜᶠ(i, j, k, ibg))
 
 # Make sure Δz works for horizontally-Flat topologies.
@@ -412,8 +425,15 @@ const XYFlatPCBIBG = ImmersedBoundaryGrid{<:Any, <:Flat, <:Flat, <:Any, <:Any, <
 @inline Operators.Δrᶠᶠᶜ(i, j, k, ibg::XYFlatPCBIBG) = Δrᶜᶜᶜ(i, j, k, ibg)
 
 # A face with no depth is a wall
-@inline Grids.peripheral_node(i, j, k, ibg::PCBTIBG, ::Face, ::Center, ::Center) = inactive_cell(i, j, k, ibg) | inactive_cell(i-1, j, k, ibg) | (static_column_depthᶠᶜᵃ(i, j, ibg) == 0)
-@inline Grids.peripheral_node(i, j, k, ibg::PCBTIBG, ::Center, ::Face, ::Center) = inactive_cell(i, j, k, ibg) | inactive_cell(i, j-1, k, ibg) | (static_column_depthᶜᶠᵃ(i, j, ibg) == 0)
+@inline function Grids.peripheral_node(i, j, k, ibg::PCBTIBG, ::Face, ::Center, ::Center)
+    i⁻, j⁻, i⁺, j⁺ = x_face_columns(i, j, ibg)
+    return inactive_cell(i⁻, j⁻, k, ibg) | inactive_cell(i⁺, j⁺, k, ibg) | (static_column_depthᶠᶜᵃ(i, j, ibg) == 0)
+end
+
+@inline function Grids.peripheral_node(i, j, k, ibg::PCBTIBG, ::Center, ::Face, ::Center)
+    i⁻, j⁻, i⁺, j⁺ = y_face_columns(i, j, ibg)
+    return inactive_cell(i⁻, j⁻, k, ibg) | inactive_cell(i⁺, j⁺, k, ibg) | (static_column_depthᶜᶠᵃ(i, j, ibg) == 0)
+end
 
 # Vertically-static, partial cell bottom, immersed boundary grid
 VSPCBIBG = ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:AbstractStaticGrid, <:PartialCellVerticalBoundaries}
@@ -451,12 +471,24 @@ end
 end
 
 # The reciprocal of the smallest spacing is the largest reciprocal
-@inline Operators.Δr⁻¹ᶠᶜᶜ(i, j, k, ibg::PCBIBG) = face_reciprocal_spacing(i-1, j, i, j, k, ibg)
-@inline Operators.Δr⁻¹ᶜᶠᶜ(i, j, k, ibg::PCBIBG) = face_reciprocal_spacing(i, j-1, i, j, k, ibg)
+@inline function Operators.Δr⁻¹ᶠᶜᶜ(i, j, k, ibg::PCBIBG)
+    i⁻, j⁻, i⁺, j⁺ = x_face_columns(i, j, ibg)
+    return face_reciprocal_spacing(i⁻, j⁻, i⁺, j⁺, k, ibg)
+end
+@inline function Operators.Δr⁻¹ᶜᶠᶜ(i, j, k, ibg::PCBIBG)
+    i⁻, j⁻, i⁺, j⁺ = y_face_columns(i, j, ibg)
+    return face_reciprocal_spacing(i⁻, j⁻, i⁺, j⁺, k, ibg)
+end
 @inline Operators.Δr⁻¹ᶠᶠᶜ(i, j, k, ibg::PCBIBG) = max(Δr⁻¹ᶠᶜᶜ(i, j-1, k, ibg), Δr⁻¹ᶠᶜᶜ(i, j, k, ibg))
 
-@inline Operators.Δr⁻¹ᶠᶜᶠ(i, j, k, ibg::PCBIBG) = max(Δr⁻¹ᶜᶜᶠ(i-1, j, k, ibg), Δr⁻¹ᶜᶜᶠ(i, j, k, ibg))
-@inline Operators.Δr⁻¹ᶜᶠᶠ(i, j, k, ibg::PCBIBG) = max(Δr⁻¹ᶜᶜᶠ(i, j-1, k, ibg), Δr⁻¹ᶜᶜᶠ(i, j, k, ibg))
+@inline function Operators.Δr⁻¹ᶠᶜᶠ(i, j, k, ibg::PCBIBG)
+    i⁻, j⁻, i⁺, j⁺ = x_face_columns(i, j, ibg)
+    return max(Δr⁻¹ᶜᶜᶠ(i⁻, j⁻, k, ibg), Δr⁻¹ᶜᶜᶠ(i⁺, j⁺, k, ibg))
+end
+@inline function Operators.Δr⁻¹ᶜᶠᶠ(i, j, k, ibg::PCBIBG)
+    i⁻, j⁻, i⁺, j⁺ = y_face_columns(i, j, ibg)
+    return max(Δr⁻¹ᶜᶜᶠ(i⁻, j⁻, k, ibg), Δr⁻¹ᶜᶜᶠ(i⁺, j⁺, k, ibg))
+end
 @inline Operators.Δr⁻¹ᶠᶠᶠ(i, j, k, ibg::PCBIBG) = max(Δr⁻¹ᶠᶜᶠ(i, j-1, k, ibg), Δr⁻¹ᶠᶜᶠ(i, j, k, ibg))
 
 @inline Operators.Δr⁻¹ᶠᶜᶜ(i, j, k, ibg::XFlatPCBIBG) = Δr⁻¹ᶜᶜᶜ(i, j, k, ibg)

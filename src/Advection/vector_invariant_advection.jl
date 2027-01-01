@@ -38,27 +38,30 @@ Base.summary(a::EnergyConservingUpwinding) = string("EnergyConservingUpwinding("
 Adapt.adapt_structure(to, a::EnergyConservingUpwinding{N, FT, TD}) where {N, FT, TD} = EnergyConservingUpwinding{N, FT, TD}(Adapt.adapt(to, a.scheme))
 Architectures.on_architecture(to, a::EnergyConservingUpwinding{N, FT, TD}) where {N, FT, TD} = EnergyConservingUpwinding{N, FT, TD}(on_architecture(to, a.scheme))
 
-struct VectorInvariant{N, FT, TD, Z, ZS, V, K, D, U} <: AbstractAdvectionScheme{N, FT, TD}
+struct VectorInvariant{N, FT, TD, Z, ZS, V, K, D, U, G} <: AbstractAdvectionScheme{N, FT, TD}
     vorticity_scheme               :: Z  # reconstruction scheme for vorticity flux
     vorticity_stencil              :: ZS # stencil used for assessing vorticity smoothness
     vertical_advection_scheme      :: V  # reconstruction scheme for vertical advection
     kinetic_energy_gradient_scheme :: K  # reconstruction scheme for kinetic energy gradient
     divergence_scheme              :: D  # reconstruction scheme for divergence flux
     upwinding                      :: U  # treatment of upwinding for divergence flux and kinetic energy gradient
+    reconstruction_geometry        :: G  # lines along which vorticity and kinetic energy are reconstructed (`nothing`: grid lines)
 
     function VectorInvariant{N, FT, TD}(vorticity_scheme::Z,
                                         vorticity_stencil::ZS,
                                         vertical_advection_scheme::V,
                                         kinetic_energy_gradient_scheme::K,
                                         divergence_scheme::D,
-                                        upwinding::U) where {N, FT, TD, Z, ZS, V, K, D, U}
+                                        upwinding::U,
+                                        reconstruction_geometry::G = nothing) where {N, FT, TD, Z, ZS, V, K, D, U, G}
 
-        return new{N, FT, TD, Z, ZS, V, K, D, U}(vorticity_scheme,
+        return new{N, FT, TD, Z, ZS, V, K, D, U, G}(vorticity_scheme,
                                                  vorticity_stencil,
                                                  vertical_advection_scheme,
                                                  kinetic_energy_gradient_scheme,
                                                  divergence_scheme,
-                                                 upwinding)
+                                                 upwinding,
+                                                 reconstruction_geometry)
     end
 end
 
@@ -90,6 +93,10 @@ Keyword arguments
 - `upwinding`: Treatment of upwinded reconstruction of divergence and kinetic energy gradient. Default: `OnlySelfUpwinding()`. Options:
   * `CrossAndSelfUpwinding()`
   * `OnlySelfUpwinding()`
+  * `KineticEnergyUpwinding()` (both parts of the kinetic energy, and not the divergence)
+
+- `reconstruction_geometry`: Where vorticity and kinetic energy are reconstructed. Default: `nothing`, along the grid lines. Options:
+  * `VertexFrames()` (along straight orthogonal lines near the vertices of a `ConformalCubedSphereGrid`)
 
 Examples
 ========
@@ -109,7 +116,10 @@ function VectorInvariant(FT = Oceananigans.defaults.FloatType;
                          vertical_advection_scheme = EnergyConserving(FT),
                          divergence_scheme = vertical_advection_scheme,
                          kinetic_energy_gradient_scheme = divergence_scheme,
-                         upwinding = OnlySelfUpwinding(; cross_scheme = divergence_scheme))
+                         upwinding = OnlySelfUpwinding(; cross_scheme = divergence_scheme),
+                         reconstruction_geometry = nothing)
+
+    validate_upwinding(upwinding, vorticity_scheme)
 
     N = max(required_halo_size_x(vorticity_scheme),
             required_halo_size_y(vorticity_scheme),
@@ -127,7 +137,8 @@ function VectorInvariant(FT = Oceananigans.defaults.FloatType;
                                       vertical_advection_scheme,
                                       kinetic_energy_gradient_scheme,
                                       divergence_scheme,
-                                      upwinding)
+                                      upwinding,
+                                      reconstruction_geometry)
 end
 
 #                                                 VectorInvariant{N,     FT,    TD,    Z (vorticity scheme)
@@ -171,7 +182,8 @@ function Base.show(io::IO, a::VectorInvariant{N, FT}) where {N, FT}
         print(io, "├── vertical_advection_scheme: ", summary(a.vertical_advection_scheme), '\n')
         print(io, "├── kinetic_energy_gradient_scheme: ", summary(a.kinetic_energy_gradient_scheme), '\n')
         print(io, "├── divergence_scheme: ", summary(a.divergence_scheme), '\n')
-        print(io, "└── upwinding: ", summary(a.upwinding))
+        print(io, isnothing(a.reconstruction_geometry) ? "└── " : "├── ", "upwinding: ", summary(a.upwinding))
+        isnothing(a.reconstruction_geometry) || print(io, "\n└── reconstruction_geometry: ", summary(a.reconstruction_geometry))
     else
         print(io, "└── vertical_advection_scheme: ", summary(a.vertical_advection_scheme))
     end
@@ -213,6 +225,7 @@ function WENOVectorInvariant(FT::DataType = Oceananigans.defaults.FloatType;
                              kinetic_energy_gradient_order = nothing,
                              time_discretization = ExplicitTimeDiscretization(),
                              boundary_extrapolation = ContinuedExtrapolation(),
+                             reconstruction_geometry = nothing,
                              weno_kw...)
 
     # `order` overrides the defaults, and is itself overridden by more specific values
@@ -228,6 +241,8 @@ function WENOVectorInvariant(FT::DataType = Oceananigans.defaults.FloatType;
 
     upwinding = something(upwinding, OnlySelfUpwinding(cross_scheme = divergence_scheme))
 
+    validate_upwinding(upwinding, vorticity_scheme)
+
     schemes = (vorticity_scheme, vertical_advection_scheme, kinetic_energy_gradient_scheme, divergence_scheme)
     NX = maximum(required_halo_size_x(s) for s in schemes)
     NY = maximum(required_halo_size_y(s) for s in schemes)
@@ -242,7 +257,8 @@ function WENOVectorInvariant(FT::DataType = Oceananigans.defaults.FloatType;
                                       vertical_advection_scheme,
                                       kinetic_energy_gradient_scheme,
                                       divergence_scheme,
-                                      upwinding)
+                                      upwinding,
+                                      reconstruction_geometry)
 end
 
 TimeSteppers.time_discretization(vi::VectorInvariant) = TimeSteppers.time_discretization(vi.vertical_advection_scheme)
@@ -267,7 +283,8 @@ function Adapt.adapt_structure(to, scheme::VectorInvariant{N, FT, TD}) where {N,
                                       Adapt.adapt(to, scheme.vertical_advection_scheme),
                                       Adapt.adapt(to, scheme.kinetic_energy_gradient_scheme),
                                       Adapt.adapt(to, scheme.divergence_scheme),
-                                      Adapt.adapt(to, scheme.upwinding))
+                                      Adapt.adapt(to, scheme.upwinding),
+                                      Adapt.adapt(to, scheme.reconstruction_geometry))
 end
 
 function Architectures.on_architecture(to, scheme::VectorInvariant{N, FT, TD}) where {N, FT, TD}
@@ -276,7 +293,8 @@ function Architectures.on_architecture(to, scheme::VectorInvariant{N, FT, TD}) w
                                on_architecture(to, scheme.vertical_advection_scheme),
                                on_architecture(to, scheme.kinetic_energy_gradient_scheme),
                                on_architecture(to, scheme.divergence_scheme),
-                               on_architecture(to, scheme.upwinding))
+                               on_architecture(to, scheme.upwinding),
+                               on_architecture(to, scheme.reconstruction_geometry))
 end
 
 @inline U_dot_∇u(i, j, k, grid, scheme::VectorInvariant, U) = horizontal_advection_U(i, j, k, grid, scheme, U.u, U.v) +
@@ -359,8 +377,8 @@ end
 ##### Follows https://mitgcm.readthedocs.io/en/latest/algorithm/algorithm.html#vector-invariant-momentum-equations
 #####
 
-@inline ζ_ℑx_vᶠᶠᵃ(i, j, k, grid, u, v) = ζ₃ᶠᶠᶜ(i, j, k, grid, u, v) * ℑxᶠᵃᵃ(i, j, k, grid, Δx_qᶜᶠᶜ, v)
-@inline ζ_ℑy_uᶠᶠᵃ(i, j, k, grid, u, v) = ζ₃ᶠᶠᶜ(i, j, k, grid, u, v) * ℑyᵃᶠᵃ(i, j, k, grid, Δy_qᶠᶜᶜ, u)
+@inline ζ_ℑx_vᶠᶠᵃ(i, j, k, grid, u, v) = ζ₃ᶠᶠᶜ(i, j, k, grid, u, v) * ℑxᶠᶠᵃ(i, j, k, grid, Δx_qᶜᶠᶜ, v)
+@inline ζ_ℑy_uᶠᶠᵃ(i, j, k, grid, u, v) = ζ₃ᶠᶠᶜ(i, j, k, grid, u, v) * ℑyᶠᶠᵃ(i, j, k, grid, Δy_qᶠᶜᶜ, u)
 
 @inline horizontal_advection_U(i, j, k, grid, ::VectorInvariantEnergyConserving, u, v) = - ℑyᵃᶜᵃ(i, j, k, grid, ζ_ℑx_vᶠᶠᵃ, u, v) * Δx⁻¹ᶠᶜᶜ(i, j, k, grid)
 @inline horizontal_advection_V(i, j, k, grid, ::VectorInvariantEnergyConserving, u, v) = + ℑxᶜᵃᵃ(i, j, k, grid, ζ_ℑy_uᶠᶠᵃ, u, v) * Δy⁻¹ᶜᶠᶜ(i, j, k, grid)

@@ -1,3 +1,4 @@
+using Oceananigans.Advection: update_momentum_advection!
 using Oceananigans: UpdateStateCallsite
 using Oceananigans.Advection: update_adaptive_timesteps!, update_bounds_preserving_limiters!
 using Oceananigans.Biogeochemistry: update_biogeochemical_state!
@@ -60,6 +61,9 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
     # are filled within the time-stepping after the state evolution.
     fill_halo_regions!(tracers, model.clock, fields(model); async=true)
 
+    # The velocities themselves, except on grids where the evolved velocities are not normal to the faces
+    volume_flux_velocities = compute_volume_flux_velocities!(model.volume_fluxes, model.velocities)
+
     # Compute diagnostic quantities
     @apply_regionally begin
         volume_params = volume_kernel_parameters(grid)
@@ -67,7 +71,7 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
         κ_params = horizontally_extended_interior_kernel_parameters(grid)
         compute_buoyancy_gradients!(model.buoyancy, grid, tracers, parameters=volume_params)
         w_params = vertical_velocity_kernel_parameters(grid, vertical_coordinate)
-        update_vertical_velocities!(model.velocities, vertical_coordinate, grid, model, parameters=w_params)
+        update_vertical_velocities!(volume_flux_velocities, vertical_coordinate, grid, model, parameters=w_params)
         fill_vertical_velocity_halos!(model.velocities.w, grid, vertical_coordinate, model)
         update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers, model.pressure.top_pressure, parameters=p_params)
         compute_closure_fields!(model.closure_fields, model.closure, model, parameters=κ_params)
@@ -81,6 +85,9 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
     [callback(model) for callback in callbacks if callback.callsite isa UpdateStateCallsite]
 
     update_biogeochemical_state!(model.biogeochemistry, model)
+
+    # Exchanges halos between regions, so it runs outside `@apply_regionally`
+    update_momentum_advection!(model.advection.momentum, model.velocities, volume_flux_velocities)
 
     @apply_regionally begin
         update_adaptive_timesteps!(model.advection, model)

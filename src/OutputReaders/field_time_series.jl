@@ -1069,8 +1069,10 @@ function BoundaryConditions.fill_halo_regions!(fts::InMemoryFTS)
 
     for i in 1:Ni
         indices = partitioned_indices[i]
-        fts_tuple = Tuple(fts[n] for n in indices)
-        fill_halo_regions!(fts_tuple)
+        # Named, because on a cubed sphere a plain tuple of two fields is taken for the components of a vector
+        names = ntuple(m -> Symbol(:time, m), length(indices))
+        fields = NamedTuple{names}(Tuple(fts[n] for n in indices))
+        fill_halo_regions!(fields)
     end
 
     return nothing

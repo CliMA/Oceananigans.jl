@@ -88,8 +88,8 @@ const ESC = AbstractRotation{<:EnstrophyConserving}
 
 const ENC = AbstractRotation{<:EnergyConserving}
 
-@inline f_ℑx_Ay_vᶠᶠᶜ(i, j, k, grid, coriolis::AbstractRotation, v) = fᶠᶠᵃ(i, j, k, grid, coriolis) * ℑxᶠᵃᵃ(i, j, k, grid, masked_Ay_qᶜᶠᶜ, v)
-@inline f_ℑy_Ax_uᶠᶠᶜ(i, j, k, grid, coriolis::AbstractRotation, u) = fᶠᶠᵃ(i, j, k, grid, coriolis) * ℑyᵃᶠᵃ(i, j, k, grid, masked_Ax_qᶠᶜᶜ, u)
+@inline f_ℑx_Ay_vᶠᶠᶜ(i, j, k, grid, coriolis::AbstractRotation, v) = fᶠᶠᵃ(i, j, k, grid, coriolis) * ℑxᶠᶠᵃ(i, j, k, grid, masked_Ay_qᶜᶠᶜ, v)
+@inline f_ℑy_Ax_uᶠᶠᶜ(i, j, k, grid, coriolis::AbstractRotation, u) = fᶠᶠᵃ(i, j, k, grid, coriolis) * ℑyᶠᶠᵃ(i, j, k, grid, masked_Ax_qᶠᶜᶜ, u)
 
 @inline x_f_cross_U(i, j, k, grid, coriolis::ENC, U) = @inbounds - energy_conserving_f_flux_xᶠᶜᶜ(i, j, k, grid, coriolis, U[2])
 @inline y_f_cross_U(i, j, k, grid, coriolis::ENC, U) = @inbounds + energy_conserving_f_flux_yᶜᶠᶜ(i, j, k, grid, coriolis, U[1])

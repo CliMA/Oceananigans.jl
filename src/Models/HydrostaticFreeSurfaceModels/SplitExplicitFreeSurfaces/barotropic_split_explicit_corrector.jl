@@ -116,6 +116,9 @@ from continuity and halo regions are filled.
 """
 function HydrostaticFreeSurfaceModels.compute_transport_velocities!(model, free_surface::SplitExplicitFreeSurface)
     grid = model.grid
+    # The slow forcing has read the pre-step velocities, so they can be replaced
+    replace_transport_velocities!(model.transport_velocities, model.volume_fluxes)
+
     # `transport_velocities` holds the pre-step velocities and is corrected in place
     ũ, ṽ, w̃ = model.transport_velocities
     Ũ = free_surface.filtered_state.Ũ
