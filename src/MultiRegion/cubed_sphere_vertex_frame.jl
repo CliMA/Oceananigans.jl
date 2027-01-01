@@ -43,15 +43,20 @@ include("cubed_sphere_vertex_frame_weights.jl")
 **Experimental, opt-in.** A `reconstruction_geometry` for `VectorInvariant` momentum advection on a `ConformalCubedSphereGrid`
 that accounts for the non-orthogonality of the grid lines near the cube vertices. For example,
 
-```julia
+```jldoctest
+using Oceananigans
 using Oceananigans.Advection: KineticEnergyUpwinding
 using Oceananigans.MultiRegion: LinearFlowCorrection, StarVolumeFlux, VertexFrames
 
-grid = ConformalCubedSphereGrid(; panel_size, z, horizontal_direction_halo = 4,
+grid = ConformalCubedSphereGrid(panel_size = (24, 24, 1), z = (-1, 0), horizontal_direction_halo = 4,
                                 volume_flux_operator = StarVolumeFlux(correction = LinearFlowCorrection()))
 momentum_advection = WENOVectorInvariant(vorticity_order = 5,
                                          upwinding = KineticEnergyUpwinding(),
                                          reconstruction_geometry = VertexFrames())
+momentum_advection.reconstruction_geometry
+
+# output
+VertexFrames(radius=max(20, N/12), fade_radius=radius, transport_radius=Inf)
 ```
 
 The momentum equation is

@@ -39,8 +39,15 @@ using ..MultiRegion: MultiRegion, MultiRegionGrids, number_of_regions, volume_fl
 **Experimental, opt-in.** An operator that computes the volume fluxes through the cell faces of a `ConformalCubedSphereGrid`
 from the evolved velocities, for the keyword `volume_flux_operator` of the grid:
 
-```julia
-grid = ConformalCubedSphereGrid(; panel_size, z, volume_flux_operator = StarVolumeFlux())
+```jldoctest
+using Oceananigans
+using Oceananigans.MultiRegion: StarVolumeFlux, volume_flux_operator
+
+grid = ConformalCubedSphereGrid(panel_size = (12, 12, 1), z = (-1, 0), volume_flux_operator = StarVolumeFlux())
+volume_flux_operator(grid)
+
+# output
+StarVolumeFlux(radius=Inf)
 ```
 
 Grid lines meet at angles other than 90 degrees near the eight cube vertices, and no refinement removes that. With this
