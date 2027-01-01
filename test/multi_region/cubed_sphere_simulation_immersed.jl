@@ -7,7 +7,7 @@ isdefined(Main, :run_cubed_sphere_simulation_test) ||
     for non_uniform_conformal_mapping in (false, true)
         cm = non_uniform_conformal_mapping ? "non-uniform conformal mapping" : "uniform conformal mapping"
         cm_suffix = non_uniform_conformal_mapping ? "NUCM" : "UCM"
-        for FT in (Oceananigans.defaults.FloatType,), arch in archs
+        @testset "Simulation on immersed conformal cubed sphere grids [$FT, $(summary(arch)), $cm]" for FT in (Oceananigans.defaults.FloatType,), arch in archs
             Nx, Ny, Nz = 32, 32, 10
 
             underlying_grid = ConformalCubedSphereGrid(arch, FT;
@@ -19,7 +19,7 @@ isdefined(Main, :run_cubed_sphere_simulation_test) ||
             grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(bottom);
                                         active_cells_map = true)
 
-            run_cubed_sphere_simulation_test(grid, "IG", FT, arch, cm, cm_suffix)
+            run_cubed_sphere_simulation_test(grid, "IG", FT, arch, cm_suffix)
         end
     end
 end

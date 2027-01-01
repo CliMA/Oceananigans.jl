@@ -1,13 +1,7 @@
 using Random
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState
 
-function run_cubed_sphere_simulation_test(grid, grid_suffix, FT, arch, cm, cm_suffix)
-    if grid_suffix == "UG"
-        @info "  Testing simulation on conformal cubed sphere grid [$FT, $(typeof(arch)), $cm]..."
-    else
-        @info "  Testing simulation on immersed boundary conformal cubed sphere grid [$FT, $(typeof(arch)), $cm]..."
-    end
-
+function run_cubed_sphere_simulation_test(grid, grid_suffix, FT, arch, cm_suffix)
     momentum_advection = WENOVectorInvariant(FT; order=5)
     tracer_advection   = WENO(FT; order=5)
     free_surface       = SplitExplicitFreeSurface(grid; substeps=12)
@@ -33,7 +27,7 @@ function run_cubed_sphere_simulation_test(grid, grid_suffix, FT, arch, cm, cm_su
     set!(S₀, Sᵢ)
     set!(model; T=T₀, S=S₀)
 
-    simulation = Simulation(model, Δt=1minute, stop_time=10minutes)
+    simulation = Simulation(model; Δt=1minute, stop_time=10minutes, verbose=false)
 
     save_fields_interval = 2minute
     checkpointer_interval = 4minutes
@@ -81,7 +75,7 @@ function run_cubed_sphere_simulation_test(grid, grid_suffix, FT, arch, cm, cm_su
 
     set!(model_no_halos; T=T₀, S=S₀)
 
-    simulation_no_halos = Simulation(model_no_halos, Δt=1minute, stop_time=10minutes)
+    simulation_no_halos = Simulation(model_no_halos; Δt=1minute, stop_time=10minutes, verbose=false)
 
     run!(simulation_no_halos)
 
@@ -116,13 +110,7 @@ function run_cubed_sphere_simulation_test(grid, grid_suffix, FT, arch, cm, cm_su
     S_end = S_timeseries[end]
     b_end = b_timeseries[end]
 
-    if grid_suffix == "UG"
-        @info "  Restarting simulation from pickup file on conformal cubed sphere grid [$FT, $(typeof(arch)), $cm]..."
-    else
-        @info "  Restarting simulation from pickup file on immersed boundary conformal cubed sphere grid [$FT, $(typeof(arch)), $cm]..."
-    end
-
-    simulation = Simulation(model, Δt=1minute, stop_time=10minutes)
+    simulation = Simulation(model; Δt=1minute, stop_time=10minutes, verbose=false)
 
     simulation.output_writers[:checkpointer] = Checkpointer(model,
                                                             schedule = TimeInterval(checkpointer_interval),
@@ -137,7 +125,9 @@ function run_cubed_sphere_simulation_test(grid, grid_suffix, FT, arch, cm, cm_su
                                                     verbose = false,
                                                     overwrite_files = true)
 
-    run!(simulation, pickup = 4)
+    checkpoint_path = abspath(filename_checkpointer * "_iteration4.jld2")
+    pickup_log = (:info, Regex("^Picking up simulation from checkpoint file \\Q$(checkpoint_path)\\E; last modified \\(UTC\\): "))
+    @test_logs pickup_log run!(simulation, pickup = 4)
 
     @test iteration(simulation) == 10
     @test time(simulation) == 10minutes
