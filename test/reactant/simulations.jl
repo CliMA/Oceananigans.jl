@@ -61,43 +61,19 @@ end
 end
 
 @testset "Reactant RectilinearGrid Simulation Tests" begin
-    @info "Performing Reactanigans RectilinearGrid simulation tests..."
     Nx, Ny, Nz = (10, 10, 10) # number of cells
     halo = (7, 7, 7)
-    z = (-1, 0)
     rectilinear_kw = (; size=(Nx, Ny, Nz), halo, x=(0, 1), y=(0, 1), z=(0, 1))
-    hydrostatic_model_kw = (; free_surface=ExplicitFreeSurface(gravitational_acceleration=1), timestepper=:QuasiAdamsBashforth2)
-    rungekutta3_kw = merge(hydrostatic_model_kw, (; timestepper=:SplitRungeKutta3))
 
-    @info "Testing RectilinearGrid + HydrostaticFreeSurfaceModel Reactant correctness"
-    test_reactant_model_correctness(RectilinearGrid,
-                                    HydrostaticFreeSurfaceModel,
-                                    rectilinear_kw,
-                                    hydrostatic_model_kw)
-
-    @info "Testing RectilinearGrid + HydrostaticFreeSurfaceModel + SplitRungeKutta3 Reactant correctness"
-    test_reactant_model_correctness(RectilinearGrid,
-                                    HydrostaticFreeSurfaceModel,
-                                    rectilinear_kw,
-                                    rungekutta3_kw)
-
-    @info "Testing immersed RectilinearGrid + HydrostaticFreeSurfaceModel Reactant correctness"
-    test_reactant_model_correctness(RectilinearGrid,
-                                    HydrostaticFreeSurfaceModel,
-                                    rectilinear_kw,
-                                    hydrostatic_model_kw,
-                                    immersed_boundary_grid=true)
-
-    @info "Testing immersed RectilinearGrid + HydrostaticFreeSurfaceModel + SplitRungeKutta3 Reactant correctness"
-    test_reactant_model_correctness(RectilinearGrid,
-                                    HydrostaticFreeSurfaceModel,
-                                    rectilinear_kw,
-                                    rungekutta3_kw,
-                                    immersed_boundary_grid=true)
+    for immersed_boundary_grid in (false, true)
+        @testset "HydrostaticFreeSurfaceModel correctness [$timestepper, immersed_boundary_grid=$immersed_boundary_grid]" for timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+            hydrostatic_model_kw = (; free_surface=ExplicitFreeSurface(gravitational_acceleration=1), timestepper)
+            test_reactant_model_correctness(RectilinearGrid, HydrostaticFreeSurfaceModel, rectilinear_kw, hydrostatic_model_kw; immersed_boundary_grid)
+        end
+    end
 end
 
 @testset "Reactant Simulation: compiled run! with callbacks" begin
-    @info "Testing a compiled run! of a Reactant Simulation with an IterationInterval callback..."
     Nx, Ny, Nz = (10, 10, 10)
     halo = (7, 7, 7)
     rectilinear_kw = (; size=(Nx, Ny, Nz), halo, x=(0, 1), y=(0, 1), z=(0, 1))
@@ -141,7 +117,6 @@ end
 end
 
 @testset "Reactant Simulation: compiled run! with and without a peeled first step" begin
-    @info "Testing a compiled run! for Adams-Bashforth, which peels its first step, and for RK3, which does not..."
     rectilinear_kw = (; size=(8, 8, 4), halo=(3, 3, 3), x=(0, 1), y=(0, 1), z=(0, 1))
 
     for timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
@@ -166,7 +141,6 @@ end
 end
 
 @testset "Reactant Simulation: a compiled run! takes the stop_iteration set after compiling" begin
-    @info "Testing one compiled run! called with different stop_iterations..."
     rectilinear_kw = (; size=(8, 8, 4), halo=(3, 3, 3), x=(0, 1), y=(0, 1), z=(0, 1))
     chunks = (2, 0, 3)
 
@@ -202,7 +176,6 @@ end
 end
 
 @testset "Reactant Simulation: stop_time and TimeInterval" begin
-    @info "Testing stop_time and TimeInterval conversion on a Reactant Simulation..."
     Nx, Ny, Nz = (10, 10, 10)
     halo = (7, 7, 7)
     rectilinear_kw = (; size=(Nx, Ny, Nz), halo, x=(0, 1), y=(0, 1), z=(0, 1))
@@ -280,7 +253,6 @@ end
 end
 
 @testset "Reactant Simulation: SpecifiedTimes" begin
-    @info "Testing a SpecifiedTimes callback on a Reactant Simulation..."
     Nx, Ny, Nz = (10, 10, 10)
     halo = (7, 7, 7)
     rectilinear_kw = (; size=(Nx, Ny, Nz), halo, x=(0, 1), y=(0, 1), z=(0, 1))
@@ -347,7 +319,6 @@ Oceananigans.initialize!(bookends::EnergyBookends, sim) = (bookends.initial .= �
 Oceananigans.Simulations.finalize!(bookends::EnergyBookends, sim) = (bookends.final .= Σu²(sim); nothing)
 
 @testset "Reactant Simulation: initialize! and finalize! on callbacks" begin
-    @info "Testing the initialize!/finalize! callback hooks under a compiled run!..."
     Nx, Ny, Nz = (10, 10, 10)
     halo = (7, 7, 7)
     rectilinear_kw = (; size=(Nx, Ny, Nz), halo, x=(0, 1), y=(0, 1), z=(0, 1))
