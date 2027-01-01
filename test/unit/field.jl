@@ -9,6 +9,7 @@ using Oceananigans.Fields: FractionalIndices, interpolator, instantiate
 using Oceananigans.Fields: convert_to_0_360, convert_to_λ₀_λ₀_plus360
 using Oceananigans.Fields: ZeroField, OneField, ConstantField, prognostic_state, restore_prognostic_state!
 using Oceananigans.Fields: dot!
+using Oceananigans.BoundaryConditions: getbc
 using Oceananigans.Grids: ξnode, ηnode, rnode
 using Oceananigans.Grids: total_length
 using Oceananigans.Grids: λnode
@@ -1568,4 +1569,45 @@ end
         end
     end
 
+end
+
+# Stands in for the array type of a GPU: arrays are adapted to plain data, as the arguments of a GPU kernel must be
+struct PlainDataArray{T, N} <: AbstractArray{T, N}
+    pointer :: Ptr{T}
+    size :: NTuple{N, Int}
+end
+
+Base.size(a::PlainDataArray) = a.size
+Base.IndexStyle(::Type{<:PlainDataArray}) = IndexLinear()
+Base.getindex(a::PlainDataArray, i::Int) = unsafe_load(a.pointer, i)
+Base.setindex!(a::PlainDataArray, v, i::Int) = unsafe_store!(a.pointer, v, i)
+
+struct PlainDataAdaptor end
+Adapt.adapt_storage(::PlainDataAdaptor, a::Array) = PlainDataArray(pointer(a), size(a))
+
+@testset "Fields are adapted to plain data for kernels" begin
+    grid = RectilinearGrid(CPU(), size=(4, 5, 6), extent=(1, 1, 1))
+
+    for LX in (Center, Nothing), LY in (Center, Nothing), LZ in (Center, Nothing)
+        field = Field{LX, LY, LZ}(grid)
+        interior(field) .= reshape(1:length(field), size(field))
+        adapted = Adapt.adapt(PlainDataAdaptor(), field)
+        @test isbits(adapted)
+
+        GC.@preserve field begin
+            @test all(adapted[i, j, k] == field[i, j, k] for i in 1:4, j in 1:5, k in 1:6)
+            @test checkbounds(adapted, 1, 1, 1) === nothing
+            @test lastindex(adapted, 1) == lastindex(field.data, 1)
+            adapted[2, 3, 4] = -1
+            @test field[2, 3, 4] == -1
+        end
+    end
+
+    # Boundary conditions windowed to a plane keep their window
+    c = CenterField(grid)
+    set!(c, (x, y, z) -> z)
+    bcs = FieldBoundaryConditions(grid, (Center(), Center(), Center()); top=ValueBoundaryCondition(c))
+    adapted = Adapt.adapt(PlainDataAdaptor(), bcs.top)
+    @test isbits(adapted)
+    @test GC.@preserve c getbc(adapted, 1, 1, grid) == c[1, 1, 6]
 end

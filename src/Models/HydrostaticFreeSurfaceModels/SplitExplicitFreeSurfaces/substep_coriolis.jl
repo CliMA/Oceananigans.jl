@@ -209,7 +209,7 @@ function barotropic_substepper(timestepper::CoriolisForwardBackwardScheme, free_
     η̅, U̅, V̅ = state.η̅, state.U̅, state.V̅
     Ũ, Ṽ    = state.Ũ, state.Ṽ
 
-    (; Δτᴮ, clock, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w, coriolis) = substep_arguments
+    (; Δτᴮ, clock, target_time, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w, coriolis) = substep_arguments
 
     filled_halos = substep_filled_halos(free_surface)
 
@@ -232,7 +232,7 @@ function barotropic_substepper(timestepper::CoriolisForwardBackwardScheme, free_
     y_velocity_halos   = barotropic_halo_arguments(free_surface, arch, grid, barotropic_model_fields, (V, ))
     free_surface_halos = barotropic_halo_arguments(free_surface, arch, grid, barotropic_model_fields, (η, ))
 
-    face_pins = configure_face_pins(arch, grid, U, V, free_surface.boundary_transport)
+    face_pins = configure_face_pins(arch, grid, U, V, free_surface.boundary_transport, target_time)
 
     return (; free_surface_kernel!,
               x_velocity_kernel!,
