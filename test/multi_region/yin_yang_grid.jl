@@ -54,7 +54,7 @@ all_nodes = [(i, j) for j in 1-Hy:Ny+Hy for i in 1-Hx:Nx+Hx]
     @test δ == 3 # ⌈(2H + s) / 4⌉ for halo H = 3 and stencil width s = 4
     @test size(grid) == (48 + 2δ, 16 + 2δ, 2)
     @test typeof(grid[1]) == typeof(grid[2]) <: LatitudeLongitudeGrid
-    @test (grid[1].rotation.north_pole, grid[2].rotation.north_pole) == ((0, 90), (90, 0))
+    @test (grid[1].orientation.north_pole, grid[2].orientation.north_pole) == ((0, 90), (90, 0))
     @test CenterField(grid) isa YinYangField
     @test summary(grid) ==
         "54×22×2 YinYangGrid{$FT, Connected, Connected, Bounded} on $(summary(arch)) with 3×3×3 halo"
