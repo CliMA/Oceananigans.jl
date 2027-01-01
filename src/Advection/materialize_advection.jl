@@ -75,3 +75,5 @@ function materialize_advection(weno::WENO{N, FT, Nothing}, grid) where {N, FT}
                             materialize_advection(weno.advecting_velocity_scheme, grid),
                             on_architecture(architecture(grid), weno.time_discretization))
 end
+# a scheme that holds the planetary vorticity itself rejects a model with `coriolis`
+validate_coriolis(scheme, coriolis) = nothing

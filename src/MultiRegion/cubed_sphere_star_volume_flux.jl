@@ -19,17 +19,19 @@ using SparseArrays: SparseMatrixCSC
 using Oceananigans.Architectures: Architectures, CPU, architecture, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: Field, XFaceField, YFaceField, interior
-using Oceananigans.Grids: Center, Face, halo_size, topology
-using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
-using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels, ExplicitFreeSurface, PrescribedVelocityFields, ZCoordinate
+using Oceananigans.Grids: Center, Face, halo_size, static_column_depthᶜᶠᵃ, static_column_depthᶠᶜᵃ, topology
+using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, GridFittedBottom, immersed_peripheral_node
+using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels, ExplicitFreeSurface, PrescribedVelocityFields,
+                                                        ZCoordinate, ZStarCoordinate
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: CompleteHaloFilling, ForwardBackwardScheme,
                                                                                   FrozenSlowForcing, SplitExplicitFreeSurface
 using Oceananigans.Operators
+using Oceananigans.Operators: σⁿ
 using Oceananigans.TimeSteppers: MultiStageTimeStepper, SSPRungeKutta3TimeStepper
 using Oceananigans.Utils: Utils, getregion, launch!
 
 using ..StarStencils: RegionalCorrection, corner_distance, u_correction, u_extra_points, u_star_points, v_correction, v_extra_points, v_star_points
-using ..BarotropicSolvers: BarotropicSolver, center_location, solve_barotropic!, supports_forcing, vector_locations
+using ..BarotropicSolvers: BarotropicSolver, center_location, solve_barotropic!, stretching_factor, supports_forcing, vector_locations
 using ..PanelExchanges: exchange!, halo_sources, panel_exchange, supports_exchange
 using ..MultiRegion: MultiRegion, MultiRegionGrids, number_of_regions, volume_flux_operator
 
@@ -39,15 +41,8 @@ using ..MultiRegion: MultiRegion, MultiRegionGrids, number_of_regions, volume_fl
 **Experimental, opt-in.** An operator that computes the volume fluxes through the cell faces of a `ConformalCubedSphereGrid`
 from the evolved velocities, for the keyword `volume_flux_operator` of the grid:
 
-```jldoctest
-using Oceananigans
-using Oceananigans.MultiRegion: StarVolumeFlux, volume_flux_operator
-
-grid = ConformalCubedSphereGrid(panel_size = (12, 12, 1), z = (-1, 0), volume_flux_operator = StarVolumeFlux())
-volume_flux_operator(grid)
-
-# output
-StarVolumeFlux(radius=Inf)
+```julia
+grid = ConformalCubedSphereGrid(; panel_size, z, volume_flux_operator = StarVolumeFlux())
 ```
 
 Grid lines meet at angles other than 90 degrees near the eight cube vertices, and no refinement removes that. With this
@@ -67,8 +62,9 @@ Use [`set_line_mean_velocity!`](@ref) for initial conditions and [`compute_face_
 normal velocities. Closures, output and time step limits read the evolved velocities.
 
 The model needs a static vertical coordinate, and either an `ExplicitFreeSurface` or a `SplitExplicitFreeSurface` with
-`extend_halos = false` and the `ForwardBackwardScheme`. Immersed boundaries and panels split into several regions are not
-supported. The operator is not written to grid files.
+`extend_halos = false` and the `ForwardBackwardScheme`. Over a `GridFittedBottom` the fluxes are restricted to the active
+faces of each level; other immersed boundaries and panels split into several regions are not supported. The operator is
+not written to grid files.
 
 Keyword arguments
 =================
@@ -218,33 +214,41 @@ include("cubed_sphere_star_correction.jl")
 ##### Normal velocities
 #####
 
-# Weights in the order of `panel_flux_weights`. At i = N+1 (j = N+1), only ũ (ṽ) is meaningful
-@kernel function _compute_normal_velocities!(ũ, ṽ, wu, wv, correction, N, u, v)
+# Weights in the order of `panel_flux_weights`. At i = N+1 (j = N+1), only ũ (ṽ) is meaningful.
+# With column stretching, `ũ = W (√σ u) / √σ`
+@kernel function _compute_normal_velocities!(ũ, ṽ, wu, wv, correction, N, u, v, su, sv)
     i, j, k = @index(Global, NTuple)
     uᵖ(m, n) = @inbounds u[i + m, j + n, k]
     vᵖ(m, n) = @inbounds v[i + m, j + n, k]
     @inbounds begin
-        ũ[i, j, k] = wu[1, i, j] * u[i, j, k] + wu[2, i, j] * u[i, j-1, k] + wu[3, i, j] * u[i, j+1, k] +
-                     wu[4, i, j] * v[i-1, j, k] + wu[5, i, j] * v[i, j, k] +
-                     wu[6, i, j] * v[i-1, j+1, k] + wu[7, i, j] * v[i, j+1, k] +
-                     u_correction(i, j, N, correction, uᵖ, vᵖ)
+        q(m, n) = stretching_factor(su, m, n) * u[m, n, k]
+        r(m, n) = stretching_factor(sv, m, n) * v[m, n, k]
+        qᵖ(m, n) = q(i + m, j + n)
+        rᵖ(m, n) = r(i + m, j + n)
 
-        ṽ[i, j, k] = wv[1, i, j] * v[i, j, k] + wv[2, i, j] * v[i-1, j, k] + wv[3, i, j] * v[i+1, j, k] +
-                     wv[4, i, j] * u[i, j-1, k] + wv[5, i, j] * u[i, j, k] +
-                     wv[6, i, j] * u[i+1, j-1, k] + wv[7, i, j] * u[i+1, j, k] +
-                     v_correction(i, j, N, correction, uᵖ, vᵖ)
+        ũ[i, j, k] = (wu[1, i, j] * q(i, j) + wu[2, i, j] * q(i, j-1) + wu[3, i, j] * q(i, j+1) +
+                      wu[4, i, j] * r(i-1, j) + wu[5, i, j] * r(i, j) +
+                      wu[6, i, j] * r(i-1, j+1) + wu[7, i, j] * r(i, j+1) +
+                      u_correction(i, j, N, correction, qᵖ, rᵖ)) / stretching_factor(su, i, j)
+
+        ṽ[i, j, k] = (wv[1, i, j] * r(i, j) + wv[2, i, j] * r(i-1, j) + wv[3, i, j] * r(i+1, j) +
+                      wv[4, i, j] * q(i, j-1) + wv[5, i, j] * q(i, j) +
+                      wv[6, i, j] * q(i+1, j-1) + wv[7, i, j] * q(i+1, j) +
+                      v_correction(i, j, N, correction, qᵖ, rᵖ)) / stretching_factor(sv, i, j)
     end
 end
 
 # On all faces of the cells of each panel. This includes those stored by a neighbor, so that a divergence needs no
 # exchange of halos. Reads the first halo point of `u` and `v`, and the second one with a correction
-function apply_star!(ũ, ṽ, H::StarVolumeFlux, u, v, Nz)
+function apply_star!(ũ, ṽ, H::StarVolumeFlux, u, v, Nz, stretching = (nothing, nothing))
     grid = u.grid
     N = size(getregion(grid, 1), 1)
     for r in 1:6
+        su, sv = map(s -> isnothing(s) ? nothing : getregion(s, r), stretching)
         launch!(architecture(grid), getregion(grid, r), (N + 1, N + 1, Nz), _compute_normal_velocities!,
-                getregion(ũ, r), getregion(ṽ, r), H.weights[r]..., panel_correction(H.correction, r), N, getregion(u, r), getregion(v, r))
+                getregion(ũ, r), getregion(ṽ, r), H.weights[r]..., panel_correction(H.correction, r), N, getregion(u, r), getregion(v, r), su, sv)
     end
+    mask_blocked_faces!(ũ, ṽ, grid, Nz)
     return nothing
 end
 
@@ -265,7 +269,102 @@ function apply_star!(ũ, ṽ, u, v)
     grid = u.grid
     H = volume_flux_operator(grid)
     isnothing(H) && throw(ArgumentError("the grid has no `volume_flux_operator`"))
-    return apply_star!(ũ, ṽ, H, u, v, size(getregion(grid, 1), 3))
+    return apply_star!(ũ, ṽ, H, u, v, size(getregion(ũ, 1), 3))
+end
+
+#####
+##### Immersed boundaries: the operator restricted to the active faces
+#####
+##### With `P` the projector onto the active faces of a level, the fluxes are `P H P`: a blocked face carries no flux and
+##### gives none to its neighbors. The prognostic velocities are zero on blocked faces, so only the result needs a mask.
+##### `P H P` is symmetric, and positive definite on the active faces because it is a principal block of `H`.
+#####
+
+# Two-dimensional fields are at the surface, the top level of the grid
+@kernel function _mask_blocked_faces!(ũ, ṽ, grid, level_offset)
+    i, j, k = @index(Global, NTuple)
+    level = k + level_offset
+    @inbounds begin
+        ũ[i, j, k] = ifelse(immersed_peripheral_node(i, j, level, grid, Face(), Center(), Center()), zero(grid), ũ[i, j, k])
+        ṽ[i, j, k] = ifelse(immersed_peripheral_node(i, j, level, grid, Center(), Face(), Center()), zero(grid), ṽ[i, j, k])
+    end
+end
+
+mask_blocked_faces!(ũ, ṽ, grid, Nz) = nothing
+
+function mask_blocked_faces!(ũ, ṽ, grid::ImmersedBoundaryGrid, Nz)
+    for r in 1:6
+        g = getregion(grid, r)
+        N = size(g, 1)
+        launch!(architecture(grid), g, (N + 1, N + 1, Nz), _mask_blocked_faces!, getregion(ũ, r), getregion(ṽ, r), g, size(g, 3) - Nz)
+    end
+    return nothing
+end
+
+# The column depths at all faces, halos included. At the halo faces near the cube vertices they are taken from the faces
+# whose velocities the halos hold, not from the cells of the corner halos, which belong to no panel
+function face_column_depths(grid)
+    depths = (Field{Face, Center, Nothing}(grid), Field{Center, Face, Nothing}(grid))
+
+    for r in 1:6
+        g = on_architecture(CPU(), getregion(grid, r))
+        Nx, Ny, _ = size(g)
+        Du = [static_column_depthᶠᶜᵃ(i, j, g) for i in 1:Nx, j in 1:Ny]
+        Dv = [static_column_depthᶜᶠᵃ(i, j, g) for i in 1:Nx, j in 1:Ny]
+        interior(getregion(depths[1], r), :, :, 1) .= on_architecture(architecture(grid), Du)
+        interior(getregion(depths[2], r), :, :, 1) .= on_architecture(architecture(grid), Dv)
+    end
+
+    fill_halo_regions!(depths)
+    return depths
+end
+
+barotropic_operator(H, grid) = H
+
+# The weights of the depth-integrated fluxes. Faces are active from the top down to their column depth, so the depth
+# integral of `P H P` over the levels has entries `H_fg min(D_f, D_g)`: applied to the velocities `U_g / D_g`, the weights
+# are those of `H` times `min(D_f, D_g) / D_g`. They are one where the depths are equal
+function barotropic_operator(H::StarVolumeFlux, grid::ImmersedBoundaryGrid)
+    depths = face_column_depths(grid)
+    Hx, Hy, _ = halo_size(getregion(grid, 1))
+
+    panels = ntuple(6) do r
+        # the vector halo filling changes the sign of some components, which depths do not have
+        Du, Dv = map(field -> abs.(Array(parent(getregion(field, r).data))[:, :, 1]), depths)
+        N = size(Du, 1) - 2Hx - 1
+        depth(i, j, d) = d == 1 ? Du[i + Hx, j + Hy] : Dv[i + Hx, j + Hy]
+        factor(Dᶠ, Dᵍ) = iszero(Dᵍ) ? zero(Dᵍ) : min(Dᶠ, Dᵍ) / Dᵍ
+
+        # the weights of the faces `points` around each face of direction `d`
+        function scale!(w, d, points)
+            for j in 1:N + (d == 2), i in 1:N + (d == 1), (n, (m, k, dᵖ)) in enumerate(points)
+                w[n, i, j] *= factor(depth(i, j, d), depth(i + m, j + k, dᵖ))
+            end
+            return on_architecture(architecture(grid), w)
+        end
+
+        wu, wv = map(w -> Array(w), H.weights[r])
+        star = scale!(wu, 1, u_star_points), scale!(wv, 2, v_star_points)
+        correction = panel_correction(H.correction, r)
+        isnothing(correction) && return star, nothing
+
+        c = on_architecture(CPU(), correction)
+        wu, wv = copy(c.wu), copy(c.wv)
+        # only the faces within `reach` have weights, and only they have the further points within their halos
+        for (w, d, points) in ((wu, 1, u_extra_points), (wv, 2, v_extra_points))
+            for j in 1:N + (d == 2), i in 1:N + (d == 1)
+                corner_distance(i, j, N) <= c.reach || continue
+                for (n, (m, k, dᵖ)) in enumerate(points)
+                    w[n, i, j] *= factor(depth(i, j, d), depth(i + m, j + k, dᵖ))
+                end
+            end
+        end
+        return star, RegionalCorrection(c.reach, on_architecture(architecture(grid), wu), on_architecture(architecture(grid), wv))
+    end
+
+    correction = isnothing(H.correction) ? nothing :
+        LinearFlowCorrection(H.correction.inner, H.correction.outer, map(last, panels), H.correction.table)
+    return StarVolumeFlux(H.radius, map(first, panels), correction)
 end
 
 #####
@@ -274,20 +373,59 @@ end
 
 const HFSM = HydrostaticFreeSurfaceModels
 
-struct StarVolumeFluxFields{H, V, B, X, S}
+struct StarVolumeFluxFields{H, D, V, B, X, S, M}
     operator :: H
+    barotropic_operator :: D     # that of the depth-integrated velocities; differs from `operator` over an immersed boundary
     velocities :: V              # the normal velocities `(ũ, ṽ)` of the last `update_state!`
     barotropic_velocities :: B   # the depth integrals of `ũ` and `ṽ`, for the substeps of the free surface
     exchange :: X                # of the halos of the normal velocities
     barotropic_solver :: S       # advances the free surface on all panels at once; `nothing` without a split-explicit one
+    stretching :: M              # `√σ` and `1/√σ` at the faces on a moving grid; `nothing` on a static grid
 end
 
 Base.summary(::StarVolumeFluxFields) = "StarVolumeFluxFields"
 Base.show(io::IO, fluxes::StarVolumeFluxFields) = print(io, summary(fluxes))
 
 # Regional copies hold only the velocities
-Utils.getregion(fluxes::StarVolumeFluxFields, r) = StarVolumeFluxFields(nothing, map(u -> getregion(u, r), fluxes.velocities), nothing, nothing, nothing)
+Utils.getregion(fluxes::StarVolumeFluxFields, r) =
+    StarVolumeFluxFields(nothing, nothing, map(u -> getregion(u, r), fluxes.velocities), nothing, nothing, nothing, nothing)
+
 Utils._getregion(fluxes::StarVolumeFluxFields, r) = getregion(fluxes, r)
+
+stretching_fields(grid) = (Field{Face, Center, Nothing}(grid), Field{Center, Face, Nothing}(grid))
+
+@kernel function _compute_stretching!(su, sv, grid)
+    i, j = @index(Global, NTuple)
+    @inbounds su[i, j, 1] = sqrt(σⁿ(i, j, 1, grid, Face(), Center(), Center()))
+    @inbounds sv[i, j, 1] = sqrt(σⁿ(i, j, 1, grid, Center(), Face(), Center()))
+end
+
+update_stretching!(::Nothing, grid) = nothing
+
+# The halo faces take the values of the faces whose velocities they hold, as the column depths do
+function update_stretching!(stretching, grid)
+    factors, inverses = stretching.factors, stretching.inverses
+    for r in 1:6
+        g = getregion(grid, r)
+        launch!(architecture(grid), g, :xy, _compute_stretching!, map(s -> getregion(s, r), factors)..., g)
+    end
+
+    fill_halo_regions!(factors)
+
+    for (factor, inverse) in zip(factors, inverses), r in 1:6
+        s, s⁻¹ = parent(getregion(factor, r)), parent(getregion(inverse, r))
+        # the vector halo filling changes the sign of some components; corner halos that no panel holds stay zero
+        s .= ifelse.(s .== 0, one(eltype(s)), abs.(s))
+        s⁻¹ .= 1 ./ s
+    end
+
+    return nothing
+end
+
+stretching_factors(::Nothing) = (nothing, nothing)
+stretching_factors(stretching) = stretching.factors
+inverse_stretching_factors(::Nothing) = (nothing, nothing)
+inverse_stretching_factors(stretching) = stretching.inverses
 
 supports_volume_fluxes(free_surface) = false
 supports_volume_fluxes(::Union{Nothing, ExplicitFreeSurface}) = true
@@ -297,22 +435,29 @@ function HFSM.materialize_volume_fluxes(grid::MultiRegionGrids, velocities, free
     H = volume_flux_operator(grid)
     (isnothing(H) || velocities isa PrescribedVelocityFields) && return nothing
 
-    grid isa ImmersedBoundaryGrid && throw(ArgumentError("StarVolumeFlux does not support immersed boundaries"))
-    vertical_coordinate isa ZCoordinate ||
-        throw(ArgumentError("StarVolumeFlux needs a static vertical coordinate, not $(summary(vertical_coordinate))"))
+    grid isa ImmersedBoundaryGrid && !(getregion(grid, 1).immersed_boundary isa GridFittedBottom) &&
+        throw(ArgumentError("StarVolumeFlux supports no immersed boundary but GridFittedBottom"))
+    vertical_coordinate isa Union{ZCoordinate, ZStarCoordinate} ||
+        throw(ArgumentError("StarVolumeFlux needs ZCoordinate or ZStarCoordinate, not $(summary(vertical_coordinate))"))
     supports_volume_fluxes(free_surface) ||
         throw(ArgumentError(string("StarVolumeFlux needs an ExplicitFreeSurface, or a SplitExplicitFreeSurface ",
                                    "with extend_halos = false and timestepper = ForwardBackwardScheme()")))
 
     barotropic_velocities = (Field{Face, Center, Nothing}(grid), Field{Center, Face, Nothing}(grid))
     velocities = (XFaceField(grid), YFaceField(grid))
-    supports_exchange(grid) || return StarVolumeFluxFields(H, velocities, barotropic_velocities, nothing, nothing)
+    Hᵇ = barotropic_operator(H, grid)
+    moving = vertical_coordinate isa ZStarCoordinate
+    moving && !(supports_exchange(grid) && free_surface isa SplitExplicitFreeSurface) &&
+        throw(ArgumentError("StarVolumeFlux with ZStarCoordinate needs a SplitExplicitFreeSurface and the six panels on one device"))
+    stretching = moving ? (factors = stretching_fields(grid), inverses = stretching_fields(grid)) : nothing
+
+    supports_exchange(grid) || return StarVolumeFluxFields(H, Hᵇ, velocities, barotropic_velocities, nothing, nothing, nothing)
 
     exchange = panel_exchange(grid, vector_locations)
     solver = free_surface isa SplitExplicitFreeSurface ?
-        BarotropicSolver(grid, H.weights, ntuple(p -> panel_correction(H.correction, p), 6), panel_exchange(grid, center_location), exchange) : nothing
+        BarotropicSolver(grid, Hᵇ.weights, ntuple(p -> panel_correction(Hᵇ.correction, p), 6), panel_exchange(grid, center_location), exchange; moving) : nothing
 
-    return StarVolumeFluxFields(H, velocities, barotropic_velocities, exchange, solver)
+    return StarVolumeFluxFields(H, Hᵇ, velocities, barotropic_velocities, exchange, solver, stretching)
 end
 
 # Nothing in the model reads the normal velocities above the top or below the bottom, so those halos are not filled
@@ -321,7 +466,8 @@ function HFSM.compute_volume_flux_velocities!(fluxes::StarVolumeFluxFields, velo
     if isnothing(fluxes.exchange)
         compute_face_normal_velocities!(ũ, ṽ, velocities.u, velocities.v)
     else
-        apply_star!(ũ, ṽ, velocities.u, velocities.v)
+        update_stretching!(fluxes.stretching, ũ.grid)
+        apply_star!(ũ, ṽ, fluxes.operator, velocities.u, velocities.v, size(getregion(ũ, 1), 3), stretching_factors(fluxes.stretching))
         exchange!(fluxes.exchange, (ũ, ṽ))
     end
     return (u = ũ, v = ṽ, w = velocities.w)
@@ -335,27 +481,45 @@ function HFSM.replace_transport_velocities!(transport_velocities, fluxes::StarVo
     return nothing
 end
 
+HFSM.are_volume_flux_velocities(fluxes::StarVolumeFluxFields, velocities) = parent(velocities.u) === parent(fluxes.velocities[1])
+
 HFSM.barotropic_flux_velocities(fluxes::StarVolumeFluxFields, U, V) = fluxes.barotropic_velocities
 
-# The weights are the same at all levels, so the operator commutes with the depth integral
+# The weights do not depend on the level, so the depth integral is taken first
 function HFSM.compute_barotropic_fluxes!(fluxes::StarVolumeFluxFields, U, V)
     Uᶠ, Vᶠ = fluxes.barotropic_velocities
-    apply_star!(Uᶠ, Vᶠ, fluxes.operator, U, V, 1)
+    apply_star!(Uᶠ, Vᶠ, fluxes.barotropic_operator, U, V, 1, inverse_stretching_factors(fluxes.stretching))
+    return nothing
+end
+
+# Why the substeps cannot be advanced on all panels at once, or `nothing` if they can
+function unsupported_by_all_panel_solver(solver, free_surface, forcing, timestepper, moving)
+    isnothing(solver) && return "panels on more than one device, or a free surface that is not split-explicit"
+    supports_forcing(forcing, moving) || return "this forcing of η"
+    free_surface.slow_forcing isa FrozenSlowForcing || return "a slow forcing that is not frozen over the substeps"
+    timestepper isa SSPRungeKutta3TimeStepper && return "the SSPRungeKutta3 time stepper"
     return nothing
 end
 
 function HFSM.advance_barotropic_state!(fluxes::StarVolumeFluxFields, free_surface, model, timestepper, Δτᴮ, Δt, weights, transport_weights)
     solver = fluxes.barotropic_solver
-    supported = !isnothing(solver) && supports_forcing(model.forcing.η) &&
-                free_surface.slow_forcing isa FrozenSlowForcing && !(timestepper isa SSPRungeKutta3TimeStepper)
-    supported || return false
+    moving = !isnothing(fluxes.stretching)
+    reason = unsupported_by_all_panel_solver(solver, free_surface, model.forcing.η, timestepper, moving)
+
+    if !isnothing(reason)
+        # the general path is right on a static grid only: on a moving one it adds the change of the column depth after the
+        # flux operator instead of before it
+        isnothing(fluxes.stretching) && return false
+        throw(ArgumentError(string("StarVolumeFlux with ZStarCoordinate cannot advance the free surface with ", reason, ".")))
+    end
 
     state = (η = free_surface.displacement, U = free_surface.barotropic_velocities.U, V = free_surface.barotropic_velocities.V)
     initial_state = timestepper isa MultiStageTimeStepper ? (; timestepper.Ψ⁻.η, timestepper.Ψ⁻.U, timestepper.Ψ⁻.V) : state
     slow_forcing = (timestepper.Gⁿ.U, timestepper.Gⁿ.V)
 
     solve_barotropic!(solver, state, free_surface.filtered_state, initial_state, slow_forcing,
-                      free_surface.gravitational_acceleration, Δτᴮ, weights, transport_weights)
+                      free_surface.gravitational_acceleration, Δτᴮ, weights, transport_weights,
+                      moving ? fluxes.stretching.factors : nothing; forcing = model.forcing.η, clock = model.clock)
     return true
 end
 

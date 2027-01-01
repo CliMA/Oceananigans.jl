@@ -810,3 +810,50 @@ transport_at(scheme, (ũ, ṽ), r, i, j, d) = sum(scheme.reconstruction_geometry
         @test isnothing(HydrostaticFreeSurfaceModel(without_star; momentum_advection = WENOVectorInvariant(), free_surface = ExplicitFreeSurface()).volume_fluxes)
     end
 end
+
+@testset "VertexFrames on a z★ grid" begin
+    N, Nz, H = 16, 2, 4000
+    planetary = HydrostaticSphericalCoriolis()
+
+    function frames_model(z; kw...)
+        grid = ConformalCubedSphereGrid(CPU(); panel_size = (N, N, Nz), z, horizontal_direction_halo = 6, z_halo = 4,
+                                        volume_flux_operator = StarVolumeFlux())
+        momentum_advection = frames(; radius = 6, planetary_vorticity = planetary)
+        free_surface = SplitExplicitFreeSurface(grid; substeps = 30, extend_halos = false)
+        model = HydrostaticFreeSurfaceModel(grid; momentum_advection, free_surface, coriolis = nothing, buoyancy = nothing, kw...)
+        set_line_mean_velocity!(model.velocities, r -> 10 .* rotation(r))
+        return model
+    end
+
+    vorticity_flux(model) = model.advection.momentum.reconstruction_geometry.vorticity_flux
+    faces = collect(range(-H, 0, Nz + 1))
+
+    # With one column stretching everywhere, `(ζ / σ) (σ F)` is `ζ F`
+    static = frames_model(faces)
+    moving = frames_model(MutableVerticalDiscretization(faces); vertical_coordinate = ZStarCoordinate())
+    set!(moving, η = 100)
+    Oceananigans.TimeSteppers.update_state!(static)
+    Oceananigans.TimeSteppers.update_state!(moving)
+
+    for n in (:u, :v)
+        difference = maximum(maximum(abs, interior(getregion(vorticity_flux(moving)[n], r)) .-
+                                          interior(getregion(vorticity_flux(static)[n], r))) for r in 1:6)
+        @test difference < 1e-10 * largest(vorticity_flux(static)[n])
+    end
+
+    @test all(getregion(moving.grid, r).z.σᶜᶜⁿ[1, 1, 1] > 1.01 for r in 1:6)
+
+    # the three panels that meet at a cube vertex read one stretching there, also where the surface is not level
+    set!(moving, η = (λ, φ, z) -> 100 * sind(2λ + 20) * cosd(φ)^2 + 70 * sind(φ) + 30 * cosd(λ - 20) * cosd(φ))
+    Oceananigans.TimeSteppers.update_state!(moving)
+    corners = Dict{NTuple{3, Int}, Vector{Float64}}()
+    for r in 1:6, i in (1, N+1), j in (1, N+1)
+        g = getregion(moving.grid, r)
+        λ, φ = g.λᶠᶠᵃ[i, j], g.φᶠᶠᵃ[i, j]
+        vertex = round.(Int, 1000 .* (cosd(φ) * cosd(λ), cosd(φ) * sind(λ), sind(φ)))
+        push!(get!(corners, vertex, Float64[]), Oceananigans.MultiRegion.CubedSphereVertexFrames.vertex_stretching(i, j, 1, g))
+    end
+    @test length(corners) == 8 && all(length(values) == 3 for values in values(corners))
+    @test maximum(maximum(v) - minimum(v) for v in values(corners)) < 1e-14
+    @test maximum(abs(v[1] - 1) for v in values(corners)) > 0.01
+end
