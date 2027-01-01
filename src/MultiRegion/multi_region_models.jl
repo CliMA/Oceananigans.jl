@@ -162,8 +162,12 @@ end
 
 HydrostaticFreeSurfaceModels.intrinsic_coordinate_grid(::CubedSphereOrYinYangGrid) = true
 
+HydrostaticFreeSurfaceModels.set_from_extrinsic_velocities!(velocities, grid::CubedSphereOrYinYangGrid, u, v) =
+    set_geographic_velocities!(volume_flux_operator(grid), velocities, u, v)
+
 # Both geographic components are set at the nodes of u and of v, then rotated into each panel's basis
-function HydrostaticFreeSurfaceModels.set_from_extrinsic_velocities!(velocities, grid::CubedSphereOrYinYangGrid, u, v)
+function set_geographic_velocities!(::Nothing, velocities, u, v)
+    grid = velocities.u.grid
     vₑᶠᶜ = XFaceField(grid)
     uₑᶜᶠ = YFaceField(grid)
     set!(velocities.u, u)

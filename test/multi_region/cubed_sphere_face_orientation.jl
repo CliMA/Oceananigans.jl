@@ -2,6 +2,8 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Oceananigans.Architectures: on_architecture
 using Oceananigans.Coriolis: NonhydrostaticFormulation, x_f̃_cross_U, y_f̃_cross_U, z_f̃_cross_U
+using Oceananigans.Grids: halo_size
+using Oceananigans.MultiRegion: StarVolumeFlux, set_line_mean_velocity!
 using Oceananigans.Operators: Azᶠᶜᶜ, Azᶜᶠᶜ, Azᶜᶜᶜ, Δzᶜᶜᶜ
 using Oceananigans.Utils: getregion
 
@@ -46,6 +48,43 @@ end
         @info "  set! geographic velocity errors [$(typeof(arch))]" non_uniform_conformal_mapping n errors
         @test errors[2] < 0.01
         @test errors[3] < errors[2] / 1.8
+    end
+end
+
+# With a StarVolumeFlux, u and v are means along the lines between cell centers, which `set_line_mean_velocity!` computes
+@testset "set! with geographic velocities on a cubed sphere with a StarVolumeFlux" begin
+    n = (0.36, 0.48, 0.8)
+    for arch in archs
+        grid = ConformalCubedSphereGrid(arch; panel_size = (16, 16, 2), z = (-1, 0), horizontal_direction_halo = 4, volume_flux_operator = StarVolumeFlux())
+        model = HydrostaticFreeSurfaceModel(grid; free_surface = SplitExplicitFreeSurface(grid; substeps = 5, extend_halos = false))
+        reference = (u = XFaceField(grid), v = YFaceField(grid))
+        set_line_mean_velocity!(reference, r -> Tuple(cross(collect(n), collect(r))))
+
+        Hz = halo_size(grid)[3]
+
+        # largest difference at level k from `factor` times the reference, in halos too
+        difference(k, factor) = maximum(1:6) do region
+            maximum((:u, :v)) do name
+                values, expected = [Array(parent(getregion(U[name], region)))[2:end-1, 2:end-1, k + Hz] for U in (model.velocities, reference)]
+                maximum(abs, values .- factor .* expected)
+            end
+        end
+
+        geographic(component) = (λ, φ, z) -> geographic_velocity(λ, φ, n)[component]
+        set!(model, u = geographic(1), v = geographic(2))
+        @test difference(1, 1) < 1e-12
+        @test difference(2, 1) < 1e-12
+
+        sheared(component) = (λ, φ, z) -> z * geographic_velocity(λ, φ, n)[component]
+        set!(model, u = sheared(1), v = sheared(2))
+        @test difference(1, -3/4) < 1e-12
+        @test difference(2, -1/4) < 1e-12
+
+        set!(model, u = 1) # eastward
+        set_line_mean_velocity!(reference, r -> (-r[2], r[1], 0) ./ hypot(r[1], r[2]))
+        @test difference(1, 1) < 1e-12
+
+        @test_throws ArgumentError set!(model, u = XFaceField(grid), v = YFaceField(grid))
     end
 end
 

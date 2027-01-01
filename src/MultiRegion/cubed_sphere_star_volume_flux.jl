@@ -18,8 +18,8 @@ using SparseArrays: SparseMatrixCSC
 
 using Oceananigans.Architectures: Architectures, CPU, architecture, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: Field, XFaceField, YFaceField, interior
-using Oceananigans.Grids: Center, Face, halo_size
+using Oceananigans.Fields: Field, XFaceField, YFaceField, ZeroField, interior
+using Oceananigans.Grids: Center, Face, halo_size, znodes
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels, ExplicitFreeSurface, PrescribedVelocityFields, ZCoordinate
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: CompleteHaloFilling, ForwardBackwardScheme,
@@ -63,8 +63,9 @@ that takes them for normal velocities, such as `WENOVectorInvariant()`, is then 
 This combination is **less** accurate there than `WENOVectorInvariant()` without a `StarVolumeFlux`: for a steady rotation the
 error after a day is about twice as large. Use the [`VertexFrames`](@ref) reconstruction geometry instead.
 
-Use [`set_line_mean_velocity!`](@ref) for initial conditions and [`compute_face_normal_velocities!`](@ref) to diagnose the
-normal velocities. Closures, output and time step limits read the evolved velocities.
+For initial conditions, use `set!(model; u, v)` with eastward and northward components that are numbers or functions of
+`(λ, φ, z)`, or [`set_line_mean_velocity!`](@ref). Use [`compute_face_normal_velocities!`](@ref) to diagnose the normal velocities. Closures,
+output and time step limits read the evolved velocities.
 
 The model needs a static vertical coordinate, and either an `ExplicitFreeSurface` or a `SplitExplicitFreeSurface` with
 `extend_halos = false` and the `ForwardBackwardScheme`. Immersed boundaries and panels split into several regions are not
@@ -369,11 +370,14 @@ $(TYPEDSIGNATURES)
 Set `velocities.u` and `velocities.v` to the line means that a model evolves on a grid with a [`StarVolumeFlux`](@ref), for the flow
 `U(r)`: a function of the unit position vector `r` (a tuple) that returns the Cartesian velocity vector (a tuple).
 """
-function set_line_mean_velocity!(velocities, U)
+set_line_mean_velocity!(velocities, U) = set_line_means!((z, r) -> U(r), velocities, (nothing,))
+
+# The means of `U(z, r)` along the lines between cell centers, which bend at the nodes of the faces, for one `z` per level or one for all levels
+function set_line_means!(U, velocities, heights)
     u, v = velocities.u, velocities.v
     grid = u.grid
 
-    function circulation(a, b)
+    function circulation(U, a, b)
         θ = arc(a, b)
         n = unit³(cross³(cross³(a, b), a))
         return θ / 2 * sum(w * dot³(U(cos(s) .* a .+ sin(s) .* n), cos(s) .* n .- sin(s) .* a)
@@ -385,8 +389,9 @@ function set_line_mean_velocity!(velocities, U)
         N = size(g, 1)
         node(λ, φ, i, j) = cartesian(Float64(λ[i, j]), Float64(φ[i, j]))
         center(i, j) = node(g.λᶜᶜᵃ, g.φᶜᶜᵃ, i, j)
-        uᵖ = [(r = node(g.λᶠᶜᵃ, g.φᶠᶜᵃ, i, j); (circulation(center(i-1, j), r) + circulation(r, center(i, j))) * g.radius / Δxᶠᶜᶜ(i, j, 1, g)) for i in 1:N, j in 1:N]
-        vᵖ = [(r = node(g.λᶜᶠᵃ, g.φᶜᶠᵃ, i, j); (circulation(center(i, j-1), r) + circulation(r, center(i, j))) * g.radius / Δyᶜᶠᶜ(i, j, 1, g)) for i in 1:N, j in 1:N]
+        line_mean(U, a, r, b) = (circulation(U, a, r) + circulation(U, r, b)) * g.radius
+        uᵖ = [line_mean(r -> U(z, r), center(i-1, j), node(g.λᶠᶜᵃ, g.φᶠᶜᵃ, i, j), center(i, j)) / Δxᶠᶜᶜ(i, j, 1, g) for i in 1:N, j in 1:N, z in heights]
+        vᵖ = [line_mean(r -> U(z, r), center(i, j-1), node(g.λᶜᶠᵃ, g.φᶜᶠᵃ, i, j), center(i, j)) / Δyᶜᶠᶜ(i, j, 1, g) for i in 1:N, j in 1:N, z in heights]
 
         for (field, values) in ((u, uᵖ), (v, vᵖ))
             interior(getregion(field, p), 1:N, 1:N, :) .= on_architecture(architecture(grid), eltype(grid).(values))
@@ -396,5 +401,27 @@ function set_line_mean_velocity!(velocities, U)
     fill_halo_regions!((u, v))
     return nothing
 end
+
+const GeographicComponent = Union{Number, Function, ZeroField}
+
+component(u::Number, λ, φ, z) = u
+component(u::Function, λ, φ, z) = u(λ, φ, z)
+component(::ZeroField, λ, φ, z) = 0
+
+# `set!(model; u, v)` with the eastward and northward components
+function MultiRegion.set_geographic_velocities!(::StarVolumeFlux, velocities, u::GeographicComponent, v::GeographicComponent)
+    heights = all(c -> c isa Union{Number, ZeroField}, (u, v)) ? (nothing,) : znodes(getregion(velocities.u.grid, 1), Center())
+    set_line_means!(velocities, heights) do z, r
+        λ, φ = atand(r[2], r[1]), asind(clamp(r[3], -1, 1))
+        east = (-sind(λ), cosd(λ), 0)
+        north = (-sind(φ) * cosd(λ), -sind(φ) * sind(λ), cosd(φ))
+        return component(u, λ, φ, z) .* east .+ component(v, λ, φ, z) .* north
+    end
+    return nothing
+end
+
+MultiRegion.set_geographic_velocities!(::StarVolumeFlux, velocities, u, v) =
+    throw(ArgumentError(string("on a grid with a StarVolumeFlux, `u` and `v` are means along the lines between cell centers: set them from numbers or ",
+                               "functions of (λ, φ, z), or pass components along the grid's lines with `intrinsic_velocities = true`")))
 
 end # module
