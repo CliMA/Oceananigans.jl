@@ -29,7 +29,7 @@ function test_time_derivative_evolution(arch)
     ∂ₜ∫c² = TimeDerivativeCallback(Integral(c^2))
     coarse_∂ₜc = TimeDerivativeCallback(c, schedule=IterationInterval(2))
 
-    simulation = Simulation(model; Δt, stop_iteration=2)
+    simulation = Simulation(model; Δt, stop_iteration=2, verbose=false)
     simulation.callbacks[:∂ₜc] = ∂ₜc
     simulation.callbacks[:∂ₜ∫c²] = ∂ₜ∫c²
     simulation.callbacks[:coarse_∂ₜc] = coarse_∂ₜc
@@ -161,7 +161,7 @@ function test_time_derivative_output(arch, writer_type, path)
     model = relaxing_tracer_model(arch)
     Δt = 1e-3
 
-    simulation = Simulation(model; Δt, stop_iteration=2)
+    simulation = Simulation(model; Δt, stop_iteration=2, verbose=false)
     simulation.output_writers[:derivative] =
         writer_type(model, time_derivative_outputs(writer_type, model);
                     schedule = IterationInterval(1),
@@ -200,7 +200,7 @@ function test_time_derivative_composite_output(arch)
     filename = "test_composite_dcdt.jld2"
 
     ∂ₜc = TimeDerivativeCallback(model.tracers.c)
-    simulation = Simulation(model; Δt, stop_iteration=2)
+    simulation = Simulation(model; Δt, stop_iteration=2, verbose=false)
     simulation.callbacks[:∂ₜc] = ∂ₜc
 
     outputs = (; twice = 2 * ∂ₜc.func, mean = Average(∂ₜc.func, dims=(1, 2, 3)))
@@ -230,7 +230,7 @@ function test_time_derivative_output_schedule(arch)
     ∂ₜc = TimeDerivative(model.tracers.c)
     Δt = 1e-2
 
-    simulation = Simulation(model; Δt, stop_iteration=20)
+    simulation = Simulation(model; Δt, stop_iteration=20, verbose=false)
     simulation.output_writers[:derivative] = JLD2Writer(model, (; dcdt=∂ₜc);
                                                         filename = "test_dcdt_schedule.jld2",
                                                         schedule = IterationInterval(10),
@@ -268,7 +268,7 @@ function test_time_derivative_checkpointing(arch)
     ∂ₜc = TimeDerivative(model.tracers.c)
     callback_∂ₜc = TimeDerivativeCallback(model.tracers.c)
 
-    simulation = Simulation(model; Δt, stop_iteration=2)
+    simulation = Simulation(model; Δt, stop_iteration=2, verbose=false)
     simulation.callbacks[:callback_∂ₜc] = callback_∂ₜc
     simulation.output_writers[:checkpointer] = Checkpointer(model, schedule=IterationInterval(2),
                                                             prefix = prefix)
@@ -287,7 +287,7 @@ function test_time_derivative_checkpointing(arch)
     restored_∂ₜc = TimeDerivative(restored_model.tracers.c)
     restored_callback_∂ₜc = TimeDerivativeCallback(restored_model.tracers.c)
 
-    restored_simulation = Simulation(restored_model; Δt, stop_iteration=4)
+    restored_simulation = Simulation(restored_model; Δt, stop_iteration=4, verbose=false)
     restored_simulation.callbacks[:callback_∂ₜc] = restored_callback_∂ₜc
     restored_simulation.output_writers[:checkpointer] = Checkpointer(restored_model,
                                                                      schedule = IterationInterval(2),
@@ -297,7 +297,8 @@ function test_time_derivative_checkpointing(arch)
                                                                  schedule = IterationInterval(1),
                                                                  overwrite_files = true)
 
-    set!(restored_simulation; iteration=2)
+    pickup_log = (:info, Regex("^Picking up simulation from checkpoint file \\Q$(abspath("$(prefix)_iteration2.jld2"))\\E; last modified \\(UTC\\): "))
+    @test_logs pickup_log set!(restored_simulation; iteration=2)
 
     # Restored through the writer's outputs
     restored_written = restored_simulation.output_writers[:derivative].outputs.∂ₜc
@@ -320,15 +321,13 @@ end
 
 @testset "TimeDerivative" begin
     for arch in archs
-        @info "  Testing TimeDerivative [$(typeof(arch))]..."
-
-        @testset "TimeDerivative evolution [$(typeof(arch))]" begin
+        @testset "TimeDerivative evolution [$(summary(arch))]" begin
             test_time_derivative_evolution(arch)
             test_time_derivative_field_interface(arch)
             test_time_derivative_initialization(arch)
         end
 
-        @testset "TimeDerivative output [$(typeof(arch))]" begin
+        @testset "TimeDerivative output [$(summary(arch))]" begin
             for (writer_type, path) in ((JLD2Writer,   "test_dcdt.jld2"),
                                         (NetCDFWriter, "test_dcdt.nc"),
                                         (ZarrWriter,   abspath("test_dcdt.zarr")))
@@ -339,7 +338,7 @@ end
             test_time_derivative_output_schedule(arch)
         end
 
-        @testset "TimeDerivative checkpointing [$(typeof(arch))]" begin
+        @testset "TimeDerivative checkpointing [$(summary(arch))]" begin
             test_time_derivative_checkpointing(arch)
         end
     end
