@@ -5,9 +5,9 @@ using Oceananigans.BoundaryConditions: FieldBoundaryConditions,
                                        regularize_immersed_boundary_condition,
                                        LeftBoundary,
                                        RightBoundary,
-                                       pivot_shift
+                                       pivot_shift,
+                                       BoundaryConditions
 using Oceananigans.Grids: Grids, SerialFoldedTopology
-using Oceananigans.BoundaryConditions: BoundaryConditions
 using Oceananigans.Operators: Operators
 
 # A tripolar grid is always between 0 and 360 in longitude
@@ -43,8 +43,6 @@ BoundaryConditions.regularize_boundary_condition(bc::BoundaryCondition, grid::Se
 
 # Only to solve the ambiguities (this method should never be used)
 BoundaryConditions.regularize_boundary_condition(bc::BoundaryConditions.RBC, grid::SerialTRG, loc, dim, bound, prognostic_names, sign) = bc
-BoundaryConditions.regularize_boundary_condition(bc::BoundaryConditions.TRVBC, grid::SerialTRG, loc, dim, bound, prognostic_names, sign) = bc
-
 
 function BoundaryConditions.regularize_field_boundary_conditions(bcs::FieldBoundaryConditions,
                                                                  grid::TripolarGridOfSomeKind,

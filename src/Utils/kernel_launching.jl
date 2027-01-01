@@ -2,8 +2,8 @@
 ##### Utilities for launching kernels
 #####
 
-# Δt for kernel arguments: Metal cannot load Float64 ones. Reactant needs it unconverted,
-# and overrides this in OceananigansReactantExt.
+# Δt for kernel arguments: Metal cannot load Float64 ones. Reactant converts traced ones
+# in OceananigansReactantExt.
 @inline kernel_time_step(arch, grid, Δt) = convert(eltype(grid), Δt)
 
 using Adapt: Adapt
@@ -342,7 +342,6 @@ end
 @inline launch!(arch, grid, ::Tuple{}, kernel!, kernel_args...; kwargs...) = nothing
 
 @inline launch!(arch, grid, workspec::Symbol, kernel!, kernel_args::Vararg{Any, N}; kw...) where N = _launch!(arch, grid, Val(workspec), kernel!, kernel_args...; kw...)
-@inline launch!(arch, grid, workspec::Val, kernel!, kernel_args::Vararg{Any, N}; kw...) where N = _launch!(arch, grid, workspec, kernel!, kernel_args...; kw...)
 
 # Inner interface
 @inline function _launch!(arch, grid, workspec, kernel!, kernel_args::Vararg{Any, N};

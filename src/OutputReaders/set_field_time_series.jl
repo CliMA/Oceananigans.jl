@@ -34,7 +34,7 @@ function Fields.set!(fts::InMemoryFTS, path::String, args::String...; kwargs...)
         close(file)
     elseif endswith(path, ".nc")
         return set_from_netcdf!(fts, path, args...; kwargs...)
-    elseif endswith(path, ".zarr") || endswith(path, ".zip")
+    elseif endswith(path, ".zarr") || endswith(path, ".zip") || isdir(path)
         return set_from_zarr!(fts, path, args...; kwargs...)
     else
         error("Unsupported file extension: $(path)")
@@ -117,7 +117,6 @@ function Fields.set!(fts::InMemoryFTS, fields_vector::AbstractVector{<:AbstractF
     for (n, field) in enumerate(fields_vector)
         nth_raw_data = view(raw_data, :, :, :, n)
         copyto!(nth_raw_data, parent(field))
-        # raw_data[:, :, :, n] .= parent(field)
     end
 
     return nothing

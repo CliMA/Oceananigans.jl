@@ -1,9 +1,12 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Oceananigans.Units: Time
-using Oceananigans.Fields: indices, interpolate!
+using Oceananigans.Utils: getvalue
+using Oceananigans.BoundaryConditions: fill_halo_regions!
+using Oceananigans.Fields: indices, interpolate, interpolate!
 using Oceananigans.OutputReaders: Cyclical, Clamp, Linear, SplitFilePath, cpu_interpolating_time_indices,
-                                  extract_field_time_series, has_field_time_series
+                                  extract_field_time_series, has_field_time_series,
+                                  update_field_time_series!, time_indices
 
 using Random
 using NCDatasets
@@ -437,7 +440,7 @@ function test_field_time_series_array_boundary_conditions(arch)
 end
 
 function test_field_time_series_function_boundary_conditions(arch)
-    grid = RectilinearGrid(arch; topology=(Bounded, Periodic, Bounded), size=(1, 1, 1), x=(0, 1), y=(0, 1), z=(0, 1))
+    grid = RectilinearGrid(arch; topology=(Open, Periodic, Bounded), size=(1, 1, 1), x=(0, 1), y=(0, 1), z=(0, 1))
 
     u_west(x, y, t) = 0
     u_east(x, y, t) = 0
@@ -567,6 +570,32 @@ function test_field_time_series_reductions_with_dims()
     total_mean = mean(fts; dims=:)
     expected_mean = expected_total / (4 * 5 * 6 * 3)
     @test total_mean ≈ expected_mean
+
+    # The reducing function is applied for every choice of `dims`
+    set!(fts, (x, y, z, t) -> x - 0.5 - t)
+    data = interior(fts)
+
+    for dims in (1, 4, (1, 4), (1, 2, 3)), reduction in (sum, mean, maximum, minimum, prod)
+        @test interior(reduction(abs, fts; dims)) ≈ reduction(abs, data; dims)
+    end
+
+    @test mean(abs2, fts) ≈ mean(abs2, data)
+
+    # On immersed and tripolar grids, means count the same cells as the means of the snapshots
+    immersed_grid = ImmersedBoundaryGrid(grid, GridFittedBottom((x, y) -> x - 1))
+    tripolar_grid = TripolarGrid(size=(20, 20, 2), z=(0, 1))
+
+    for grid in (immersed_grid, tripolar_grid)
+        fts = FieldTimeSeries{Center, Center, Center}(grid, [0.0, 1.0])
+        set!(fts[1], (x, y, z) -> x + z)
+        set!(fts[2], (x, y, z) -> 3x - z)
+        m₁, m₂ = (interior(mean(fts[n]; dims=(1, 2))) for n in 1:2)
+
+        @test mean(fts) ≈ (mean(fts[1]) + mean(fts[2])) / 2
+        @test interior(mean(fts; dims=(1, 2))[1]) ≈ m₁ nans=true
+        @test interior(mean(fts; dims=(1, 2, 4))[1]) ≈ (m₁ + m₂) / 2 nans=true
+        @test interior(mean(fts; dims=4)[1]) ≈ (interior(fts[1]) + interior(fts[2])) / 2
+    end
 
     return nothing
 end
@@ -731,6 +760,22 @@ function test_interpolation_with_in_memory_backends(filepath_sine)
     return nothing
 end
 
+function test_time_interpolation_keeps_boundary_conditions(arch)
+    grid = RectilinearGrid(arch, size=(4, 1, 1), extent=(1, 1, 1), topology=(Bounded, Periodic, Bounded))
+    boundary_conditions = FieldBoundaryConditions(grid, (Center(), Center(), Center()); west = ValueBoundaryCondition(0))
+    fts = FieldTimeSeries{Center, Center, Center}(grid, [0.0, 1.0]; boundary_conditions)
+    set!(fts[1], 1)
+    set!(fts[2], 3)
+
+    interpolated = fts[Time(0.5)]
+    Hx, Hy, Hz = halo_size(grid)
+    west_halo = Array(parent(interpolated))[Hx, Hy + 1, Hz + 1]
+
+    @test west_halo == -2
+
+    return nothing
+end
+
 function test_field_time_series_with_subsetted_times(backend)
     grid = RectilinearGrid(size = (4, 4, 4), extent = (1, 1, 1))
     output_times = 0:0.1:1
@@ -854,8 +899,89 @@ function test_precomputed_time_interpolator(arch)
     return nothing
 end
 
+@kernel function _read_with_getvalue!(value, series, grid, time)
+    i, j, k = @index(Global, NTuple)
+    @inbounds value[i, j, k] = getvalue(series, i, j, k, grid, time)
+end
+
+@kernel function _read_named_tuple_with_getvalue!(value, series, grid, time)
+    i, j, k = @index(Global, NTuple)
+    v = getvalue((; series, offset=1), i, j, k, grid, time)
+    @inbounds value[i, j, k] = v.series + v.offset
+end
+
+function test_getvalue_field_time_series(arch)
+    grid = RectilinearGrid(arch, size=(2, 2, 2), extent=(1, 1, 1))
+    fts = FieldTimeSeries{Center, Center, Center}(grid, [0, 1, 3])
+    for n in 1:3
+        set!(fts[n], (x, y, z) -> n * x + z)
+    end
+
+    value = CenterField(grid)
+    t = 2.25
+    expected = 0.375 * Array(interior(fts[2])) + 0.625 * Array(interior(fts[3]))
+    time_interpolator = cpu_interpolating_time_indices(arch, fts.times, fts.time_indexing, t)
+
+    for time in (Clock(time=t), Time(t), time_interpolator)
+        launch!(arch, grid, :xyz, _read_with_getvalue!, value, fts, grid, time)
+        @test Array(interior(value)) ≈ expected
+
+        launch!(arch, grid, :xyz, _read_named_tuple_with_getvalue!, value, fts, grid, time)
+        @test Array(interior(value)) ≈ expected .+ 1
+    end
+
+    return nothing
+end
+
+# `Float32` data with `Float64` times: an exact hit and an interpolated read have one type
+function test_type_stable_time_interpolation()
+    grid = RectilinearGrid(Float32; size = (2, 2, 2), extent = (1, 1, 1))
+    fts = FieldTimeSeries{Center, Center, Center}(grid, [0.0, 1.0])
+    set!(fts[1], 1)
+    set!(fts[2], 3)
+    fill_halo_regions!(fts)
+
+    for t in (0.0, 0.5)
+        @test @inferred(getindex(fts, 1, 1, 1, Time(t))) == 1 + 2t
+        @test @inferred(interpolate((0.25, 0.25, 0.25), Time(t), fts, (Center(), Center(), Center()), grid)) == 1 + 2t
+    end
+
+    return nothing
+end
+
 netcdf_reader_log = (:warn, "Reading boundary conditions from NetCDF files is not supported for FieldTimeSeries. " *
                             "Using default FieldBoundaryConditions for `grid` and `location`.")
+
+function test_in_memory_window_covers_time_span(arch)
+    grid = RectilinearGrid(arch, size=(2, 2, 2), extent=(1, 1, 1))
+    times = collect(0:1.0:6)
+    filename = "fts_window_span_test.jld2"
+    f_tmp = Field{Center, Center, Center}(grid)
+    f = FieldTimeSeries{Center, Center, Center}(grid, times; backend=OnDisk(), path=filename, name="f")
+
+    for n in eachindex(times)
+        set!(f_tmp, n)
+        set!(f, f_tmp, n)
+    end
+
+    fts = FieldTimeSeries(filename, "f"; architecture=arch, backend=InMemory(3))
+
+    # A window loaded for t = 1.9 holds times 1, 2, 3 and so cannot serve t = 2.1
+    update_field_time_series!(fts, Time(0.0))
+    update_field_time_series!(fts, Time(1.9))
+    @test time_indices(fts) == (1, 2, 3)
+
+    update_field_time_series!(fts, Time(1.9), Time(2.1))
+    @test time_indices(fts) == (2, 3, 4)
+    @test all(on_architecture(CPU(), interior(fts[2])) .== 2)
+    @test all(on_architecture(CPU(), interior(fts[4])) .== 4)
+
+    @test_throws ArgumentError update_field_time_series!(fts, Time(1.9), Time(4.1))
+
+    rm(filename, force=true)
+
+    return nothing
+end
 
 @testset "OutputReaders" begin
     Nt = 5
@@ -998,9 +1124,23 @@ netcdf_reader_log = (:warn, "Reading boundary conditions from NetCDF files is no
         test_time_interpolation()
     end
 
+    @testset "Type-stable time interpolation" begin
+        test_type_stable_time_interpolation()
+    end
+
+    for arch in archs
+        @testset "Time interpolation keeps the series boundary conditions [$(typeof(arch))]" begin
+            test_time_interpolation_keeps_boundary_conditions(arch)
+        end
+    end
+
     for arch in archs
         @testset "Precomputed TimeInterpolator [$(typeof(arch))]" begin
             test_precomputed_time_interpolator(arch)
+        end
+
+        @testset "getvalue reads a FieldTimeSeries at a clock's time [$(typeof(arch))]" begin
+            test_getvalue_field_time_series(arch)
         end
     end
 
@@ -1052,6 +1192,30 @@ netcdf_reader_log = (:warn, "Reading boundary conditions from NetCDF files is no
         @test extract_field_time_series(CenterField(grid)) == ()
         @test Base.return_types(extract_field_time_series, (typeof(CenterField(grid)),))[1] === Tuple{}
     end
+    end
+
+    # A series captured only as a `KernelFunctionOperation` argument (eg forcing built from a
+    # prescribed atmosphere) must still be found, so that `update_field_time_series!` advances
+    # its in-memory window even though it never appears in the field's boundary conditions.
+    @testset "Series held by a computed field's operand are extracted [$(summary(arch))]" for arch in archs
+        grid  = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1), topology=(Bounded, Bounded, Bounded))
+        times = [0.0, 1.0, 2.0, 3.0]
+        fts   = FieldTimeSeries{Center, Center, Center}(grid, times)
+
+        @inline read_series(i, j, k, grid, clock, series) = @inbounds series[i, j, k, Time(clock.time)]
+
+        clock = Clock{Float64}(time = 0)
+        operation = KernelFunctionOperation{Center, Center, Center}(read_series, grid, clock, fts)
+        computed_field = Field(operation)
+
+        @test length(extract_field_time_series(computed_field)) == 1
+        @test first(extract_field_time_series(computed_field)) === fts
+    end
+
+    for arch in archs
+        @testset "Partly-in-memory window covers a time span [$(typeof(arch))]" begin
+            test_in_memory_window_covers_time_span(arch)
+        end
     end
 
 end

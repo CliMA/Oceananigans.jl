@@ -13,17 +13,19 @@
     end
 end
 
-update_lagrangian_particle_state!(particles, model) = nothing
+TimeSteppers.update_lagrangian_particle_state!(particles, model) = nothing
 
-function update_lagrangian_particle_state!(particles::LagrangianParticles, model)
+function TimeSteppers.update_lagrangian_particle_state!(particles::LagrangianParticles, model)
     grid = model.grid
     arch = architecture(grid)
-    workgroup = min(length(particles), 256)
     worksize = length(particles)
+    workgroup = min(worksize, 256)
 
     # Update particle "properties"
     for (name, field) in pairs(particles.tracked_fields)
+        # Computing the field may communicate with other ranks, so it is computed on ranks without particles too
         compute!(field)
+        worksize == 0 && continue
         particle_property = getproperty(particles.properties, name)
         ℓx, ℓy, ℓz = map(instantiate, location(field))
 

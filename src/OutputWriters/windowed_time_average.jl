@@ -4,7 +4,6 @@ using Oceananigans: Oceananigans, prognostic_state, restore_prognostic_state!
 using Oceananigans.Diagnostics: AbstractDiagnostic
 using Oceananigans.Fields: Fields, set!, indices, location
 using Oceananigans.Grids: Grids, grid
-using Oceananigans.OutputWriters: fetch_output
 using Oceananigans.TimeSteppers: Clock
 using Oceananigans.Utils: Utils, AbstractSchedule, prettytime, period_type, time_type,
                           TimeInterval, initialize_actuations!
@@ -24,7 +23,7 @@ mutable struct AveragedTimeInterval{I, T} <: AbstractSchedule
 end
 
 """
-    AveragedTimeInterval(interval; window=interval, stride=1)
+$(SIGNATURES)
 
 Returns a `schedule` that specifies periodic time-averaging of output.
 The time `window` specifies the extent of the time-average, which
@@ -126,7 +125,6 @@ function Utils.initialize_actuations!(schedule::AveragedTimeInterval, first_actu
 end
 
 outside_window(sch::AveragedTimeInterval, clock) = clock.time <= next_actuation_time(sch) - sch.window
-initialize_schedule!(sch::AveragedTimeInterval, clock) = nothing
 
 # Accumulated clock time from repeated Δt additions may fall just short of target times
 # due to floating point arithmetic. For example, 10 iterations of Δt=0.1 yields
@@ -182,13 +180,11 @@ mutable struct WindowedTimeAverage{OP, R, T, S} <: AbstractDiagnostic
 end
 
 const IntervalWindowedTimeAverage = WindowedTimeAverage{<:Any, <:Any, <:Any, <:AveragedTimeInterval}
-const SpecifiedWindowedTimeAverage = WindowedTimeAverage{<:Any, <:Any, <:Any, <:AveragedSpecifiedTimes}
 
-stride(wta::IntervalWindowedTimeAverage) = wta.schedule.stride
-stride(wta::SpecifiedWindowedTimeAverage) = wta.schedule.stride
+stride(wta::WindowedTimeAverage) = wta.schedule.stride
 
 """
-    WindowedTimeAverage(operand, model=nothing; schedule, fetch_operand=true)
+$(SIGNATURES)
 
 Returns an object for computing running averages of `operand` over `schedule.window` and
 recurring on `schedule.interval`, where `schedule` is an `AveragedTimeInterval` or `AveragedSpecifiedTimes`.
@@ -203,7 +199,7 @@ function WindowedTimeAverage(operand, model=nothing; schedule, fetch_operand=tru
     if fetch_operand
         output = fetch_output(operand, model)
         result = similar(output)
-        result .= output
+        set_average!(result, output)
     else
         result = similar(operand)
         result .= operand
@@ -253,8 +249,12 @@ function accumulate_result!(wta, clock::Clock, integrand=wta.operand)
     T_current = period_to_number(clock.time - wta.window_start_time)
     T_previous = period_to_number(wta.previous_collection_time - wta.window_start_time)
 
+    FT = eltype(wta.result)
+    previous_weight = convert(FT, T_previous / T_current)
+    integrand_weight = convert(FT, Δt / T_current)
+
     # Accumulate right Riemann sum
-    @. wta.result = (wta.result * T_previous + integrand * Δt) / T_current
+    accumulate_average!(wta.result, integrand, previous_weight, integrand_weight)
 
     # Save time of integrand collection
     wta.previous_collection_time = clock.time
@@ -262,45 +262,21 @@ function accumulate_result!(wta, clock::Clock, integrand=wta.operand)
     return nothing
 end
 
+set_average!(result, value) = result .= value
+
+accumulate_average!(result, integrand, previous_weight, integrand_weight) =
+    @. result = result * previous_weight + integrand * integrand_weight
+
+count_actuation!(schedule::AveragedTimeInterval) = schedule.actuations += 1
+count_actuation!(schedule::AveragedSpecifiedTimes) = schedule.specified_times.previous_actuation += 1
+
 function advance_time_average!(wta::WindowedTimeAverage, model)
 
     unscheduled = model.clock.iteration == 0 || outside_window(wta.schedule, model.clock)
     if !(unscheduled)
         if !(wta.schedule.collecting)
             # Zero out result to begin new accumulation window
-            wta.result .= 0
-
-            # Begin collecting window-averaged increments
-            wta.schedule.collecting = true
-
-            wta.window_start_time = next_actuation_time(wta.schedule) - wta.schedule.window
-            wta.previous_collection_time = wta.window_start_time
-            wta.window_start_iteration = model.clock.iteration - 1
-        end
-
-        if end_of_window(wta.schedule, model.clock)
-            accumulate_result!(wta, model)
-            # Save averaging start time and the initial data collection time
-            wta.schedule.collecting = false
-            wta.schedule.actuations += 1
-
-        elseif mod(model.clock.iteration - wta.window_start_iteration, stride(wta)) == 0
-            accumulate_result!(wta, model)
-        else
-            # Off stride, so do nothing.
-        end
-
-    end
-    return nothing
-end
-
-function advance_time_average!(wta::SpecifiedWindowedTimeAverage, model)
-
-    unscheduled = model.clock.iteration == 0 || outside_window(wta.schedule, model.clock)
-    if !(unscheduled)
-        if !(wta.schedule.collecting)
-            # Zero out result to begin new accumulation window
-            wta.result .= 0
+            set_average!(wta.result, 0)
 
             # Begin collecting window-averaged increments
             wta.schedule.collecting = true
@@ -314,7 +290,7 @@ function advance_time_average!(wta::SpecifiedWindowedTimeAverage, model)
             accumulate_result!(wta, model)
             # Save averaging start time and the initial data collection time
             wta.schedule.collecting = false
-            wta.schedule.specified_times.previous_actuation += 1
+            count_actuation!(wta.schedule)
 
         elseif mod(model.clock.iteration - wta.window_start_iteration, stride(wta)) == 0
             accumulate_result!(wta, model)
@@ -325,7 +301,6 @@ function advance_time_average!(wta::SpecifiedWindowedTimeAverage, model)
     end
     return nothing
 end
-
 
 # So it can be used as a Diagnostic
 Oceananigans.run_diagnostic!(wta::WindowedTimeAverage, model) = advance_time_average!(wta, model)
@@ -339,7 +314,7 @@ function Oceananigans.prognostic_state(wta::WindowedTimeAverage)
 end
 
 function Oceananigans.restore_prognostic_state!(restored::WindowedTimeAverage, from)
-    restore_prognostic_state!(restored.result, from.result)
+    restore_output_state!(restored.result, restored, from.result)
     restored.window_start_time = from.window_start_time
     restored.window_start_iteration = from.window_start_iteration
     restored.previous_collection_time = from.previous_collection_time

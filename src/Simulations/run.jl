@@ -5,7 +5,7 @@ using Oceananigans.Diagnostics: nan_detected, reset_nan_checker!
 using Oceananigans.DistributedComputations: all_reduce, check_field_tags
 using Oceananigans.Fields: set!
 using Oceananigans.OutputWriters: WindowedTimeAverage, TimeFilteredOutput, TimeDerivative, checkpoint_path, load_checkpoint_state
-using Oceananigans.TimeSteppers: time_step!, update_state!, unit_time
+using Oceananigans.TimeSteppers: time_step!, update_state!, update_restored_state!, unit_time, next_time
 using Oceananigans.Utils: PrecedingIterations, schedule_aligned_time_step
 
 # Simulations are for running
@@ -56,7 +56,7 @@ function aligned_time_step(sim::Simulation, Δt)
 end
 
 """
-    set!(simulation; checkpoint=nothing, iteration=nothing)
+$(SIGNATURES)
 
 Restore `simulation` state from a checkpoint file.
 
@@ -90,9 +90,7 @@ function Oceananigans.Fields.set!(sim::Simulation; checkpoint=nothing, iteration
 
     checkpoint_filepath = if !isnothing(iteration)
         checkpoint_path(iteration, sim.output_writers)
-    elseif checkpoint isa Symbol
-        checkpoint_path(checkpoint, sim.output_writers)
-    elseif checkpoint isa String
+    elseif checkpoint isa Union{Symbol, String}
         checkpoint_path(checkpoint, sim.output_writers)
     else
         throw(ArgumentError("Invalid checkpoint=$checkpoint. Expected :recent_time_stamp, :highest_iteration, :latest, or a String filepath."))
@@ -109,7 +107,7 @@ function Oceananigans.Fields.set!(sim::Simulation; checkpoint=nothing, iteration
 end
 
 """
-    run!(simulation; pickup=false, checkpoint_at_end=false)
+$(SIGNATURES)
 
 Run a [`simulation`](@ref Oceananigans.Simulation) until one of `simulation.callbacks`
 such as `stop_time` or `wall_time_limit` are exceeded, sets `simulation.running` to `false`.
@@ -155,9 +153,7 @@ function run!(sim; pickup=false, checkpoint_at_end=false)
             set!(sim; checkpoint=:recent_time_stamp)
         elseif pickup isa Integer
             set!(sim; iteration=pickup)
-        elseif pickup isa Symbol
-            set!(sim; checkpoint=pickup)
-        elseif pickup isa String
+        else
             set!(sim; checkpoint=pickup)
         end
     end
@@ -170,6 +166,8 @@ function run!(sim; pickup=false, checkpoint_at_end=false)
     while sim.running
         time_step!(sim)
     end
+
+    foreach(wait, values(sim.output_writers))
 
     if checkpoint_at_end
         if nan_checker_detected_nan(sim)
@@ -234,9 +232,9 @@ function Oceananigans.TimeSteppers.time_step!(sim::Simulation)
     end
 
     if Δt < sim.minimum_relative_step * sim.Δt
-        next_time = sim.model.clock.time + Δt
-        @warn "Resetting clock to $next_time and skipping time step of size Δt = $Δt"
-        sim.model.clock.time = next_time
+        skipped_to = next_time(sim.model.clock, Δt)
+        @warn "Resetting clock to $skipped_to and skipping time step of size Δt = $Δt"
+        sim.model.clock.time = skipped_to
     else
         model_callbacks = Tuple(cb for cb in values(sim.callbacks) if cb.callsite isa ModelCallsite)
         time_step!(sim.model, Δt, callbacks=model_callbacks)
@@ -287,17 +285,10 @@ function next_dependency_name(prefix, existing_names)
     return Symbol(prefix, largest + 1)
 end
 
-function add_dependency!(sim, wta::WindowedTimeAverage, schedule)
-    diags = sim.diagnostics
-    if wta ∉ values(diags)
-        diags[next_dependency_name("WindowedTimeAverage", keys(diags))] = wta
-    end
-end
-
-function add_dependency!(sim, output::TimeFilteredOutput, schedule)
+function add_dependency!(sim, output::Union{WindowedTimeAverage, TimeFilteredOutput}, schedule)
     diags = sim.diagnostics
     if output ∉ values(diags)
-        diags[next_dependency_name("TimeFilteredOutput", keys(diags))] = output
+        diags[next_dependency_name(nameof(typeof(output)), keys(diags))] = output
     end
 end
 
@@ -315,9 +306,7 @@ add_dependencies!(sim, writer) = [add_dependency!(sim, out, writer.schedule) for
 add_dependencies!(sim, ::Checkpointer) = nothing # Checkpointer does not have "outputs"
 
 we_want_to_pickup(pickup::Bool) = pickup
-we_want_to_pickup(pickup::Integer) = true
-we_want_to_pickup(pickup::Symbol) = true
-we_want_to_pickup(pickup::String) = true
+we_want_to_pickup(::Union{Integer, Symbol, String}) = true
 we_want_to_pickup(pickup) = throw(ArgumentError("Cannot run! with pickup=$pickup"))
 
 """
@@ -343,12 +332,10 @@ function Oceananigans.initialize!(sim::Simulation)
     # Only initialize for fresh simulations, not after restoring from a checkpoint.
     if model.clock.iteration == 0
         initialize!(model)
+        update_state!(model)
+    else
+        update_restored_state!(model)
     end
-
-    # After restoring from a checkpoint, skip tendency computation since the restored
-    # tendencies are already correct. We still need to call update_state! to fill halos,
-    # compute w from continuity, etc. though.
-    update_state!(model)
 
     # Output and diagnostics initialization
     [add_dependencies!(sim, writer) for writer in values(sim.output_writers)]

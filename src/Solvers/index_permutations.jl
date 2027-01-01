@@ -14,10 +14,40 @@ Permute `i` such that, for example, `i ∈ 1:N` becomes
 for `N=8` and `N=9` respectively.
 
 See equation (20) of [Makhoul80](@citet).
+
+References
+==========
+* Makhoul, J. (1980). "A fast cosine transform in one and two dimensions." IEEE Transactions on
+  Acoustics, Speech, and Signal Processing, 28, 27-34.
 """
 @inline permute_index(i, N)::Int = ifelse(isodd(i),
                                           i ÷ 2 + 1,
                                           N - (i - 1) ÷ 2)
+
+"""
+$(TYPEDSIGNATURES)
+
+Permute `i` in the opposite manner as `permute_index`, such that,
+for example, `i ∈ 1:N` becomes
+
+   [1, 2, 3, 4, 5, 6, 7, 8] -> [1, 3, 5, 7, 8, 6, 4, 2]
+
+   [1, 2, 3, 4, 5, 6, 7, 8, 9] -> [1, 3, 5, 7, 9, 8, 6, 4, 2]
+
+for `N=8` and `N=9` respectively.
+
+See equation (20) of [Makhoul80](@citet).
+
+References
+==========
+* Makhoul, J. (1980). "A fast cosine transform in one and two dimensions." IEEE Transactions on
+  Acoustics, Speech, and Signal Processing, 28, 27-34.
+"""
+@inline unpermute_index(i, N) = ifelse(i <= (N + 1) ÷ 2, 2i-1, 2(N-i+1))
+
+# Under Reactant the permutations are array operations, defined in the Reactant extension
+function permute_indices! end
+function unpermute_indices! end
 
 #####
 ##### The GPU cosine transforms work in the buffer, which holds the transformed dimension

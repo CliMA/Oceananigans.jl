@@ -20,32 +20,47 @@ const serialized_output_values = Dict{Symbol, Any}(
     :Face => Face,
     :Flat => Flat,
     :Periodic => Periodic,
+    :TwoSided => TwoSided,
     :Bounded => Bounded,
-    :FullyConnected => FullyConnected,
-    :LeftConnected => LeftConnected,
-    :RightConnected => RightConnected,
-    :RightFaceFolded => RightFaceFolded,
-    :RightCenterFolded => RightCenterFolded,
-    :LeftConnectedRightCenterFolded => LeftConnectedRightCenterFolded,
-    :LeftConnectedRightFaceFolded => LeftConnectedRightFaceFolded,
-    :LeftConnectedRightCenterConnected => LeftConnectedRightCenterConnected,
-    :LeftConnectedRightFaceConnected => LeftConnectedRightFaceConnected,
+    :Closed => Closed,
+    :Open => Open,
+    :Connected => Connected,
+    :CenterFolded => CenterFolded,
+    :FaceFolded => FaceFolded,
+    :CenterFoldConnected => CenterFoldConnected,
+    :FaceFoldConnected => FaceFoldConnected,
+    # Names of these topologies in older output files
+    :Sides => TwoSided,
+    :FullyConnected => TwoSided{Connected, Connected},
+    :LeftConnected => TwoSided{Connected, Closed},
+    :RightConnected => TwoSided{Closed, Connected},
+    :RightFaceFolded => TwoSided{Closed, FaceFolded},
+    :RightCenterFolded => TwoSided{Closed, CenterFolded},
+    :LeftConnectedRightCenterFolded => TwoSided{Connected, CenterFolded},
+    :LeftConnectedRightFaceFolded => TwoSided{Connected, FaceFolded},
+    :LeftConnectedRightCenterConnected => TwoSided{Connected, CenterFoldConnected},
+    :LeftConnectedRightFaceConnected => TwoSided{Connected, FaceFoldConnected},
     :RectilinearGrid => RectilinearGrid,
     :LatitudeLongitudeGrid => LatitudeLongitudeGrid,
     :OrthogonalSphericalShellGrid => OrthogonalSphericalShellGrid,
     :TripolarGrid => TripolarGrid,
     :RotatedLatitudeLongitudeGrid => RotatedLatitudeLongitudeGrid,
     :ConformalCubedSpherePanelGrid => ConformalCubedSpherePanelGrid,
-    :LambertConformalConicGrid => LambertConformalConicGrid,
+    :ConformalConicGrid => ConformalConicGrid,
+    :LambertConformalConicGrid => ConformalConicGrid,
+    :MutableVerticalDiscretization => MutableVerticalDiscretization,
     :GridFittedBoundary => GridFittedBoundary,
     :GridFittedBottom => GridFittedBottom,
     :PartialCellBottom => PartialCellBottom,
+    :GridFittedVerticalBoundaries => GridFittedVerticalBoundaries,
+    :PartialCellVerticalBoundaries => PartialCellVerticalBoundaries,
     :CenterImmersedCondition => CenterImmersedCondition,
     :InterfaceImmersedCondition => InterfaceImmersedCondition,
     :Tripolar => Tripolar,
     :LatitudeLongitudeRotation => LatitudeLongitudeRotation,
     :CubedSphereConformalMapping => CubedSphereConformalMapping,
-    :LambertConformalConic => LambertConformalConic,
+    :ConformalConic => ConformalConic,
+    :LambertConformalConic => ConformalConic,
     :ColumnEnsembleSize => ColumnEnsembleSize,
     :Colon => Colon,
     :Tuple => Tuple,
@@ -137,13 +152,10 @@ function materialize_parameterized_output_type(expression)
     base_type = materialize_serialized_output(first(expression.args))
     parameters = map(materialize_serialized_output, expression.args[2:end])
 
-    if base_type === Tuple
-        return Tuple{parameters...}
-    elseif base_type === ColumnEnsembleSize
-        return ColumnEnsembleSize{parameters...}
-    end
+    base_type in (Tuple, ColumnEnsembleSize, TwoSided) ||
+        throw(ArgumentError("Unsupported serialized parametric type: $base_type"))
 
-    throw(ArgumentError("Unsupported serialized parametric type: $base_type"))
+    return base_type{parameters...}
 end
 
 function materialize_serialized_output_call(expression)
@@ -170,6 +182,7 @@ end
 serialized_output_callable(callable) = callable === CPU ||
                                        callable === GPU ||
                                        callable === Colon ||
+                                       callable === MutableVerticalDiscretization ||
                                        callable === CenterImmersedCondition ||
                                        callable === InterfaceImmersedCondition ||
                                        (callable isa Type && callable <: ColumnEnsembleSize)
@@ -179,3 +192,24 @@ function materialize_serialized_output_range(arguments)
     length(arguments) == 3 && return arguments[1]:arguments[2]:arguments[3]
     throw(ArgumentError("A serialized range must contain two or three values"))
 end
+
+# A grid's positional arguments read back from a file by `materialize`, as ordered `(name, value)`
+# pairs, with `architecture` in place of the one the file records when it is given: the file's
+# architecture is never materialized then, so a file written on a GPU is read where there is none.
+function materialize_grid_arguments(materialize, pairs, architecture)
+    return [materialize_grid_argument(materialize, Symbol(key), value, architecture) for (key, value) in pairs]
+end
+
+materialize_grid_argument(materialize, key, value, ::Nothing) = (key, materialize(value))
+
+function materialize_grid_argument(materialize, key, value, architecture)
+    argument = key === :architecture ? architecture : materialize(value)
+    return (key, argument)
+end
+
+#####
+##### Serialization of vertical coordinates
+#####
+
+# Serialize only type and reference interfaces of a generic vertical coordinate.
+serialize_vertical_coordinate(z::AbstractVerticalCoordinate) = string(nameof(typeof(z)), "(", collect(z.cᵃᵃᶠ), ")")

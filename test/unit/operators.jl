@@ -2,6 +2,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Oceananigans.Operators: Δxᶠᵃᵃ, Δxᶜᵃᵃ, Δxᶠᶠᵃ, Δxᶠᶜᵃ, Δxᶜᶠᵃ, Δxᶜᶜᵃ
 using Oceananigans.Operators: Δyᵃᶠᵃ, Δyᵃᶜᵃ, Δyᶠᶠᵃ, Δyᶠᶜᵃ, Δyᶜᶠᵃ, Δyᶜᶜᵃ
+using Oceananigans.Operators: active_weighted_ℑxyᶜᶜᶜ, active_weighted_ℑxyᶠᶠᶜ
 using Oceananigans.BoundaryConditions: UPivot, TPivot, FPivot, regularize_field_boundary_conditions
 
 
@@ -45,6 +46,10 @@ function test_three_dimensional_differences(T=Float64)
         @test δz(2, 2, 2, grid, f, ϕ) == δz_ϕ_f
     end
 
+    # the x-face between the active cell 2 and the immersed cell 3 is active
+    mirrored_grid = ImmersedBoundaryGrid(grid.underlying_grid, GridFittedBoundary((x, y, z) -> x > 2))
+    @test δyᶠᶠᶜ(3, 2, 2, mirrored_grid, f, ϕ) == ϕ²[3, 2, 2] - ϕ²[3, 1, 2]
+
     return nothing
 end
 
@@ -86,7 +91,7 @@ function test_function_differentiation(T=Float64)
     end
 
     stretched_f = [0, 1, 3, 6]
-    stretched_c = OffsetArray([-0.5, 0.5, 2, 4.5, 7.5], -1)
+    stretched_c = StaticStridesOffsetArray([-0.5, 0.5, 2, 4.5, 7.5], -1)
 
     dc(i) = stretched_f[i+1] - stretched_f[i]
     df(i) = stretched_c[i] - stretched_c[i-1]
@@ -148,6 +153,27 @@ function test_function_interpolation(T=Float64)
 
     @test ℑzᵃᵃᶜ(2, 2, 2, grid, f, ϕ) == ℑz_ϕ_c
     @test ℑzᵃᵃᶠ(2, 2, 2, grid, f, ϕ) == ℑz_ϕ_f
+
+    return nothing
+end
+
+function test_active_weighted_interpolation_masks_peripheral_nodes(T=Float64)
+    Ny = 4
+    grid = RectilinearGrid(CPU(), T; size=(1, Ny), extent=(1, Ny), topology=(Periodic, Bounded, Flat))
+
+    # garbage value at the peripheral wall face j = Ny + 1; every other node is 1
+    q(i, j, k, grid) = ifelse(j == Ny + 1, T(999), T(1))
+
+    # the northernmost active cell has one peripheral y-face neighbor (j = Ny + 1);
+    # a buggy numerator that doesn't mask it would return 1000, not 1
+    @test active_weighted_ℑxyᶜᶜᶜ(1, Ny, 1, grid, q) == T(1)
+
+    # an interior cell has no peripheral neighbors, so masking is a no-op
+    @test active_weighted_ℑxyᶜᶜᶜ(1, 2, 1, grid, q) == T(1)
+
+    # the peripheral wall face itself: its two active cell neighbors (j = Ny) must not
+    # be diluted by the two inactive ones (j = Ny + 1, outside the active cell range)
+    @test active_weighted_ℑxyᶠᶠᶜ(1, Ny + 1, 1, grid, q) == T(1)
 
     return nothing
 end
@@ -238,6 +264,11 @@ end
         test_function_interpolation()
     end
 
+    @testset "Active-weighted interpolation" begin
+        @info "  Testing active-weighted interpolation..."
+        test_active_weighted_interpolation_masks_peripheral_nodes()
+    end
+
     @testset "2D operators" begin
         @info "  Testing 2D operators..."
 
@@ -251,12 +282,12 @@ end
         Hx, Hy, Hz = grid.Hx, grid.Hy, grid.Hz
         Tx, Ty, Tz = Nx+2Hx, Ny+2Hy, Nz+2Hz
 
-        A3 = OffsetArray(zeros(Tx, Ty, Tz), 1-Hx:Nx+Hx, 1-Hy:Ny+Hy, 1-Hz:Nz+Hz)
+        A3 = StaticStridesOffsetArray(zeros(Tx, Ty, Tz), -Hx, -Hy, -Hz)
         @. @views A3[1:Nx, 1:Ny, 1:Nz] = rand()
         fill_halo_regions!(A3, bcs, (:, :, :), (Center(), Center(), Center()), grid)
 
         # A yz-slice with Nx==1.
-        A2yz = OffsetArray(zeros(1+2Hx, Ty, Tz), 1-Hx:1+Hx, 1-Hy:Ny+Hy, 1-Hz:Nz+Hz)
+        A2yz = StaticStridesOffsetArray(zeros(1+2Hx, Ty, Tz), -Hx, -Hy, -Hz)
         grid_yz = RectilinearGrid(CPU(), size=(1, Ny, Nz), extent=(Lx, Ly, Lz))
 
         # Manually fill in halos for the slice.
@@ -265,7 +296,7 @@ end
         A2yz[:, :, Nz+1] .= A2yz[:, :, Nz]
 
         # An xz-slice with Ny==1.
-        A2xz = OffsetArray(zeros(Tx, 1+2Hy, Tz), 1-Hx:Nx+Hx, 1-Hy:1+Hy, 1-Hz:Nz+Hz)
+        A2xz = StaticStridesOffsetArray(zeros(Tx, 1+2Hy, Tz), -Hx, -Hy, -Hz)
         grid_xz = RectilinearGrid(CPU(), size=(Nx, 1, Nz), extent=(Lx, Ly, Lz))
 
         # Manually fill in halos for the slice.
@@ -306,10 +337,10 @@ end
     end
 
     @testset "Topology-aware operators on tripolar grids" begin
-        for (fold_topology, pivot) in ((RightCenterFolded, UPivot), (RightCenterFolded, TPivot), (RightFaceFolded, FPivot))
+        for (fold_topology, pivot) in ((CenterFolded, UPivot), (CenterFolded, TPivot), (FaceFolded, FPivot))
             grid = TripolarGrid(CPU(); size = (16, 10, 1), z = (-1, 0), fold_topology, pivot)
             Nx, Ny, _ = size(grid)
-            northernmost_row = fold_topology === RightFaceFolded ? Ny + 1 : Ny
+            northernmost_row = fold_topology === FaceFolded ? Ny + 1 : Ny
 
             U = Field{Face, Center, Nothing}(grid; boundary_conditions = regularize_field_boundary_conditions(FieldBoundaryConditions(), grid, :U))
             V = Field{Center, Face, Nothing}(grid; boundary_conditions = regularize_field_boundary_conditions(FieldBoundaryConditions(), grid, :V))
