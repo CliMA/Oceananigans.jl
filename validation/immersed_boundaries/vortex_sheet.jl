@@ -66,7 +66,7 @@ u_forcing = Forcing(u_tendency, field_dependencies = (:u, ))
 arch = GPU()
 grid = setup_grid(arch)
 preconditioner = nonhydrostatic_pressure_solver(arch, with_number_type(Float32, grid.underlying_grid), nothing)
-# preconditioner = DiagonallyDominantPreconditioner()
+# preconditioner = DiagonallyDominantPreconditioner(grid)
 # preconditioner = nothing
 
 pressure_solver = ConjugateGradientPoissonSolver(

@@ -62,7 +62,7 @@ function divergence_free_poisson_solution(grid_points, ranks, topo, child_arch, 
     local_grid = RectilinearGrid(arch; topology=topo, size=grid_points, x=(0, 2π), y=(0, 2π), z)
 
     preconditioner = preconditioner_type == :fft ? fft_poisson_solver(local_grid) :
-                                                   DiagonallyDominantPreconditioner()
+                                                   DiagonallyDominantPreconditioner(local_grid)
 
     reltol = abstol = eps(eltype(local_grid))
     solver = ConjugateGradientPoissonSolver(local_grid; preconditioner, reltol, abstol, maxiter=Int(1e5))

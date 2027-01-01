@@ -164,7 +164,7 @@ grid = setup_grid(Nx, Ny, Nz, arch)
 @info "Create pressure solver"
 
 preconditioner = nonhydrostatic_pressure_solver(arch, with_number_type(Float32, grid.underlying_grid), nothing)
-# preconditioner = DiagonallyDominantPreconditioner()
+# preconditioner = DiagonallyDominantPreconditioner(grid)
 # preconditioner = ColumnwiseTridiagonalPreconditioner(grid)
 # preconditioner = nothing
 
