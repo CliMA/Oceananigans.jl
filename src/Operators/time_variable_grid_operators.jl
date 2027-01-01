@@ -1,5 +1,5 @@
-using Oceananigans.Grids: Grids, AbstractMutableGrid, MutableVerticalDiscretization,
-                          rnode
+using Oceananigans.Grids: Grids, AbstractMutableGrid, AbstractUnderlyingGrid, MutableVerticalDiscretization,
+                          Bounded, Flat, rnode
 
 #####
 ##### MutableVerticalDiscretization-specific vertical spacing functions
@@ -67,3 +67,12 @@ end
 @inline Grids.znode(i, j, k, grid::AMG, ::F, ::C, ℓz) = rnode(i, j, k, grid, F(), C(), ℓz) * σⁿ(i, j, k, grid, F(), C(), ℓz) +  ℑxᶠᵃᵃ(i, j, 1, grid, grid.z.ηⁿ)
 @inline Grids.znode(i, j, k, grid::AMG, ::C, ::F, ℓz) = rnode(i, j, k, grid, C(), F(), ℓz) * σⁿ(i, j, k, grid, C(), F(), ℓz) +  ℑyᵃᶠᵃ(i, j, 1, grid, grid.z.ηⁿ)
 @inline Grids.znode(i, j, k, grid::AMG, ::F, ::F, ℓz) = rnode(i, j, k, grid, F(), F(), ℓz) * σⁿ(i, j, k, grid, F(), F(), ℓz) + ℑxyᶠᶠᵃ(i, j, 1, grid, grid.z.ηⁿ)
+
+const XFlatAMG  = AbstractUnderlyingGrid{<:Any, Flat, <:Any, <:Bounded, <:MutableVerticalDiscretization}
+const YFlatAMG  = AbstractUnderlyingGrid{<:Any, <:Any, Flat, <:Bounded, <:MutableVerticalDiscretization}
+const XYFlatAMG = AbstractUnderlyingGrid{<:Any, Flat, Flat, <:Bounded, <:MutableVerticalDiscretization}
+
+# `node` passes `nothing` for Flat directions
+@inline Grids.znode(i, j, k, grid::XFlatAMG,  ::Nothing, ℓy, ℓz) = Grids.znode(i, j, k, grid, C(), ℓy, ℓz)
+@inline Grids.znode(i, j, k, grid::YFlatAMG,  ℓx, ::Nothing, ℓz) = Grids.znode(i, j, k, grid, ℓx, C(), ℓz)
+@inline Grids.znode(i, j, k, grid::XYFlatAMG, ::Nothing, ::Nothing, ℓz) = Grids.znode(i, j, k, grid, C(), C(), ℓz)

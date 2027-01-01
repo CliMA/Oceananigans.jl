@@ -3,7 +3,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 using Random
 using Oceananigans: initialize!
 using Oceananigans.ImmersedBoundaries: PartialCellBottom
-using Oceananigans.Grids: MutableVerticalDiscretization
+using Oceananigans.Grids: MutableVerticalDiscretization, znode
 using Oceananigans.Models: ZStarCoordinate, ZCoordinate
 
 const C = Center
@@ -129,5 +129,31 @@ end
         compute!(average_c)
 
         CUDA.@allowscalar @test average_c[1, 1, 1] ≈ (1 + 2 * 3) / 4
+    end
+end
+
+@testset "znode on mutable grids with Flat directions" begin
+    @info "Testing znode on MutableVerticalDiscretization grids with Flat directions..."
+
+    z = MutableVerticalDiscretization((-4, 0))
+
+    for arch in archs
+        for (topology, horizontal) in (((Bounded, Flat, Bounded), (; size=(2, 4), x=(0, 2))),
+                                       ((Flat, Bounded, Bounded), (; size=(2, 4), y=(0, 2))),
+                                       ((Flat, Flat, Bounded),    (; size=4)))
+
+            grid = RectilinearGrid(arch; horizontal..., z, topology)
+
+            fill!(grid.z.ηⁿ, 1/2)
+            fill!(grid.z.σᶜᶜⁿ, 9/8)
+
+            ℓx = topology[1] === Flat ? nothing : C()
+            ℓy = topology[2] === Flat ? nothing : C()
+
+            zᶜ    = Field(KernelFunctionOperation{C, C, C}(znode, grid, C(), C(), C()))
+            flatᶜ = Field(KernelFunctionOperation{C, C, C}(znode, grid, ℓx, ℓy, C()))
+            @test Array(interior(flatᶜ)) == Array(interior(zᶜ))
+            @test Array(interior(zᶜ))[1, 1, 4] == -1/2 * 9/8 + 1/2
+        end
     end
 end
