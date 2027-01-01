@@ -41,12 +41,11 @@ end
 end
 
 @inline is_contained(value, ::Tuple{}) = false
-# Identity by type (folded at compile time) and `objectid`: `===` on large immutable Fields miscompiles on Julia ≥ 1.12
+# Identity by type (folded at compile time) and `objectid`: `===` on immutable structs larger than 512 bytes
+# miscompiles on aarch64 with Julia 1.12.0 to 1.13.3 (JuliaLang/julia#64601)
 @inline is_contained(value, accumulated::Tuple) =
     (typeof(value) === typeof(first(accumulated)) && objectid(value) == objectid(first(accumulated))) ||
     is_contained(value, Base.tail(accumulated))
-
-const FullField = Field{<:Any, <:Any, <:Any, <:Any, <:Any, <:Tuple{<:Colon, <:Colon, <:Colon}}
 
 # Utility for extracting values from nested NamedTuples and Tuples.
 @inline tuplify(a::NamedTuple) = map(tuplify, values(a))

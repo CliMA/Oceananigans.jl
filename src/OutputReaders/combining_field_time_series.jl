@@ -33,7 +33,6 @@ Base.show(io::IO, dp::DistributedPaths) = print(io, "DistributedPaths(", length(
 
 # Convenience accessor for the first rank's path (used for metadata)
 first_path(dp::DistributedPaths) = first(dp.ranks).path
-first_path(path::String) = path
 
 #####
 ##### Finding and loading rank files
@@ -318,9 +317,7 @@ function assemble_global_2d_array(all_ranks, field_accessor)
     x_sizes = [size(get_rank(all_ranks, i, 1, 1).local_grid, 1) for i in 1:Rx]
     y_sizes = [size(get_rank(all_ranks, 1, j, 1).local_grid, 2) for j in 1:Ry]
 
-    # Compute offsets
-    x_offsets = cumsum([0; x_sizes[1:end-1]])
-    y_offsets = cumsum([0; y_sizes[1:end-1]])
+    x_offsets, y_offsets = compute_partition_offsets(all_ranks)
 
     # Determine global size and allocate result
     Nx_global = sum(x_sizes)
@@ -573,22 +570,12 @@ function Base.getindex(fts::OnDiskCombinedFieldTimeSeries, n::Int)
 
     # Create an empty field on the global grid
     loc = instantiated_location(fts)
-    field = Field(loc, fts.grid;
-                  indices = fts.indices,
-                  boundary_conditions = fts.boundary_conditions)
+    status = @allowscalar FixedTime(fts.times[n])
+    field = Field(loc, fts.grid; fts.indices, fts.boundary_conditions, status)
 
     # Load and combine data from all rank files
     load_combined_field_data!(field, all_ranks, fts.name, iter; reader_kw=fts.reader_kw)
+    fill_halo_regions!(field)
 
-    # Set the field time status
-    status = @allowscalar FixedTime(fts.times[n])
-    field_with_time = Field(loc, fts.grid;
-                            indices = fts.indices,
-                            boundary_conditions = fts.boundary_conditions,
-                            status,
-                            data = field.data)
-
-    fill_halo_regions!(field_with_time)
-
-    return field_with_time
+    return field
 end

@@ -15,13 +15,15 @@ using Oceananigans.ImmersedBoundaries: GridFittedBoundary, ImmersedBoundaryGrid
 using Oceananigans.Models.NonhydrostaticModels: materialize_top_pressure
 using Oceananigans.Models: AbstractModel, extract_boundary_conditions, materialize_tracers, timestepper_name,
                            validate_model_halo, validate_tracer_advection
-using Oceananigans.TimeSteppers: AbstractLagrangianParticles, Clock, TimeStepper, materialize_clock!,
+using Oceananigans.TimeSteppers: AbstractLagrangianParticles, Clock, MultiStageTimeStepper, TimeStepper, materialize_clock!,
                                  materialize_lagrangian_particles, reconcile_state!,
                                  time_discretization, update_state!
 using Oceananigans.TurbulenceClosures: VerticallyImplicitTimeDiscretization, add_closure_specific_boundary_conditions,
+                                       materialize_buoyancy_gradients,
                                        build_closure_fields, closure_required_tracers, implicit_diffusion_solver,
                                        initialize_closure_fields!, validate_closure, with_penetrative_radiation,
                                        with_tracers
+using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: FlavorOfTD
 using Oceananigans.Utils: tupleit
 
 PressureField(grid) = (; pHY′ = CenterField(grid))
@@ -42,6 +44,11 @@ function validate_immersed_boundary(grid::GridFittedBoundaryIBG, free_surface)
                  "or land masks) can be built with a bottom height equal to the top of the domain.")
     throw(ArgumentError(msg))
 end
+
+validate_timestepper_closure(timestepper, closure) = nothing
+
+validate_timestepper_closure(::MultiStageTimeStepper, ::FlavorOfTD) =
+    throw(ArgumentError("TKEDissipationVerticalDiffusivity requires `timestepper = :QuasiAdamsBashforth2`"))
 
 function default_vertical_coordinate(grid)
     if grid.z isa MutableVerticalDiscretization
@@ -76,7 +83,7 @@ mutable struct HydrostaticFreeSurfaceModel{TS, E, A<:AbstractArchitecture, S,
     boundary_transport :: BM # Transport fields for targeted open boundary conditions (or `nothing`)
 end
 
-supported_timesteppers = (:QuasiAdamsBashforth2, :SplitRungeKutta2, :SplitRungeKutta3, :SplitRungeKutta4, :SplitRungeKutta5, :SSPRungeKutta3)
+supported_timesteppers = (:QuasiAdamsBashforth2, :SplitRungeKutta2, :SplitRungeKutta3, :SplitRungeKutta4, :SplitRungeKutta5, :SSPRungeKutta3, :ModifiedRungeKutta4)
 
 default_free_surface(grid::XYRegularStaticRG; gravitational_acceleration=defaults.gravitational_acceleration) =
     ImplicitFreeSurface(; gravitational_acceleration)
@@ -114,7 +121,7 @@ Keyword arguments
   - `closure`: The turbulence closure for `model`. See `Oceananigans.TurbulenceClosures`.
   - `timestepper`: A symbol or a `TimeStepper` object that specifies the time-stepping method.
                    Supported symbols include $(join("`" .* repr.(supported_timesteppers) .* "`", ", ")).
-                   Default: `:QuasiAdamsBashforth2`.
+                   Default: `:SplitRungeKutta3`.
   - `boundary_conditions`: `NamedTuple` containing field boundary conditions.
   - `particles`: Lagrangian particles to be advected with the flow. Default: `nothing`.
   - `biogeochemistry`: Biogeochemical model for `tracers`.
@@ -141,7 +148,7 @@ function HydrostaticFreeSurfaceModel(grid;
                                      tracers = nothing,
                                      forcing::NamedTuple = NamedTuple(),
                                      closure = nothing,
-                                     timestepper = :QuasiAdamsBashforth2,
+                                     timestepper = :SplitRungeKutta3,
                                      boundary_conditions::NamedTuple = NamedTuple(),
                                      particles::ParticlesOrNothing = nothing,
                                      biogeochemistry::AbstractBGCOrNothing = nothing,
@@ -238,7 +245,7 @@ function materialize_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, t
     # the grid and backend is known
     advection = map(scheme -> materialize_advection(scheme, grid), advection)
 
-    buoyancy = materialize_buoyancy(buoyancy, grid)
+    buoyancy = materialize_buoyancy(buoyancy, grid; materialize_gradients=materialize_buoyancy_gradients(closure))
 
     # Collect boundary conditions for all model prognostic fields and, if specified, some model
     # auxiliary fields. Boundary conditions are "regularized" based on the _name_ of the field:
@@ -321,6 +328,8 @@ function build_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, timeste
     G⁻ = previous_hydrostatic_tendency_fields(timestepper, velocities, free_surface, grid, tracer_names, boundary_conditions)
     cached_state = previous_hydrostatic_state_fields(timestepper, velocities, free_surface, tracers)
     timestepper = TimeStepper(timestepper, grid, prognostic_fields; implicit_solver, Gⁿ, G⁻, cached_state...)
+    validate_timestepper_free_surface(timestepper, free_surface)
+    validate_timestepper_closure(timestepper, closure)
     particles = materialize_lagrangian_particles(particles, timestepper)
     materialize_clock!(clock, timestepper)
 
@@ -383,9 +392,9 @@ copy_velocity(c) = c
 # A generic free surface transports with the stashed pre-step velocity, so there is nothing left to do
 compute_transport_velocities!(model, free_surface) = nothing
 
-# Identity is tested on the data: `===` on large immutable Fields miscompiles on Julia ≥ 1.12 and skips the copy
+# Nothing to copy if the transport velocities are the velocities themselves
 function update_transport_velocities!(transport_velocities, velocities, free_surface)
-    parent(transport_velocities.u) === parent(velocities.u) && return nothing
+    transport_velocities.u === velocities.u && return nothing
     update_transport_velocity_data!(transport_velocities.u, velocities.u)
     update_transport_velocity_data!(transport_velocities.v, velocities.v)
     stash_vertical_velocity!(transport_velocities, velocities, free_surface)
@@ -403,8 +412,7 @@ update_transport_velocity_data!(dst, src) = nothing
 validate_velocity_boundary_conditions(grid, velocities) = validate_vertical_velocity_boundary_conditions(velocities.w)
 
 function validate_vertical_velocity_boundary_conditions(w)
-    w.boundary_conditions.top === nothing || error("Top boundary condition for HydrostaticFreeSurfaceModel velocities.w
-                                                    must be `nothing`!")
+    w.boundary_conditions.top === nothing || error("Top boundary condition for HydrostaticFreeSurfaceModel velocities.w must be `nothing`!")
     return nothing
 end
 

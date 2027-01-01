@@ -1,12 +1,15 @@
 module SplitExplicitFreeSurfaces
 
-export SplitExplicitFreeSurface, ForwardBackwardScheme
+export SplitExplicitFreeSurface, ForwardBackwardScheme, RungeKutta3Scheme
 export FixedSubstepNumber, FixedTimeStepSize
+export ConstantAveragingKernel, CosineAveragingKernel, LowDissipationAveragingKernel, OptimizedAsymmetricAveragingKernel
+export FrozenSlowForcing, ProgressiveSlowForcing
 
+using DocStringExtensions: TYPEDEF, TYPEDFIELDS
 using KernelAbstractions: @groupsize, @index, @kernel, @localmem, @synchronize, @uniform, StaticSize
 
 using Oceananigans: Oceananigans
-using Oceananigans.Architectures: architecture, convert_to_device, device
+using Oceananigans.Architectures: architecture, convert_to_device, device, on_architecture
 using Oceananigans.BoundaryConditions: East, FieldBoundaryConditions, North, RNFBC, South, SurfaceWaveRadiationBoundaryCondition, West,
                                        cache_boundary_conditions!, fill_halo_regions!, gravity_wave_boundary_condition,
                                        regularize_field_boundary_conditions, step_boundary_conditions!
@@ -26,6 +29,8 @@ using Oceananigans.Units: Time
 using Oceananigans.Utils: Utils, @apply_regionally, KernelParameters, add_time_interval, configure_kernel, launch!, SIGNATURES, TYPEDSIGNATURES
 
 include("split_explicit_timesteppers.jl")
+include("slow_forcing_reconstruction.jl")
+include("split_explicit_averaging_kernels.jl")
 include("split_explicit_free_surface.jl")
 include("distributed_split_explicit_free_surface.jl")
 include("initialize_split_explicit_substepping.jl")

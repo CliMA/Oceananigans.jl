@@ -6,7 +6,7 @@ using Oceananigans.BuoyancyFormulations: compute_buoyancy_gradients!
 using Oceananigans.Coriolis: compute_coriolis_prognostic_tendencies!, step_coriolis_prognostics!
 using Oceananigans.Fields: compute!
 using Oceananigans.Forcings: compute_forcing!
-using Oceananigans.Grids: horizontally_extended_interior_kernel_parameters, surface_kernel_parameters,
+using Oceananigans.Grids: horizontally_extended_interior_kernel_parameters, horizontally_extended_surface_kernel_parameters,
                           volume_kernel_parameters
 using Oceananigans.ImmersedBoundaries: mask_immersed_field!
 using Oceananigans.Models: update_model_field_time_series!
@@ -41,7 +41,8 @@ while for velocities they are filled in the time-stepping function.
 """
 TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, callbacks=[]) = update_state!(model, model.grid, callbacks)
 
-function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, callbacks)
+function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, callbacks;
+                                    vertical_coordinate = model.vertical_coordinate)
 
     arch = architecture(grid)
 
@@ -61,12 +62,14 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
 
     # Compute diagnostic quantities
     @apply_regionally begin
-        surface_params = surface_kernel_parameters(grid)
         volume_params = volume_kernel_parameters(grid)
+        p_params = horizontally_extended_surface_kernel_parameters(grid)
         κ_params = horizontally_extended_interior_kernel_parameters(grid)
         compute_buoyancy_gradients!(model.buoyancy, grid, tracers, parameters=volume_params)
-        update_vertical_velocities!(model.velocities, grid, model, parameters=surface_params)
-        update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers, model.pressure.top_pressure, parameters=surface_params)
+        w_params = vertical_velocity_kernel_parameters(grid, vertical_coordinate)
+        update_vertical_velocities!(model.velocities, vertical_coordinate, grid, model, parameters=w_params)
+        fill_vertical_velocity_halos!(model.velocities.w, grid, vertical_coordinate, model)
+        update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers, model.pressure.top_pressure, parameters=p_params)
         compute_closure_fields!(model.closure_fields, model.closure, model, parameters=κ_params)
     end
 
@@ -91,6 +94,10 @@ function TimeSteppers.update_state!(model::HydrostaticFreeSurfaceModel, grid, ca
 
     return nothing
 end
+
+# The restored grid velocity ∂t_σ depends on free-surface forcing that may have changed since the checkpoint, so it is kept
+TimeSteppers.update_restored_state!(model::HydrostaticFreeSurfaceModel) =
+    update_state!(model, model.grid, []; vertical_coordinate=nothing)
 
 """
 $(TYPEDSIGNATURES)

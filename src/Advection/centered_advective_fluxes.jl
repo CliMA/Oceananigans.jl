@@ -10,8 +10,6 @@ const CenteredScheme = AbstractCenteredAdvectionScheme
 ##### Note the convention "advective_momentum_flux_Ua" corresponds to the advection _of_ a _by_ U.
 #####
 
-const ETD = ExplicitTimeDiscretization
-
 @inline advective_momentum_flux_Uu(i, j, k, grid, scheme::CenteredScheme, ::ETD, U, u) = symmetric_interpolate_xᶜᶜᶜ(i, j, k, grid, scheme, Ax_qᶠᶜᶜ, U) * symmetric_interpolate_xᶜᶜᶜ(i, j, k, grid, scheme, u)
 @inline advective_momentum_flux_Vu(i, j, k, grid, scheme::CenteredScheme, ::ETD, V, u) = symmetric_interpolate_xᶠᶠᶜ(i, j, k, grid, scheme, Ay_qᶜᶠᶜ, V) * symmetric_interpolate_yᶠᶠᶜ(i, j, k, grid, scheme, u)
 @inline advective_momentum_flux_Wu(i, j, k, grid, scheme::CenteredScheme, ::ETD, W, u) = symmetric_interpolate_xᶠᶜᶠ(i, j, k, grid, scheme, Az_qᶜᶜᶠ, W) * symmetric_interpolate_zᶠᶜᶠ(i, j, k, grid, scheme, u)

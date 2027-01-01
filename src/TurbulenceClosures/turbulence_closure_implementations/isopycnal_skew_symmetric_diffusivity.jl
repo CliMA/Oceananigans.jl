@@ -23,6 +23,9 @@ const ISSDVector{TD, A} = AbstractVector{<:ISSD{TD, A}} where {TD, A}
 const FlavorOfISSD{TD, A} = Union{ISSD{TD, A}, ISSDVector{TD, A}} where {TD, A}
 const SkewAdvectionISSD = ISSD{<:Any, <:AdvectiveFormulation}
 
+# Each isopycnal flux evaluates buoyancy gradients at several neighboring points
+materialize_buoyancy_gradients(::FlavorOfISSD) = true
+
 const issd_coefficient_loc = (Center(), Center(), Face())
 
 # The slope limiter of Gerdes, Koberle and Willebrand (1991)
@@ -93,20 +96,7 @@ end
 IsopycnalSkewSymmetricDiffusivity(FT::DataType; kw...) =
     IsopycnalSkewSymmetricDiffusivity(VerticallyImplicitTimeDiscretization(), FT; kw...)
 
-Base.@constprop :aggressive Utils.with_tracers(tracers, closure::ISSD{TD, A, <:Any, <:Any, <:Any, <:Any, N}) where {TD, A, N} =
-    IsopycnalSkewSymmetricDiffusivity{TD, A, N}(closure.κ_skew, closure.κ_symmetric, closure.isopycnal_tensor, closure.slope_limiter)
-
-# For ensembles of closures
-Base.@constprop :aggressive function Utils.with_tracers(tracers, closure_vector::ISSDVector)
-    arch = architecture(closure_vector)
-
-    _closure_vector = arch isa Architectures.GPU ? Vector(closure_vector) : closure_vector
-
-    Ex = length(_closure_vector)
-    vec = [with_tracers(tracers, _closure_vector[i]) for i=1:Ex]
-
-    return on_architecture(arch, vec)
-end
+Utils.with_tracers(tracers, closure::FlavorOfISSD) = closure
 
 function Adapt.adapt_structure(to, closure::ISSD{TD, A, <:Any, <:Any, <:Any, <:Any, N}) where {TD, A, N}
     return IsopycnalSkewSymmetricDiffusivity{TD, A, N}(Adapt.adapt(to, closure.κ_skew),

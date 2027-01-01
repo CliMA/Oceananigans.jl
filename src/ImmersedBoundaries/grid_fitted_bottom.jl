@@ -332,13 +332,26 @@ end
 @inline bottom_cell(i, j, grid, ib::GridFittedVerticalBoundaries) = height_value(i, j, ib.bottom_cell_index, 1)
 @inline    top_cell(i, j, grid, ib::GridFittedVerticalBoundaries) = height_value(i, j, ib.top_cell_index, size(grid, 3))
 
-@inline function bottom_height(i, j, ibg::GFBIBG)
-    kᵇ = bottom_cell(i, j, ibg.underlying_grid, ibg.immersed_boundary)
-    return rnode(i, j, kᵇ, ibg.underlying_grid, c, c, f)
+@inline bottom_height(i, j, ibg::GFBIBG) =
+    _bottom_height(i, j, ibg.underlying_grid, ibg.immersed_boundary, ibg.immersed_boundary.bottom_height)
+
+@inline _bottom_height(i, j, grid, ib, height::AbstractArray) = @inbounds height[i, j, 1]
+@inline function _bottom_height(i, j, grid, ib, ::Nothing)
+    kᵇ = bottom_cell(i, j, grid, ib)
+    return rnode(i, j, kᵇ, grid, c, c, f)
 end
 
 # AbstractGridFittedBottomImmersedBoundaryGrid
 const AGFBIBG = ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:AbstractGridFittedBottom}
+
+@inline top_height(i, j, ibg::GFBIBG) =
+    _top_height(i, j, ibg.underlying_grid, ibg.immersed_boundary, ibg.immersed_boundary.top_height)
+
+@inline _top_height(i, j, grid, ib, height::AbstractArray) = @inbounds height[i, j, 1]
+@inline function _top_height(i, j, grid, ib, ::Nothing)
+    kᵗ = top_cell(i, j, grid, ib)
+    return rnode(i, j, kᵗ+1, grid, c, c, f)
+end
 
 @inline function top_height(i, j, ibg::AGFBIBG)
     kᵗ = top_cell(i, j, ibg.underlying_grid, ibg.immersed_boundary)
