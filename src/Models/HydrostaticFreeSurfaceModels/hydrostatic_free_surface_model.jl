@@ -1,5 +1,5 @@
 using Oceananigans: prognostic_state, restore_prognostic_state!
-using Oceananigans.Advection: AbstractAdvectionScheme, Centered, VectorInvariant, WENOVectorInvariant,
+using Oceananigans.Advection: AbstractAdvectionScheme, Centered, VectorInvariant, WENOVectorInvariant, validate_coriolis,
                               adapt_advection_order, materialize_advection, weno_order
 using Oceananigans.Architectures: AbstractArchitecture, ReactantState
 using Oceananigans.Biogeochemistry: AbstractBiogeochemistry, biogeochemical_auxiliary_fields, validate_biogeochemistry
@@ -230,6 +230,8 @@ function materialize_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, t
        auxiliary_fields, vertical_coordinate) = settings
 
     arch = architecture(grid)
+
+    validate_coriolis(momentum_advection, coriolis)
 
     # Reduce the advection order in directions that do not have enough grid points
     @apply_regionally momentum_advection = validate_momentum_advection(momentum_advection, grid)

@@ -195,6 +195,69 @@ function native_vorticity_sample_rows(g, e)
 end
 
 #####
+##### The fraction of the fitted values over an immersed boundary
+#####
+
+# Number of levels, from the bottom, at which each face of the mesh is solid
+function solid_levels(grid::ImmersedBoundaryGrid, m)
+    panels = [on_architecture(CPU(), getregion(grid, p)) for p in 1:6]
+    Nz = size(panels[1], 3)
+    return map(m.face_owners) do (p, i, j, d)
+        location = d == 1 ? (Face(), Center(), Center()) : (Center(), Face(), Center())
+        count(k -> immersed_peripheral_node(i, j, k, panels[p], location...), 1:Nz)
+    end
+end
+
+# Number of solid levels of each cell of the mesh
+function solid_cell_levels(grid::ImmersedBoundaryGrid, m, cells)
+    panels = [on_architecture(CPU(), getregion(grid, p)) for p in 1:6]
+    Nz = size(panels[1], 3)
+    return [((p, i, j) = m.cell_owners[c]; count(k -> immersed_cell(i, j, k, panels[p]), 1:Nz)) for c in cells]
+end
+
+read_faces(row) = (f for (f, _) in row)
+
+# `cell_solid` and `face_solid` are the highest level at which the fits of each cell and face read a solid point, and
+# `cell_floor` and `face_floor` the number of levels at which the cell and face themselves are solid.
+# A face takes the mean of its two cells, but native values where its own fits read a solid point
+function face_fractions(m, cells, faces, cell_fraction, reads_solid)
+    index = Dict(c => n for (n, c) in enumerate(cells))
+    of_cell(c, k) = haskey(index, c) ? cell_fraction[index[c], k] : 1.0
+    return [reads_solid(n, k) ? 0.0 : (of_cell(m.face_cells[f][1], k) + of_cell(m.face_cells[f][2], k)) / 2
+            for (n, f) in enumerate(faces), k in axes(cell_fraction, 2)]
+end
+
+# The fraction of a cell rises from 0 where its fits read solid to 1 `blend_levels` levels higher, and likewise around it
+function fitted_fractions(fitting::LevelwiseFitting, m, cells, faces, cell_solid, face_solid, cell_floor, face_floor, Nz)
+    width = fitting.blend_levels
+    index = Dict(c => n for (n, c) in enumerate(cells))
+    cell_fraction = ones(length(cells), Nz)
+
+    for (source, c) in enumerate(cells)
+        cell_solid[source] > 0 || continue
+        front, visited = [c], Set(c)
+        for r in 0:width-1
+            for d in front
+                n = get(index, d, 0)
+                n == 0 || (cell_fraction[n, :] .= min.(cell_fraction[n, :], clamp.(((1:Nz) .- cell_solid[source] .+ r) ./ width, 0, 1)))
+            end
+            front = [d for b in front for f in m.cell_faces[b] for d in m.face_cells[f] if d != 0 && !(d in visited)]
+            union!(visited, front)
+        end
+    end
+
+    return cell_fraction, face_fractions(m, cells, faces, cell_fraction, (n, k) -> k <= face_solid[n])
+end
+
+function fitted_fractions(::ColumnwiseFitting, m, cells, faces, cell_solid, face_solid, cell_floor, face_floor, Nz)
+    cell_fraction = [Float64(cell_solid[n] <= cell_floor[n]) for n in eachindex(cells), k in 1:Nz]
+    return cell_fraction, face_fractions(m, cells, faces, cell_fraction, (n, k) -> face_solid[n] > face_floor[n])
+end
+
+fitted_fractions(::NoFitting, m, cells, faces, cell_solid, face_solid, cell_floor, face_floor, Nz) =
+    zeros(length(cells), Nz), zeros(length(faces), Nz)
+
+#####
 ##### Storage
 #####
 
@@ -217,7 +280,11 @@ end
 
 Adapt.adapt_structure(to, s::FixedStencils) = FixedStencils(adapt(to, s.columns), adapt(to, s.weights))
 
-struct VertexPatch{S, L, T, A, F}
+struct VertexPatch{S, L, T, A, F, W, Q, X}
+    boundary_scheme :: W         # the scheme whose stencils the native reconstructions read
+    face_fraction :: Q           # of the fitted values, (row, k); `nothing` without an immersed boundary
+    cell_fraction :: Q
+    transports :: X              # `(u, v)` transports across center lines, kept for the blend over an immersed boundary
     circulation :: S             # line-mean velocities to relative vorticity
     vorticity_samples :: S       # six rows per face
     vorticity_correction :: S    # fitted two-point mean minus the mean of samples 3 and 4
@@ -230,6 +297,7 @@ struct VertexPatch{S, L, T, A, F}
     velocity_points :: T         # the same for all panels at once, one column per buffer row: `array_position`
     face_targets :: T
     kinetic_energy_targets :: T
+    vertex_points :: T
     planetary_vorticity :: F
     velocity :: A                # buffers, (row, k)
     vorticity :: A
@@ -254,7 +322,8 @@ end
 
 renumbering(rows...) = Dict(old => new for (new, old) in enumerate(sort!(unique(first(e) for list in rows for row in list for e in row))))
 
-function VertexPatch(grid, radius, fade_radius, planetary_vorticity)
+function VertexPatch(grid, boundary_scheme, s)
+    (; radius, fade_radius, planetary_vorticity, immersed_fitting) = s
     arch = architecture(grid)
     FT = eltype(grid)
     R = Float64(getregion(grid, 1).radius)
@@ -320,7 +389,23 @@ function VertexPatch(grid, radius, fade_radius, planetary_vorticity)
     stencils(rows, numbers) = FixedStencils(arch, FT, rows, numbers)
     buffer(n) = on_architecture(arch, zeros(FT, n, Nz))
 
-    return VertexPatch(stencils(circulation, face_numbers),
+    face_fraction, cell_fraction, transports = nothing, nothing, nothing
+    if grid isa ImmersedBoundaryGrid
+        solid = solid_levels(grid, m)
+        highest(rows) = maximum(solid[f] for row in rows for f in read_faces(row); init = 0)
+        cell_solid = [highest(view(velocity_samples, 12n-11:12n)) for n in eachindex(cells)]
+        face_solid = map(eachindex(faces)) do n
+            highest(vorticity_rows[q] for row in (view(vorticity_samples, 6n-5:6n)..., vorticity_correction[n]) for (q, _) in row)
+        end
+        face_floor = [solid[f] for f in faces]
+        fractions = fitted_fractions(immersed_fitting, m, cells, faces, cell_solid, face_solid,
+                                     solid_cell_levels(grid, m, cells), face_floor, Nz)
+        cell_fraction, face_fraction = map(a -> on_architecture(arch, FT.(a)), fractions)
+        transports = (u = XFaceField(grid), v = YFaceField(grid))
+    end
+
+    return VertexPatch(boundary_scheme, face_fraction, cell_fraction, transports,
+                       stencils(circulation, face_numbers),
                        stencils(vorticity_samples, vertex_numbers), stencils(vorticity_correction, vertex_numbers),
                        stencils(velocity_rows, face_numbers),
                        panel_points(arch, sort!(points(1))), panel_points(arch, sort!(points(2))),
@@ -329,6 +414,7 @@ function VertexPatch(grid, radius, fade_radius, planetary_vorticity)
                        array_points(grid, length(face_numbers), (points(1), points(2))),
                        array_points(grid, length(faces), (targets(1), targets(2))),
                        array_points(grid, length(cells), (cell_points,)),
+                       array_points(grid, length(vertices), ([(m.vertex_owners[q]..., n) for (n, q) in enumerate(vertices)],)),
                        on_architecture(arch, FT.(f_vertices)),
                        buffer(length(face_numbers)), buffer(length(vertices)))
 end

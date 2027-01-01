@@ -134,6 +134,9 @@ replace_transport_velocities!(transport_velocities, ::Nothing) = nothing
 barotropic_flux_velocities(::Nothing, U, V) = (U, V)
 compute_barotropic_fluxes!(::Nothing, U, V) = nothing
 
+# Whether `velocities` are the normal velocities that the volume fluxes are computed from, rather than the evolved ones
+are_volume_flux_velocities(fluxes, velocities) = false
+
 # Advance the barotropic state through all substeps with a solver that belongs to the volume fluxes, and fill its halos.
 # Returns `false`, and does nothing, if there is no such solver for these arguments
 advance_barotropic_state!(volume_fluxes, free_surface, model, timestepper, Δτᴮ, Δt, weights, transport_weights) = false
