@@ -362,9 +362,9 @@ function barotropic_operator(H::StarVolumeFlux, grid::ImmersedBoundaryGrid)
         return star, RegionalCorrection(c.reach, on_architecture(architecture(grid), wu), on_architecture(architecture(grid), wv))
     end
 
-    correction = isnothing(H.correction) ? nothing :
+    barotropic_correction = isnothing(H.correction) ? nothing :
         LinearFlowCorrection(H.correction.inner, H.correction.outer, map(last, panels), H.correction.table)
-    return StarVolumeFlux(H.radius, map(first, panels), correction)
+    return StarVolumeFlux(H.radius, map(first, panels), barotropic_correction)
 end
 
 #####
