@@ -31,12 +31,14 @@ materialize_advection(a::EnergyConservingUpwinding{N, FT, TD}, grid) where {N, F
 
 # VectorInvariant wraps multiple sub-schemes; recurse into each
 function materialize_advection(vi::VectorInvariant{N, FT, TD}, grid) where {N, FT, TD}
-    return VectorInvariant{N, FT, TD}(materialize_advection(vi.vorticity_scheme, grid),
-                                      vi.vorticity_stencil,
-                                      materialize_advection(vi.vertical_advection_scheme, grid),
-                                      materialize_advection(vi.kinetic_energy_gradient_scheme, grid),
-                                      materialize_advection(vi.divergence_scheme, grid),
-                                      materialize_advection(vi.upwinding, grid))
+    materialized = VectorInvariant{N, FT, TD}(materialize_advection(vi.vorticity_scheme, grid),
+                                              vi.vorticity_stencil,
+                                              materialize_advection(vi.vertical_advection_scheme, grid),
+                                              materialize_advection(vi.kinetic_energy_gradient_scheme, grid),
+                                              materialize_advection(vi.divergence_scheme, grid),
+                                              materialize_advection(vi.upwinding, grid))
+
+    return partial_momentum_advection(materialized, architecture(grid))
 end
 
 materialize_bounds(bounds, grid) = bounds
