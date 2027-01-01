@@ -3,7 +3,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 using Random
 using Oceananigans: initialize!
 using Oceananigans.ImmersedBoundaries: PartialCellBottom
-using Oceananigans.Grids: MutableVerticalDiscretization
+using Oceananigans.Grids: MutableVerticalDiscretization, znode
 using Oceananigans.Models: ZStarCoordinate, ZCoordinate
 
 const C = Center
@@ -129,5 +129,46 @@ end
         compute!(average_c)
 
         CUDA.@allowscalar @test average_c[1, 1, 1] ≈ (1 + 2 * 3) / 4
+    end
+end
+
+@testset "on_architecture keeps the state of a MutableVerticalDiscretization" begin
+    @info "Testing that on_architecture keeps the free surface and scalings of a MutableVerticalDiscretization..."
+
+    z = MutableVerticalDiscretization((-4, 0))
+
+    for arch in archs
+        rectilinear_grid = RectilinearGrid(arch; size=(2, 2, 4), x=(0, 2), y=(0, 1), z,
+                                           topology=(Periodic, Bounded, Bounded))
+
+        latitude_longitude_grid = LatitudeLongitudeGrid(arch; size=(2, 2, 4), longitude=(0, 2), latitude=(0, 1), z,
+                                                        topology=(Periodic, Bounded, Bounded))
+
+        for grid in (rectilinear_grid, latitude_longitude_grid)
+            fill!(grid.z.ηⁿ, 1/2)
+            fill!(grid.z.σᶜᶜⁿ, 9/8)
+            fill!(grid.z.σᶠᶜⁿ, 9/8)
+            fill!(grid.z.σᶜᶠⁿ, 9/8)
+            fill!(grid.z.σᶠᶠⁿ, 9/8)
+
+            cpu_grid = on_architecture(CPU(), grid)
+
+            @test Array(parent(cpu_grid.z.ηⁿ))   == Array(parent(grid.z.ηⁿ))
+            @test Array(parent(cpu_grid.z.σᶜᶜⁿ)) == Array(parent(grid.z.σᶜᶜⁿ))
+            @test Array(parent(cpu_grid.z.σᶠᶠⁿ)) == Array(parent(grid.z.σᶠᶠⁿ))
+
+            device_zᶜ = Field(KernelFunctionOperation{C, C, C}(znode, grid, C(), C(), C()))
+            cpu_zᶜ    = Field(KernelFunctionOperation{C, C, C}(znode, cpu_grid, C(), C(), C()))
+            @test Array(interior(cpu_zᶜ)) ≈ Array(interior(device_zᶜ))
+
+            # A field moved to the CPU sits on the same moving grid
+            cpu_field = on_architecture(CPU(), CenterField(grid))
+            @test Array(parent(cpu_field.grid.z.ηⁿ)) == Array(parent(grid.z.ηⁿ))
+
+            # set! with a function evaluates it at the current heights on every architecture
+            c = CenterField(grid)
+            set!(c, (x, y, z) -> z)
+            @test Array(interior(c)) ≈ Array(interior(device_zᶜ))
+        end
     end
 end

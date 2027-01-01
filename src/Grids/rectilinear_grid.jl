@@ -501,7 +501,10 @@ function Architectures.on_architecture(arch::AbstractSerialArchitecture, grid::R
 
     args, kwargs = constructor_arguments(grid)
     FT = args[:number_type]
-    return RectilinearGrid(arch, FT; kwargs...)
+    new_grid = RectilinearGrid(arch, FT; kwargs...)
+    copy_vertical_state!(new_grid.z, grid.z)
+
+    return new_grid
 end
 
 #####
