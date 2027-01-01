@@ -45,6 +45,9 @@ end
 test_grid(N; Nz = 1, H = 5, flux_radius = Inf, correction = nothing) = ConformalCubedSphereGrid(CPU(), Float64; panel_size = (N, N, Nz), z = (-1, 0), radius = 1,
                                                        horizontal_direction_halo = H, volume_flux_operator = StarVolumeFlux(; radius = flux_radius, correction))
 
+# A wide region, because the test grids are small
+const wide_correction = LinearFlowCorrection(inner = 1/12, outer = 5/12)
+
 velocity_fields(grid) = (u = XFaceField(grid), v = YFaceField(grid), w = ZFaceField(grid))
 largest(field) = maximum(maximum(abs, interior(getregion(field, r))) for r in 1:6)
 
@@ -64,11 +67,21 @@ transport_at(scheme, (ũ, ṽ), r, i, j, d) = sum(scheme.reconstruction_geometry
         @test_throws ArgumentError VertexFrames(radius = 3)
         @test_throws ArgumentError LinearFlowCorrection(outer = 1/2)
         @test_throws ArgumentError StarVolumeFlux(radius = 5, correction = LinearFlowCorrection())
-        @test_throws ArgumentError test_grid(12; correction = LinearFlowCorrection())
+        @test_throws ArgumentError test_grid(12; correction = wide_correction)
         without_star = ConformalCubedSphereGrid(CPU(), Float64; panel_size = (16, 16, 1), z = (-1, 0), horizontal_direction_halo = 5)
         @test isnothing(volume_flux_operator(without_star))
         @test_throws ArgumentError materialize_advection(frames(), without_star)
         geometry = VertexFrames()
+
+        # The default radius grows with the panels, and a number is kept
+        @test (LinearFlowCorrection().inner, LinearFlowCorrection().outer) == (1/30, 1/6)
+        grids = Dict(N => test_grid(N) for N in (24, 264))
+        for (N, options, radius, fade_radius) in ((24, (;), 20, 20), (264, (;), 22, 22), (264, (; fade_radius = 30), 22, 30), (24, (; radius = 6), 6, 6))
+            materialized = materialize_advection(frames(; options...), grids[N]).reconstruction_geometry
+            @test (materialized.radius, materialized.fade_radius) == (radius, fade_radius)
+        end
+        @test_throws ArgumentError materialize_advection(frames(fade_radius = 12), grids[24])
+        @test_throws ArgumentError VertexFrames(radius = 8, fade_radius = 7)
         @test_throws ArgumentError materialize_advection(WENOVectorInvariant(vorticity_order = 5, reconstruction_geometry = geometry), test_grid(16))
         @test_throws ArgumentError materialize_advection(WENOVectorInvariant(upwinding = KineticEnergyUpwinding(), reconstruction_geometry = geometry), test_grid(16))
         wider_halo = Oceananigans.Grids.with_halo((6, 6, 3), test_grid(16))
@@ -232,7 +245,7 @@ transport_at(scheme, (ũ, ṽ), r, i, j, d) = sum(scheme.reconstruction_geometry
 
         # On the mesh with the panels joined, for random velocities: the faces that the panels read in their halos are the right ones
         for corrected in (false, true)
-            local grid = test_grid(16; correction = corrected ? LinearFlowCorrection() : nothing)
+            local grid = test_grid(16; correction = corrected ? wide_correction : nothing)
             local s = materialize_advection(frames(radius = 4), grid)
             m = StarVolumeFluxes.PatchMesh(grid, 17)
             g = StarVolumeFluxes.PatchGeometry(m)
@@ -460,7 +473,7 @@ transport_at(scheme, (ũ, ṽ), r, i, j, d) = sum(scheme.reconstruction_geometry
     @testset "Volume fluxes in HydrostaticFreeSurfaceModel: $name, correction = $correction" for (name, free_surface) in
             (("explicit", ExplicitFreeSurface(gravitational_acceleration = 1)),
              ("split-explicit", SplitExplicitFreeSurface(substeps = 12, extend_halos = false, gravitational_acceleration = 1))),
-        correction in (nothing, LinearFlowCorrection())
+        correction in (nothing, wide_correction)
 
         local N, grid, scheme, U
         N = 16
@@ -544,7 +557,7 @@ transport_at(scheme, (ũ, ṽ), r, i, j, d) = sum(scheme.reconstruction_geometry
     @testset "Correction of the volume fluxes for linear flows" begin
         local N, grid, U
         N = 24
-        star, grid = test_grid(N), test_grid(N; correction = LinearFlowCorrection())
+        star, grid = test_grid(N), test_grid(N; correction = wide_correction)
         H = volume_flux_operator(grid)
         @test occursin("LinearFlowCorrection", summary(H))
 
@@ -703,7 +716,7 @@ transport_at(scheme, (ũ, ṽ), r, i, j, d) = sum(scheme.reconstruction_geometry
     end
 
     @testset "Free surface on all panels at once, timestepper = $timestepper, correction = $correction" for
-            timestepper in (:SplitRungeKutta3, :QuasiAdamsBashforth2), correction in (nothing, LinearFlowCorrection())
+            timestepper in (:SplitRungeKutta3, :QuasiAdamsBashforth2), correction in (nothing, wide_correction)
         grid = test_grid(16; Nz = 3, H = 6, correction)
         model = HydrostaticFreeSurfaceModel(grid; timestepper, momentum_advection = nothing, buoyancy = nothing,
                                             free_surface = SplitExplicitFreeSurface(substeps = 10, extend_halos = false, gravitational_acceleration = 1))

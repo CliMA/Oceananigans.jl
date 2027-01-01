@@ -8,7 +8,7 @@
 #####
 
 """
-    LinearFlowCorrection(; inner = 1/12, outer = 5/12)
+    LinearFlowCorrection(; inner = 1/30, outer = 1/6)
 
 **Experimental, opt-in.** A `correction` for [`StarVolumeFlux`](@ref) that makes the volume fluxes around the cube vertices nearly exact
 for the flows that vary linearly in the tangent plane. It is complete up to `inner` edges from the cube vertices, and goes to zero at `outer` edges,
@@ -21,7 +21,7 @@ struct LinearFlowCorrection{W, T}
     table :: T       # a `CorrectionTable`
 end
 
-function LinearFlowCorrection(; inner = 1/12, outer = 5/12)
+function LinearFlowCorrection(; inner = 1/30, outer = 1/6)
     0 <= inner < outer < 1/2 || throw(ArgumentError("LinearFlowCorrection needs 0 ≤ inner < outer < 1/2"))
     return LinearFlowCorrection(Float64(inner), Float64(outer), nothing, nothing)
 end

@@ -35,8 +35,8 @@ using ..StarVolumeFluxes: FaceNumbers, LinearFlows, PatchGeometry, PatchMesh, Po
 include("cubed_sphere_vertex_frame_weights.jl")
 
 """
-    VertexFrames(; radius = 20,
-                   fade_radius = radius,
+    VertexFrames(; radius = nothing,
+                   fade_radius = nothing,
                    transport_radius = Inf,
                    planetary_vorticity = nothing)
 
@@ -45,9 +45,10 @@ that accounts for the non-orthogonality of the grid lines near the cube vertices
 
 ```julia
 using Oceananigans.Advection: KineticEnergyUpwinding
-using Oceananigans.MultiRegion: StarVolumeFlux, VertexFrames
+using Oceananigans.MultiRegion: LinearFlowCorrection, StarVolumeFlux, VertexFrames
 
-grid = ConformalCubedSphereGrid(; panel_size, z, horizontal_direction_halo = 4, volume_flux_operator = StarVolumeFlux())
+grid = ConformalCubedSphereGrid(; panel_size, z, horizontal_direction_halo = 4,
+                                volume_flux_operator = StarVolumeFlux(correction = LinearFlowCorrection()))
 momentum_advection = WENOVectorInvariant(vorticity_order = 5,
                                          upwinding = KineticEnergyUpwinding(),
                                          reconstruction_geometry = VertexFrames())
@@ -73,6 +74,7 @@ least-squares fits of quadratic polynomials to the native values, and the linear
 rotation. From `fade_radius` edges outward, the same formulas read native values, with the grid's stored metrics.
 In between, the weights of the vorticity and velocity samples are linear blends of both.
 
+By default `radius` is `max(20, N / 12)` on panels of `N` cells along an edge, so that the region keeps its physical size from `N = 240` on.
 At a fixed `radius` the error at this change does not converge with resolution. Fitted and native values of `K` differ there
 by an amount that hardly shrinks, so the error of its gradient grows as the grid spacing decreases. A larger `radius`
 moves the change to where the grid is closer to orthogonal and reduces the error.
@@ -87,16 +89,17 @@ Immersed boundaries are not supported. The six panels must be on one device.
 Keyword arguments
 =================
 
-- `radius`: distance from the cube vertices, in edges, within which fitted values are used. At least 4.
-- `fade_radius`: distance from which on only native values are used. At least `radius`.
+- `radius`: distance from the cube vertices, in edges, within which fitted values are used. At least 4. The default, `nothing`, is
+  `max(20, N / 12)`. A number that does not grow with `N` gives an error that does not converge.
+- `fade_radius`: distance from which on only native values are used. At least `radius`, which is the default.
 - `transport_radius`: distance from the cube vertices, in edges, within which `F` is exact for all flows that are linear in
   the tangent plane; beyond, it is the plain mean of four volume fluxes. A change close to the vertices creates a vorticity error that does not converge.
 - `planetary_vorticity`: a Coriolis object whose `f` is added to `ζ`; the model's `coriolis` must then be `nothing`.
 """
-struct VertexFrames{C, P, T, K, Q, X}
+struct VertexFrames{C, R, S, P, T, K, Q, X}
     planetary_vorticity :: C
-    radius :: Int
-    fade_radius :: Int
+    radius :: R              # `nothing` stands for the default until materialized on a grid
+    fade_radius :: S
     transport_radius :: Float64
     patch :: P               # weights and buffers near the vertices; `nothing` until materialized on a grid
     transport_weights :: T   # per panel, `(tu, tv)`, each 9 × N × N: from normal velocities to transports across center lines
@@ -105,13 +108,20 @@ struct VertexFrames{C, P, T, K, Q, X}
     exchange :: X            # of the first halo point of `kinetic_energy`
 end
 
-function VertexFrames(; radius = 20, fade_radius = radius, transport_radius = Inf, planetary_vorticity = nothing)
+default_radius(grid) = max(20, round(Int, size(getregion(grid, 1), 1) / 12))
+
+function check_radius(radius, fade_radius)
     radius >= 4 || throw(ArgumentError("radius must be at least 4: nearer the vertices, native stencils do not exist"))
     fade_radius >= radius || throw(ArgumentError("fade_radius must be at least radius"))
+    return nothing
+end
+
+function VertexFrames(; radius = nothing, fade_radius = radius, transport_radius = Inf, planetary_vorticity = nothing)
+    isnothing(radius) || check_radius(radius, fade_radius)
     return VertexFrames(planetary_vorticity, radius, fade_radius, Float64(transport_radius), nothing, nothing, nothing, nothing, nothing)
 end
 
-Base.summary(s::VertexFrames) = string("VertexFrames(radius=", s.radius, ", fade_radius=", s.fade_radius,
+Base.summary(s::VertexFrames) = string("VertexFrames(radius=", something(s.radius, "max(20, N/12)"), ", fade_radius=", something(s.fade_radius, "radius"),
                                        ", transport_radius=", s.transport_radius, ")")
 Base.show(io::IO, s::VertexFrames) = print(io, summary(s))
 
@@ -136,9 +146,12 @@ function Advection.materialize_reconstruction_geometry(s::VertexFrames, scheme, 
     minimum(Grids.halo_size(getregion(grid, 1))[1:2]) >= 4 ||
         throw(ArgumentError("VertexFrames needs a horizontal halo of at least 4"))
 
-    patch = VertexPatch(grid, s.radius, s.fade_radius, s.planetary_vorticity)
+    radius = something(s.radius, default_radius(grid))
+    fade_radius = something(s.fade_radius, radius)
+    check_radius(radius, fade_radius)
+    patch = VertexPatch(grid, radius, fade_radius, s.planetary_vorticity)
     vorticity_flux = (u = XFaceField(grid), v = YFaceField(grid))
-    return VertexFrames(s.planetary_vorticity, s.radius, s.fade_radius, s.transport_radius, patch,
+    return VertexFrames(s.planetary_vorticity, radius, fade_radius, s.transport_radius, patch,
                         build_transport_weights(grid, s.transport_radius), CenterField(grid), vorticity_flux,
                         supports_exchange(grid) ? panel_exchange(grid, center_location; rings = 1) : nothing)
 end
