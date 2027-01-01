@@ -1,18 +1,7 @@
 using KernelAbstractions: @kernel, @index
 
-using Oceananigans.Grids: node_names
 using Oceananigans.Architectures: cpu_architecture, GPU, CPU, ReactantState
-
-#####
-##### Utilities
-#####
-
-function tuple_string(tup::Tuple)
-    str = prod(string(t, ", ") for t in tup)
-    return str[1:end-2] # remove trailing ", "
-end
-
-tuple_string(tup::Tuple{}) = ""
+using Oceananigans.Grids: node_names
 
 #####
 ##### set!
@@ -45,7 +34,7 @@ end
 
 # This interface helps us do things like set distributed fields
 set!(u::Field, f::Function, args...) = set_to_function!(u, f)
-set!(u::Field, a::Union{Array, OffsetArray}, args...) = set_to_array!(u, a)
+set!(u::Field, a::Union{Array, AbstractOffsetArray}, args...) = set_to_array!(u, a)
 
 """
 $(TYPEDSIGNATURES)
@@ -104,13 +93,13 @@ function set_to_function!(u, f, clock=nothing)
 
     # Try to set the FunctionField to cpu_u
     try
-        set!(cpu_u, f_field)
+        set_on_host!(cpu_u, f_field)
     catch err
         u_loc = Tuple(L() for L in location(u))
 
-        arg_str  = tuple_string(node_names(u.grid, u_loc...))
-        loc_str  = tuple_string(location(u))
-        topo_str = tuple_string(topology(u.grid))
+        arg_str  = join(node_names(u.grid, u_loc...), ", ")
+        loc_str  = join(location(u), ", ")
+        topo_str = join(topology(u.grid), ", ")
 
         msg = string("An error was encountered within set! while setting the field", '\n', '\n',
                      "    ", prettysummary(u), '\n', '\n',
@@ -120,7 +109,7 @@ function set_to_function!(u, f, clock=nothing)
                      "callable via", '\n', '\n',
                      "     func(", arg_str, ")", '\n')
         @warn msg
-        throw(err)
+        throw(task_error(err))
     end
 
     # Transfer data to GPU if u is on the GPU
@@ -129,6 +118,27 @@ function set_to_function!(u, f, clock=nothing)
     end
     return u
 end
+
+# Evaluate `f_field` at the points of the CPU field `u` with a threaded loop rather than a kernel,
+# so that `set!(field, func)` accepts any Julia function, e.g. closures capturing arrays or types.
+# It covers the same indices as `u .= f_field`.
+function set_on_host!(u, f_field)
+    offsets = map(offset_index, indices(u))
+    Nx, Ny, Nz = size(u)
+    Threads.@threads for jk in CartesianIndices((Ny, Nz))
+        j, k = Tuple(jk)
+        for i in 1:Nx
+            i′, j′, k′ = (i, j, k) .+ offsets
+            @inbounds u[i′, j′, k′] = f_field[i′, j′, k′]
+        end
+    end
+    return u
+end
+
+# The error thrown by `func` rather than the exceptions `Threads.@threads` wraps it in
+task_error(err::CompositeException) = task_error(first(err.exceptions))
+task_error(err::TaskFailedException) = task_error(err.task.result)
+task_error(err) = err
 
 function set_to_array!(u, a)
     a = on_architecture(architecture(u), a)
@@ -254,5 +264,10 @@ end
 Base.copyto!(f::Field, src::Base.Broadcast.Broadcasted{<:Base.Broadcast.DefaultArrayStyle}) = copyto!(interior(f), src)
 Base.copyto!(f::Field, src::Base.Broadcast.Broadcasted{Base.Broadcast.DefaultArrayStyle{0}}) = copyto!(interior(f), src)
 Base.copyto!(f::Field, src::AbstractArray) = copyto!(interior(f), src)
-Base.copyto!(f::Field, src::OffsetArray) = copyto!(interior(f), parent(src))
+Base.copyto!(f::Field, src::AbstractOffsetArray) = copyto!(interior(f), parent(src))
 Base.copyto!(f::Field, src::Field) = copyto!(parent(f), parent(src))
+
+# Disambiguation with SparseArrays.CHOLMOD
+Base.copyto!(f::Field, src::CHOLMOD.Dense) = copyto!(interior(f), src)
+Base.copyto!(f::Field{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, T}, src::CHOLMOD.Dense{T}) where T<:CHOLMOD.VTypes =
+    copyto!(interior(f), src)

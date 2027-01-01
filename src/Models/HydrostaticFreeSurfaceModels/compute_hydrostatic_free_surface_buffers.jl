@@ -1,8 +1,9 @@
-using Oceananigans.Utils: get_active_cells_map
-using Oceananigans.Grids: halo_size, XFlatGrid, YFlatGrid
-using Oceananigans.DistributedComputations: Distributed, DistributedGrid, AsynchronousDistributed, synchronize_communication!
+using Oceananigans.DistributedComputations: AsynchronousDistributed, Distributed, DistributedGrid,
+                                            synchronize_communication!
+using Oceananigans.Grids: XFlatGrid, YFlatGrid, halo_size
 using Oceananigans.ImmersedBoundaries: CellMaps
-using Oceananigans.Models.NonhydrostaticModels: buffer_tendency_kernel_parameters, buffer_κ_kernel_parameters, buffer_parameters
+using Oceananigans.Models.NonhydrostaticModels: buffer_parameters, buffer_tendency_kernel_parameters,
+                                                buffer_κ_kernel_parameters
 
 const DistributedActiveInteriorIBG = ImmersedBoundaryGrid{FT, TX, TY, TZ,
                                                           <:DistributedGrid, I, <:CellMaps, S,
@@ -37,7 +38,7 @@ function complete_communication_and_compute_momentum_buffer!(model::HydrostaticF
     κ_params = buffer_κ_kernel_parameters(grid, model.closure, arch)
 
     compute_buoyancy_gradients!(model.buoyancy, grid, model.tracers, parameters = volume_params)
-    update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers; parameters = surface_params)
+    update_hydrostatic_pressure!(model.pressure.pHY′, arch, grid, model.buoyancy, model.tracers, model.pressure.top_pressure; parameters = surface_params)
     compute_closure_fields!(model.closure_fields, model.closure, model; parameters = κ_params)
 
     fill_halo_regions!(model.closure_fields; only_local_halos=true)
@@ -76,8 +77,7 @@ function compute_momentum_buffer_contributions!(grid::DistributedActiveInteriorI
         # If the map == nothing, we don't need to compute the buffer because
         # the buffer is not adjacent to a processor boundary.
         if !isnothing(active_cells_map)
-            # We pass `nothing` as parameters since we will use the value in the `active_cells_map` as parameters
-            compute_hydrostatic_momentum_tendencies!(model, model.velocities, nothing; active_cells_map)
+            compute_hydrostatic_momentum_tendencies!(model, model.velocities, active_cells_map)
         end
     end
 
@@ -132,8 +132,7 @@ function compute_tracer_buffer_contributions!(grid::DistributedActiveInteriorIBG
         # If the map == nothing, we don't need to compute the buffer because
         # the buffer is not adjacent to a processor boundary
         if !isnothing(active_cells_map)
-            # We pass `nothing` as parameters since we will use the value in the `active_cells_map` as parameters
-            compute_hydrostatic_tracer_tendencies!(model, nothing; active_cells_map)
+            compute_hydrostatic_tracer_tendencies!(model, active_cells_map)
         end
     end
 

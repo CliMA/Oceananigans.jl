@@ -2,9 +2,9 @@ using Oceananigans.AbstractOperations: AbstractOperation, compute_computed_field
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions, NoFluxBoundaryCondition, default_auxiliary_bc, regularize_field_boundary_conditions
 using Oceananigans.Diagnostics: Diagnostics, hasnan
 using Oceananigans.DistributedComputations: reconstruct_global_field, CommunicationBuffers
-using Oceananigans.Fields: FunctionField, AbstractField, ZeroField, Scan, compute!, compute_at!, data_summary
-using Oceananigans.Fields: instantiated_location, interior, set!, validate_indices
-using Oceananigans.Grids: xnodes, ynodes
+using Oceananigans.Fields: FunctionField, AbstractField, ZeroField, Scan, compute!, compute_at!, data_summary,
+                           Fields, indices, instantiated_location, interior, set!, validate_indices
+using Oceananigans.Grids: xnodes, ynodes, instantiate
 using Oceananigans.Operators: assumed_field_location
 using Oceananigans.OutputWriters: output_indices
 
@@ -17,11 +17,14 @@ const MultiRegionFunctionField{LX, LY, LZ, C, P, F} = FunctionField{LX, LY, LZ, 
 const MultiRegionScannedField{LX, LY, LZ} = Field{LX, LY, LZ, <:Scan, <:MultiRegionGrids} where {LX, LY, LZ}
 
 const GriddedMultiRegionField = Union{MultiRegionField, MultiRegionFunctionField}
-const GriddedMultiRegionFieldTuple{N, T} = NTuple{N, T} where {N, T<:GriddedMultiRegionField}
-const GriddedMultiRegionFieldNamedTuple{S, N} = NamedTuple{S, N} where {S, N<:GriddedMultiRegionFieldTuple}
+
+# A multi-region field holds one buffer per region rather than wrapping a single one, so it is its own ancestor
+Adapt.parent_type(T::Type{<:MultiRegionField}) = T
 
 # Utils
 Base.size(f::GriddedMultiRegionField) = size(getregion(f, 1))
+Fields.axes_indices(f::AbstractField{<:Any, <:Any, <:Any, <:MultiRegionGrids}) = getregion(something(indices(f), (:, :, :)), 1)
+Base.:(==)(a::MultiRegionField, b::MultiRegionField) = all(construct_regionally(==, a, b).regional_objects)
 @inline Utils.isregional(f::GriddedMultiRegionField) = true
 @inline Utils.regions(f::GriddedMultiRegionField) = regions(f.grid)
 
@@ -114,8 +117,8 @@ Base.fill!(mrf::MultiRegionField, v) = apply_regionally!(fill!, mrf, v)
 Fields.set!(mrf::MultiRegionField, a::Number)  = apply_regionally!(set!,  mrf, a)
 Base.fill!(mrf::MultiRegionField, a::Number) = apply_regionally!(fill!, mrf, a)
 
-Fields.set!(mrf::MultiRegionField, f::Function) = apply_regionally!(set!, mrf, f)
-Fields.set!(mrf::MultiRegionField, a::Union{Array, OffsetArray}) = apply_regionally!(set!, mrf, a)
+Fields.set!(mrf::MultiRegionField, f::Function, args...) = apply_regionally!(set!, mrf, f)
+Fields.set!(mrf::MultiRegionField, a::Union{Array, AbstractOffsetArray}) = apply_regionally!(set!, mrf, a)
 Fields.set!(mrf::MultiRegionField, v::Field) = apply_regionally!(set!, mrf, v)
 Fields.set!(mrf::MultiRegionField, z::ZeroField) = apply_regionally!(set!, mrf, z)
 Fields.set!(::MultiRegionField, ::Nothing) = nothing
@@ -145,16 +148,22 @@ function Fields.interior(mrf::MultiRegionField, I...)
     return interior_mrf
 end
 
-@inline Diagnostics.hasnan(field::MultiRegionField) = (&)(construct_regionally(hasnan, field).regional_objects...)
+@inline Diagnostics.hasnan(field::MultiRegionField) = any(construct_regionally(hasnan, field).regional_objects)
 
 Fields.validate_indices(indices, loc, mrg::MultiRegionGrids) =
     construct_regionally(validate_indices, indices, loc, mrg.region_grids)
+
+Fields.field(loc, data::MultiRegionObject, grid::MultiRegionGrids) = Field(map(instantiate, loc), grid; data)
 
 Fields.communication_buffers(grid::MultiRegionGrid, data, bcs) =
     construct_regionally(CommunicationBuffers, grid, data, bcs)
 
 Fields.communication_buffers(grid::MultiRegionGrid, data, ::Nothing) = nothing
 Fields.communication_buffers(grid::MultiRegionGrid, data, ::Missing) = nothing
+
+# Cubed-sphere and Yin-Yang halos read directly from neighbor panel arrays without communication buffers
+Fields.communication_buffers(grid::ConformalCubedSphereGrid, data, ::MultiRegionObject) = nothing
+Fields.communication_buffers(grid::YinYangGrid, data, ::MultiRegionObject) = nothing
 
 function BoundaryConditions.regularize_field_boundary_conditions(bcs::FieldBoundaryConditions,
                                                                  mrg::MultiRegionGrids,
@@ -172,6 +181,9 @@ function BoundaryConditions.regularize_field_boundary_conditions(bcs::FieldBound
                                            top = reg_bcs.top,
                                            immersed = reg_bcs.immersed)
 end
+
+BoundaryConditions.regularize_field_boundary_conditions(bcs::MultiRegionObject, mrg::MultiRegionGrids, field_name::Symbol, prognostic_field_name=nothing) =
+    construct_regionally(regularize_field_boundary_conditions, bcs, mrg, field_name, prognostic_field_name)
 
 function inject_regional_bcs(grid, connectivity, loc, indices;
                              west = default_auxiliary_bc(grid, Val(:west), loc),

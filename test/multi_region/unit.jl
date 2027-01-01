@@ -1,5 +1,9 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
+using Oceananigans.Diagnostics: hasnan
+using Oceananigans.Fields: dot!
+using Oceananigans.Utils: getregion, _getregion
+
 # To be extended as we find new use cases
 @testset "Test @apply_regionally macro" begin
     a = 1
@@ -12,6 +16,28 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
     @apply_regionally a = b + 1
     @test a == MultiRegionObject((5, 6, 7))
+end
+
+struct RegionalPair{A, B}
+    a :: A
+    b :: B
+end
+
+struct TaggedRegionalValue{T, V}
+    value :: V
+end
+
+TaggedRegionalValue{T}(value::V) where {T, V} = TaggedRegionalValue{T, V}(value)
+
+@regional RegionalPair, TaggedRegionalValue{T}
+
+@testset "Test @regional macro" begin
+    pair = RegionalPair(MultiRegionObject((1, 2)), :shared)
+    @test getregion(pair, 2) == RegionalPair(2, :shared)
+    @test _getregion(pair, 1) == RegionalPair(1, :shared)
+
+    tagged = TaggedRegionalValue{:tag}(MultiRegionObject((3, 4)))
+    @test getregion(tagged, 2) == TaggedRegionalValue{:tag}(4)
 end
 
 @kernel function _test_kernel!(a)
@@ -80,8 +106,7 @@ end
                 return single_region_field
             end
 
-            for Partition in partition_types, region in regions
-                @info "Testing multi region $(getnamewrapper(grid)) on $regions $(Partition)s"
+            @testset "Multi region $(nameof(typeof(grid))) on $regions $(Partition)s" for Partition in partition_types, region in regions
                 mrg = MultiRegionGrid(grid, partition = Partition(region))
 
                 @test minimum_xspacing(mrg) == minimum(minimum_xspacing(mrg[r]) for r in 1:length(mrg.region_grids))
@@ -90,9 +115,7 @@ end
 
                 @test reconstruct_global_grid(mrg) == grid
 
-                for (FieldType, single_region_field) in zip(field_types, single_region_fields)
-                    @info "Testing multi region $(FieldType) on $(getnamewrapper(grid)) on $regions $(Partition)s"
-
+                @testset "Multi region $(FieldType)" for (FieldType, single_region_field) in zip(field_types, single_region_fields)
                     multi_region_field = FieldType(mrg)
                     set!(multi_region_field, (x, y, z) -> x)
                     fill_halo_regions!(multi_region_field)
@@ -103,8 +126,7 @@ end
                     @test parent(reconstructed_field) ≈ Array(parent(single_region_field))
                 end
 
-                for immersed_boundary in immersed_boundaries
-                    @info "Testing multi region immersed boundaries on $(getnamewrapper(grid)) on $regions $(Partition)s"
+                @testset "Multi region immersed boundaries" for immersed_boundary in immersed_boundaries
                     ibg = ImmersedBoundaryGrid(grid, immersed_boundary)
                     mribg = ImmersedBoundaryGrid(mrg, immersed_boundary)
 
@@ -133,7 +155,7 @@ end
         lat_lon_grid = LatitudeLongitudeGrid(arch, size=(12, 12, 1), longitude=(-180, 180), latitude=(-60, 60), z=(0, 1))
 
         for grid in (rectilinear_grids..., lat_lon_grid), Partition in (XPartition, YPartition), regions in (2, 3)
-            @testset "Halo filling on $(getnamewrapper(grid)) with topology $(topology(grid)) on $regions $(Partition)s on $arch" begin
+            @testset "Halo filling on $(nameof(typeof(grid))) with topology $(topology(grid)) on $regions $(Partition)s on $arch" begin
                 mrg = MultiRegionGrid(grid, partition = Partition(regions))
 
                 for FieldType in (CenterField, XFaceField, YFaceField)
@@ -152,4 +174,65 @@ end
             end
         end
     end
+end
+
+@testset "Multi region dot products [$(summary(arch))]" for arch in archs
+    grid = RectilinearGrid(arch; size=(8, 8, 4), extent=(1, 1, 1))
+    mrg = MultiRegionGrid(grid; partition=XPartition(2))
+
+    a = CenterField(mrg)
+    b = CenterField(mrg)
+    set!(a, 2)
+    set!(b, 3)
+
+    Ncells = prod(size(grid))
+    @test dot(a, b) == 2 * 3 * Ncells
+    @test norm(a) == 2 * sqrt(Ncells)
+
+    # `dot!` sums the regional dot products into the one-element array `r`
+    r = zeros(mrg, 1)
+    @test dot!(r, a, b) === r
+    @test Array(r)[1] == 2 * 3 * Ncells
+
+    # The condition is evaluated on each regional grid
+    western_half(i, j, k, grid, c) = i <= size(grid, 1) ÷ 2
+    @test dot(a, b; condition=western_half) == 2 * 3 * Ncells ÷ 2
+    @test Array(dot!(r, a, b; condition=western_half))[1] == 2 * 3 * Ncells ÷ 2
+end
+
+@testset "NaN in one region of a multi-region field [$(summary(arch))]" for arch in archs
+    c = CenterField(MultiRegionGrid(RectilinearGrid(arch; size=(8, 8, 1), extent=(1, 1, 1)); partition=XPartition(2)))
+    @test !hasnan(c)
+    set!(getregion(c, 2), NaN)
+    @test hasnan(c)
+end
+
+@testset "Multi-region grid held by reference [$(summary(arch))]" for arch in archs
+    grid = RectilinearGrid(arch; size=(8, 8, 1), extent=(1, 1, 1))
+    mrg = MultiRegionGrid(grid; partition=XPartition(2))
+    @test on_architecture(arch, mrg) === mrg
+    @test sizeof(typeof(CenterField(mrg))) < sizeof(typeof(grid))
+end
+
+@testset "Inferred results of construct_regionally" begin
+    a = MultiRegionObject((1, 2.0)) # regions whose results have different types
+    b = MultiRegionObject((3, 4))
+    shift(x, y; offset=0) = x + y + offset
+    scaled_shift(x, y; scale=1, offset=0) = scale * (x + y) + offset
+    pair(x, y) = (x, 2y)
+
+    @test (@inferred construct_regionally(+, a, 1)) == MultiRegionObject((2, 3.0))
+    @test (@inferred construct_regionally(shift, 1, b; offset=a)) == MultiRegionObject((5, 7.0)) # regional keyword argument
+    @test (@inferred construct_regionally(shift, 1, 2; offset=b)) == MultiRegionObject((6, 7))   # only a keyword is regional
+    @test (@inferred construct_regionally(scaled_shift, 1, 2; scale=2, offset=b)) == MultiRegionObject((9, 10))
+
+    c = MultiRegionObject((1, 2.0, 3, 4f0, 5, 6))
+    @test (@inferred construct_regionally(+, c, 1)) == MultiRegionObject((2, 3.0, 4, 5f0, 6, 7))
+
+    construct_pair(x, y) = construct_regionally(2, pair, x, y)
+    @test (@inferred construct_pair(b, 1)) == (b, MultiRegionObject((2, 2)))
+
+    @apply_regionally x, y = pair(a, b)
+    @test x == a
+    @test y == MultiRegionObject((6, 8))
 end

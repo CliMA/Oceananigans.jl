@@ -7,7 +7,7 @@
                          gravitational_acceleration = defaults.gravitational_acceleration,
                          target_transport = nothing)
 
-Flather (1976) characteristic boundary condition for the shallow water equations.
+[Flather (1976)](@cite flather1976tidal) characteristic boundary condition for the shallow water equations.
 Prescribes the incoming Riemann invariant while letting the outgoing one radiate freely:
 
     Uᵇ = Uᵉˣᵗ + √(g H) ⋅ (ηᵇ − ηᵉˣᵗ)
@@ -31,10 +31,14 @@ free surface displacement).
 positive coordinate direction, to a prescribed value: after the Flather fill of every barotropic substep
 the face transport is shifted uniformly so that its integral along the boundary matches the target, so
 only the shape of the Flather profile survives and the free surface sees exactly the prescribed transport.
-It may be a number or a callable of the grid, and is supported on single-region, non-distributed grids. On an
-immersed grid only the wet columns of the side carry the target, and a fully dry side is left untouched. The
-default `nothing` leaves the transport to the Flather condition, which then adds `√(gH)` times the free-surface
-mismatch to `Uᵉˣᵗ`.
+It may be a number, a `FieldTimeSeries` located at `(Nothing, Nothing, Nothing)`, a [`NetInflow`](@ref), or a callable
+of the grid that returns any of these or a callable of the model time, such as `grid -> (t -> Q₀ * sin(ω * t))`.
+Time-dependent targets are evaluated on the host once per barotropic step, at the midpoint `tⁿ + Δt / 2` of the interval
+the step advances, so the transport that crosses the face over the step is second-order accurate in `Δt`.
+On a distributed grid the integral spans all ranks of the side, with one all-reduce per substep; multi-region grids
+are not supported. On an immersed grid only the wet columns of the side carry the target, and a fully dry side is
+left untouched. The default `nothing` leaves the transport to the Flather condition, which then adds `√(gH)` times
+the free-surface mismatch to `Uᵉˣᵗ`.
 
 References
 ==========
@@ -50,7 +54,7 @@ GravityWaveRadiation()
 # output
 GravityWaveRadiation{Float64}
 ├── gravitational_acceleration: 9.80665
-└── target_transport: Nothing
+└── target_transport: nothing
 ```
 """
 struct GravityWaveRadiation{FT, TF}
@@ -66,8 +70,8 @@ function GravityWaveRadiation(FT = defaults.FloatType;
     return GravityWaveRadiation(gravitational_acceleration, target_transport)
 end
 
-Adapt.adapt_structure(to, f::GravityWaveRadiation) =
-    GravityWaveRadiation(adapt(to, f.gravitational_acceleration), adapt(to, f.target_transport))
+# The target is applied on the host, so device kernels never see it
+Adapt.adapt_structure(to, f::GravityWaveRadiation) = GravityWaveRadiation(adapt(to, f.gravitational_acceleration), nothing)
 
 const GWNFBC = BoundaryCondition{<:NormalFlow{<:GravityWaveRadiation}}
 
@@ -88,9 +92,9 @@ get_target_transport(scheme::GravityWaveRadiation) = scheme.target_transport
 """
     SurfaceWaveRadiation(; gravitational_acceleration = defaults.gravitational_acceleration)
 
-Chapman (1985) radiation condition for the free surface displacement at an open boundary,
-the standard companion of [`GravityWaveRadiation`](@ref): the boundary η radiates at the known
-barotropic gravity-wave speed,
+[Chapman (1985)](@cite chapman1985numerical) radiation condition for the free surface displacement
+at an open boundary, the standard companion of [`GravityWaveRadiation`](@ref): the boundary η radiates
+at the known barotropic gravity-wave speed,
 
     ∂η/∂t ± √(g H) ∂η/∂n = 0
 
@@ -121,20 +125,19 @@ SurfaceWaveRadiation{Float64}
 └── gravitational_acceleration: 9.80665
 ```
 """
-struct SurfaceWaveRadiation{FT}
+struct SurfaceWaveRadiation{FT, S} <: AbstractRadiationScheme{FT}
     gravitational_acceleration :: FT
+    φ⁻ :: S
 end
 
 function SurfaceWaveRadiation(; gravitational_acceleration = defaults.gravitational_acceleration)
-    return SurfaceWaveRadiation(gravitational_acceleration)
+    return SurfaceWaveRadiation(gravitational_acceleration, nothing)
 end
 
-Adapt.adapt_structure(to, c::SurfaceWaveRadiation) =
-    SurfaceWaveRadiation(adapt(to, c.gravitational_acceleration))
+Adapt.adapt_structure(to, c::SurfaceWaveRadiation) = SurfaceWaveRadiation(adapt(to, c.gravitational_acceleration), adapt(to, c.φ⁻))
+radiation_storage(c::SurfaceWaveRadiation, buffer) = SurfaceWaveRadiation(c.gravitational_acceleration, buffer())
 
 const IGWVBC = BoundaryCondition{<:Value{<:SurfaceWaveRadiation}}
-
-Base.summary(::SurfaceWaveRadiation{FT}) where FT = "SurfaceWaveRadiation{$FT}"
 
 function Base.show(io::IO, c::SurfaceWaveRadiation)
     print(io, summary(c), '\n')
@@ -149,8 +152,7 @@ end
 #####
 
 """
-    GravityWaveRadiationBoundaryCondition(val; gravitational_acceleration = defaults.gravitational_acceleration,
-                                          target_transport = nothing, kwargs...)
+$(SIGNATURES)
 
 Construct a `NormalFlowBoundaryCondition` with the [`GravityWaveRadiation`](@ref) scheme. `val` must be a 2-tuple `(U, η)` or a function
 returning a 2-tuple, where `U` is the external barotropic transport and `η` is the external free surface displacement. Each
@@ -181,14 +183,13 @@ end
 GravityWaveRadiationBoundaryCondition(U, η; kwargs...) = GravityWaveRadiationBoundaryCondition((U, η); kwargs...)
 
 """
-    SurfaceWaveRadiationBoundaryCondition(; gravitational_acceleration = defaults.gravitational_acceleration)
+$(SIGNATURES)
 
 Construct a `ValueBoundaryCondition` with the [`SurfaceWaveRadiation`](@ref) scheme for the free surface displacement `η`
 at an open boundary. Pair with [`GravityWaveRadiationBoundaryCondition`](@ref) on the barotropic transport.
 """
 SurfaceWaveRadiationBoundaryCondition(; gravitational_acceleration = defaults.gravitational_acceleration) =
     ValueBoundaryCondition(0; scheme = SurfaceWaveRadiation(; gravitational_acceleration))
-
 
 function validate_gravity_wave_condition(val)
     if val isa Union{Tuple, NamedTuple}
@@ -299,82 +300,19 @@ end
 end
 
 #####
-##### SurfaceWaveRadiation halo filling — implicit gravity-wave radiation of the free surface
+##### SurfaceWaveRadiation — implicit gravity-wave radiation of the free surface
 #####
 
-@inline function _fill_west_halo!(j, k, grid, η, bc::IGWVBC, ::CAA, clock, model_fields)
-    anchored_fill(clock) || return nothing
-    Δτ = stage_Δt(clock)
-    first_call = isinf(Δτ)
-    Δt = ifelse(first_call, zero(Δτ), Δτ)
+@inline function step_exterior_state!(side::Union{West, East, South, North}, i, j, grid, η, bc::IGWVBC, loc, clock, model_fields, Δt)
+    iᵇ, jᵇ, kᵇ = boundary_point(side, loc, grid, 0, i, j)
+    i₁, j₁, k₁ = boundary_point(side, loc, grid, 1, i, j)
     g = bc.classification.scheme.gravitational_acceleration
-    kᴺ⁺¹ = grid.Nz + 1
 
     @inbounds begin
-        η₁ = η[1, j, k]
-        H  = column_depthᶜᶜᵃ(1, j, kᴺ⁺¹, grid, η)
-        C  = sqrt(g * max(H, zero(H))) * Δt / Δxᶠᶜᶜ(1, j, k, grid)
-        ηᵇ = ifelse(first_call, η₁, η[0, j, k]) # zero-gradient initialization
-        η[0, j, k] = (ηᵇ + C * η₁) / (1 + C)
-    end
-
-    return nothing
-end
-
-@inline function _fill_east_halo!(j, k, grid, η, bc::IGWVBC, ::CAA, clock, model_fields)
-    anchored_fill(clock) || return nothing
-    Δτ = stage_Δt(clock)
-    first_call = isinf(Δτ)
-    Δt = ifelse(first_call, zero(Δτ), Δτ)
-    g = bc.classification.scheme.gravitational_acceleration
-    i = grid.Nx + 1
-    kᴺ⁺¹ = grid.Nz + 1
-
-    @inbounds begin
-        η₁ = η[i-1, j, k]
-        H  = column_depthᶜᶜᵃ(i-1, j, kᴺ⁺¹, grid, η)
-        C  = sqrt(g * max(H, zero(H))) * Δt / Δxᶠᶜᶜ(i, j, k, grid)
-        ηᵇ = ifelse(first_call, η₁, η[i, j, k]) # zero-gradient initialization
-        η[i, j, k] = (ηᵇ + C * η₁) / (1 + C)
-    end
-
-    return nothing
-end
-
-@inline function _fill_south_halo!(i, k, grid, η, bc::IGWVBC, ::ACA, clock, model_fields)
-    anchored_fill(clock) || return nothing
-    Δτ = stage_Δt(clock)
-    first_call = isinf(Δτ)
-    Δt = ifelse(first_call, zero(Δτ), Δτ)
-    g = bc.classification.scheme.gravitational_acceleration
-    kᴺ⁺¹ = grid.Nz + 1
-
-    @inbounds begin
-        η₁ = η[i, 1, k]
-        H  = column_depthᶜᶜᵃ(i, 1, kᴺ⁺¹, grid, η)
-        C  = sqrt(g * max(H, zero(H))) * Δt / Δyᶜᶠᶜ(i, 1, k, grid)
-        ηᵇ = ifelse(first_call, η₁, η[i, 0, k]) # zero-gradient initialization
-        η[i, 0, k] = (ηᵇ + C * η₁) / (1 + C)
-    end
-
-    return nothing
-end
-
-@inline function _fill_north_halo!(i, k, grid, η, bc::IGWVBC, ::ACA, clock, model_fields)
-    anchored_fill(clock) || return nothing
-    Δτ = stage_Δt(clock)
-    first_call = isinf(Δτ)
-    Δt = ifelse(first_call, zero(Δτ), Δτ)
-    g = bc.classification.scheme.gravitational_acceleration
-    j = grid.Ny + 1
-    kᴺ⁺¹ = grid.Nz + 1
-
-    @inbounds begin
-        η₁ = η[i, j-1, k]
-        H  = column_depthᶜᶜᵃ(i, j-1, kᴺ⁺¹, grid, η)
-        C  = sqrt(g * max(H, zero(H))) * Δt / Δyᶜᶠᶜ(i, j, k, grid)
-        ηᵇ = ifelse(first_call, η₁, η[i, j, k]) # zero-gradient initialization
-        η[i, j, k] = (ηᵇ + C * η₁) / (1 + C)
+        η₁ = η[i₁, j₁, k₁]
+        H  = column_depthᶜᶜᵃ(i₁, j₁, k₁, grid, η)
+        C  = sqrt(g * max(H, zero(H))) * Δt * reciprocal_boundary_spacing(side, grid, i, j)
+        η[iᵇ, jᵇ, kᵇ] = (bc.classification.scheme.φ⁻[i, j] + C * η₁) / (1 + C)
     end
 
     return nothing

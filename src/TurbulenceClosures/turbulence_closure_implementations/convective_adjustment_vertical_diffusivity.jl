@@ -19,11 +19,7 @@ struct ConvectiveAdjustmentVerticalDiffusivity{TD, CK, CN, BK, BN} <: AbstractSc
 end
 
 """
-    ConvectiveAdjustmentVerticalDiffusivity([time_discretization = VerticallyImplicitTimeDiscretization(), FT=Float64;]
-                                            convective_κz = 0,
-                                            convective_νz = 0,
-                                            background_κz = 0,
-                                            background_νz = 0)
+$(SIGNATURES)
 
 Return a convective adjustment vertical diffusivity closure that applies different values of diffusivity and/or viscosity depending
 whether the region is statically stable (positive or zero buoyancy gradient) or statically unstable (negative buoyancy gradient).
@@ -101,8 +97,6 @@ function compute_closure_fields!(closure_fields, closure::FlavorOfCAVD, model; p
     buoyancy = buoyancy_force(model)
 
     launch!(arch, grid, parameters,
-            ## If we can figure out how to only precompute the "stability" of a cell:
-            # compute_stability!, closure_fields, grid, closure, tracers, buoyancy,
             compute_convective_adjustment_diffusivities!, closure_fields, grid, closure, tracers, buoyancy)
 
     return nothing

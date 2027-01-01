@@ -13,7 +13,26 @@ using Oceananigans: Clock
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: VectorInvariant, ImplicitFreeSurface
 using Oceananigans.OutputWriters: trilocation_dim_name, vertical_coordinate_name
 using Oceananigans.Grids: ξname, ηname, rname, ξnodes, ηnodes
-using Oceananigans.Fields: interpolate!
+using Oceananigans.Fields: interpolate!, OneField, ZeroField, ConstantField
+
+# Messages logged by verbose NetCDF `writers`, which write in turn at each of `time_indices`
+function netcdf_writing_logs(writers, time_indices)
+    return [log for n in time_indices
+                for writer in writers
+                for log in ((:info, "Writing to NetCDF: $(writer.filepath)..."),
+                            (:info, "Writing NetCDF outputs at time index $n: $(keys(writer.outputs))..."),
+                            (:info, r"^Writing done: time=.+, size=.+, Δsize=.+$"))]
+end
+
+appending_log(filepath) = (:warn, "$filepath already exists and `overwrite_files = false`. Mode will be set to append to existing file. " *
+                                  "You might experience errors when writing output if the existing file belonged to a different simulation!")
+
+# The FFT-based pressure solver is only approximate on immersed boundary grids, and warns about it
+pressure_solver_logs(grid) = grid isa ImmersedBoundaryGrid ?
+    ((:warn, r"^The FFT-based pressure_solver for NonhydrostaticModels on ImmersedBoundaryGrid"),) : ()
+
+boundary_conditions_log = (:warn, "Reading boundary conditions from NetCDF files is not supported for FieldTimeSeries. " *
+                                  "Using default FieldBoundaryConditions for `grid` and `location`.")
 
 function test_datetime_netcdf_output(arch)
     grid = RectilinearGrid(arch, size=(1, 1, 1), extent=(1, 1, 1))
@@ -51,6 +70,12 @@ function test_datetime_netcdf_output(arch)
     @test ds["time"][Nt] == DateTime(2021, 2, 1)
 
     close(ds)
+
+    fts = FieldTimeSeries(filepath, "T"; architecture=arch)
+    @test length(fts.times) == Nt
+    @test fts.times[1] == DateTime(2021, 1, 1)
+    @test fts.times[Nt] == DateTime(2021, 2, 1)
+
     rm(filepath)
 
     return nothing
@@ -170,7 +195,7 @@ function test_netcdf_grid_metrics_rectilinear(arch, FT)
                                                       include_grid_metrics = true,
                                                       verbose = true)
 
-    run!(simulation)
+    @test_logs netcdf_writing_logs(values(simulation.output_writers), 1:Nt+1)... run!(simulation)
 
     # Test NetCDF output with metrics and halos
     ds_mh = NCDataset(filepath_metrics_halos)
@@ -433,7 +458,7 @@ function test_netcdf_grid_metrics_latlon(arch, FT)
                                                       include_grid_metrics = true,
                                                       verbose = true)
 
-    run!(simulation)
+    @test_logs netcdf_writing_logs(values(simulation.output_writers), 1:Nt+1)... run!(simulation)
 
     # Test NetCDF output with metrics and halos
     ds_mh = NCDataset(filepath_metrics_halos)
@@ -663,7 +688,7 @@ function test_netcdf_rectilinear_grid_fitted_bottom(arch, bottom_boundary_type)
 
     grid = ImmersedBoundaryGrid(underlying_grid, bottom_boundary_type(bottom))
 
-    model = NonhydrostaticModel(grid;
+    model = @test_logs pressure_solver_logs(grid)... NonhydrostaticModel(grid;
                                 closure = ScalarDiffusivity(ν=4e-2, κ=4e-2),
                                 buoyancy = SeawaterBuoyancy(),
                                 tracers = (:T, :S))
@@ -714,7 +739,7 @@ function test_netcdf_rectilinear_grid_fitted_bottom(arch, bottom_boundary_type)
                                                       include_grid_metrics = true,
                                                       verbose = true)
 
-    run!(simulation)
+    @test_logs netcdf_writing_logs(values(simulation.output_writers), 1:Nt+1)... run!(simulation)
 
     # Test NetCDF output with halos
     ds_h = NCDataset(filepath_with_halos)
@@ -884,7 +909,7 @@ function test_netcdf_latlon_grid_fitted_bottom(arch, bottom_boundary_type)
                                                       include_grid_metrics = true,
                                                       verbose = true)
 
-    run!(simulation)
+    @test_logs netcdf_writing_logs(values(simulation.output_writers), 1:Nt+1)... run!(simulation)
 
     # Test NetCDF output with halos
     ds_h = NCDataset(filepath_with_halos)
@@ -1024,7 +1049,7 @@ function test_netcdf_rectilinear_flat_xy(arch)
                                                       include_grid_metrics = true,
                                                       verbose = true)
 
-    run!(simulation)
+    @test_logs netcdf_writing_logs(values(simulation.output_writers), 1:Nt+1)... run!(simulation)
 
     # Test NetCDF output with halos
     ds_h = NCDataset(filepath_with_halos)
@@ -1124,7 +1149,7 @@ function test_netcdf_rectilinear_flat_xz(arch; immersed)
         grid = ImmersedBoundaryGrid(grid, GridFittedBottom(bottom))
     end
 
-    model = NonhydrostaticModel(grid;
+    model = @test_logs pressure_solver_logs(grid)... NonhydrostaticModel(grid;
                                 closure = ScalarDiffusivity(ν=4e-2, κ=4e-2),
                                 buoyancy = SeawaterBuoyancy(),
                                 tracers = (:T, :S))
@@ -1162,7 +1187,7 @@ function test_netcdf_rectilinear_flat_xz(arch; immersed)
                                                       include_grid_metrics = true,
                                                       verbose = true)
 
-    run!(simulation)
+    @test_logs netcdf_writing_logs(values(simulation.output_writers), 1:Nt+1)... run!(simulation)
 
     # Test NetCDF output with halos
     ds_h = NCDataset(filepath_with_halos)
@@ -1262,7 +1287,7 @@ function test_netcdf_rectilinear_flat_yz(arch; immersed)
         grid = ImmersedBoundaryGrid(grid, GridFittedBottom(bottom))
     end
 
-    model = NonhydrostaticModel(grid;
+    model = @test_logs pressure_solver_logs(grid)... NonhydrostaticModel(grid;
                                 closure = ScalarDiffusivity(ν=4e-2, κ=4e-2),
                                 buoyancy = SeawaterBuoyancy(),
                                 tracers = (:T, :S))
@@ -1302,7 +1327,7 @@ function test_netcdf_rectilinear_flat_yz(arch; immersed)
             include_grid_metrics = true,
             verbose = true)
 
-    run!(simulation)
+    @test_logs netcdf_writing_logs(values(simulation.output_writers), 1:Nt+1)... run!(simulation)
 
     # Test NetCDF output with halos
     ds_h = NCDataset(filepath_with_halos)
@@ -1428,7 +1453,7 @@ function test_netcdf_rectilinear_column(arch)
             include_grid_metrics = true,
             verbose = true)
 
-    run!(simulation)
+    @test_logs netcdf_writing_logs(values(simulation.output_writers), 1:Nt+1)... run!(simulation)
 
     # Test NetCDF output with halos
     ds_h = NCDataset(filepath_with_halos)
@@ -1562,7 +1587,7 @@ function test_thermal_bubble_netcdf_output(arch, FT; with_halos=false)
         include_grid_metrics = false,
         verbose = true)
 
-    run!(simulation)
+    @test_logs netcdf_writing_logs(values(simulation.output_writers), 1:2)... run!(simulation)
 
     ds = NCDataset(nc_filepath)
 
@@ -1913,9 +1938,13 @@ function test_netcdf_duplicate_times(arch, overwrite_snapshots)
     # up rewinds the clock behind output the file already holds. The tracer marks which run
     # wrote a record: it is 0 everywhere in the first run and -1 after the pickup.
     simulation = simulation_to(16)
-    set!(simulation; checkpoint=:latest)
+    @test_logs (:info, r"^Picking up simulation from checkpoint file .+/checkpoint_iteration10\.jld2; last modified \(UTC\): ") set!(simulation; checkpoint=:latest)
     set!(model, c=-1)
-    run!(simulation)
+    # Without overwriting snapshots, the output already in the file is kept
+    skipping_logs = overwrite_snapshots ? () :
+        Tuple((:warn, "Time $t is already covered by $filepath. Skipping output writing.") for t in (11.0, 12.0))
+
+    @test_logs skipping_logs... run!(simulation)
 
     ds = NCDataset(filepath, "r")
 
@@ -1968,7 +1997,7 @@ function test_netcdf_file_splitting_while_appending(arch)
         file_splitting = TimeInterval(3seconds),
         overwrite_files = false)
 
-    run!(simulation)
+    @test_logs appending_log(simulation.output_writers[:nc_writer].filepath) run!(simulation)
 
     part_filenames = filter(f -> occursin(Regex("^$(base_filename)_part\\d+\\.nc\$"), f), readdir(dir))
     sort!(part_filenames, by = f -> parse(Int, match(r"_part(\d+)\.nc$", f)[1]))
@@ -2055,7 +2084,7 @@ function test_netcdf_function_output(arch)
             verbose = true,
             overwrite_files = true)
 
-    run!(simulation)
+    @test_logs netcdf_writing_logs(values(simulation.output_writers), 1:iters+1)... run!(simulation)
 
     ds = NCDataset(nc_filepath, "r")
 
@@ -2157,7 +2186,8 @@ function test_netcdf_function_output(arch)
             dimensions = dims,
             verbose = true)
 
-    run!(simulation)
+    writer = simulation.output_writers[:food]
+    @test_logs appending_log(writer.filepath) netcdf_writing_logs((writer,), iters+1)... run!(simulation)
 
     ds = NCDataset(nc_filepath, "r")
 
@@ -2210,7 +2240,7 @@ function test_netcdf_spatial_average(arch)
             schedule = IterationInterval(2),
             include_grid_metrics = false)
 
-    run!(simulation)
+    @test_logs netcdf_writing_logs(values(simulation.output_writers), 1:6)... run!(simulation)
 
     ds = NCDataset(nc_filepath)
 
@@ -2237,10 +2267,7 @@ function test_netcdf_time_averaging(arch)
         # the iteration number.
         # Can add stride > 1 cases to the following line to test them.
         # for (stride, rtol) in zip((1, 2), (1e-5, 1e-3))
-        for (stride, rtol) in zip((1), (1e-5))
-            @info "  Testing time-averaging of NetCDF outputs [$(typeof(arch))] with " *
-                  "timestep of $(Δt), stride of $(stride), and relative tolerance of $(rtol)."
-
+        @testset "Time averaging [Δt=$Δt, stride=$stride, rtol=$rtol]" for (stride, rtol) in zip((1), (1e-5))
             topo = (Periodic, Periodic, Periodic)
             domain = (x=(0, 1), y=(0, 1), z=(0, 1))
             grid = RectilinearGrid(arch, topology=topo, size=(4, 4, 4); domain...)
@@ -2310,7 +2337,7 @@ function test_netcdf_time_averaging(arch)
                              include_grid_metrics = false,
                              overwrite_files = true)
 
-            run!(simulation)
+            @test_logs netcdf_writing_logs(values(simulation.output_writers), 1:6)... run!(simulation)
 
             ##### For each λ, the horizontal average should evaluate to
             #####
@@ -2358,8 +2385,6 @@ function test_netcdf_time_averaging(arch)
 
             window_size = Int(window/Δt)
 
-            @info "    Testing time-averaging of a single NetCDF output [$(typeof(arch))]..."
-
             for (n, t) in enumerate(single_ds["time"][2:end])
                 averaging_times = [t - n*Δt for n in 0:stride:window_size-1 if t - n*Δt >= 0]
                 @test all(isapprox.(single_ds["c1"][:, n+1], c̄1(averaging_times), rtol=rtol, atol=rtol))
@@ -2373,8 +2398,6 @@ function test_netcdf_time_averaging(arch)
             #####
 
             ds = NCDataset(multiple_time_average_nc_filepath)
-
-            @info "    Testing time-averaging of multiple NetCDF outputs [$(typeof(arch))]..."
 
             for (n, t) in enumerate(ds["time"][2:end])
                 averaging_times = [t - n*Δt for n in 0:stride:window_size-1 if t - n*Δt >= 0]
@@ -2589,7 +2612,7 @@ function test_netcdf_vertically_stretched_grid_output(arch)
             include_grid_metrics = false,
             verbose = true)
 
-    run!(simulation)
+    @test_logs netcdf_writing_logs(values(simulation.output_writers), 1:4)... run!(simulation)
 
     ds = NCDataset(nc_filepath)
 
@@ -2742,7 +2765,7 @@ function test_netcdf_hydrostatic_free_surface_output(arch; immersed=false, verti
         ds_h = NCDataset(filepaths[(kind, "with_halos")])
 
         @test haskey(ds_h, "displacement")
-        @test dimsize(ds_h["displacement"]) == (λ_caa=Nλ + 2Hλ, φ_aca=Nφ + 2Hφ, z_aaf_displacement=1, time=Nt + 1)
+        @test dimsize(ds_h["displacement"]) == (λ_caa=Nλ + 2Hλ, φ_aca=Nφ + 2Hφ, z_aaf_2=1, time=Nt + 1)
 
         if kind == "mixed_"
             @test dimsize(ds_h[:u]) == (λ_faa=Nλ + 2Hλ + 1, φ_aca=Nφ + 2Hφ,     z_aac=Nz + 2Hz,     time=Nt + 1)
@@ -2757,7 +2780,7 @@ function test_netcdf_hydrostatic_free_surface_output(arch; immersed=false, verti
         ds_n = NCDataset(filepaths[(kind, "no_halos")])
 
         @test haskey(ds_n, "displacement")
-        @test dimsize(ds_n["displacement"]) == (λ_caa=Nλ, φ_aca=Nφ, z_aaf_displacement=1, time=Nt + 1)
+        @test dimsize(ds_n["displacement"]) == (λ_caa=Nλ, φ_aca=Nφ, z_aaf_2=1, time=Nt + 1)
 
         if kind == "mixed_"
             @test dimsize(ds_n[:u]) == (λ_faa=Nλ + 1, φ_aca=Nφ,     z_aac=Nz,     time=Nt + 1)
@@ -2791,7 +2814,7 @@ function test_netcdf_nonhydrostatic_free_surface_output(arch; immersed=false, ve
 
     grid = immersed ? ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(-50)) : underlying_grid
 
-    model = NonhydrostaticModel(grid;
+    model = @test_logs pressure_solver_logs(grid)... NonhydrostaticModel(grid;
                                 free_surface = ImplicitFreeSurface(),
                                 closure = ScalarDiffusivity(ν=4e-2, κ=4e-2),
                                 buoyancy = SeawaterBuoyancy(),
@@ -2812,7 +2835,7 @@ function test_netcdf_nonhydrostatic_free_surface_output(arch; immersed=false, ve
         ds_h = NCDataset(filepaths[(kind, "with_halos")])
 
         @test haskey(ds_h, "displacement")
-        @test dimsize(ds_h["displacement"]) == (x_caa=Nx + 2Hx, y_aca=Ny + 2Hy, z_aaf_displacement=1, time=Nt + 1)
+        @test dimsize(ds_h["displacement"]) == (x_caa=Nx + 2Hx, y_aca=Ny + 2Hy, z_aaf_2=1, time=Nt + 1)
 
         if kind == "mixed_"
             @test dimsize(ds_h[:u]) == (x_faa=Nx + 2Hx + 1, y_aca=Ny + 2Hy,     z_aac=Nz + 2Hz,     time=Nt + 1)
@@ -2827,7 +2850,7 @@ function test_netcdf_nonhydrostatic_free_surface_output(arch; immersed=false, ve
         ds_n = NCDataset(filepaths[(kind, "no_halos")])
 
         @test haskey(ds_n, "displacement")
-        @test dimsize(ds_n["displacement"]) == (x_caa=Nx, y_aca=Ny, z_aaf_displacement=1, time=Nt + 1)
+        @test dimsize(ds_n["displacement"]) == (x_caa=Nx, y_aca=Ny, z_aaf_2=1, time=Nt + 1)
 
         if kind == "mixed_"
             @test dimsize(ds_n[:u]) == (x_faa=Nx + 1, y_aca=Ny,     z_aac=Nz,     time=Nt + 1)
@@ -2841,6 +2864,132 @@ function test_netcdf_nonhydrostatic_free_surface_output(arch; immersed=false, ve
     end
 
     rm(dir; recursive=true)
+
+    return nothing
+end
+
+# Regression tests for https://github.com/CliMA/Oceananigans.jl/issues/5717:
+# writing "windowed" fields (fields whose `indices` pin an axis to a sub-range, such as
+# the free-surface displacement or a user `view`) to NetCDF. A windowed axis shares a
+# location with full-extent fields but covers only part of that axis, so it needs its own
+# NetCDF dimension whenever its coordinate values differ from the canonical full-extent one.
+function test_netcdf_windowed_field_output(arch)
+    Nx, Ny, Nz = 6, 6, 4
+    Hx, Hy, Hz = 2, 2, 2
+
+    grid = RectilinearGrid(arch;
+                           topology = (Bounded, Bounded, Bounded),
+                           size = (Nx, Ny, Nz),
+                           halo = (Hx, Hy, Hz),
+                           x = (-1, 1),
+                           y = (-1, 1),
+                           z = (-100, 0))
+
+    model = HydrostaticFreeSurfaceModel(grid; tracers = :T)
+    set!(model, T = (x, y, z) -> 3z)
+
+    displacement = model.free_surface.displacement
+    T = model.tracers.T
+
+    # A center field windowed to the top center, and a face field windowed to an interior face.
+    T_top = view(T, :, :, Nz:Nz)
+    w_mid = view(ZFaceField(grid), :, :, 2:2)
+
+    Arch = typeof(arch)
+
+    #####
+    ##### A single windowed field alongside the full field at the same location
+    #####
+
+    fp_coexist = "test_windowed_coexist_$Arch.nc"
+    isfile(fp_coexist) && rm(fp_coexist)
+
+    writer = NetCDFWriter(model, (; T, T_top, w_mid);
+                          filename = fp_coexist,
+                          schedule = IterationInterval(1),
+                          array_type = Array{Float64},
+                          include_grid_metrics = false,
+                          overwrite_files = true)
+
+    # The second write reuses the windowed dimensions; at the same time it overwrites the first snapshot
+    Oceananigans.write_output!(writer, model)
+    Oceananigans.write_output!(writer, model)
+
+    ds = NCDataset(fp_coexist)
+
+    # The full tracer keeps the canonical `z_aac`; the windowed tracer gets a distinct dim.
+    @test dimsize(ds[:T])     == (x_caa=Nx, y_aca=Ny, z_aac=Nz,   time=1)
+    @test dimsize(ds[:T_top]) == (x_caa=Nx, y_aca=Ny, z_aac_2=1,  time=1)
+    @test dimsize(ds[:w_mid]) == (x_caa=Nx, y_aca=Ny, z_aaf_2=1,  time=1)
+
+    @test haskey(ds, "z_aac")
+    @test haskey(ds, "z_aac_2")
+    @test haskey(ds, "z_aaf_2")
+
+    # The windowed dimension holds the right single coordinate value...
+    z_centers = znodes(grid, Center())
+    z_faces   = znodes(grid, Face())
+    @test collect(ds["z_aac_2"]) ≈ [z_centers[Nz]]
+    @test collect(ds["z_aaf_2"]) ≈ [z_faces[2]]
+
+    # ...and inherits the descriptive attributes of the base coordinate it derives from.
+    @test ds["z_aac_2"].attrib["units"] == ds["z_aac"].attrib["units"]
+    @test ds["z_aac_2"].attrib["long_name"] == ds["z_aac"].attrib["long_name"]
+
+    # Windowed data round-trips correctly.
+    @test Array(ds["T_top"][:, :, 1, 1]) ≈ Array(interior(T))[:, :, Nz]
+
+    close(ds)
+    rm(fp_coexist)
+
+    #####
+    ##### Free-surface displacement under a non-conventional output name
+    #####
+
+    fp_eta = "test_windowed_eta_$Arch.nc"
+    isfile(fp_eta) && rm(fp_eta)
+
+    # Named "η" rather than "displacement": the windowed-field handling is name-agnostic,
+    # so it writes with its own windowed z-dimension instead of colliding with `z_aaf`
+    # (issue #5717 test 1, which failed when the output was not named "displacement").
+    eta_writer = NetCDFWriter(model, Dict("η" => displacement);
+                              filename = fp_eta,
+                              schedule = IterationInterval(1),
+                              array_type = Array{Float64},
+                              include_grid_metrics = false,
+                              overwrite_files = true)
+
+    Oceananigans.write_output!(eta_writer, model)
+
+    ds = NCDataset(fp_eta)
+    @test haskey(ds, "η")
+    @test dimsize(ds["η"]) == (x_caa=Nx, y_aca=Ny, z_aaf_2=1, time=1)
+    close(ds)
+    rm(fp_eta)
+
+    #####
+    ##### Windowed displacement combined with writer `indices` (issue #5717 test 4)
+    #####
+
+    fp_sliced = "test_windowed_sliced_$Arch.nc"
+    isfile(fp_sliced) && rm(fp_sliced)
+
+    i_range, j_range = 2:4, 3:5
+    sliced_writer = NetCDFWriter(model, Dict("η" => displacement);
+                                 filename = fp_sliced,
+                                 indices = (i_range, j_range, :),
+                                 schedule = IterationInterval(1),
+                                 array_type = Array{Float64},
+                                 include_grid_metrics = false,
+                                 overwrite_files = true)
+
+    Oceananigans.write_output!(sliced_writer, model)
+
+    ds = NCDataset(fp_sliced)
+    @test haskey(ds, "η")
+    @test dimsize(ds["η"]) == (x_caa=length(i_range), y_aca=length(j_range), z_aaf_2=1, time=1)
+    close(ds)
+    rm(fp_sliced)
 
     return nothing
 end
@@ -2883,7 +3032,7 @@ function test_netcdf_buoyancy_force(arch)
         # only tests that the writer builds, produces a file at filepath and sets attributes
         @test simulation.output_writers[:b_eos] isa NetCDFWriter
 
-        run!(simulation)
+        @test_logs netcdf_writing_logs(values(simulation.output_writers), 1:Nt+1)... run!(simulation)
 
         @test isfile(simulation.output_writers[:b_eos].filepath)
         ds = NCDataset(simulation.output_writers[:b_eos].filepath)
@@ -3208,7 +3357,7 @@ function test_netcdf_reduced_field_time_series(arch)
     for (name, ref_loc, ref) in (("cx",  (Nothing, Center, Center), snaps.cx),
                                  ("cxy", (Nothing, Nothing, Center), snaps.cxy),
                                  ("cyz", (Center, Nothing, Nothing), snaps.cyz))
-        fts = FieldTimeSeries(fp, name; architecture=arch)
+        fts = @test_logs boundary_conditions_log FieldTimeSeries(fp, name; architecture=arch)
         @test fts isa FieldTimeSeries
         @test location(fts) == ref_loc
         @test fts.times ≈ save_times
@@ -3275,6 +3424,37 @@ function test_netcdf_dimension_type(arch)
     @test eltype(ds_float32["z_aaf"]) == Float32
     close(ds_float32)
     rm(filepath_float32)
+
+    return nothing
+end
+
+function test_constant_fields_output_writing(grid)
+    model = NonhydrostaticModel(grid)
+    simulation = Simulation(model; Δt=1, stop_iteration=1, verbose=false)
+    outputs = (z = ZeroField(), o = OneField(), c = ConstantField(10))
+
+    dir = mktempdir()
+    simulation.output_writers[:constants] = NetCDFWriter(model, outputs;
+                                                         dir,
+                                                         schedule = TimeInterval(1),
+                                                         filename = "test_constants.nc",
+                                                         overwrite_files = true,
+                                                         verbose = false)
+    run!(simulation)
+
+    ds = NCDataset(joinpath(dir, "test_constants.nc"))
+
+    @test ds["z"][] == 0
+    @test ds["z"].attrib["type"] == "ZeroField"
+
+    @test ds["o"][] == 1
+    @test ds["o"].attrib["type"] == "OneField"
+
+    @test ds["c"][] == 10
+    @test ds["c"].attrib["type"] == "ConstantField"
+
+    close(ds)
+    rm(dir; recursive=true)
 
     return nothing
 end
@@ -3429,6 +3609,89 @@ function test_netcdf_rotated_llg_matches_llg(arch)
     return nothing
 end
 
+# Windowed fields, such as the free-surface displacement, need their own dimensions and their own λ, φ, z
+function test_netcdf_tripolar_windowed_field_output(arch; immersed=false, with_halos=false)
+    Nx, Ny, Nz = 20, 16, 4
+    Hx, Hy, Hz = 3, 3, 3
+    grid = TripolarGrid(arch, size=(Nx, Ny, Nz), halo=(Hx, Hy, Hz), z=(-100, 0))
+    immersed && (grid = ImmersedBoundaryGrid(grid, GridFittedBottom(-60)))
+    model = HydrostaticFreeSurfaceModel(grid; free_surface=ExplicitFreeSurface(), tracers=:T, buoyancy=nothing)
+
+    T = model.tracers.T
+    set!(T, (λ, φ, z) -> cosd(λ) + φ + z)
+    set!(model.free_surface.displacement, (λ, φ, z) -> φ)
+
+    zonal = Field{Nothing, Center, Center}(grid)
+    interior(zonal) .= interior(T, 1:1, :, :)
+
+    outputs = (; T,
+                 η = model.free_surface.displacement,
+                 T_level = view(T, :, :, 2:2),
+                 T_west = view(T, 2:6, :, :),
+                 T_east = view(T, 12:16, :, :),
+                 T_east_again = view(T, 12:16, :, :),
+                 T_box = view(T, 2:6, 3:4, 1:2),
+                 zonal = view(zonal, :, 3:4, :))
+
+    filepath = "test_tripolar_windowed_$(typeof(arch))_$(immersed)_$(with_halos).nc"
+
+    writer = NetCDFWriter(model, outputs; with_halos,
+                          filename = filepath,
+                          schedule = IterationInterval(1),
+                          array_type = Array{Float64},
+                          overwrite_files = true)
+
+    Oceananigans.write_output!(writer, model)
+
+    # The number of points along an axis that is not windowed
+    Mx, My, Mz = with_halos ? (Nx + 2Hx, Ny + 2Hy, Nz + 2Hz) : (Nx, Ny, Nz)
+
+    NCDataset(filepath) do ds
+        for name in keys(outputs)
+            field = outputs[name]
+            written = with_halos ? parent(field) : interior(field)
+            @test vec(Array(ds[name])) == vec(Array(written))
+        end
+
+        @test dimsize(ds["T"])       == (i_caa=Mx,  j_aca=My,  z_aac=Mz,   time=1)
+        @test dimsize(ds["η"])       == (i_caa=Mx,  j_aca=My,  z_aaf_2=1,  time=1)
+        @test dimsize(ds["T_level"]) == (i_caa=Mx,  j_aca=My,  z_aac_3=1,  time=1)
+        @test size(ds["T_west"])     == (5, My, Mz, 1)
+        @test size(ds["T_east"])     == (5, My, Mz, 1)
+        @test size(ds["T_box"])      == (5, 2, 2, 1)
+        @test size(ds["zonal"])      == (2, Mz, 1)
+
+        # Outputs with the same window share their coordinates
+        @test ds["T_east"].attrib["coordinates"] == ds["T_east_again"].attrib["coordinates"]
+
+        # The coordinates of each output are those of its window
+        one_based(nodes) = on_architecture(CPU(), nodes)[UnitRange.(axes(nodes))...]
+        λ = one_based(λnodes(grid, Center(), Center(), Center(); with_halos))
+        φ = one_based(φnodes(grid, Center(), Center(), Center(); with_halos))
+        z = one_based(rnodes(grid, Center(); with_halos))
+        i₀, j₀, k₀ = with_halos ? (Hx, Hy, Hz) : (0, 0, 0)
+
+        for (name, i, j, k) in (("T",       1:Mx,        1:My,       1:Mz),
+                                ("T_level", 1:Mx,        1:My,       k₀ .+ (2:2)),
+                                ("T_west",  i₀ .+ (2:6),   1:My,     1:Mz),
+                                ("T_east",  i₀ .+ (12:16), 1:My,     1:Mz),
+                                ("T_box",   i₀ .+ (2:6),   j₀ .+ (3:4), k₀ .+ (1:2)))
+
+            λ_name, φ_name, z_name = split(ds[name].attrib["coordinates"])
+            @test Array(ds[λ_name]) == λ[i, j]
+            @test Array(ds[φ_name]) == φ[i, j]
+            @test Array(ds[z_name]) == z[k]
+            @test dimnames(ds[λ_name]) == dimnames(ds[φ_name]) == dimnames(ds[name])[1:2]
+            @test ds[λ_name].attrib["standard_name"] == "longitude"
+            @test ds[z_name].attrib["units"] == "m"
+        end
+    end
+
+    rm(filepath)
+
+    return nothing
+end
+
 function test_netcdf_tripolar_field_time_series(arch)
     # Use a generous initial condition that stays well within the dynamic range and
     # `stop_iteration=1` to avoid any chance of numerical instability propagating into
@@ -3466,7 +3729,7 @@ function test_netcdf_tripolar_field_time_series(arch)
     # saved λ/φ/Δx/Δy/Az/z arrays back directly (bypassing the user-facing constructor)
     # plus the serialized `conformal_mapping`, which preserves the TripolarGrid type
     # alias so default boundary conditions still pick `Zipper` for the north fold.
-    fts = FieldTimeSeries(fp, "T"; architecture=arch)
+    fts = @test_logs boundary_conditions_log FieldTimeSeries(fp, "T"; architecture=arch)
     @test fts.grid isa TripolarGrid
     @test size(fts.grid) == size(grid)
     @test (fts.grid.Hx, fts.grid.Hy, fts.grid.Hz) == (grid.Hx, grid.Hy, grid.Hz)
@@ -3599,7 +3862,7 @@ function test_netcdf_tripolar_immersed_output(arch)
 
     # Reconstruct via FieldTimeSeries: underlying TripolarGrid is rebuilt + wrapped
     # in an `ImmersedBoundaryGrid`, with the saved `bottom_height` populated.
-    fts = FieldTimeSeries(fp, "T"; architecture=arch)
+    fts = @test_logs boundary_conditions_log FieldTimeSeries(fp, "T"; architecture=arch)
     @test fts.grid isa ImmersedBoundaryGrid
     @test fts.grid.underlying_grid isa TripolarGrid
     @test size(fts.grid) == size(grid)
@@ -3717,7 +3980,15 @@ function test_netcdf_rectilinear_mvd_output(arch)
     # Field dim signature ends in `r_aac` for a Center field.
     @test dimnames(ds["T"]) == ("x_caa", "y_aca", "r_aac", "time")
 
+    # Only the reference interfaces of the mutable coordinate are serialized.
+    r_faces = collect(range(-100.0, 0.0; length=6))
+    @test ds.group["underlying_grid_reconstruction_kwargs"].attrib["z"] == "MutableVerticalDiscretization($r_faces)"
     close(ds)
+
+    reconstructed = reconstruct_grid(fp; architecture=arch)
+    @test reconstructed.z isa Oceananigans.Grids.MutableVerticalDiscretization
+    @test Array(Oceananigans.Grids.rnodes(reconstructed, Face())) == r_faces
+
     rm(fp)
     return nothing
 end
@@ -3783,6 +4054,12 @@ function test_netcdf_tripolar_grid_reconstruction(arch)
     @test Array(reconstructed.λᶜᶜᵃ[1:Nx, 1:Ny]) ≈ Array(grid.λᶜᶜᵃ[1:Nx, 1:Ny]) atol=1e-10
     @test Array(reconstructed.φᶜᶜᵃ[1:Nx, 1:Ny]) ≈ Array(grid.φᶜᶜᵃ[1:Nx, 1:Ny]) atol=1e-10
 
+    # A file written on a GPU reads back where there is none
+    NCDataset(filepath, "a") do ds
+        ds.group["underlying_grid_reconstruction_args"].attrib["architecture"] = "GPU()"
+    end
+    @test reconstruct_grid(filepath; architecture=CPU()) isa TripolarGrid
+
     rm(filepath)
     return nothing
 end
@@ -3798,8 +4075,6 @@ function test_materialize_from_netcdf_strings()
 end
 
 @testset "NetCDF output writer" begin
-    @info "Testing NetCDF output writer..."
-
     for arch in archs
         A = typeof(arch)
 
@@ -3813,14 +4088,12 @@ end
         latlon_grid2 = LatitudeLongitudeGrid(arch, size=(8, 6, 4), longitude=(-120, 60), latitude=(-60, 60), z=(-2, 0))
 
         @testset "DateTime and TimeDate output [$A]" begin
-            @info "  Testing DateTime and TimeDate output [$A]..."
             test_datetime_netcdf_output(arch)
             test_timedate_netcdf_output(arch)
             test_netcdf_dimension_type(arch)
         end
 
         @testset "Grid metrics [$A]" begin
-            @info "  Testing grid metrics [$A]..."
 
             @testset "Rectilinear grid metrics [$A]" begin
                 test_netcdf_grid_metrics_rectilinear(arch, Float64)
@@ -3834,7 +4107,6 @@ end
         end
 
         @testset "Immersed boundary grids [$A]" begin
-            @info "  Testing immersed boundary grids [$A]..."
 
             @testset "Rectilinear grid fitted bottom [$A]" begin
                 test_netcdf_rectilinear_grid_fitted_bottom(arch, GridFittedBottom)
@@ -3848,7 +4120,6 @@ end
         end
 
         @testset "Flat dimensions [$A]" begin
-            @info "  Testing flat dimensions [$A]..."
             test_netcdf_rectilinear_flat_xy(arch)
             test_netcdf_rectilinear_flat_xz(arch, immersed=false)
             test_netcdf_rectilinear_flat_xz(arch, immersed=true)
@@ -3858,7 +4129,6 @@ end
         end
 
         @testset "Thermal bubble output [$A]" begin
-            @info "  Testing thermal bubble output [$A]..."
             test_thermal_bubble_netcdf_output(arch, Float64)
             test_thermal_bubble_netcdf_output(arch, Float32)
             test_thermal_bubble_netcdf_output(arch, Float64, with_halos=true)
@@ -3866,81 +4136,71 @@ end
         end
 
         @testset "Deferred file creation [$A]" begin
-            @info "  Testing deferred file creation [$A]..."
             test_netcdf_deferred_file_creation(arch)
         end
 
         @testset "Duplicate times [$A]" begin
-            @info "  Testing duplicate times [$A]..."
             test_netcdf_duplicate_times(arch, true)
             test_netcdf_duplicate_times(arch, false)
         end
 
         @testset "File splitting [$A]" begin
-            @info "  Testing file splitting [$A]..."
             test_netcdf_size_file_splitting(arch)
             test_netcdf_time_file_splitting(arch)
             test_netcdf_file_splitting_while_appending(arch)
         end
 
         @testset "Function and alignment output [$A]" begin
-            @info "  Testing function and alignment output [$A]..."
             test_netcdf_function_output(arch)
             test_netcdf_output_alignment(arch)
         end
 
         @testset "Averaging [$A]" begin
-            @info "  Testing averaging [$A]..."
             test_netcdf_spatial_average(arch)
             test_netcdf_time_averaging(arch)
         end
 
         @testset "Lagrangian particles [$A]" begin
-            @info "  Testing Lagrangian particles [$A]..."
             test_netcdf_output_just_particles(arch)
             test_netcdf_output_particles_and_fields(arch)
         end
 
         @testset "Vertically stretched grid [$A]" begin
-            @info "  Testing vertically stretched grid [$A]..."
             test_netcdf_vertically_stretched_grid_output(arch)
         end
 
         @testset "Overriding attributes [$A]" begin
-            @info "  Testing overriding attributes [$A]..."
             test_netcdf_overriding_attributes(arch)
         end
 
         @testset "Free surface output [$A]" begin
-            @info "  Testing free surface output [$A]..."
             for immersed in (false, true), vertically_stretched in (false, true)
                 test_netcdf_hydrostatic_free_surface_output(arch; immersed, vertically_stretched)
                 test_netcdf_nonhydrostatic_free_surface_output(arch; immersed, vertically_stretched)
             end
         end
 
+        @testset "Windowed field output [$A]" begin
+            test_netcdf_windowed_field_output(arch)
+        end
+
         @testset "Buoyancy force [$A]" begin
-            @info "  Testing buoyancy force [$A]..."
             test_netcdf_buoyancy_force(arch)
         end
 
         @testset "Different grid output [$A]" begin
-            @info "  Testing different grid output [$A]..."
             test_netcdf_writer_different_grid(arch)
         end
 
         @testset "Singleton dimension behavior [$A]" begin
-            @info "  Testing singleton dimension behavior [$A]..."
             test_singleton_dimension_behavior(arch)
         end
 
         @testset "Reduced FieldTimeSeries round-trip [$A]" begin
-            @info "  Testing reduced FieldTimeSeries round-trip [$A]..."
             test_netcdf_reduced_field_time_series(arch)
         end
 
         @testset "Field defvar and dimension validation [$A]" begin
-            @info "  Testing field defvar and dimension validation [$A]..."
             for grids in ((rectilinear_grid1, rectilinear_grid2),
                           (latlon_grid1, latlon_grid2))
                 grid1, grid2 = grids
@@ -3953,9 +4213,15 @@ end
             end
         end
 
+        @testset "Constant fields output writing [$A]" begin
+            test_constant_fields_output_writing(rectilinear_grid1)
+        end
+
         @testset "OrthogonalSphericalShellGrid output [$A]" begin
-            @info "  Testing OrthogonalSphericalShellGrid output [$A]..."
             test_netcdf_tripolar_grid_output(arch)
+            test_netcdf_tripolar_windowed_field_output(arch)
+            test_netcdf_tripolar_windowed_field_output(arch, immersed=true)
+            test_netcdf_tripolar_windowed_field_output(arch, with_halos=true)
             test_netcdf_rotated_llg_matches_llg(arch)
             test_netcdf_tripolar_grid_reconstruction(arch)
             test_netcdf_tripolar_field_time_series(arch)
@@ -3967,14 +4233,20 @@ end
         end
 
         @testset "Non-static vertical coordinate output [$A]" begin
-            @info "  Testing non-static vertical coordinate output [$A]..."
             test_netcdf_rectilinear_mvd_output(arch)
             test_netcdf_abstract_vertical_coordinate_name(arch)
         end
+
+        @testset "Asynchronous output [$A]" begin
+            test_asynchronous_output(NetCDFWriter, arch)
+
+            for FT in (Float32, Float64)
+                test_output_buffer_reuse(NetCDFWriter, arch, FT)
+            end
+        end
     end
 
-    @testset "Materialize grid-reconstruction strings from NetCDF" begin
-        @info "  Testing materialize_from_netcdf with qualified and bare type names..."
+    @testset "Materialize grid-reconstruction strings from NetCDF with qualified and bare type names" begin
         test_materialize_from_netcdf_strings()
     end
 end

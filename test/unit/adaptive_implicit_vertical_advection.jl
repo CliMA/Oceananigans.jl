@@ -13,7 +13,8 @@ using Oceananigans.Advection: AdaptiveImplicitVerticalAdvection,
 using Oceananigans.Grids: Center, Face, znode
 using Oceananigans.Operators: volume, ℑzᵃᵃᶠ
 using Oceananigans.TimeSteppers: AdaptiveVerticallyImplicitDiscretization, ExplicitTimeDiscretization,
-                                 RungeKutta3TimeStepper, time_discretization, implicit_step!, reset!
+                                 RungeKutta3TimeStepper, time_discretization, implicit_step!, reset!,
+                                 SSPRungeKutta3TimeStepper, SplitRungeKuttaTimeStepper, QuasiAdamsBashforth2TimeStepper
 using Oceananigans.TurbulenceClosures: implicit_diffusion_solver, VerticallyImplicitTimeDiscretization
 
 @testset "AdaptiveVerticallyImplicitDiscretization construction" begin
@@ -24,6 +25,29 @@ using Oceananigans.TurbulenceClosures: implicit_diffusion_solver, VerticallyImpl
     td_f32 = AdaptiveVerticallyImplicitDiscretization(Float32; cfl=0.4)
     @test td_f32.cfl isa Float32
     @test td_f32.cfl == 0.4f0
+end
+
+# An adaptor that converts Float64 to Float32, to check that adapting
+# AdaptiveVerticallyImplicitDiscretization passes its fields through `adapt`
+# (as is needed, for example, to convert a traced Δt for a Reactant kernel).
+struct Float32Adaptor end
+Adapt.adapt_storage(::Float32Adaptor, x::Float64) = Float32(x)
+
+@testset "Adapting AdaptiveVerticallyImplicitDiscretization" begin
+    td = AdaptiveVerticallyImplicitDiscretization(Float64; cfl=0.3)
+    td.Δt[] = 2.0
+
+    adapted = Adapt.adapt(Float32Adaptor(), td)
+    @test adapted isa AdaptiveVerticallyImplicitDiscretization
+    @test adapted.cfl isa Float32
+    @test adapted.Δt isa Float32
+    @test adapted.cfl == 0.3f0
+    @test adapted.Δt == 2.0f0
+
+    # Adapting for the CPU leaves the fields unchanged, but unwraps the Ref.
+    adapted = Adapt.adapt(Array, td)
+    @test adapted.cfl === 0.3
+    @test adapted.Δt === 2.0
 end
 
 @testset "AIVA scheme dispatch" begin
@@ -186,6 +210,12 @@ end
     @test column_momentum(q) ≈ momentum₀
     @test minimum(q[1, 1, k] for k in 1:Nz) ≥ -sqrt(eps(eltype(grid)))
     @test momentum_height(q) > height₀
+
+    # A downdraft carries the top-face value into the column, so a uniform q stays uniform
+    set!(W, -5)
+    set!(q, 1)
+    implicit_step!(q, solver, nothing, nothing, nothing, clock, (;), Δt, scheme, (; w=W))
+    @test all(≈(1), interior(q))
 end
 
 @testset "NonhydrostaticModel steps w at vertical CFL ≫ 1" begin
@@ -280,6 +310,70 @@ end
     end
 end
 
+@testset "AIVA solve with explicit and implicit closure tuples" begin
+    Nz = 16
+    grid = RectilinearGrid(CPU(), size=(1, 1, Nz), x=(0, 1), y=(0, 1), z=(0, 1000),
+                           halo=(1, 1, 4), topology=(Periodic, Periodic, Bounded))
+
+    Δt = 50.0
+    td = AdaptiveVerticallyImplicitDiscretization(cfl=0.3)
+    td.Δt[] = Δt
+    scheme = WENO(; time_discretization=td)
+    solver = implicit_diffusion_solver(VerticallyImplicitTimeDiscretization(), grid)
+    clock = Clock(grid)
+
+    W = ZFaceField(grid)
+    set!(W, (x, y, z) -> 5 * exp(-(z - 500)^2 / (2 * 100^2)))
+    fill_halo_regions!(W)
+
+    q₀(x, y, z) = exp(-((z - 400) / 150)^2)
+    initial = CenterField(grid)
+    set!(initial, q₀)
+    fill_halo_regions!(initial)
+    initial = Array(interior(initial))
+
+    function step_with_closure(closure, closure_fields; boundary_conditions=nothing, advection=scheme)
+        q = isnothing(boundary_conditions) ? CenterField(grid) : CenterField(grid; boundary_conditions)
+        set!(q, q₀)
+        fill_halo_regions!(q)
+
+        implicit_step!(q, solver, closure, closure_fields, Val(1), clock, (;), Δt, advection, (; w=W))
+        return Array(interior(q))
+    end
+
+    no_closure = step_with_closure(nothing, nothing)
+    explicit_closure = step_with_closure(SmagorinskyLilly(), nothing)
+    explicit_singleton = step_with_closure((SmagorinskyLilly(),), (nothing,))
+    explicit_tuple = step_with_closure((SmagorinskyLilly(), ScalarDiffusivity(ν=0, κ=0)), (nothing, nothing))
+    reported_tuple = step_with_closure((SmagorinskyLilly(), ScalarDiffusivity(ν=1.5e-5, κ=2.1e-5)), (nothing, nothing))
+
+    @test maximum(abs, no_closure .- initial) > 0
+    @test explicit_closure ≈ no_closure
+    @test explicit_singleton ≈ explicit_closure
+    @test explicit_tuple ≈ no_closure
+    @test reported_tuple ≈ no_closure
+
+    implicit_closure = VerticalScalarDiffusivity(VerticallyImplicitTimeDiscretization(); κ=2.1e-5)
+    implicit_singleton = step_with_closure(implicit_closure, nothing)
+    mixed_tuple = step_with_closure((SmagorinskyLilly(), implicit_closure), (nothing, nothing))
+
+    @test maximum(abs, implicit_singleton .- no_closure) > 0
+    @test mixed_tuple ≈ implicit_singleton
+
+    boundary_conditions = FieldBoundaryConditions(grid, (Center(), Center(), Center());
+                                                  top=IMEXFluxBoundaryCondition(0.0, 0.05))
+    no_closure_with_flux = step_with_closure(nothing, nothing; boundary_conditions)
+    tuple_with_flux = step_with_closure((SmagorinskyLilly(), ScalarDiffusivity(ν=0, κ=0)),
+                                        (nothing, nothing); boundary_conditions)
+    flux_only = step_with_closure((SmagorinskyLilly(), ScalarDiffusivity(ν=0, κ=0)),
+                                  (nothing, nothing); boundary_conditions, advection=nothing)
+
+    @test no_closure_with_flux[1, 1, end] < no_closure[1, 1, end]
+    @test tuple_with_flux ≈ no_closure_with_flux
+    @test flux_only[1, 1, end] ≈ initial[1, 1, end] / (1 + Δt * 0.05 / (1000 / Nz))
+    @test flux_only[1, 1, 1:end-1] ≈ initial[1, 1, 1:end-1]
+end
+
 @testset "AIVA and bounds preservation both refresh" begin
     grid = RectilinearGrid(CPU(), size=(8, 8, 8), extent=(1, 1, 1), halo=(6, 6, 6))
     advection = WENO(order=5, bounds=(0, 1), time_discretization=AdaptiveVerticallyImplicitDiscretization())
@@ -292,12 +386,37 @@ end
     time_step!(model, 0.25)
 
     scheme.time_discretization.Δt[] = NaN
-    fill!(parent(scheme.bounds.limiter), NaN)
+    fill!(parent(scheme.bounds.reconstruction_limiter), NaN)
 
     update_advection!(model.advection, model)
 
     @test isfinite(scheme.time_discretization.Δt[])
-    @test all(isfinite, interior(scheme.bounds.limiter))
+    @test all(isfinite, interior(scheme.bounds.reconstruction_limiter))
+end
+
+@testset "adaptive_advection_timestep across timesteppers" begin
+    grid = RectilinearGrid(CPU(), size=(1, 1, 4), extent=(1, 1, 1))
+    Δt = 60.0
+
+    # Each SSP stage is a forward-Euler step over the full Δt, so the explicit scaling and the implicit solve
+    # must see the same Δt at every stage.
+    ssp = SSPRungeKutta3TimeStepper(grid, (; c = CenterField(grid)))
+    for stage in 1:3
+        clock = Clock(time=0.0, last_Δt=Δt, last_stage_Δt=Δt, stage=stage)
+        @test adaptive_advection_timestep(ssp, clock) == Δt
+    end
+
+    # The low-storage stages are Euler steps of Δt / βᵐ, and the scheme must be primed with the *next* one.
+    split = SplitRungeKuttaTimeStepper(stages=3)
+    for stage in 1:3
+        clock = Clock(time=0.0, last_Δt=Δt, last_stage_Δt=Δt/split.β[stage], stage=stage)
+        nstage = stage < split.Nstages ? stage + 1 : 1
+        @test adaptive_advection_timestep(split, clock) ≈ Δt / split.β[nstage]
+    end
+
+    qab2 = QuasiAdamsBashforth2TimeStepper(grid, (; c = CenterField(grid)))
+    clock = Clock(time=0.0, last_Δt=Δt, last_stage_Δt=Δt, stage=1)
+    @test adaptive_advection_timestep(qab2, clock) == Δt
 end
 
 @testset "AIVA Δt is the Δt of the upcoming RK3 stage" begin
@@ -480,5 +599,71 @@ Oceananigans.Biogeochemistry.biogeochemical_drift_velocity(bgc::SinkingParticles
             @test sum(D) ≈ sum(D₀) rtol=1e-12
             @test descent ≈ speed * Δt * nsteps rtol=0.05
         end
+    end
+end
+
+#####
+##### Velocity cells whose area differs from the tracer columns either side (a narrowed strait face)
+#####
+
+using Oceananigans.Advection: explicit_velocity_scaleᶠᶜᶠ, explicit_velocity_scaleᶜᶠᶠ,
+                              implicit_vertical_velocityᶠᶜᶠ, implicit_vertical_velocityᶜᶠᶠ,
+                              symmetric_interpolate_xᶠᶜᶠ, symmetric_interpolate_yᶜᶠᶠ
+using Oceananigans.Operators: Az_qᶜᶜᶠ, Azᶠᶜᶠ, Azᶜᶠᶠ, Δzᶠᶜᶠ, Δzᶜᶠᶠ
+
+# Shrink the area of one row of u- or v-cells by `factor`, leaving the tracer columns and the face widths alone.
+function narrow_velocity_cells!(A, j, factor)
+    if ndims(A) == 1
+        A[j] /= factor
+    else
+        A[:, j] ./= factor
+    end
+    return A
+end
+
+@testset "AIVA momentum CFL and implicit split follow the transport at narrowed velocity cells" begin
+    w₀     = 1e-3
+    Δz     = 10.0
+    cfl    = 0.5
+    factor = 8.5
+    j₀     = 5
+
+    for (location, A, A⁻¹, scale, implicit_w, transport, Az, Δzᶠ) in
+        ((:u, :Azᶠᶜᵃ, :Az⁻¹ᶠᶜᵃ, explicit_velocity_scaleᶠᶜᶠ, implicit_vertical_velocityᶠᶜᶠ, symmetric_interpolate_xᶠᶜᶠ, Azᶠᶜᶠ, Δzᶠᶜᶠ),
+         (:v, :Azᶜᶠᵃ, :Az⁻¹ᶜᶠᵃ, explicit_velocity_scaleᶜᶠᶠ, implicit_vertical_velocityᶜᶠᶠ, symmetric_interpolate_yᶜᶠᶠ, Azᶜᶠᶠ, Δzᶜᶠᶠ))
+
+        grid = LatitudeLongitudeGrid(CPU(); size=(6, 10, 8), longitude=(0, 12), latitude=(-10, 10), z=(-80, 0),
+                                     halo=(4, 4, 4), topology=(Periodic, Bounded, Bounded))
+        narrow_velocity_cells!(getproperty(grid, A), j₀, factor)
+        narrow_velocity_cells!(getproperty(grid, A⁻¹), j₀, 1 / factor) # the grid stores the inverse areas too
+
+        td = AdaptiveVerticallyImplicitDiscretization(cfl=cfl)
+        scheme = WENO(; time_discretization = td, weight_computation = Oceananigans.Utils.NormalDivision)
+
+        W = ZFaceField(grid)
+        set!(W, w₀)
+        fill_halo_regions!(W)
+
+        i, k = 3, 4
+        for (Δt, j) in ((0.2Δz / w₀, j₀), (0.2Δz / w₀, j₀ + 2), (5Δz / w₀, j₀ + 2))
+            td.Δt[] = Δt
+            T  = transport(i, j, k, grid, scheme, Az_qᶜᶜᶠ, W)
+            Azᵥ = Az(i, j, k, grid)
+            α  = abs(T) * Δt / (Azᵥ * Δzᶠ(i, j, k, grid))   # the CFL of the transport the flux carries
+            s  = scale(i, j, k, grid, scheme, td, W)
+
+            @testset "$location cell (j = $j, α = $(round(α, digits=2)))" begin
+                @test s ≈ min(1, cfl / α) rtol=1e-12
+                @test s * α ≤ cfl * (1 + 1e-12)
+                # explicit and implicit transports add up to the explicit flux's transport
+                @test s * T + Azᵥ * implicit_w(i, j, k, grid, scheme, td, W) ≈ T rtol=1e-12
+            end
+        end
+
+        # At the narrowed cells the transport-based CFL is `factor` times the interpolated w's, so a step that
+        # is explicit for ℑw (α = 0.2) must be partly implicit here.
+        td.Δt[] = 0.2Δz / w₀
+        @test scale(i, j₀, k, grid, scheme, td, W) < 1
+        @test scale(i, j₀ + 2, k, grid, scheme, td, W) == 1
     end
 end

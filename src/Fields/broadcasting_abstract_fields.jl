@@ -23,7 +23,7 @@ const BroadcastedArrayOrGPUArray = Union{Broadcasted{<:DefaultArrayStyle},
                                         Broadcasted{<:AbstractGPUArrayStyle}}
 
 @inline function Base.Broadcast.materialize!(dest::Field, bc::BroadcastedArrayOrGPUArray)
-    if any(a isa OffsetArray for a in bc.args)
+    if any(a isa AbstractOffsetArray for a in bc.args)
         return Base.Broadcast.materialize!(dest.data, bc)
     else
         return Base.Broadcast.materialize!(interior(dest), bc)
@@ -41,9 +41,7 @@ end
 ##### Kernels
 #####
 
-@inline offset_compute_index(::Colon, i) = i
-@inline offset_compute_index(range::UnitRange, i) = range[1] + i - 1
-@inline offset_compute_index(range::Base.OneTo, i) = offset_compute_index(UnitRange(range), i)
+@inline offset_compute_index(range, i) = i + offset_index(range)
 
 @inline offset_index(::Colon) = 0
 @inline offset_index(range::UnitRange) = range[1] - 1

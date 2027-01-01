@@ -1,7 +1,6 @@
 using Oceananigans.Utils: prettysummary
 
 const DFBC = DefaultBoundaryCondition
-const IBC = BoundaryCondition{NormalFlow, Nothing} # ImpenetrableBoundaryCondition
 
 bc_str(::FBC)                           = "Flux"
 bc_str(::PBC)                           = "Periodic"
@@ -10,7 +9,6 @@ bc_str(::VBC)                           = "Value"
 bc_str(::GBC)                           = "Gradient"
 bc_str(::MBC)                           = "Mixed"
 bc_str(::ZFBC)                          = "ZeroFlux"
-bc_str(::IBC)                           = "Impenetrable"
 bc_str(::DFBC)                          = "Default"
 bc_str(::MCBC)                          = "MultiRegionCommunication"
 bc_str(::DCBC)                          = "DistributedCommunication"
@@ -25,8 +23,8 @@ bc_str(bc::FZBC)                        = "F-Pivot Zipper($(bc.condition))"
 
 Base.summary(bc::DFBC)                          = string("DefaultBoundaryCondition (", summary(bc.boundary_condition), ")")
 Base.summary(bc::NFBC{NormalFlow{MS}}) where MS = string("NormalFlowBoundaryCondition{$MS}: ", prettysummary(bc.condition))
-Base.summary(bc::IBC)                           = string("ImpenetrableBoundaryCondition")
 Base.summary(bc::FBC)                           = string("FluxBoundaryCondition: ", prettysummary(bc.condition))
+Base.summary(bc::IEFBC)                         = string("IMEXFluxBoundaryCondition: ", prettysummary(bc.condition))
 Base.summary(bc::VBC)                           = string("ValueBoundaryCondition: ", prettysummary(bc.condition))
 Base.summary(bc::GBC)                           = string("GradientBoundaryCondition: ", prettysummary(bc.condition))
 Base.summary(::PBC)                             = string("PeriodicBoundaryCondition")
@@ -42,6 +40,9 @@ function Base.summary(bc::MBC)
 end
 
 Base.show(io::IO, bc::BoundaryCondition) = print(io, summary(bc))
+
+Base.summary(c::IMEXFlux) = string(prettysummary(c.explicit_flux), " + ", prettysummary(c.implicit_coefficient), " φᵦ")
+Base.show(io::IO, c::IMEXFlux) = print(io, summary(c))
 
 #####
 ##### FieldBoundaryConditions

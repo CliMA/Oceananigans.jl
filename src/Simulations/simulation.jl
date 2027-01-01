@@ -9,10 +9,64 @@ using Oceananigans.Utils: period_to_seconds, prettytime
 
 default_progress(simulation) = nothing
 
-mutable struct Simulation{ML, DT, ST, DI, OW, CB, FT, BL}
+# The `stop_time` of a calendar clock that never stops
+const max_datetime = Dates.DateTime(9999, 12, 31, 23, 59, 59, 999)
+
+"""
+    AutomaticDifferentiation(; checkpointing, track_numbers = false, mincut = true)
+
+Options for differentiating a compiled `run!` of a `Simulation` on `ReactantState` in reverse mode,
+given to the `Simulation` constructor as `automatic_differentiation`, either as this struct or as
+a `NamedTuple` of the same fields. They are passed to `Reactant.@trace` for the loop over time
+steps, and only take effect under differentiation: the forward program is the same whatever they are.
+
+- `track_numbers`: whether plain Julia numbers captured by the loop are promoted to traced numbers.
+  Default: `false`, since the model holds numbers inside structs whose type parameters do not
+  cover every numeric field, and promoting those fails.
+
+- `mincut`: whether the reverse pass uses the mincut algorithm to reduce what is stored between
+  the forward and reverse sweeps. Default: `true`.
+
+- `checkpointing` (required): `false` stores every step's state for the reverse sweep;
+  `Reactant.Periodic(n)` stores a checkpoint every `n` steps and recomputes the steps in between;
+  `Reactant.Binomial(budget)` keeps at most `budget` checkpoints, placed by the revolve algorithm.
+  It also decides how the `Simulation` holds `stop_iteration`: binomial checkpointing
+  differentiates a loop whose step count is known only at run time, so with it `stop_iteration`
+  is a device number that a compiled `run!` reads at each call; with `false` or `Periodic` it is
+  an `Int`, a constant of the compiled program.
+
+Note that "checkpointing" here is the recomputation strategy of reverse-mode differentiation.
+Saving the state of a simulation to disk so it can be restarted is done by the [`Checkpointer`](@ref).
+
+```jldoctest
+using Oceananigans
+
+AutomaticDifferentiation(checkpointing = false)
+
+# output
+AutomaticDifferentiation(track_numbers=false, mincut=true, checkpointing=false)
+```
+"""
+struct AutomaticDifferentiation{C}
+    track_numbers :: Bool
+    mincut :: Bool
+    checkpointing :: C
+end
+
+AutomaticDifferentiation(; checkpointing, track_numbers = false, mincut = true) =
+    AutomaticDifferentiation(track_numbers, mincut, checkpointing)
+
+Base.convert(::Type{AutomaticDifferentiation}, options::NamedTuple) = AutomaticDifferentiation(; options...)
+
+Base.show(io::IO, ad::AutomaticDifferentiation) =
+    print(io, "AutomaticDifferentiation(track_numbers=", ad.track_numbers,
+              ", mincut=", ad.mincut,
+              ", checkpointing=", ad.checkpointing, ")")
+
+mutable struct Simulation{ML, DT, SI, ST, DI, OW, CB, FT, BL, AD}
     model :: ML
     Δt :: DT
-    stop_iteration :: FT
+    stop_iteration :: SI
     stop_time :: ST
     wall_time_limit :: FT
     diagnostics :: DI
@@ -24,17 +78,11 @@ mutable struct Simulation{ML, DT, ST, DI, OW, CB, FT, BL}
     initialized :: BL
     verbose :: BL
     minimum_relative_step :: FT
+    automatic_differentiation :: AD
 end
 
 """
-    Simulation(model;
-               Δt,
-               verbose = true,
-               stop_iteration = Inf,
-               stop_time = Inf,
-               wall_time_limit = Inf,
-               align_time_step = true,
-               minimum_relative_step = 0)
+$(SIGNATURES)
 
 Construct a `Simulation` for a `model` with time step `Δt`.
 
@@ -63,6 +111,10 @@ Keyword arguments
 - `minimum_relative_step`: time steps smaller than `Δt * minimum_relative_step` will be skipped.
                            This avoids extremely high values when writing the pressure to disk.
                            Default value is 0. See <https://github.com/CliMA/Oceananigans.jl/issues/3593> for details.
+
+- `automatic_differentiation`: [`AutomaticDifferentiation`](@ref) options for differentiating a compiled
+                               `run!` in reverse mode, which only a model on [`ReactantState`](@ref) supports.
+                               Default: `nothing`.
 """
 function Simulation(model;
                     Δt,
@@ -71,7 +123,12 @@ function Simulation(model;
                     stop_time = Inf,
                     wall_time_limit = Inf,
                     align_time_step = true,
-                    minimum_relative_step = 0)
+                    minimum_relative_step = 0,
+                    automatic_differentiation = nothing)
+
+   isnothing(automatic_differentiation) || throw(ArgumentError(
+       "automatic_differentiation = $automatic_differentiation needs a model on ReactantState, whose " *
+       "compiled run! is what gets differentiated; this model is on $(summary(architecture(model)))."))
 
    if verbose && stop_iteration == Inf && stop_time == Inf && wall_time_limit == Inf
        @warn "This simulation will run forever as stop iteration = stop time " *
@@ -101,6 +158,11 @@ function Simulation(model;
    end
    Δt = Δt isa Number ? TT(Δt) : Δt
    stop_time = stop_time isa Number ? TT(stop_time) : stop_time
+   if model.clock.time isa AbstractTime && stop_time isa Number
+       isinf(stop_time) || throw(ArgumentError(string("stop_time must be a date for a model with a ",
+                                                      typeof(model.clock.time), " clock, not ", stop_time)))
+       stop_time = max_datetime
+   end
 
    return Simulation(model,
                      Δt,
@@ -115,8 +177,14 @@ function Simulation(model;
                      false,
                      false,
                      verbose,
-                     Float64(minimum_relative_step))
+                     Float64(minimum_relative_step),
+                     automatic_differentiation)
 end
+
+# A simulation's advective and diffusive time scales are its model's, so a model that holds a `Simulation`
+# as a component (e.g. a coupled model) can forward to it without unwrapping.
+Advection.cell_advection_timescale(simulation::Simulation) = Advection.cell_advection_timescale(simulation.model)
+Diagnostics.cell_diffusion_timescale(simulation::Simulation) = Diagnostics.cell_diffusion_timescale(simulation.model)
 
 function Base.show(io::IO, s::Simulation)
     modelstr = summary(s.model)
@@ -168,12 +236,19 @@ Base.time(sim::Simulation) = time(sim.model)
 """
 $(TYPEDSIGNATURES)
 
+Return the floating point type of the simulation's model.
+"""
+Base.eltype(sim::Simulation) = eltype(sim.model)
+
+"""
+$(TYPEDSIGNATURES)
+
 Return the current simulation iteration.
 """
 Oceananigans.Solvers.iteration(sim::Simulation) = iteration(sim.model)
 
 """
-    prettytime(sim::Simulation, longform=true)
+$(SIGNATURES)
 
 Return `sim.model.clock.time` as a prettily formatted string."
 
@@ -192,19 +267,11 @@ run_wall_time(sim::Simulation) = prettytime(sim.run_wall_time)
 $(TYPEDSIGNATURES)
 
 Reset `sim`ulation, `model.clock`, and `model.timestepper` to their initial state.
+The stop criteria `stop_iteration`, `stop_time`, and `wall_time_limit` are kept.
+`t_init` is the time the clock returns to; it is required for a calendar clock, which has no zero.
 """
-function Oceananigans.TimeSteppers.reset!(sim::Simulation)
-    reset_clock!(sim.model)
-    sim.stop_iteration = Inf
-
-    if sim.stop_time isa Number
-        sim.stop_time = Inf
-    elseif sim.stop_time isa AbstractTime
-        max_datetime = Dates.DateTime(9999, 12, 31, 23, 59, 59, 999)
-        sim.stop_time = max_datetime
-    end
-
-    sim.wall_time_limit = Inf
+function Oceananigans.TimeSteppers.reset!(sim::Simulation; t_init = nothing)
+    reset_clock!(sim.model, t_init)
     sim.run_wall_time = 0.0
     sim.initialized = false
     sim.running = true
@@ -216,9 +283,11 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Reset `model.clock` to its initial state.
+Reset `model.clock` to its initial state, at `t_init` when given.
 """
 reset_clock!(model::AbstractModel) = reset!(model.clock)
+reset_clock!(model::AbstractModel, t_init) = reset!(model.clock, t_init)
+reset_clock!(model::AbstractModel, ::Nothing) = reset_clock!(model)
 
 #####
 ##### Default stop criteria callback functions
@@ -226,15 +295,20 @@ reset_clock!(model::AbstractModel) = reset!(model.clock)
 
 wall_time_msg(sim) = string("Simulation is stopping after running for ", run_wall_time(sim), ".")
 
+function stop_simulation!(sim, msg)
+    if sim.verbose
+        @info wall_time_msg(sim)
+        @info msg
+    end
+
+    sim.running = false
+
+    return nothing
+end
+
 function stop_iteration_exceeded(sim)
     if sim.model.clock.iteration >= sim.stop_iteration
-        if sim.verbose
-            msg = string("Model iteration ", iteration(sim), " equals or exceeds stop iteration ", Int(sim.stop_iteration), ".")
-            @info wall_time_msg(sim)
-            @info msg
-        end
-
-        sim.running = false
+        stop_simulation!(sim, string("Model iteration ", iteration(sim), " equals or exceeds stop iteration ", Int(sim.stop_iteration), "."))
     end
 
     return nothing
@@ -242,13 +316,7 @@ end
 
 function stop_time_exceeded(sim)
     if sim.model.clock.time >= sim.stop_time
-        if sim.verbose
-            msg = string("Simulation time ", prettytime(sim), " equals or exceeds stop time ", prettytime(sim.stop_time), ".")
-            @info wall_time_msg(sim)
-            @info msg
-        end
-
-        sim.running = false
+        stop_simulation!(sim, string("Simulation time ", prettytime(sim), " equals or exceeds stop time ", prettytime(sim.stop_time), "."))
     end
 
     return nothing
@@ -256,13 +324,7 @@ end
 
 function wall_time_limit_exceeded(sim)
     if sim.run_wall_time >= sim.wall_time_limit
-        if sim.verbose
-            msg = string("Simulation run time ", run_wall_time(sim), " equals or exceeds wall time limit ", prettytime(sim.wall_time_limit), ".")
-            @info wall_time_msg(sim)
-            @info msg
-        end
-
-        sim.running = false
+        stop_simulation!(sim, string("Simulation run time ", run_wall_time(sim), " equals or exceeds wall time limit ", prettytime(sim.wall_time_limit), "."))
     end
 
     return nothing
@@ -279,6 +341,7 @@ Oceananigans.OutputWriters.write_output!(writer::ZarrWriter,   sim::Simulation) 
 
 function Oceananigans.prognostic_state(sim::Simulation)
     return (model = prognostic_state(sim.model),
+            Δt = sim.Δt,
             diagnostics = prognostic_state(sim.diagnostics),
             output_writers = prognostic_state(sim.output_writers),
             callbacks = prognostic_state(sim.callbacks),
@@ -298,6 +361,13 @@ function Oceananigans.restore_prognostic_state!(restored::Simulation, from)
     end
 
     restore_prognostic_state!(restored.callbacks, from.callbacks)
+
+    # Without a wizard, Δt is configuration and the new simulation's value is kept.
+    # Backward compatible: old checkpoints may not have Δt.
+    if hasproperty(from, :Δt) && any(callback.func isa TimeStepWizard for callback in values(restored.callbacks))
+        restored.Δt = from.Δt
+    end
+
     restored.run_wall_time = from.run_wall_time
     restored.align_time_step = from.align_time_step
     restored.verbose = from.verbose

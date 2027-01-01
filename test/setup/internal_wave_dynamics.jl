@@ -13,8 +13,8 @@ function internal_wave_solution(; L, background_stratification=false)
      ℕ = 1.0
      σ = sqrt( (ℕ^2 * k^2 + f^2 * m^2) / (k^2 + m^2) )
 
-    # Numerical parameters
-    Δt = 0.01 * 1/σ
+    # Keeps the CFL number of the fastest internal waves (speed ℕ L / π) below one on 128 grid points
+    Δt = 0.005 / σ
 
     cᵍ = m * σ / (k^2 + m^2) * (f^2/σ^2 - 1)
      U = a₀ * k * σ   / (σ^2 - f^2)
@@ -75,7 +75,7 @@ function internal_wave_dynamics_test(model, solution, Δt)
 
     set!(model, u=u₀, v=v₀, w=w₀, b=b₀)
 
-    simulation = Simulation(model, stop_iteration=10, Δt=Δt)
+    simulation = Simulation(model; stop_iteration=10, Δt, verbose=false)
 
     # Pesky NaNChecker
     pop!(simulation.callbacks, :nan_checker)

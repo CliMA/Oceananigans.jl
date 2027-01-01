@@ -8,38 +8,34 @@
 # grid metrics.
 #
 
-using Oceananigans.OutputWriters: add_schedule_metadata!, default_output_attributes
+using Oceananigans.OutputWriters: add_schedule_metadata!, default_output_attributes, ConstantFields
 
 #####
 ##### Extend defVar to be able to write fields to NetCDF directly
 #####
 
-defVar(ds::AbstractDataset, name, op::AbstractOperation; kwargs...) = defVar(ds, name, Field(op); kwargs...)
-defVar(ds::AbstractDataset, name, op::Reduction; kwargs...) = defVar(ds, name, Field(op); kwargs...)
+CommonDataModel.defVar(ds::AbstractDataset, name, op::AbstractOperation; kwargs...) = defVar(ds, name, Field(op); kwargs...)
+CommonDataModel.defVar(ds::AbstractDataset, name, op::Reduction; kwargs...) = defVar(ds, name, Field(op); kwargs...)
 
-Base.@nospecializeinfer function defVar(ds::AbstractDataset, field_name, @nospecialize(fd::AbstractField);
-                array_type=Array{eltype(fd)},
-                time_dependent=false,
-                with_halos=false,
-                dimension_name_generator = trilocation_dim_name,
-                dimension_type=Float64,
-                grid_index=nothing,
-                write_data=true,
-                kwargs...)
+Base.@nospecializeinfer function CommonDataModel.defVar(ds::AbstractDataset, field_name, @nospecialize(fd::AbstractField);
+                                                        array_type=Array{eltype(fd)},
+                                                        time_dependent=false,
+                                                        with_halos=false,
+                                                        dimension_name_generator = trilocation_dim_name,
+                                                        dimension_type=Float64,
+                                                        grid_index=nothing,
+                                                        write_data=true,
+                                                        kwargs...)
 
     # effective_dim_names are the dimensions that will be used to write the field data (excludes reduced and dimensions where location is Nothing)
-    effective_dim_names = create_field_dimensions!(ds, fd, dimension_name_generator; time_dependent, with_halos, array_type, dimension_type, grid_index)
+    effective_dim_names = create_field_dimensions!(ds, fd, dimension_name_generator; time_dependent, with_halos, dimension_type, grid_index)
 
     # Add location to attributes
-    if :attrib ∈ keys(kwargs)
-        attrib = add_location_attribute!(kwargs[:attrib], fd)
-    else
-        attrib = add_location_attribute!(Dict(), fd)
-    end
+    attrib = add_location_attribute!(get(kwargs, :attrib, Dict()), fd)
 
     # CF: for OSSG fields, add `coordinates = "λ_** φ_** z_aac"` so xarray/ncview/Panoply
     # find the 2D auxiliary lat/lon. No-op for grids whose horizontal coordinates are 1D.
-    attrib = add_aux_coordinates_attribute!(attrib, fd, dimension_name_generator; grid_index)
+    attrib = add_aux_coordinates_attribute!(attrib, ds, fd, dimension_name_generator; with_halos, dimension_type, grid_index)
 
     # Add indices to attributes
     attrib = merge(attrib, Dict("indices" => convert_for_netcdf(indices(fd))))
@@ -49,7 +45,8 @@ Base.@nospecializeinfer function defVar(ds::AbstractDataset, field_name, @nospec
     if write_data
         # Squeeze the data to remove dimensions where location is Nothing and add a time dimension if the field is time-dependent
         constructed_fd = construct_output(fd, (:, :, :), with_halos)
-        squeezed_field_data = squeeze_reduced_dimensions(constructed_fd; array_type)
+        written_fd = written_output(constructed_fd, (:, :, :), with_halos)
+        squeezed_field_data = squeeze_reduced_dimensions(written_fd; array_type)
         squeezed_reshaped_field_data = time_dependent ? reshape(squeezed_field_data, size(squeezed_field_data)..., 1) : squeezed_field_data
 
         defVar(ds, field_name, squeezed_reshaped_field_data, effective_dim_names; kwargs...)
@@ -58,7 +55,21 @@ Base.@nospecializeinfer function defVar(ds::AbstractDataset, field_name, @nospec
     end
 end
 
-defVar(ds::AbstractDataset, field_name::Union{AbstractString, Symbol}, data::Array{Bool}, dim_names; kwargs...) = defVar(ds, field_name, Int8.(data), dim_names; kwargs...)
+# Constant fields are written as scalars, with their type stored as an attribute
+function CommonDataModel.defVar(ds::AbstractDataset, field_name, fd::ConstantFields;
+                                array_type = Array{eltype(fd)},
+                                attrib = Dict(),
+                                kwargs...)
+
+    attrib = merge(attrib, Dict("type" => string(nameof(typeof(fd))),
+                                "location" => "(Nothing, Nothing, Nothing)"))
+
+    return defVar(ds, field_name, eltype(array_type)(fd[1, 1, 1]), (); attrib)
+end
+
+CommonDataModel.defVar(ds::AbstractDataset, field_name::Union{AbstractString, Symbol},
+                       data::Array{Bool}, dim_names; kwargs...) =
+    defVar(ds, field_name, Int8.(data), dim_names; kwargs...)
 
 Base.@nospecializeinfer function add_location_attribute!(attrib, @nospecialize(fd::AbstractField))
     loc = location(fd) |> convert_for_netcdf
@@ -66,9 +77,9 @@ Base.@nospecializeinfer function add_location_attribute!(attrib, @nospecialize(f
     return merge(loc_attrib, attrib)
 end
 
-Base.@nospecializeinfer function add_aux_coordinates_attribute!(attrib, @nospecialize(fd::AbstractField), dim_name_generator; grid_index=nothing)
-    coordinates = field_auxiliary_coordinates(fd, dim_name_generator; grid_index)
-    isempty(coordinates) || (attrib["coordinates"] = join(coordinates, " "))
+Base.@nospecializeinfer function add_aux_coordinates_attribute!(attrib, ds, @nospecialize(fd::AbstractField), dim_name_generator; kw...)
+    coordinates = resolve_auxiliary_coordinates(ds, fd, grid(fd), dim_name_generator; kw...)
+    isempty(coordinates) || (attrib["coordinates"] = join(first.(coordinates), " "))
     return attrib
 end
 
@@ -76,25 +87,26 @@ end
 ##### NetCDFWriter constructor
 #####
 
-function NetCDFWriter(model::AbstractModel, outputs;
-                      filename,
-                      schedule,
-                      dir = ".",
-                      array_type = Array{Float32},
-                      indices = (:, :, :),
-                      global_attributes = Dict(),
-                      output_attributes = Dict(),
-                      dimensions = Dict(),
-                      with_halos = false,
-                      include_grid_metrics = true,
-                      overwrite_files = nothing,
-                      overwrite_snapshots = true,
-                      verbose = false,
-                      deflatelevel = 0,
-                      part = 1,
-                      file_splitting = NoFileSplitting(),
-                      dimension_name_generator = trilocation_dim_name,
-                      dimension_type = Float64)
+function OutputWriters.NetCDFWriter(model::AbstractModel, outputs;
+                                    filename,
+                                    schedule,
+                                    dir = ".",
+                                    array_type = Array{Float32},
+                                    indices = (:, :, :),
+                                    global_attributes = Dict(),
+                                    output_attributes = Dict(),
+                                    dimensions = Dict(),
+                                    with_halos = false,
+                                    include_grid_metrics = true,
+                                    overwrite_files = nothing,
+                                    overwrite_snapshots = true,
+                                    verbose = false,
+                                    deflatelevel = 0,
+                                    part = 1,
+                                    file_splitting = NoFileSplitting(),
+                                    dimension_name_generator = trilocation_dim_name,
+                                    dimension_type = Float64,
+                                    asynchronous = false)
 
     if with_halos && indices != (:, :, :)
         throw(ArgumentError("If with_halos=true then you cannot pass indices: $indices"))
@@ -102,6 +114,7 @@ function NetCDFWriter(model::AbstractModel, outputs;
 
     mkpath(dir)
     filename = auto_extension(filename, ".nc")
+    filename = with_architecture_suffix(architecture(model), filename, ".nc")
     filepath = abspath(joinpath(dir, filename))
 
     initialize!(file_splitting, model)
@@ -112,7 +125,7 @@ function NetCDFWriter(model::AbstractModel, outputs;
     outputs = OrderedDict(string(name) => construct_output(outputs[name], indices, with_halos) for name in output_names(outputs))
 
     # Extract grids from outputs, falling back to model grid for non-field outputs
-    output_grids = OrderedDict(name => (try grid(output) catch; grid(model) end) for (name, output) in outputs)
+    output_grids = OrderedDict(name => something((try grid(output) catch; nothing end), grid(model)) for (name, output) in outputs)
     unique_grids = Tuple(unique(objectid, collect(values(output_grids))))
     output_grid_map = Dict(name => findfirst(gr -> gr === output_grids[name], unique_grids) for name in keys(outputs))
 
@@ -149,7 +162,10 @@ function NetCDFWriter(model::AbstractModel, outputs;
                         file_splitting,
                         dimension_name_generator,
                         dimension_type,
-                        false)
+                        false,
+                        asynchronous,
+                        nothing,
+                        IdDict())
 end
 
 """
@@ -158,7 +174,7 @@ end
 Initialize a `NetCDFWriter` by creating its file and writing the dimensions, grid
 reconstruction data, and variable definitions to it.
 """
-function initialize!(writer::NetCDFWriter, model)
+function Oceananigans.initialize!(writer::NetCDFWriter, model)
     writer.initialized && return nothing
 
     filepath = writer.filepath
@@ -206,7 +222,7 @@ Base.@nospecializeinfer function initialize_nc_file(@nospecialize(model),
 
     # Add useful metadata
     useful_attributes = Dict("date" => "This file was generated on $(now()) local time ($(now(UTC)) UTC).",
-                             "Julia" => "This file was generated using " * versioninfo_with_gpu(),
+                             "Julia" => "This file was generated using " * versioninfo_with_gpu(child_architecture(architecture(model))),
                              "Oceananigans" => "This file was generated using " * oceananigans_versioninfo())
 
     if with_halos
@@ -272,7 +288,7 @@ Base.@nospecializeinfer function initialize_nc_file(@nospecialize(model),
                 grid_index = time_independent_grid_map[output_name]
                 output = construct_output(output, indices, with_halos)
                 attrib = haskey(output_attributes, output_name) ? output_attributes[output_name] : Dict()
-                materialized = materialize_output(output, model)
+                materialized = written_output(materialize_output(output, model), indices, with_halos)
 
                 define_output_variable!(model,
                                         dataset,
@@ -289,7 +305,7 @@ Base.@nospecializeinfer function initialize_nc_file(@nospecialize(model),
                                         with_halos,
                                         dimension_type)
 
-                save_output!(dataset, output, model, output_name, array_type)
+                save_output!(dataset, output, model, output_name, array_type, indices, with_halos)
             end
         end
 
@@ -297,7 +313,7 @@ Base.@nospecializeinfer function initialize_nc_file(@nospecialize(model),
             grid_index = dim_grid_suffix(output_grid_map[output_name])
             attrib = haskey(output_attributes, output_name) ? output_attributes[output_name] : Dict()
             attrib = merge(attrib, Dict("grid_index" => output_grid_map[output_name]))
-            materialized = materialize_output(output, model)
+            materialized = written_output(materialize_output(output, model), indices, with_halos)
 
             define_output_variable!(model,
                                     dataset,
@@ -372,17 +388,13 @@ end
 
 """ Defines empty field variable. """
 Base.@nospecializeinfer function define_output_variable!(@nospecialize(model), dataset, @nospecialize(output::AbstractField), output_name; array_type,
-                                 deflatelevel, attrib, dimension_name_generator,
-                                 time_dependent, with_halos, grid_index=nothing,
-                                 dimensions, filepath, dimension_type=Float64)
+                                                         deflatelevel, attrib, dimension_name_generator,
+                                                         time_dependent, with_halos, grid_index=nothing,
+                                                         dimensions, filepath, dimension_type=Float64)
 
-    # If the output is the free surface, we need to handle it differently since it will be writen as a 3D array with a singleton dimension for the z-coordinate
-    if output_name == "displacement" && hasfield(typeof(model), :free_surface)
-        if output == view(model.free_surface.displacement, output.indices...)
-            local default_dimension_name_generator = dimension_name_generator
-            dimension_name_generator = (var_name, grid, LX, LY, LZ, dim) -> dimension_name_generator_free_surface(default_dimension_name_generator, var_name, grid, LX, LY, LZ, dim)
-        end
-    end
+    # Windowed fields (e.g. the free-surface displacement) are handled generically: their
+    # windowed axes get a distinct dimension in `create_field_dimensions!` (see
+    # `resolve_windowed_dim_name`), so no special-casing is needed here.
     defVar(dataset, output_name, output; array_type, time_dependent, with_halos, dimension_name_generator, deflatelevel, attrib, dimension_type, grid_index, write_data=false)
     return nothing
 end
@@ -420,9 +432,11 @@ end
 Base.open(nc::NetCDFWriter) = NCDataset(nc.filepath, "a")
 
 # Saving outputs with no time dependence (e.g. grid metrics)
-Base.@nospecializeinfer function save_output!(ds, @nospecialize(output), @nospecialize(model), output_name, array_type)
+Base.@nospecializeinfer function save_output!(ds, @nospecialize(output), @nospecialize(model), output_name, array_type,
+                                              indices, with_halos)
     fetched = fetch_output(output, model)
-    data = convert_output(fetched, array_type)
+    sliced = slice_fetched_output(fetched, output, indices, with_halos)
+    data = convert_output(sliced, array_type)
     data = squeeze_reduced_dimensions(output, data)
     colons = Tuple(Colon() for _ in 1:ndims(data))
     ds[output_name][colons...] = data
@@ -445,6 +459,8 @@ function write_time_dependent_output!(ds, output::LagrangianParticles, data, tim
 
     return nothing
 end
+
+write_time_dependent_output!(ds, ::ConstantFields, data, time_index, output_name) = nothing
 
 # Convert to a base Julia type (a float or DateTime).
 float_or_date_time(t) = t
@@ -484,7 +500,8 @@ end
 Write output to netcdf file `output_writer.filepath` at specified intervals. Increments the `time` dimension
 every time an output is written to the file.
 """
-function write_output!(ow::NetCDFWriter, model::AbstractModel)
+function Oceananigans.write_output!(ow::NetCDFWriter, model::AbstractModel)
+    wait(ow)
     model.clock.iteration == 0 && !has_initial_output(ow.schedule) && return nothing
 
     # Ensure the writer is initialized before writing
@@ -494,7 +511,6 @@ function write_output!(ow::NetCDFWriter, model::AbstractModel)
     ow.file_splitting(model) && start_next_file(model, ow)
     update_file_splitting_schedule!(ow.file_splitting, ow.filepath)
 
-    ds = open(ow)
     verbose, filepath = ow.verbose, ow.filepath
 
     if verbose
@@ -509,30 +525,31 @@ function write_output!(ow::NetCDFWriter, model::AbstractModel)
     fetched = OrderedDict(output_name => fetch_and_convert_output(output, model, ow) for (output_name, output) in ow.outputs)
 
     t = float_or_date_time(output_time(model.clock, ow.schedule))
-    time_index = time_index_for_writing(ds, t, ow, filepath)
 
-    if isnothing(time_index)
+    write_to_disk!(ow) do
+        ds = open(ow)
+        time_index = time_index_for_writing(ds, t, ow, filepath)
+
+        if isnothing(time_index)
+            close(ds)
+            return nothing
+        end
+
+        ds["time"][time_index] = t
+
+        verbose && @info "Writing NetCDF outputs at time index $(time_index): $(keys(ow.outputs))..."
+
+        for (output_name, output) in ow.outputs
+            write_time_dependent_output!(ds, output, fetched[output_name], time_index, output_name)
+        end
+
+        sync(ds)
         close(ds)
-        return nothing
-    end
 
-    ds["time"][time_index] = t
-
-    verbose && @info "Writing NetCDF outputs at time index $(time_index): $(keys(ow.outputs))..."
-
-    for (output_name, output) in ow.outputs
-        write_time_dependent_output!(ds, output, fetched[output_name], time_index, output_name)
-    end
-
-    sync(ds)
-    close(ds)
-
-    if verbose
-        # Time and file size after computing and writing all outputs to disk.
-        t1, sz1 = time_ns(), filesize(filepath)
-        verbose && @info begin
-            @sprintf("Writing done: time=%s, size=%s, Δsize=%s",
-                    prettytime((t1-t0)/1e9), pretty_filesize(sz1), pretty_filesize(sz1-sz0))
+        if verbose
+            t1, sz1 = time_ns(), filesize(filepath)
+            @info @sprintf("Writing done: time=%s, size=%s, Δsize=%s",
+                           prettytime((t1-t0)/1e9), pretty_filesize(sz1), pretty_filesize(sz1-sz0))
         end
     end
 
