@@ -48,10 +48,19 @@ Extrapolate below an immersed bottom with the value of the bottom cell of the no
 """
 struct BottomExtrapolation end
 
+"""
+    WholeStencils()
+
+No extrapolation: every node of every stencil has data. For a kernel that is launched only over
+indices whose stencils lie in the data, which then carries no code for boundaries.
+"""
+struct WholeStencils end
+
 Base.summary(::MinmodExtrapolation)    = "MinmodExtrapolation()"
 Base.summary(::LinearExtrapolation)    = "LinearExtrapolation()"
 Base.summary(::ContinuedExtrapolation) = "ContinuedExtrapolation()"
 Base.summary(::BottomExtrapolation)    = "BottomExtrapolation()"
+Base.summary(::WholeStencils)          = "WholeStencils()"
 
 @inline limited_slope(::MinmodExtrapolation,    a, b) = ifelse(a * b > 0, ifelse(abs(a) < abs(b), a, b), zero(a))
 @inline limited_slope(::LinearExtrapolation,    a, b) = a
@@ -109,7 +118,7 @@ end
     ψₛ = ntuple(@inline(n -> getvalue(ψ, shifted_indices(i, j, k, dir, n - B - 1)..., grid, args...)), Val(2B))
 
     # Bypass the case in which the data is already available
-    if every_node_has_data(i, j, k, grid, scheme, dir, ℓ)
+    if scheme.boundary_extrapolation isa WholeStencils || every_node_has_data(i, j, k, grid, scheme, dir, ℓ)
         return ψₛ
     end
     active = ntuple(@inline(n -> has_data(i, j, k, grid, dir, ℓ, n - B - 1)), Val(2B))
