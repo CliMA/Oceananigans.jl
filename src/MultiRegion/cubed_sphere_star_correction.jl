@@ -166,7 +166,8 @@ combine(row, values) = reduce((x, y) -> x .+ y, (w .* values(f) for (f, w) in ro
 # to `inner` edges from the nearest of them; between `inner` and `outer` this change goes to zero. Exactness at every face at once is out of reach by a small
 # margin, so a small multiple of the identity, `ridge`, is added to the normal equations. The iterations of conjugate gradients would grow with the
 # square of `outer`, so these equations are solved by a sparse factorization. Where the
-# grid is symmetric, that is done for one face of each set of `images`; see `symmetries`. Uniform flows, which the seven-face fluxes already have right, get a larger weight.
+# grid is symmetric, that is done for one face of each set of `images`; see `symmetrize!`. Uniform flows, which the seven-face fluxes already
+# have right, get a larger weight.
 function symmetric_correction(g, flux_rows, vertices, inner, outer; ridge = 1e-3, uniform_weight = 30.0, tolerance = 1e-8, images = ())
     m = g.mesh
     distance = edges_to(m, vertices)
