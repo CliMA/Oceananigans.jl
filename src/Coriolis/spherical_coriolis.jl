@@ -1,6 +1,6 @@
-using Oceananigans.Grids: LatitudeLongitudeGrid, OrthogonalSphericalShellGrid, RotatedLLG, φnode, hack_sind, hack_cosd,
+using Oceananigans.Grids: LatitudeLongitudeGrid, RotatedLLG, φnode, hack_sind, hack_cosd,
                           geographic_sine_latitude
-using Oceananigans.Operators: Δz_qᶠᶜᶜ, Δz_qᶜᶠᶜ, Az_qᶜᶜᶠ, Δz⁻¹ᶜᶜᶠ, Az⁻¹ᶠᶜᶜ, Az⁻¹ᶜᶠᶜ, rotation_angle
+using Oceananigans.Operators: Δz_qᶠᶜᶜ, Δz_qᶜᶠᶜ, Az_qᶜᶜᶠ, Δz⁻¹ᶜᶜᶠ, Az⁻¹ᶠᶜᶜ, Az⁻¹ᶜᶠᶜ, RotatedSphericalGrid, rotation_angle
 
 """
     HydrostaticFormulation
@@ -104,23 +104,19 @@ function HydrostaticSphericalCoriolis(FT::DataType = Oceananigans.defaults.Float
 end
 
 @inline φᶠᶠᵃ(i, j, k, grid::LatitudeLongitudeGrid)        = φnode(j, grid, face)
-@inline φᶠᶠᵃ(i, j, k, grid::OrthogonalSphericalShellGrid) = φnode(i, j, grid, face, face)
-@inline φᶠᶠᵃ(i, j, k, grid::RotatedLLG)                   = φnode(i, j, grid, face, face)
+@inline φᶠᶠᵃ(i, j, k, grid::RotatedSphericalGrid)         = φnode(i, j, grid, face, face)
 @inline φᶠᶠᵃ(i, j, k, grid::ImmersedBoundaryGrid)         = φᶠᶠᵃ(i, j, k, grid.underlying_grid)
 
 @inline φᶠᶜᵃ(i, j, k, grid::LatitudeLongitudeGrid)        = φnode(j, grid, center)
-@inline φᶠᶜᵃ(i, j, k, grid::OrthogonalSphericalShellGrid) = φnode(i, j, grid, face, center)
-@inline φᶠᶜᵃ(i, j, k, grid::RotatedLLG)                   = φnode(i, j, grid, face, center)
+@inline φᶠᶜᵃ(i, j, k, grid::RotatedSphericalGrid)         = φnode(i, j, grid, face, center)
 @inline φᶠᶜᵃ(i, j, k, grid::ImmersedBoundaryGrid)         = φᶠᶜᵃ(i, j, k, grid.underlying_grid)
 
 @inline φᶜᶠᵃ(i, j, k, grid::LatitudeLongitudeGrid)        = φnode(j, grid, face)
-@inline φᶜᶠᵃ(i, j, k, grid::OrthogonalSphericalShellGrid) = φnode(i, j, grid, center, face)
-@inline φᶜᶠᵃ(i, j, k, grid::RotatedLLG)                   = φnode(i, j, grid, center, face)
+@inline φᶜᶠᵃ(i, j, k, grid::RotatedSphericalGrid)         = φnode(i, j, grid, center, face)
 @inline φᶜᶠᵃ(i, j, k, grid::ImmersedBoundaryGrid)         = φᶜᶠᵃ(i, j, k, grid.underlying_grid)
 
 @inline φᶜᶜᵃ(i, j, k, grid::LatitudeLongitudeGrid)        = φnode(j, grid, center)
-@inline φᶜᶜᵃ(i, j, k, grid::OrthogonalSphericalShellGrid) = φnode(i, j, grid, center, center)
-@inline φᶜᶜᵃ(i, j, k, grid::RotatedLLG)                   = φnode(i, j, grid, center, center)
+@inline φᶜᶜᵃ(i, j, k, grid::RotatedSphericalGrid)         = φnode(i, j, grid, center, center)
 @inline φᶜᶜᵃ(i, j, k, grid::ImmersedBoundaryGrid)         = φᶜᶜᵃ(i, j, k, grid.underlying_grid)
 
 # The sine and cosine of the geographic latitude
@@ -129,7 +125,7 @@ end
 @inline cosφᶠᶜᵃ(i, j, k, grid) = hack_cosd(φᶠᶜᵃ(i, j, k, grid))
 @inline cosφᶜᶠᵃ(i, j, k, grid) = hack_cosd(φᶜᶠᵃ(i, j, k, grid))
 
-# On a rotated grid the sine of the geographic latitude follows from precomputed functions of the grid's own coordinates
+# On a rotated latitude-longitude grid the sine of the geographic latitude has a closed form in the grid's own coordinates
 @inline rotated_cosφ(i, j, grid, ℓx, ℓy) = sqrt(max(zero(grid), 1 - geographic_sine_latitude(i, j, grid, ℓx, ℓy)^2))
 
 @inline sinφᶠᶠᵃ(i, j, k, grid::RotatedLLG) = geographic_sine_latitude(i, j, grid, face, face)
@@ -147,7 +143,6 @@ end
 @inline f̃ᶠᶜᵃ(i, j, k, grid, coriolis::SphericalCoriolis) = 2 * coriolis.rotation_rate * cosφᶠᶜᵃ(i, j, k, grid)
 @inline f̃ᶜᶠᵃ(i, j, k, grid, coriolis::SphericalCoriolis) = 2 * coriolis.rotation_rate * cosφᶜᶠᵃ(i, j, k, grid)
 
-const RotatedSphericalGrid = Union{OrthogonalSphericalShellGrid, RotatedLLG}
 const OrthogonalSphericalShellGridOfSomeKind =
     Union{RotatedSphericalGrid, ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:RotatedSphericalGrid}}
 

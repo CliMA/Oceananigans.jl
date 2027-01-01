@@ -213,6 +213,12 @@ Keyword arguments
 - `halo`: A 3-tuple of integers specifying the size of the halo region of cells surrounding
           the physical interior. The default is 3 halo cells in every direction.
 
+- `rotation`: `nothing` (default), or a `LatitudeLongitudeRotation((λ₀, φ₀))` that places the grid's
+              north pole at geographic longitude `λ₀` and latitude `φ₀`, with `0 ≤ φ₀ ≤ 90`.
+              `longitude` and `latitude` are then the grid's own coordinates, from which its metrics
+              follow. The nodes indexed by both `i` and `j`, which functions of position receive,
+              are geographic, and the Coriolis force uses the geographic latitude.
+
 Examples
 ========
 

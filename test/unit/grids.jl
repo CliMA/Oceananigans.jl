@@ -1367,6 +1367,13 @@ end
             @test isbits(grid.orientation)
             @test_throws ArgumentError LatitudeLongitudeGrid(arch, FT; rotation = LatitudeLongitudeRotation((0, 91)), kw...)
 
+            # interpolation finds indices from the grid's own coordinates, which are not geographic
+            unrotated_field = CenterField(LatitudeLongitudeGrid(arch, FT; kw...))
+            @test_throws ArgumentError interpolate!(unrotated_field, CenterField(grid))
+            @test_throws ArgumentError interpolate!(CenterField(grid), unrotated_field)
+            immersed_grid = ImmersedBoundaryGrid(grid, GridFittedBottom(-50))
+            @test_throws ArgumentError interpolate!(unrotated_field, CenterField(immersed_grid))
+
             cpu_grid = on_architecture(CPU(), grid)
             unrotated = LatitudeLongitudeGrid(CPU(), FT; kw...)
             shell = RotatedLatitudeLongitudeGrid(CPU(), FT; north_pole, kw...) # the rotation built as an OrthogonalSphericalShellGrid

@@ -12,7 +12,7 @@ using SeawaterPolynomials.SecondOrderSeawaterPolynomials: RoquetEquationOfState
 using Oceananigans: Clock
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: VectorInvariant, ImplicitFreeSurface
 using Oceananigans.OutputWriters: trilocation_dim_name, vertical_coordinate_name
-using Oceananigans.Grids: ξname, ηname, rname, ξnodes, ηnodes
+using Oceananigans.Grids: ξname, ηname, rname, ξnodes, ηnodes, LatitudeLongitudeRotation
 using Oceananigans.Fields: interpolate!, OneField, ZeroField, ConstantField
 
 # Messages logged by verbose NetCDF `writers`, which write in turn at each of `time_indices`
@@ -4243,6 +4243,16 @@ end
             for FT in (Float32, Float64)
                 test_output_buffer_reuse(NetCDFWriter, arch, FT)
             end
+        end
+    end
+
+    @testset "NetCDFWriter refuses rotated LatitudeLongitudeGrids" begin
+        rotation = LatitudeLongitudeRotation((70, 55))
+        grid = LatitudeLongitudeGrid(size=(8, 8, 2), longitude=(0, 360), latitude=(-60, 60), z=(-1, 0); rotation)
+        for grid in (grid, ImmersedBoundaryGrid(grid, GridFittedBottom(-0.5)))
+            model = HydrostaticFreeSurfaceModel(grid; tracers=:T)
+            @test_throws ArgumentError NetCDFWriter(model, model.tracers; filename=tempname() * ".nc",
+                                                    schedule=IterationInterval(1))
         end
     end
 

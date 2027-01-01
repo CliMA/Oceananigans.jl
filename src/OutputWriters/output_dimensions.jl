@@ -456,6 +456,12 @@ function gather_dimensions(outputs, grid::OrthogonalSphericalShellGrid, indices,
     return suffix_grid_keys(dims, grid_index)
 end
 
+# The one-dimensional coordinates of a rotated grid are not geographic, so they cannot label the output
+validate_dimensions_grid(grid) = nothing
+validate_dimensions_grid(grid::ImmersedBoundaryGrid) = validate_dimensions_grid(grid.underlying_grid)
+validate_dimensions_grid(::RotatedLLG) =
+    throw(ArgumentError("Output with dimensions is not supported yet on a rotated LatitudeLongitudeGrid."))
+
 gather_dimensions(outputs, grid::ImmersedBoundaryGrid, args...; kw...) =
     gather_dimensions(outputs, grid.underlying_grid, args...; kw...)
 

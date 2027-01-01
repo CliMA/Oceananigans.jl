@@ -51,6 +51,7 @@ using Oceananigans.OutputReaders:
 using Oceananigans.OutputWriters:
     OutputWriters,
     NetCDFWriter,
+    validate_dimensions_grid,
     write_grid_reconstruction_data!,
     convert_for_netcdf,
     materialize_from_netcdf,

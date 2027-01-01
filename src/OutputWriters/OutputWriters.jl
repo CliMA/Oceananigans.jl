@@ -36,7 +36,7 @@ using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrid,
                                                   Tripolar,
                                                   CubedSphereConformalMapping,
                                                   ConformalConic
-using Oceananigans.Grids: LatitudeLongitudeRotation
+using Oceananigans.Grids: LatitudeLongitudeRotation, RotatedLLG
 using Oceananigans.Solvers: iteration
 using Oceananigans.Utils: Utils, StaticStridesOffsetArray, TimeInterval, IterationInterval, WallTimeInterval, instantiate,
                           pretty_filesize, SIGNATURES, TYPEDSIGNATURES
