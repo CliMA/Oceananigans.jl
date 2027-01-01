@@ -91,7 +91,7 @@ transport_at(scheme, (ũ, ṽ), r, i, j, d) = sum(scheme.reconstruction_geometry
         @test_throws ArgumentError materialize_advection(frames(), RectilinearGrid(size = (4, 4, 4), extent = (1, 1, 1)))
         @test_throws ArgumentError materialize_advection(frames(), test_grid(16; H = 3))
         immersed = ImmersedBoundaryGrid(test_grid(16), GridFittedBottom((λ, φ) -> -0.5))
-        @test_throws ArgumentError materialize_advection(frames(), immersed)
+        @test materialize_advection(frames(), immersed).reconstruction_geometry isa VertexFrames
     end
 
     N, radius = 32, 6
@@ -765,7 +765,7 @@ transport_at(scheme, (ũ, ṽ), r, i, j, d) = sum(scheme.reconstruction_geometry
         @test_throws ArgumentError hydrostatic_model(free_surface = SplitExplicitFreeSurface(substeps = 5, extend_halos = false, timestepper = RungeKutta3Scheme()))
         moving = ConformalCubedSphereGrid(CPU(), Float64; panel_size = (16, 16, 3), z = MutableVerticalDiscretization((-1, 0)), radius = 1, horizontal_direction_halo = 5, volume_flux_operator = StarVolumeFlux())
         @test_throws ArgumentError hydrostatic_model(grid = moving, free_surface = ExplicitFreeSurface())
-        immersed = ImmersedBoundaryGrid(grid, GridFittedBottom((λ, φ) -> -0.5))
+        immersed = ImmersedBoundaryGrid(grid, PartialCellBottom((λ, φ) -> -0.5))
         @test_throws ArgumentError hydrostatic_model(grid = immersed, free_surface = ExplicitFreeSurface())
 
         model = HydrostaticFreeSurfaceModel(grid; momentum_advection = frames(radius = 4),

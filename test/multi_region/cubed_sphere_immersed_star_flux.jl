@@ -234,11 +234,12 @@ function reference_weights(solver, grid, su, sv)
             scaled_wv[:, i, j] .= wv[:, i, j] .* v[i, j, 1] ./ collect(neighbors)
         end
 
-        Oceananigans.MultiRegion.BarotropicSolvers.barotropic_weights!(gradient, divergence, g, (scaled_wu, scaled_wv), p)
-
+        parts = zeros(32, 4)
         for j in 1:N, i in 1:N
-            gradient[i, j, p, 1] *= u[i, j, 1]^2
-            gradient[i, j, p, 2] *= v[i, j, 1]^2
+            Oceananigans.MultiRegion.BarotropicSolvers.divergence_parts!(parts, g, scaled_wu, scaled_wv, nothing, i, j)
+            divergence[i, j, p, :] .= vec(sum(parts, dims = 2))[1:12]
+            gradient[i, j, p, 1] = Array(solver.gradient)[i, j, p, 1] * u[i, j, 1]^2
+            gradient[i, j, p, 2] = Array(solver.gradient)[i, j, p, 2] * v[i, j, 1]^2
         end
     end
 

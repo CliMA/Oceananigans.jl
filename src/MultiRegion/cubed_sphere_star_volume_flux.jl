@@ -332,7 +332,7 @@ function barotropic_operator(H::StarVolumeFlux, grid::ImmersedBoundaryGrid)
     panels = ntuple(6) do r
         # the vector halo filling changes the sign of some components, which depths do not have
         Du, Dv = map(field -> abs.(Array(parent(getregion(field, r).data))[:, :, 1]), depths)
-        N = size(Du, 1) - 2Hx - 1
+        N = size(first(H.weights[r]), 2) - 1
         depth(i, j, d) = d == 1 ? Du[i + Hx, j + Hy] : Dv[i + Hx, j + Hy]
         factor(Dᶠ, Dᵍ) = iszero(Dᵍ) ? zero(Dᵍ) : min(Dᶠ, Dᵍ) / Dᵍ
 
@@ -344,8 +344,7 @@ function barotropic_operator(H::StarVolumeFlux, grid::ImmersedBoundaryGrid)
             return on_architecture(architecture(grid), w)
         end
 
-        wu, wv = map(w -> Array(w), H.weights[r])
-        star = scale!(wu, 1, u_star_points), scale!(wv, 2, v_star_points)
+        star = scale!(Array(H.weights[r][1]), 1, u_star_points), scale!(Array(H.weights[r][2]), 2, v_star_points)
         correction = panel_correction(H.correction, r)
         isnothing(correction) && return star, nothing
 
