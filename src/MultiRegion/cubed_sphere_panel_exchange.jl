@@ -97,11 +97,28 @@ function panel_exchange(grid, locations; kw...)
     return PanelExchange(on_architecture(arch, points), on_architecture(arch, signs))
 end
 
+# Element l of array n of a tuple. Comparisons choose the array: on an H100 the exchange of six wide halos at C360 takes .06 ms with them, and
+# .83 ms with `arrays[n][l]`
+@inline panel_value(arrays::Tuple{Any}, n, l) = @inbounds first(arrays)[l]
+@inline panel_value(arrays::Tuple, n, l) = n == 1 ? (@inbounds first(arrays)[l]) : panel_value(Base.tail(arrays), n - 1, l)
+
+@inline function set_panel_value!(arrays::Tuple{Any}, n, l, value)
+    @inbounds first(arrays)[l] = value
+    return nothing
+end
+
+@inline function set_panel_value!(arrays::Tuple, n, l, value)
+    n == 1 || return set_panel_value!(Base.tail(arrays), n - 1, l, value)
+    @inbounds first(arrays)[l] = value
+    return nothing
+end
+
 @kernel function _exchange_panels!(arrays, points, signs, stride, levels_below)
     q, k = @index(Global, NTuple)
     @inbounds begin
         offset = stride * (k + levels_below - 1)
-        arrays[points[1, q]][points[2, q] + offset] = signs[q] * arrays[points[3, q]][points[4, q] + offset]
+        value = signs[q] * panel_value(arrays, points[3, q], points[4, q] + offset)
+        set_panel_value!(arrays, points[1, q], points[2, q] + offset, value)
     end
 end
 

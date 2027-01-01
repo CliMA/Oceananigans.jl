@@ -26,7 +26,7 @@ using Oceananigans.Utils: Utils, MultiRegionObject, getregion, launch!
 
 using ..BarotropicSolvers: center_location, vector_locations
 using ..StarStencils: corner_distance
-using ..PanelExchanges: array_position, exchange!, halo_sources, level_parameters, panel_arrays, panel_exchange, supports_exchange
+using ..PanelExchanges: array_position, exchange!, halo_sources, level_parameters, panel_arrays, panel_exchange, panel_value, set_panel_value!, supports_exchange
 using ..MultiRegion: ConformalCubedSphereGrid, MultiRegionGrids, volume_flux_operator
 using ..StarVolumeFluxes: FaceNumbers, LinearFlows, PatchGeometry, PatchMesh, Point, Row, StarVolumeFlux, apply_star!, arc, cartesian, cell_vertices, collect_row, correct_flux_rows!,
                           circulations, combine, counterclockwise, cross³, cube_vertex_corners, dot³, edges_to_cube_vertex, face_number, flux_row, interior_face, interior_vertex, norm³, number_of_faces, patch_flux_piece, rotation_value, rotations,
@@ -242,7 +242,7 @@ end
 # Values of the fields on the panels to buffer rows
 @kernel function _gather!(buffer, arrays, points, stride, levels_below)
     n, k = @index(Global, NTuple)
-    @inbounds buffer[n, k] = arrays[points[1, n]][points[2, n] + stride * (k + levels_below - 1)]
+    @inbounds buffer[n, k] = panel_value(arrays, points[1, n], points[2, n] + stride * (k + levels_below - 1))
 end
 
 @kernel function _compute_patch_vorticity!(ζ, circulation, f, velocity)
@@ -253,10 +253,10 @@ end
 @kernel function _compute_patch_vorticity_flux!(Q, targets, stride, levels_below, samples, correction, ζ)
     e, k = @index(Global, NTuple)
     n, l = @inbounds targets[1, e], targets[2, e] + stride * (k + levels_below - 1)
-    F = @inbounds Q[n][l]       # the transport, from `_compute_native_terms!`
+    F = panel_value(Q, n, l)    # the transport, from `_compute_native_terms!`
     z = ntuple(n -> apply_row(samples, 6 * (e - 1) + n, ζ, k), Val(6))
     ζᶠ = upwind_reconstruction(F >= 0, z...) + apply_row(correction, e, ζ, k)
-    @inbounds Q[n][l] = F * ζᶠ
+    set_panel_value!(Q, n, l, F * ζᶠ)
 end
 
 @kernel function _compute_patch_kinetic_energy!(K, targets, stride, levels_below, samples, velocity)
@@ -265,7 +265,7 @@ end
     t = ntuple(n -> apply_row(samples, 12 * (c - 1) + 6 + n, velocity, k), Val(6))
     Kˢ = upwind_reconstruction(s[3] + s[4] >= 0, map(abs2, s)...)
     Kᵗ = upwind_reconstruction(t[3] + t[4] >= 0, map(abs2, t)...)
-    @inbounds K[targets[1, c]][targets[2, c] + stride * (k + levels_below - 1)] = (Kˢ + Kᵗ) / 2
+    @inbounds set_panel_value!(K, targets[1, c], targets[2, c] + stride * (k + levels_below - 1), (Kˢ + Kᵗ) / 2)
 end
 
 @kernel function _apply_stencils!(result, stencils, q)
