@@ -137,9 +137,8 @@ end
 time_derivative_outputs(writer_type, model) = (; dcdt = TimeDerivative(model.tracers.c))
 time_derivative_outputs(::Type{NetCDFWriter}, model) = Dict("dcdt" => TimeDerivative(model.tracers.c))
 
-output_writer_kwargs(writer_type, path) = (; filename = path)
-output_writer_kwargs(::Type{ZarrWriter}, path) =
-    (; filename = first(splitext(basename(path))), dir = dirname(path))
+output_writer_kwargs(writer_type, dir, filename) = (; dir, filename)
+output_writer_kwargs(::Type{ZarrWriter}, dir, filename) = (; dir, filename = first(splitext(filename)))
 
 read_saved_output(::Type{JLD2Writer}, path) =
     jldopen(path) do file
@@ -155,9 +154,8 @@ end
 
 read_saved_output(::Type{ZarrWriter}, path) = Zarr.zopen(path)["dcdt"][:, :, :, :]
 
-function test_time_derivative_output(arch, writer_type, path)
-    ispath(path) && rm(path; recursive=true, force=true)
-
+function test_time_derivative_output(arch, writer_type, filename)
+    dir = mktempdir()
     model = relaxing_tracer_model(arch)
     Δt = 1e-3
 
@@ -167,7 +165,7 @@ function test_time_derivative_output(arch, writer_type, path)
                     schedule = IterationInterval(1),
                     with_halos = false,
                     overwrite_files = true,
-                    output_writer_kwargs(writer_type, path)...)
+                    output_writer_kwargs(writer_type, dir, filename)...)
     run!(simulation)
 
     written = first(values(simulation.output_writers[:derivative].outputs))
@@ -180,14 +178,14 @@ function test_time_derivative_output(arch, writer_type, path)
     # The derivative keeps its halos, which are only sliced off when writing
     @test size(parent(written)) == size(parent(model.tracers.c))
 
-    saved = read_saved_output(writer_type, path)
+    saved = read_saved_output(writer_type, joinpath(dir, filename))
     Nx, Ny, Nz = size(model.grid)
 
     @test size(saved) == (Nx, Ny, Nz, 3)
     @test all(saved[:, :, :, 1] .== 0)   # no history to difference against at the first output
     @test all(saved[:, :, :, end] .≈ Array(interior(written)))
 
-    rm(path; recursive=true, force=true)
+    rm(dir; recursive=true)
 
     return nothing
 end
@@ -197,6 +195,7 @@ end
 function test_time_derivative_composite_output(arch)
     model = relaxing_tracer_model(arch)
     Δt = 1e-3
+    dir = mktempdir()
     filename = "test_composite_dcdt.jld2"
 
     ∂ₜc = TimeDerivativeCallback(model.tracers.c)
@@ -204,7 +203,7 @@ function test_time_derivative_composite_output(arch)
     simulation.callbacks[:∂ₜc] = ∂ₜc
 
     outputs = (; twice = 2 * ∂ₜc.func, mean = Average(∂ₜc.func, dims=(1, 2, 3)))
-    simulation.output_writers[:composite] = JLD2Writer(model, outputs; filename,
+    simulation.output_writers[:composite] = JLD2Writer(model, outputs; dir, filename,
                                                        schedule = IterationInterval(1),
                                                        with_halos = false,
                                                        overwrite_files = true)
@@ -212,13 +211,13 @@ function test_time_derivative_composite_output(arch)
 
     derivative = Array(interior(∂ₜc.func))
 
-    jldopen(filename) do file
+    jldopen(joinpath(dir, filename)) do file
         @test all(file["timeseries/twice/0"] .== 0)
         @test all(file["timeseries/twice/2"] .≈ 2 .* derivative)
         @test file["timeseries/mean/2"][1, 1, 1] ≈ mean(derivative)
     end
 
-    rm(filename, force=true)
+    rm(dir; recursive=true)
 
     return nothing
 end
@@ -229,9 +228,10 @@ function test_time_derivative_output_schedule(arch)
     model = relaxing_tracer_model(arch)
     ∂ₜc = TimeDerivative(model.tracers.c)
     Δt = 1e-2
+    dir = mktempdir()
 
     simulation = Simulation(model; Δt, stop_iteration=20, verbose=false)
-    simulation.output_writers[:derivative] = JLD2Writer(model, (; dcdt=∂ₜc);
+    simulation.output_writers[:derivative] = JLD2Writer(model, (; dcdt=∂ₜc); dir,
                                                         filename = "test_dcdt_schedule.jld2",
                                                         schedule = IterationInterval(10),
                                                         with_halos = false,
@@ -251,7 +251,7 @@ function test_time_derivative_output_schedule(arch)
 
     @test actuations == [0, 9, 10, 19, 20]
 
-    rm("test_dcdt_schedule.jld2", force=true)
+    rm(dir; recursive=true)
 
     return nothing
 end
@@ -261,7 +261,8 @@ end
 #####
 
 function test_time_derivative_checkpointing(arch)
-    prefix = "time_derivative_checkpointing_$(typeof(arch))"
+    dir = mktempdir()
+    prefix = "time_derivative_checkpointing"
     Δt = 1e-3
 
     model = relaxing_tracer_model(arch)
@@ -270,9 +271,9 @@ function test_time_derivative_checkpointing(arch)
 
     simulation = Simulation(model; Δt, stop_iteration=2, verbose=false)
     simulation.callbacks[:callback_∂ₜc] = callback_∂ₜc
-    simulation.output_writers[:checkpointer] = Checkpointer(model, schedule=IterationInterval(2),
-                                                            prefix = prefix)
-    simulation.output_writers[:derivative] = JLD2Writer(model, (; ∂ₜc),
+    simulation.output_writers[:checkpointer] = Checkpointer(model; dir, prefix,
+                                                            schedule = IterationInterval(2))
+    simulation.output_writers[:derivative] = JLD2Writer(model, (; ∂ₜc); dir,
                                                         filename = "$(prefix).jld2",
                                                         schedule = IterationInterval(1),
                                                         overwrite_files = true)
@@ -289,15 +290,14 @@ function test_time_derivative_checkpointing(arch)
 
     restored_simulation = Simulation(restored_model; Δt, stop_iteration=4, verbose=false)
     restored_simulation.callbacks[:callback_∂ₜc] = restored_callback_∂ₜc
-    restored_simulation.output_writers[:checkpointer] = Checkpointer(restored_model,
-                                                                     schedule = IterationInterval(2),
-                                                                     prefix = prefix)
-    restored_simulation.output_writers[:derivative] = JLD2Writer(restored_model, (; ∂ₜc=restored_∂ₜc),
+    restored_simulation.output_writers[:checkpointer] = Checkpointer(restored_model; dir, prefix,
+                                                                     schedule = IterationInterval(2))
+    restored_simulation.output_writers[:derivative] = JLD2Writer(restored_model, (; ∂ₜc=restored_∂ₜc); dir,
                                                                  filename = "$(prefix)_restored.jld2",
                                                                  schedule = IterationInterval(1),
                                                                  overwrite_files = true)
 
-    pickup_log = (:info, Regex("^Picking up simulation from checkpoint file \\Q$(abspath("$(prefix)_iteration2.jld2"))\\E; last modified \\(UTC\\): "))
+    pickup_log = (:info, Regex("^Picking up simulation from checkpoint file \\Q$(joinpath(dir, "$(prefix)_iteration2.jld2"))\\E; last modified \\(UTC\\): "))
     @test_logs pickup_log set!(restored_simulation; iteration=2)
 
     # Restored through the writer's outputs
@@ -308,9 +308,7 @@ function test_time_derivative_checkpointing(arch)
     # ... and through the callback in `simulation.callbacks`
     @test all(Array(interior(restored_callback_∂ₜc.func)) .≈ callback_result)
 
-    rm("$(prefix).jld2", force=true)
-    rm("$(prefix)_restored.jld2", force=true)
-    rm("$(prefix)_iteration2.jld2", force=true)
+    rm(dir; recursive=true)
 
     return nothing
 end
@@ -328,10 +326,10 @@ end
         end
 
         @testset "TimeDerivative output [$(summary(arch))]" begin
-            for (writer_type, path) in ((JLD2Writer,   "test_dcdt.jld2"),
-                                        (NetCDFWriter, "test_dcdt.nc"),
-                                        (ZarrWriter,   abspath("test_dcdt.zarr")))
-                test_time_derivative_output(arch, writer_type, path)
+            for (writer_type, filename) in ((JLD2Writer,   "test_dcdt.jld2"),
+                                            (NetCDFWriter, "test_dcdt.nc"),
+                                            (ZarrWriter,   "test_dcdt.zarr"))
+                test_time_derivative_output(arch, writer_type, filename)
             end
 
             test_time_derivative_composite_output(arch)

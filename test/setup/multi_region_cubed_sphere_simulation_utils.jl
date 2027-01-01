@@ -1,7 +1,7 @@
 using Random
 using SeawaterPolynomials.TEOS10: TEOS10EquationOfState
 
-function run_cubed_sphere_simulation_test(grid, grid_suffix, FT, arch, cm_suffix)
+function run_cubed_sphere_simulation_test(grid, FT)
     momentum_advection = WENOVectorInvariant(FT; order=5)
     tracer_advection   = WENO(FT; order=5)
     free_surface       = SplitExplicitFreeSurface(grid; substeps=12)
@@ -32,25 +32,19 @@ function run_cubed_sphere_simulation_test(grid, grid_suffix, FT, arch, cm_suffix
     save_fields_interval = 2minute
     checkpointer_interval = 4minutes
 
-    filename_checkpointer =
-        "cubed_sphere_checkpointer_$(FT)_$(typeof(arch))_" * cm_suffix * "_" * grid_suffix
-    filename_output_writer = "cubed_sphere_output_$(FT)_$(typeof(arch))_" * cm_suffix * "_" * grid_suffix
+    dir = mktempdir()
+    filename_checkpointer = "cubed_sphere_checkpointer"
+    filename_output_writer = "cubed_sphere_output"
+    output_path = joinpath(dir, filename_output_writer * ".jld2")
 
-    # If previous run produced these files, remove them now to ensure a clean test.
-    for f in readdir(".")
-        if f == filename_output_writer * ".jld2" || occursin(r"^" * filename_checkpointer * r"_.*\.jld2$", f)
-            rm(f; force=true)
-        end
-    end
-
-    simulation.output_writers[:checkpointer] = Checkpointer(model,
+    simulation.output_writers[:checkpointer] = Checkpointer(model; dir,
                                                             schedule = TimeInterval(checkpointer_interval),
                                                             prefix = filename_checkpointer,
                                                             overwrite_files = true)
 
     b = buoyancy_field(model)
     outputs = merge(fields(model), (; b))
-    simulation.output_writers[:fields] = JLD2Writer(model, outputs;
+    simulation.output_writers[:fields] = JLD2Writer(model, outputs; dir,
                                                     schedule = TimeInterval(save_fields_interval),
                                                     filename = filename_output_writer,
                                                     verbose = false,
@@ -99,11 +93,11 @@ function run_cubed_sphere_simulation_test(grid, grid_suffix, FT, arch, cm_suffix
     @test iteration(simulation) == 10
     @test time(simulation) == 10minutes
 
-    u_timeseries = FieldTimeSeries(filename_output_writer * ".jld2", "u"; architecture = CPU())
-    v_timeseries = FieldTimeSeries(filename_output_writer * ".jld2", "v"; architecture = CPU())
-    T_timeseries = FieldTimeSeries(filename_output_writer * ".jld2", "T"; architecture = CPU())
-    S_timeseries = FieldTimeSeries(filename_output_writer * ".jld2", "S"; architecture = CPU())
-    b_timeseries = FieldTimeSeries(filename_output_writer * ".jld2", "b"; architecture = CPU())
+    u_timeseries = FieldTimeSeries(output_path, "u"; architecture = CPU())
+    v_timeseries = FieldTimeSeries(output_path, "v"; architecture = CPU())
+    T_timeseries = FieldTimeSeries(output_path, "T"; architecture = CPU())
+    S_timeseries = FieldTimeSeries(output_path, "S"; architecture = CPU())
+    b_timeseries = FieldTimeSeries(output_path, "b"; architecture = CPU())
     u_end = u_timeseries[end]
     v_end = v_timeseries[end]
     T_end = T_timeseries[end]
@@ -112,31 +106,31 @@ function run_cubed_sphere_simulation_test(grid, grid_suffix, FT, arch, cm_suffix
 
     simulation = Simulation(model; Δt=1minute, stop_time=10minutes, verbose=false)
 
-    simulation.output_writers[:checkpointer] = Checkpointer(model,
+    simulation.output_writers[:checkpointer] = Checkpointer(model; dir,
                                                             schedule = TimeInterval(checkpointer_interval),
                                                             prefix = filename_checkpointer,
                                                             overwrite_files = true)
 
     b = buoyancy_field(model)
     outputs = merge(fields(model), (; b))
-    simulation.output_writers[:fields] = JLD2Writer(model, outputs;
+    simulation.output_writers[:fields] = JLD2Writer(model, outputs; dir,
                                                     schedule = TimeInterval(save_fields_interval),
                                                     filename = filename_output_writer,
                                                     verbose = false,
                                                     overwrite_files = true)
 
-    checkpoint_path = abspath(filename_checkpointer * "_iteration4.jld2")
+    checkpoint_path = joinpath(dir, filename_checkpointer * "_iteration4.jld2")
     pickup_log = (:info, Regex("^Picking up simulation from checkpoint file \\Q$(checkpoint_path)\\E; last modified \\(UTC\\): "))
     @test_logs pickup_log run!(simulation, pickup = 4)
 
     @test iteration(simulation) == 10
     @test time(simulation) == 10minutes
 
-    u_timeseries = FieldTimeSeries(filename_output_writer * ".jld2", "u"; architecture = CPU())
-    v_timeseries = FieldTimeSeries(filename_output_writer * ".jld2", "v"; architecture = CPU())
-    T_timeseries = FieldTimeSeries(filename_output_writer * ".jld2", "T"; architecture = CPU())
-    S_timeseries = FieldTimeSeries(filename_output_writer * ".jld2", "S"; architecture = CPU())
-    b_timeseries = FieldTimeSeries(filename_output_writer * ".jld2", "b"; architecture = CPU())
+    u_timeseries = FieldTimeSeries(output_path, "u"; architecture = CPU())
+    v_timeseries = FieldTimeSeries(output_path, "v"; architecture = CPU())
+    T_timeseries = FieldTimeSeries(output_path, "T"; architecture = CPU())
+    S_timeseries = FieldTimeSeries(output_path, "S"; architecture = CPU())
+    b_timeseries = FieldTimeSeries(output_path, "b"; architecture = CPU())
     u_end_checkpointed_run = u_timeseries[end]
     v_end_checkpointed_run = v_timeseries[end]
     T_end_checkpointed_run = T_timeseries[end]
@@ -153,6 +147,8 @@ function run_cubed_sphere_simulation_test(grid, grid_suffix, FT, arch, cm_suffix
     @test all(regional_comparison.regional_objects)
     @apply_regionally regional_comparison = interior(b_end) ≈ interior(b_end_checkpointed_run)
     @test all(regional_comparison.regional_objects)
+
+    rm(dir; recursive=true)
 
     return nothing
 end
