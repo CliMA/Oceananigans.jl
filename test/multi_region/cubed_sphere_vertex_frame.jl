@@ -618,6 +618,34 @@ transport_at(scheme, (ũ, ṽ), r, i, j, d) = sum(scheme.reconstruction_geometry
         end
         @test_throws "relative residual" StarVolumeFluxes.symmetric_correction(geometry, large_rows, [vertex], 2, 10; tolerance = 0)
 
+        # Where the grid is symmetric around the vertex, one face of each set of images is solved for, and the weights are those of the full
+        # region. That is also so if the symmetry holds only for the rotations, or not at all
+        position, corners = first(StarVolumeFluxes.cube_vertex_corners(test_grid(96)))
+        vertex = argmin(sum(abs2, r .- position) for r in large.vertices)
+        numbers = StarVolumeFluxes.FaceNumbers(96, 48, corners)
+        number = [StarVolumeFluxes.face_number(numbers, owner) for owner in large.face_owners]
+        images = StarVolumeFluxes.face_images(numbers, number)
+        vertex_distance = StarVolumeFluxes.edges_to(large, [vertex])
+        pieces = Dict(q => StarVolumeFluxes.patch_flux_piece(geometry, q, true) for q in eachindex(large.vertices) if vertex_distance[q] <= 48 && StarVolumeFluxes.interior_vertex(large, q))
+        symmetric_rows = Dict(f => StarVolumeFluxes.flux_row(geometry, pieces, f) for f in eachindex(large.face_points) if all(q -> haskey(pieces, q), large.face_ends[f]))
+        # A face off the mirror lines, and the flux rows with a change at it and at its images
+        face = first(f for f in eachindex(number) if haskey(symmetric_rows, f) && length(unique(image.faces[f] for image in images)) == 6 && minimum(vertex_distance[q] for q in large.face_ends[f]) == 1)
+        function changed_rows(faces)
+            rows = copy(symmetric_rows)
+            for f in faces
+                rows[f] = StarVolumeFluxes.Row([h => w * (1 + 1e-4) for (h, w) in rows[f]])
+            end
+            return rows
+        end
+        rotated = [image.faces[face] for image in images if !image.mirror]
+        for (rows, symmetries) in ((symmetric_rows, 6), (changed_rows(rotated), 3), (changed_rows([face]), 0))
+            solve(images) = StarVolumeFluxes.symmetric_correction(geometry, rows, [vertex], 4, 16; images)
+            full = solve(())
+            reduced = @test_logs (:debug, Regex("with $symmetries symmetries")) min_level = Base.CoreLogging.Debug match_mode = :any solve(images)
+            @test [(a, b) for (a, b, _) in reduced] == [(a, b) for (a, b, _) in full]
+            @test maximum(abs(x - y) for ((_, _, x), (_, _, y)) in zip(reduced, full)) < 1e-11
+        end
+
         # A flow without divergence, zonal with shear
         function false_divergence(grid)
             local U = velocity_fields(grid)

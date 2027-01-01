@@ -60,10 +60,26 @@ function face_number(numbers, (p, i, j, d))
     line + cell <= reach || return 0, 0
     sign = (d == 1 ? iᶜ : jᶜ) == 1 ? 1 : -1
     along_x = (d == 1) == ((iᶜ == 1) == (jᶜ == 1))
+    n, turned = join_number(numbers, along_x, line, cell, k)
+    return n, sign * turned
+end
+
+# The number of a face across the x axis of panel k or across its y axis, and -1 if its direction is opposite in that number
+function join_number((; reach), along_x, line, cell, k)
+    sign = 1
     if along_x && line == 0    # on the y axis, which is the x axis of the next panel
-        k, along_x, sign = mod1(k + 1, 3), false, -sign
+        k, along_x, sign = mod1(k + 1, 3), false, -1
     end
     return 1 + (along_x ? 0 : 1) + 2 * (line + (reach + 1) * (cell + (reach + 1) * (k - 1))), sign
+end
+
+# The numbers and signs of the image of face n: after a mirror that exchanges the axes of the first panel, and after `turns` thirds of a turn
+function image_number(numbers, n, turns, mirror)
+    n, along_y = divrem(n - 1, 2)
+    n, line = divrem(n, numbers.reach + 1)
+    k, cell = divrem(n, numbers.reach + 1)
+    k = mirror ? mod(-k, 3) : k
+    return join_number(numbers, (along_y == 0) != mirror, line, cell, mod1(k + turns + 1, 3))
 end
 
 # The three cells at each of the eight cube vertices
@@ -149,8 +165,9 @@ combine(row, values) = reduce((x, y) -> x .+ y, (w .* values(f) for (f, w) in ro
 # The weights x are the smallest that bring the fluxes of the six linear flows from those of `flux_rows` to their exact values, at all faces up
 # to `inner` edges from the nearest of them; between `inner` and `outer` this change goes to zero. Exactness at every face at once is out of reach by a small
 # margin, so a small multiple of the identity, `ridge`, is added to the normal equations. The iterations of conjugate gradients would grow with the
-# square of `outer`, so these equations are solved by a sparse factorization. Uniform flows, which the seven-face fluxes already have right, get a larger weight.
-function symmetric_correction(g, flux_rows, vertices, inner, outer; ridge = 1e-3, uniform_weight = 30.0, tolerance = 1e-8)
+# square of `outer`, so these equations are solved by a sparse factorization. Where the
+# grid is symmetric, that is done for one face of each set of `images`; see `symmetries`. Uniform flows, which the seven-face fluxes already have right, get a larger weight.
+function symmetric_correction(g, flux_rows, vertices, inner, outer; ridge = 1e-3, uniform_weight = 30.0, tolerance = 1e-8, images = ())
     m = g.mesh
     distance = edges_to(m, vertices)
     ring(e) = minimum(distance[p] for p in m.face_ends[e])
@@ -221,32 +238,46 @@ function symmetric_correction(g, flux_rows, vertices, inner, outer; ridge = 1e-3
         return r
     end
 
+    # The unknowns of row n are `factors[:, n]` times those of row `original[n]`
+    partner_face(l) = ((a, b) = pairs[entry_pair[l]]; a == rows[entry_row[l]] ? b : a)
+    group = symmetrize!(partner_circulations, target, images, rows, row_number, starts, partner_face)
+    original, factors, free, members = orbits(group, g.middle[rows], rows, row_number)
+    originals = [n for n in eachindex(rows) if original[n] == n]
+    neighbors = [[original[entry_row[q]] for l in starts[n]:starts[n+1]-1 for q in partner((l, entry_pair[l])) if q > 0] for n in eachindex(rows)]
+    order = nested_dissection(g.middle[rows], neighbors, originals)
+    position = zeros(Int, length(rows))
+    position[order] .= eachindex(order)
+
     # The lower triangle of the normal equations, with the rows in an order that keeps their factor sparse
-    neighbors = [[entry_row[q] for l in starts[n]:starts[n+1]-1 for q in partner((l, entry_pair[l])) if q > 0] for n in eachindex(rows)]
-    order = nested_dissection(g.middle[rows], neighbors)
-    position = invperm(order)
-    columns = map(eachindex(rows)) do n
-        diagonal = zeros(6, 6) + ridge * I
-        below = Tuple{Int, Matrix{Float64}}[]
+    columns = map(order) do n
+        blocks = Dict(position[n] => zeros(6, 6) + ridge * I)
         for l in starts[n]:starts[n+1]-1
             c, q = view(partner_circulations, :, l), partner((l, entry_pair[l]))
-            diagonal .+= c .* c'
-            q > 0 && position[entry_row[q]] > position[n] && push!(below, (position[entry_row[q]], partner_circulations[:, q] .* c'))
+            blocks[position[n]] .+= c .* c'
+            q > 0 || continue
+            m = entry_row[q]
+            below = position[original[m]]
+            below >= position[n] && (get!(() -> zeros(6, 6), blocks, below) .+= factors[:, m] .* partner_circulations[:, q] .* c')
         end
-        sort!(push!(below, (position[n], diagonal)); by = first)
+        for (below, block) in blocks
+            block .*= members[n] .* free[:, order[below]] .* free[:, n]'
+        end
+        blocks[position[n]] .+= Diagonal(1 .- free[:, n])
+        sort!(collect(blocks); by = first)
     end
     pointers, indices, values = Int[1], Int[], Float64[]
-    for n in order, d in 1:6
-        for (m, block) in columns[n], c in 1:6
-            m == position[n] && c < d && continue
+    for (n, column) in enumerate(columns), d in 1:6
+        for (m, block) in column, c in 1:6
+            m == n && c < d && continue
             push!(indices, 6 * (m - 1) + c)
             push!(values, block[c, d])
         end
         push!(pointers, length(indices) + 1)
     end
-    unknowns = 6 * length(rows)
+    unknowns = 6 * length(order)
+    @debug "The star correction has $unknowns unknowns, with $(length(group)) symmetries of the grid"
     factor = cholesky(Symmetric(SparseMatrixCSC(unknowns, unknowns, pointers, indices, values), :L); perm = 1:unknowns)
-    solve(r) = reshape(factor \ vec(r[:, order]), 6, :)[:, position]
+    solve(r) = factors .* reshape(factor \ vec(members[order]' .* free[:, order] .* r[:, order]), 6, :)[:, position[original]]
 
     y = solve(target)
     y .+= solve(residual(y))    # the equations are ill-conditioned, by the inverse of `ridge`
@@ -258,7 +289,7 @@ end
 
 # An order of elimination in which the factor of a symmetric matrix stays sparse: first the points on one side of a line through the middle, then
 # those on the other side, and last the ones that separate the two. `neighbors[n]` are the points coupled to n
-function nested_dissection(points, neighbors)
+function nested_dissection(points, neighbors, set = collect(eachindex(points)))
     order = Int[]
     side = zeros(Int, length(points))    # the part that a point is in, with a new number for every part
     parts = 0
@@ -283,8 +314,108 @@ function nested_dissection(points, neighbors)
         return nothing
     end
 
-    dissect!(collect(eachindex(points)))
+    dissect!(set)
     return order
+end
+
+# An image of all faces under a symmetry of the grid around the vertex: face f goes to `faces[f]`, 0 if that is not in the mesh, and `signs[f]` is -1
+# if their directions do not correspond
+struct FaceImage
+    faces :: Vector{Int}
+    signs :: Vector{Int}
+    mirror :: Bool
+end
+
+function face_images(numbers, number)
+    face = zeros(Int, number_of_faces(numbers))
+    for (f, (n, _)) in enumerate(number)
+        n > 0 && (face[n] = f)
+    end
+    return [begin
+        images = map(number) do (n, σ)
+            n == 0 && return 0, 0
+            nᵢ, turned = image_number(numbers, n, turns, mirror)
+            f = face[nᵢ]
+            return f, f == 0 ? 0 : σ * turned * number[f][2]
+        end
+        FaceImage(first.(images), last.(images), mirror)
+    end for mirror in (false, true) for turns in 0:2]
+end
+
+# The signs between the six flows of `LinearFlows` at the image of a face and the images of the flows at the face
+flow_signs(sign, mirror) = mirror ? (-sign, sign, -1, 1, 1, -1) : (sign, sign, 1, 1, 1, 1)
+
+# Returns those of the `images` that leave the normal equations unchanged to roundoff: all six, or the three rotations, or none. The equations become
+# the mean of their images, without which the roundoff would be amplified by the inverse of `ridge`. The roundoff grows with the size of the
+# panels, and is below 2e-10 of the largest entry with 360 cells
+function symmetrize!(partner_circulations, target, images, rows, row_number, starts, partner_face; tolerance = 1e-8)
+    limits = tolerance * maximum(abs, partner_circulations), tolerance * maximum(abs, target)
+
+    # The image of row n, and those of its entries; `nothing` if the image is not a symmetry
+    function row_image(image, n)
+        f = image.faces[rows[n]]
+        nᵢ = f == 0 ? 0 : row_number[f]
+        nᵢ == 0 && return nothing
+        entries, entriesᵢ = starts[n]:starts[n+1]-1, starts[nᵢ]:starts[nᵢ+1]-1
+        length(entries) == length(entriesᵢ) || return nothing
+        sign = image.signs[rows[n]]
+        signs = flow_signs(sign, image.mirror)
+        all(c -> abs(sign * signs[c] * target[c, nᵢ] - target[c, n]) <= limits[2], 1:6) || return nothing
+        positions = map(entries) do l
+            g = partner_face(l)
+            q = findfirst(lᵢ -> partner_face(lᵢ) == image.faces[g], entriesᵢ)
+            isnothing(q) && return 0, 0
+            lᵢ, signᵍ = entriesᵢ[q], image.signs[g]
+            same = all(c -> abs(signᵍ * signs[c] * partner_circulations[c, lᵢ] - partner_circulations[c, l]) <= limits[1], 1:6)
+            return same ? (lᵢ, signᵍ) : (0, 0)
+        end
+        return any(p -> first(p) == 0, positions) ? nothing : (; n = nᵢ, sign, signs, positions)
+    end
+
+    row_images = [[row_image(image, n) for n in eachindex(rows)] for image in images]
+    holding = [k for k in eachindex(images) if !any(isnothing, row_images[k])]
+    length(holding) == 6 || (holding = filter(k -> !images[k].mirror, holding))
+    length(holding) in (3, 6) || return FaceImage[]
+
+    circulations, targets = zero(partner_circulations), zero(target)
+    for k in holding, n in eachindex(rows)
+        (; sign, signs, positions) = row_images[k][n]
+        targets[:, n] .+= sign .* signs .* target[:, row_images[k][n].n] ./ length(holding)
+        for (l, (lᵢ, signᵍ)) in zip(starts[n]:starts[n+1]-1, positions)
+            circulations[:, l] .+= signᵍ .* signs .* partner_circulations[:, lᵢ] ./ length(holding)
+        end
+    end
+    partner_circulations .= circulations
+    target .= targets
+    return images[holding]
+end
+
+# One row for each set of rows that are images of each other, the one nearest to some point, so that these rows are in one piece; the
+# factors from its unknowns to those of its images; 0 for its unknowns that change sign under an image that leaves the face where it is, and
+# must be zero; and the number of rows in the set
+function orbits(group, points, rows, row_number)
+    original, members = zeros(Int, length(rows)), zeros(Int, length(rows))
+    factors, free = ones(6, length(rows)), ones(6, length(rows))
+    isempty(group) && return collect(eachindex(rows)), factors, free, ones(Int, length(rows))
+
+    image_row(image, n) = row_number[image.faces[rows[n]]]
+    center = points[argmax([length(unique(image_row(image, n) for image in group)) for n in eachindex(rows)])]
+    for n in sort(eachindex(rows); by = n -> -dot³(points[n], center))
+        original[n] == 0 || continue
+        for image in group
+            m, sign = image_row(image, n), image.signs[rows[n]]
+            signs = sign .* flow_signs(sign, image.mirror)
+            if m == n
+                free[:, n] .*= signs .== 1
+            end
+            if original[m] == 0
+                original[m] = n
+                factors[:, m] .= m == n ? 1 : signs
+                members[n] += 1
+            end
+        end
+    end
+    return original, factors, free, members
 end
 
 function CorrectionTable(grid, inner, outer)
@@ -308,9 +439,8 @@ function CorrectionTable(grid, inner, outer)
     interior = [interior_vertex(m, v) for v in eachindex(m.vertices)]
     pieces = Dict(v => patch_flux_piece(g, v, true) for v in eachindex(m.vertices) if interior[v])
     flux_rows = Dict(f => flux_row(g, pieces, f) for f in eachindex(m.face_points) if all(v -> interior[v], m.face_ends[f]))
-    triples = symmetric_correction(g, flux_rows, [q], inner * N, outer * N)
-
     number = [face_number(first(numbers), owner) for owner in m.face_owners]
+    triples = symmetric_correction(g, flux_rows, [q], inner * N, outer * N; images = face_images(first(numbers), number))
     all(((a, b, _),) -> number[a][1] > 0 && number[b][1] > 0, triples) || error("a face near the cube vertex has no number")
     starts = zeros(Int, number_of_faces(first(numbers)) + 1)
     starts[1] = 1
