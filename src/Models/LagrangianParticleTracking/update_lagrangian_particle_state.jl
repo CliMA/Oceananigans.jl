@@ -18,8 +18,6 @@ TimeSteppers.update_lagrangian_particle_state!(particles, model) = nothing
 function TimeSteppers.update_lagrangian_particle_state!(particles::LagrangianParticles, model)
     grid = model.grid
     arch = architecture(grid)
-    workgroup = min(length(particles), 256)
-    worksize = length(particles)
 
     # Update particle "properties"
     for (name, field) in pairs(particles.tracked_fields)
@@ -27,10 +25,8 @@ function TimeSteppers.update_lagrangian_particle_state!(particles::LagrangianPar
         particle_property = getproperty(particles.properties, name)
         ℓx, ℓy, ℓz = map(instantiate, location(field))
 
-        update_field_property_kernel! = update_property!(device(arch), workgroup, worksize)
-
-        update_field_property_kernel!(particle_property, particles.properties, model.grid,
-                                      datatuple(field), ℓx, ℓy, ℓz)
+        launch_over_particles!(arch, length(particles), update_property!,
+                               particle_property, particles.properties, grid, datatuple(field), ℓx, ℓy, ℓz)
     end
 
     return nothing

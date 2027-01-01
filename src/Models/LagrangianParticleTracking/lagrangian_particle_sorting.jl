@@ -1,5 +1,3 @@
-using Oceananigans.Utils: KernelParameters
-
 #####
 ##### Sorting algorithms
 #####
@@ -161,8 +159,8 @@ function compute_permutation!(sorting::CellSorting{<:CountingSort}, grid, Np)
     arch = architecture(grid)
     cursors = sorting.cell_counts
     copyto!(cursors, sorting.cell_offsets)
-    launch!(arch, grid, KernelParameters(1:Np), _scatter_particles!,
-            sorting.permutation, cursors, sorting.cell_indices)
+    launch_over_particles!(arch, Np, _scatter_particles!,
+                           sorting.permutation, cursors, sorting.cell_indices)
     return nothing
 end
 
@@ -181,9 +179,9 @@ end
 function compute_permutation!(sorting::CellSorting{<:ComparisonSort}, grid, Np)
     arch = architecture(grid)
     keys = sorting.permutation
-    launch!(arch, grid, KernelParameters(1:Np), _compute_sort_keys!, keys, sorting.cell_indices, Np)
+    launch_over_particles!(arch, Np, _compute_sort_keys!, keys, sorting.cell_indices, Np)
     sort!(keys)
-    launch!(arch, grid, KernelParameters(1:Np), _decode_sort_keys!, keys, Np)
+    launch_over_particles!(arch, Np, _decode_sort_keys!, keys, Np)
     return nothing
 end
 
@@ -238,7 +236,7 @@ end
 function permute_properties!(properties, sorting, grid, Np)
     arch = architecture(grid)
     for (property, buffer) in zip(components(properties), sorting.buffers)
-        launch!(arch, grid, KernelParameters(1:Np), _gather!, buffer, property, sorting.permutation)
+        launch_over_particles!(arch, Np, _gather!, buffer, property, sorting.permutation)
         copyto!(property, buffer)
     end
     return nothing
@@ -277,10 +275,10 @@ function sort_lagrangian_particles!(particles::LagrangianParticles, grid)
     fill!(sorting.cell_offsets, 0)
     Np == 0 && return nothing
 
-    launch!(arch, grid, KernelParameters(1:Np), _compute_cell_indices!, sorting.cell_indices, properties, grid)
+    launch_over_particles!(arch, Np, _compute_cell_indices!, sorting.cell_indices, properties, grid)
 
     fill!(sorting.cell_counts, 0)
-    launch!(arch, grid, KernelParameters(1:Np), _count_particles_per_cell!, sorting.cell_counts, sorting.cell_indices)
+    launch_over_particles!(arch, Np, _count_particles_per_cell!, sorting.cell_counts, sorting.cell_indices)
     cumsum!(sorting.cell_offsets, sorting.cell_counts)
 
     compute_permutation!(sorting, grid, Np)

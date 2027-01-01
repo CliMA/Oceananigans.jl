@@ -1,6 +1,6 @@
 using Oceananigans.Fields: FractionalIndices, interpolator
 using Oceananigans.Models: total_velocities
-using Oceananigans.Utils: KernelParameters, instantiate
+using Oceananigans.Utils: instantiate
 
 const f = Face()
 const c = Center()
@@ -221,11 +221,10 @@ function advect_lagrangian_particles!(particles, model, Δt, stage)
     Np = length(particles)
     Np == 0 && return nothing
 
-    launch!(arch, grid, KernelParameters(1:Np),
-            _advect_particles!,
-            particles.properties, particle_tendencies_state(particles.tendencies), stage,
-            particles.boundary_conditions, absorbed_flags(particles.removal),
-            grid, Δt, total_velocities(model), drogue_depths(particles.dynamics))
+    launch_over_particles!(arch, Np, _advect_particles!,
+                           particles.properties, particle_tendencies_state(particles.tendencies), stage,
+                           particles.boundary_conditions, absorbed_flags(particles.removal),
+                           grid, Δt, total_velocities(model), drogue_depths(particles.dynamics))
 
     return nothing
 end

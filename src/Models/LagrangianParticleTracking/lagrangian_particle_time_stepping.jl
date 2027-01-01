@@ -131,7 +131,7 @@ function permute_particle_tendencies!(storage::ParticleTendencies, permutation, 
     arch = architecture(grid)
     for (array, buffer) in zip(storage.state, storage.buffers)
         resize!(buffer, Np)
-        launch!(arch, grid, KernelParameters(1:Np), _gather!, buffer, array, permutation)
+        launch_over_particles!(arch, Np, _gather!, buffer, array, permutation)
         copyto!(array, 1, buffer, 1, Np)
     end
     return nothing
@@ -143,7 +143,7 @@ function compact_particle_tendencies!(storage::ParticleTendencies, removal, grid
     arch = architecture(grid)
     for (array, buffer) in zip(storage.state, storage.buffers)
         resize!(buffer, Np)
-        launch!(arch, grid, KernelParameters(1:Np), _compact!, buffer, array, removal.absorbed, removal.destinations)
+        launch_over_particles!(arch, Np, _compact!, buffer, array, removal.absorbed, removal.destinations)
         copyto!(array, 1, buffer, 1, Nkept)
         resize!(array, Nkept)
     end

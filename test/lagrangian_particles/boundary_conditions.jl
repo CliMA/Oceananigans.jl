@@ -110,6 +110,27 @@ end
     end
 end
 
+@testset "Changing particle counts compile nothing new [$arch, sorting = $sorting]" for arch in archs, sorting in (nothing, CountingSort(), ComparisonSort())
+    grid = RectilinearGrid(arch; size=(5, 5, 5), x=(0, 5), y=(0, 5), z=(0, 5), topology=(Periodic, Periodic, Bounded))
+    c = CenterField(grid)
+
+    Np = 1000
+    values = (x = fill(2.5, Np), y = fill(2.5, Np), z = collect(range(0.0025, 4.9975, length=Np)), c = zeros(Np))
+    properties = StructArray(on_architecture(arch, values))
+    particles = LagrangianParticles(properties; tracked_fields=(; c), sorting,
+                                    boundary_conditions=ParticleBoundaryConditions(bottom=AbsorbingBoundary()))
+
+    velocities = PrescribedVelocityFields(w = (x, y, z, t) -> -1)
+    model = HydrostaticFreeSurfaceModel(grid; particles, velocities, buoyancy=nothing, tracers=())
+
+    # Every time step removes the particles in the lowest 0.05 of the domain
+    advance!(Nsteps) = [(time_step!(model, 0.05); length(particles)) for _ in 1:Nsteps]
+    advance!(5)
+    step = @timed advance!(5)
+    @test allunique(step.value)
+    @test step.compile_time < 0.1
+end
+
 @testset "Absorbing immersed boundaries [$arch]" for arch in archs
     underlying_grid = RectilinearGrid(arch; size=(5, 5, 5), x=(0, 5), y=(0, 5), z=(0, 5),
                                       topology=(Bounded, Bounded, Bounded))
