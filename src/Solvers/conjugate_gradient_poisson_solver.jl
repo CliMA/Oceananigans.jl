@@ -181,6 +181,11 @@ number_of_active_cells(::NoGaugeCondition) = nothing
 @inline active_mean(Σ, number_of_active_cells) = Σ / number_of_active_cells
 @inline active_mean(Σ, ::Nothing) = zero(Σ)
 
+# The fused kernels write the right-hand side of an FFT-based preconditioner while they write the residual
+@inline preconditioner_rhs(preconditioner) = nothing
+@inline set_preconditioner_rhs!(::Nothing, i, j, k, V⁻¹rᵢ) = nothing
+@inline set_preconditioner_rhs!(rhs, i, j, k, V⁻¹rᵢ) = @inbounds rhs[i, j, k] = V⁻¹rᵢ
+
 #####
 ##### Fused iteration: the Laplacian kernel accumulates p ⋅ q, Σp and Σq while it writes q, and
 ##### the update kernel applies the gauge and the mask while it writes x and r, accumulating
@@ -226,7 +231,7 @@ end
     return nothing
 end
 
-@kernel function _initialize_residual!(partial_sums, r, grid, x, b, q)
+@kernel function _initialize_residual!(partial_sums, r, rhs, grid, x, b, q)
     n = @index(Global, Linear)
     t = @index(Local, Linear)
     g = @index(Group, Linear)
@@ -241,6 +246,7 @@ end
             rᵢ = b[i, j, k] - q[i, j, k]
             r[i, j, k] = rᵢ
             V⁻¹rᵢ = rᵢ * V⁻¹ᶜᶜᶜ(i, j, k, grid)
+            set_preconditioner_rhs!(rhs, i, j, k, V⁻¹rᵢ)
             Σx   += x[i, j, k] * active
             Σr   += rᵢ * active
             rᵀr  += rᵢ * rᵢ * active
@@ -299,7 +305,7 @@ end
     end
 end
 
-@kernel function _update_solution_and_residual!(partial_sums, x, r, grid, p, q, ρ, ρⁱ⁻¹, laplacian_sums, residual_sums, number_of_active_cells)
+@kernel function _update_solution_and_residual!(partial_sums, x, r, rhs, grid, p, q, ρ, ρⁱ⁻¹, laplacian_sums, residual_sums, number_of_active_cells)
     n = @index(Global, Linear)
     t = @index(Local, Linear)
     g = @index(Group, Linear)
@@ -325,6 +331,7 @@ end
             x[i, j, k] = xᵢ
             r[i, j, k] = rᵢ
             V⁻¹rᵢ = rᵢ * V⁻¹ᶜᶜᶜ(i, j, k, grid)
+            set_preconditioner_rhs!(rhs, i, j, k, V⁻¹rᵢ)
             Σx  += xᵢ
             Σr  += rᵢ
             rᵀr += rᵢ * rᵢ
@@ -392,7 +399,7 @@ function initialize_solution!(q, x, b, solver::FusedPoissonSolver, gΔt² = noth
     partial_sums = gauge.residual_partial_sums
 
     compute_symmetric_laplacian!(q, x, gΔt²)
-    launch_columns!(arch, grid, _initialize_residual!, partial_sums, r, grid, x, b, q)
+    launch_columns!(arch, grid, _initialize_residual!, partial_sums, r, preconditioner_rhs(solver.preconditioner), grid, x, b, q)
     reduce_partial_sums!(gauge.residual_sums, partial_sums, arch)
 
     return nothing
@@ -408,7 +415,7 @@ function iterate!(x, solver::FusedPoissonSolver, b, gΔt² = nothing)
 
     # Preconditioned:   z = P * r, ρ = z ⋅ r
     # Unpreconditioned: z = r, so ρ = r ⋅ r is already in the residual sums
-    z = precondition!(solver.preconditioner_product, solver.preconditioner, r)
+    z = precondition_residual!(solver.preconditioner_product, solver.preconditioner, r)
     if z === r
         ρ = view(gauge.residual_sums, 3:3)
     else
@@ -426,7 +433,8 @@ function iterate!(x, solver::FusedPoissonSolver, b, gΔt² = nothing)
 
     partial_sums = gauge.residual_partial_sums
     launch_columns!(arch, grid, _update_solution_and_residual!,
-                    partial_sums, x, r, grid, p, q, ρ, solver.ρⁱ⁻¹, gauge.laplacian_sums, gauge.residual_sums, number_of_active_cells(gauge))
+                    partial_sums, x, r, preconditioner_rhs(solver.preconditioner), grid, p, q, ρ, solver.ρⁱ⁻¹,
+                    gauge.laplacian_sums, gauge.residual_sums, number_of_active_cells(gauge))
     reduce_partial_sums!(gauge.residual_sums, partial_sums, arch)
 
     solver.iteration += 1
@@ -519,6 +527,16 @@ end
     compute_preconditioner_rhs!(preconditioner, r)
     solve!(p, preconditioner, preconditioner.storage)
     return p
+end
+
+preconditioner_rhs(preconditioner::FFTBasedPreconditioner) = preconditioner.storage
+
+# In the fused iteration the kernel that wrote `r` has also written the preconditioner's right-hand side
+@inline precondition_residual!(z, preconditioner, r) = precondition!(z, preconditioner, r)
+
+@inline function precondition_residual!(z, preconditioner::FFTBasedPreconditioner, r)
+    solve!(z, preconditioner, preconditioner.storage)
+    return z
 end
 
 #####
