@@ -1,9 +1,9 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
-using Oceananigans.Advection: div_Uc, materialize_advection, compute_advective_tracer_fluxes!,
+using Oceananigans.Advection: WholeStencils, div_Uc, materialize_advection, compute_advective_tracer_fluxes!,
                               advective_tracer_flux_fields, update_bounds_preserving_limiter!, update_flux_limiter!
 using Oceananigans.TimeSteppers: AdaptiveVerticallyImplicitDiscretization
-using Oceananigans.Utils: launch!
+using Oceananigans.Utils: KernelParameters, launch!
 using KernelAbstractions: @kernel, @index
 using Random
 
@@ -142,5 +142,25 @@ end
             from_both_faces, from_fluxes = both_divergences(arch, (Periodic, Bounded, Bounded), advection; tracer = :at_bounds, immersed = true)
             @test agree(from_fluxes, from_both_faces)
         end
+    end
+end
+
+# In these cells every node of every stencil has data
+@testset "WholeStencils away from the boundaries [$(typeof(arch)), immersed=$immersed]" for arch in archs, immersed in (false, true)
+    grid = test_grid(arch, Float64, (Bounded, Bounded, Bounded); immersed)
+    c = random_field!(CenterField(grid))
+    U = (u = random_field!(XFaceField(grid)), v = random_field!(YFaceField(grid)), w = random_field!(ZFaceField(grid)))
+    indices = immersed ? (4:6, 4:9, 9:9) : (4:9, 4:9, 4:9)
+
+    for Scheme in (Centered, UpwindBiased, WENO)
+        order = Scheme === Centered ? 6 : 5
+        divergences = map((MinmodExtrapolation(), WholeStencils())) do boundary_extrapolation
+            advection = materialize_advection(Scheme(; order, boundary_extrapolation), grid)
+            G = CenterField(grid)
+            launch!(arch, grid, KernelParameters(indices...), _divergence_from_both_faces!, G, grid, advection, U, c)
+            return Array(interior(G, indices...))
+        end
+        @test maximum(abs, divergences[1]) > 0
+        @test agree(divergences...)
     end
 end

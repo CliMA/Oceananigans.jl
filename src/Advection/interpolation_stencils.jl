@@ -51,8 +51,7 @@ struct BottomExtrapolation end
 """
     WholeStencils()
 
-No extrapolation: every node of every stencil has data. For a kernel that is launched only over
-indices whose stencils lie in the data, which then carries no code for boundaries.
+Assume that every node of the stencil has data, for kernels launched only where that is the case.
 """
 struct WholeStencils end
 
