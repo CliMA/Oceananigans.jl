@@ -39,18 +39,18 @@ function r_run!(sim, r_time_step!, r_first_time_step!)
     return nothing
 end
 
-function test_reactant_model_correctness(GridType, ModelType, grid_kw, model_kw; immersed_boundary_grid=true)
+function test_reactant_model_correctness(GridType, ModelType, grid_kw, model_kw; immersed_boundary_grid=true, active_cells_map=false)
     r_arch = ReactantState()
     r_grid = GridType(r_arch; grid_kw...)
     grid = GridType(CPU(); grid_kw...)
 
     if immersed_boundary_grid
-        grid = ImmersedBoundaryGrid(grid, GridFittedBottom(bottom_height))
-        r_grid = ImmersedBoundaryGrid(r_grid, GridFittedBottom(bottom_height))
-        @test isnothing(r_grid.interior_active_cells)
-        @test isnothing(r_grid.active_z_columns)
-        @test isnothing(grid.interior_active_cells)
-        @test isnothing(grid.active_z_columns)
+        grid = ImmersedBoundaryGrid(grid, GridFittedBottom(bottom_height); active_cells_map)
+        r_grid = ImmersedBoundaryGrid(r_grid, GridFittedBottom(bottom_height); active_cells_map)
+        @test isnothing(r_grid.interior_active_cells) == !active_cells_map
+        @test isnothing(r_grid.active_z_columns) == !active_cells_map
+        @test isnothing(grid.interior_active_cells) == !active_cells_map
+        @test isnothing(grid.active_z_columns) == !active_cells_map
     end
 
     r_model = ModelType(r_grid; model_kw...)

@@ -67,6 +67,9 @@ function constant_with_arch(cpu_ibg::CPUImmersedBoundaryGrid, arch)
     TX, TY, TZ = Oceananigans.Grids.topology(cpu_ibg)
     return ImmersedBoundaryGrid{TX, TY, TZ}(underlying_grid,
                                             cpu_ibg.immersed_boundary,
-                                            cpu_ibg.interior_active_cells,
-                                            cpu_ibg.active_z_columns)
+                                            constant_with_arch(cpu_ibg.interior_active_cells, arch),
+                                            constant_with_arch(cpu_ibg.active_z_columns, arch))
 end
+
+constant_with_arch(::Nothing, arch) = nothing
+constant_with_arch(map::SubArray, arch) = SubArray(StructureOfArrays(parent(map)), parentindices(map))

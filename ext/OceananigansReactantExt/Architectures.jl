@@ -1,12 +1,14 @@
 module Architectures
 
 using Adapt: Adapt
+using ConstructionBase: ConstructionBase
 using MPI: MPI
 using Reactant: Reactant, ConcreteRArray, Sharding
 
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: CPU, ReactantState, ReshapedHostArray, child_architecture, on_architecture
 using Oceananigans.DistributedComputations: DistributedComputations, Distributed, OneDBuffer, TwoDBuffer, CornerBuffer
+using Oceananigans.Fields: FractionalIndices
 using Oceananigans.Grids: LatitudeLongitudeGrid, topology
 using Oceananigans.OrthogonalSphericalShellGrids: TripolarXBuffer, TwoDZipperBuffer, ZipperCornerBuffer
 
@@ -52,6 +54,55 @@ Oceananigans.Architectures.on_architecture(::ReactantState, a::Union{Array{Union
 # Reshaped host data is collected on the host, so it arrives as a device array of its own shape rather than as a
 # `Base.ReshapedArray` around one, which kernels cannot take (EnzymeAD/Reactant.jl#3204)
 Oceananigans.Architectures.on_architecture(arch::ReactantState, a::ReshapedHostArray{<:Union{Missing, Real}}) = on_architecture(arch, collect(a))
+
+struct StructureOfArrays{T, N, S <: Tuple} <: AbstractArray{T, N}
+    arrays :: S
+    size   :: NTuple{N, Int}
+end
+
+StructureOfArrays{T}(arrays, size::NTuple{N, Int}) where {T, N} = StructureOfArrays{T, N, typeof(arrays)}(arrays, size)
+
+function StructureOfArrays(elements::Array{T}) where T
+    arrays = ()
+    for f in 1:fieldcount(T)
+        array  = fieldtype(T, f) === Nothing ? nothing : getfield.(elements, f)
+        arrays = (arrays..., array)
+    end
+    return StructureOfArrays{T}(arrays, size(elements))
+end
+
+Base.size(structure::StructureOfArrays) = structure.size
+
+@inline field_value(array, I) = @inbounds array[I...]
+@inline field_value(::Nothing, I) = nothing
+
+@inline set_field_value!(array, value, I) = @inbounds array[I...] = value
+@inline set_field_value!(::Nothing, value, I) = nothing
+
+@inline Base.getindex(structure::StructureOfArrays{T, N}, I::Vararg{Int, N}) where {T, N} =
+    ConstructionBase.constructorof(T)(field_value.(structure.arrays, Ref(I))...)
+
+@inline function Base.setindex!(structure::StructureOfArrays{T, N}, element, I::Vararg{Int, N}) where {T, N}
+    set_field_value!.(structure.arrays, values(ConstructionBase.getfields(element)), Ref(I))
+    return structure
+end
+
+Adapt.adapt_structure(to, structure::StructureOfArrays{T}) where T =
+    StructureOfArrays{T}(Adapt.adapt(to, structure.arrays), structure.size)
+
+Adapt.parent_type(T::Type{<:StructureOfArrays}) = T
+
+const StructureOfArraysElement = Union{NTuple{<:Any, <:Integer}, FractionalIndices}
+
+function Oceananigans.Architectures.on_architecture(arch::ReactantState, elements::Array{T}) where T <: StructureOfArraysElement
+    structure = StructureOfArrays(elements)
+    return StructureOfArrays{T}(on_architecture(arch, structure.arrays), structure.size)
+end
+
+# An active cells map is a view into an array that also holds the cells around it, so the whole parent moves
+Oceananigans.Architectures.on_architecture(arch::ReactantState, elements::SubArray{<:StructureOfArraysElement, <:Any, <:Array}) =
+    SubArray(on_architecture(arch, parent(elements)), parentindices(elements))
+
 Oceananigans.Architectures.cpu_architecture(arch::ShardedDistributed) = CPU()
 
 Oceananigans.Architectures.unified_array(::ReactantState, a) = a

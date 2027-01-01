@@ -3,6 +3,7 @@ include(joinpath(@__DIR__, "..", "setup", "reactant_test_utils.jl"))
 using CUDA
 using KernelAbstractions: get_backend
 using Statistics: mean
+using Oceananigans.Fields: FractionalIndices
 using Oceananigans.OutputReaders: cpu_interpolating_time_indices, Clamp, Cyclical, update_field_time_series!, InMemory,
                                   TimeSeriesInterpolation
 using Oceananigans.Units: Time
@@ -604,6 +605,75 @@ end
         @test device isa Reactant.AbstractConcreteArray{Float32}
         @test size(device) == size(host)
         @test isequal(Array(device), expected)
+    end
+end
+
+@kernel function _shift_fractional_indices!(shifted, fractional_indices, cells)
+    i, j = @index(Global, NTuple)
+    δi, δj = cells[i]
+    fi = fractional_indices[i, j]
+    @inbounds shifted[i, j] = FractionalIndices(fi.i + δi, fi.j + δj, fi.k)
+end
+
+shift_fractional_indices!(arch, shifted, fractional_indices, cells) =
+    _shift_fractional_indices!(device(arch), 16)(shifted, fractional_indices, cells; ndrange=size(shifted))
+
+@testset "on_architecture of index tuples and fractional indices" begin
+    cells = [(Int16(i), Int16(2i)) for i in 1:4]
+    fractional_indices = [FractionalIndices(i + 0.5, j / 4, nothing) for i in 1:4, j in 1:3]
+    shifted = similar(fractional_indices)
+    shift_fractional_indices!(CPU(), shifted, fractional_indices, cells)
+
+    reactant_cells = on_architecture(arch, cells)
+    reactant_fractional_indices = on_architecture(arch, fractional_indices)
+    reactant_shifted = on_architecture(arch, similar(fractional_indices))
+
+    @allowscalar begin
+        @test collect(reactant_cells) == cells
+        @test collect(reactant_fractional_indices) == fractional_indices
+    end
+
+    compiled_shift! = @compile compile_options=reactant_compile_options() shift_fractional_indices!(arch, reactant_shifted, reactant_fractional_indices, reactant_cells)
+    compiled_shift!(arch, reactant_shifted, reactant_fractional_indices, reactant_cells)
+    @test @allowscalar collect(reactant_shifted) == shifted
+end
+
+@kernel function _label_cells!(c)
+    i, j, k = @index(Global, NTuple)
+    @inbounds c[i, j, k] = i + 10j + 100k
+end
+
+@kernel function _label_columns!(c)
+    i, j = @index(Global, NTuple)
+    @inbounds c[i, j, 1] = i + 10j
+end
+
+label_cells!(c) = launch!(architecture(c.grid), c.grid, :xyz, _label_cells!, c)
+label_columns!(c) = launch!(architecture(c.grid), c.grid, :xy, _label_columns!, c)
+
+# The columns with x > 0.75 are immersed, so a kernel that visits them would label them
+@testset "Kernels over the active cells map of an ImmersedBoundaryGrid on ReactantState" begin
+    grid_kw = (size=(8, 6, 4), halo=(3, 3, 3), x=(0, 1), y=(0, 1), z=(-1, 0), topology=(Periodic, Bounded, Bounded))
+    step_bottom(x, y) = ifelse(x > 0.75, 0, -0.5)
+    cpu_grid = ImmersedBoundaryGrid(RectilinearGrid(CPU(); grid_kw...), GridFittedBottom(step_bottom); active_cells_map=true)
+    cpu_cells = CenterField(cpu_grid)
+    cpu_columns = Field{Center, Center, Nothing}(cpu_grid)
+    label_cells!(cpu_cells)
+    label_columns!(cpu_columns)
+
+    built_grid = ImmersedBoundaryGrid(RectilinearGrid(arch; grid_kw...), GridFittedBottom(step_bottom); active_cells_map=true)
+    moved_grid = on_architecture(arch, cpu_grid)
+    constant_grid = OceananigansReactantExt.constant_with_arch(cpu_grid, arch)
+
+    @testset "$name grid" for (name, grid) in (("Built", built_grid), ("Moved", moved_grid), ("Constant", constant_grid))
+        cells = CenterField(grid)
+        columns = Field{Center, Center, Nothing}(grid)
+        compiled_label_cells! = @compile compile_options=reactant_compile_options() label_cells!(cells)
+        compiled_label_columns! = @compile compile_options=reactant_compile_options() label_columns!(columns)
+        compiled_label_cells!(cells)
+        compiled_label_columns!(columns)
+        @test Array(interior(cells)) == Array(interior(cpu_cells))
+        @test Array(interior(columns)) == Array(interior(cpu_columns))
     end
 end
 
