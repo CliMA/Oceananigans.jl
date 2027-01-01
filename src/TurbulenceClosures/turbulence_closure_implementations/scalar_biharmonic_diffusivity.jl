@@ -19,12 +19,7 @@ end
 HorizontalVectorInvariantScalarBiharmonicDiffusivity(FT::DataType=Oceananigans.defaults.FloatType; kwargs...) = ScalarBiharmonicDiffusivity(HorizontalVectorInvariantFormulation(), FT; kwargs...)
 
 """
-    ScalarBiharmonicDiffusivity(formulation = ThreeDimensionalFormulation(), FT = Oceananigans.defaults.FloatType;
-                                ν = nothing,
-                                κ = nothing,
-                                discrete_form = false,
-                                loc = (nothing, nothing, nothing),
-                                parameters = nothing)
+$(SIGNATURES)
 
 Return a scalar biharmonic diffusivity turbulence closure with viscosity coefficient `ν` and tracer
 diffusivities `κ` for each tracer field in `tracers`. If a single `κ` is provided, it is applied to
@@ -104,8 +99,6 @@ end
 
 @inline viscosity(closure::ScalarBiharmonicDiffusivity, K) = closure.ν
 @inline diffusivity(closure::ScalarBiharmonicDiffusivity, K, ::Val{id}) where id = closure.κ[id]
-
-compute_closure_fields!(closure_fields, closure::ScalarBiharmonicDiffusivity, args...) = nothing
 
 function Base.summary(closure::ScalarBiharmonicDiffusivity)
     F = summary(formulation(closure))

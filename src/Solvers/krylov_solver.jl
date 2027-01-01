@@ -115,14 +115,7 @@ Architectures.architecture(solver::KrylovSolver) = solver.architecture
 Base.summary(solver::KrylovSolver) = "KrylovSolver"
 
 """
-    KrylovSolver(linear_operator;
-                 template_field::AbstractField,
-                 maxiter::Int = prod(size(template_field)),
-                 maxtime::Real = Inf,
-                 reltol::Real = sqrt(eps(eltype(template_field.grid))),
-                 abstol::Real = zero(eltype(template_field.grid)),
-                 preconditioner = nothing,
-                 method::Symbol = :cg)
+$(SIGNATURES)
 
 Construct a Krylov subspace solver for implicit linear systems defined by `linear_operator`,
 using the structure of a reference field `template_field`.
@@ -166,17 +159,12 @@ end
 function solve!(x, solver::KrylovSolver, b, args...; kwargs...)
     solver.op.args = args
     (solver.preconditioner === I) || (solver.preconditioner.args = args)
-    if solver.method == :fom || solver.method == :gmres || solver.method == :fgmres || solver.method == :bicgstab
-        # Use right preconditioning (keep invariant the residual norm)
-        Krylov.krylov_solve!(solver.workspace, solver.op, KrylovField(b); N=solver.preconditioner,
-                             atol=solver.abstol, rtol=solver.reltol, itmax=solver.maxiter,
-                             timemax=solver.maxtime, kwargs...)
-    else
-        # Use left or centered preconditioning
-        Krylov.krylov_solve!(solver.workspace, solver.op, KrylovField(b); M=solver.preconditioner,
-                             atol=solver.abstol, rtol=solver.reltol, itmax=solver.maxiter,
-                             timemax=solver.maxtime, kwargs...)
-    end
+    # Right preconditioning (`N`) keeps the residual norm invariant; other methods use left or centered preconditioning (`M`)
+    right = solver.method in (:fom, :gmres, :fgmres, :bicgstab)
+    preconditioner = right ? (; N=solver.preconditioner) : (; M=solver.preconditioner)
+    Krylov.krylov_solve!(solver.workspace, solver.op, KrylovField(b);
+                         atol=solver.abstol, rtol=solver.reltol, itmax=solver.maxiter,
+                         timemax=solver.maxtime, preconditioner..., kwargs...)
     copyto!(x, solver.workspace.x.field)
     return x
 end

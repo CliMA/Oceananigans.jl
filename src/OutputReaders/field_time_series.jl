@@ -6,7 +6,7 @@ using KernelAbstractions: @kernel, @index
 using JLD2: JLD2, jldopen
 using Glob: Glob, glob
 using GPUArraysCore: GPUArraysCore, @allowscalar
-using OffsetArrays: OffsetArrays, OffsetArray
+using OffsetArrays: OffsetArrays
 using Statistics: Statistics, mean
 
 using Oceananigans.Architectures: Architectures, CPU, GPU, on_architecture
@@ -126,6 +126,11 @@ t = fts.times
 Δt = t[end] - t[end-1]
 period = t[end] - t[1] + Δt
 ```
+
+For calendar times (e.g. `DateTime`), `period` can be a whole number of `Dates.Year`s:
+times are then folded into the series by calendar years, so that a climatology repeats
+on the same calendar dates every year. A 29 February that falls outside a leap year
+reads 28 February.
 """
 struct Cyclical{FT}
     period :: FT
@@ -362,7 +367,7 @@ end
 
 Adapt.parent_type(::Type{<:FieldTimeSeries{LX, LY, LZ, TI, K, I, D}}) where {LX, LY, LZ, TI, K, I, D} = D
 
-function Adapt.adapt_structure(to, fts::FieldTimeSeries)
+function Adapt.adapt_structure(to, fts::Union{FieldTimeSeries, GPUAdaptedFieldTimeSeries})
     LX, LY, LZ = location(fts)
     return GPUAdaptedFieldTimeSeries{LX, LY, LZ}(adapt(to, fts.data),
                                                  adapt(to, fts.times),
@@ -429,14 +434,7 @@ time_indices_length(backend::PartlyInMemory, times) = length(backend)
 time_indices_length(::OnDisk, times) = nothing
 
 """
-    FieldTimeSeries(loc, grid [, times=()];
-                    indices = (:, :, :),
-                    backend = InMemory(),
-                    path = nothing,
-                    name = nothing,
-                    time_indexing = Clamp(),
-                    boundary_conditions = FieldBoundaryConditions(grid, loc),
-                    reader_kw = NamedTuple())
+$(SIGNATURES)
 
 Construct a `FieldTimeSeries` on `loc`ation of `grid` and at `times`.
 
@@ -471,7 +469,7 @@ fts[4]
 ├── grid: 4×4×4 RectilinearGrid{Float64, Periodic, Periodic, Bounded} on CPU with 3×3×3 halo
 ├── boundary conditions: FieldBoundaryConditions
 │   └── west: Periodic, east: Periodic, south: Periodic, north: Periodic, bottom: ZeroFlux, top: ZeroFlux, immersed: Nothing
-└── data: 10×10×10 OffsetArray(view(::Array{Float64, 4}, :, :, :, 4), -2:7, -2:7, -2:7) with eltype Float64 with indices -2:7×-2:7×-2:7
+└── data: 10×10×10 StaticStridesOffsetArray(view(::Array{Float64, 4}, :, :, :, 4), -2:7, -2:7, -2:7) with eltype Float64 with indices -2:7×-2:7×-2:7
     └── max=0.0, min=0.0, mean=0.0
 ```
 
@@ -488,7 +486,7 @@ fts[Time(0.3)]
 │   └── west: Periodic, east: Periodic, south: Periodic, north: Periodic, bottom: ZeroFlux, top: ZeroFlux, immersed: Nothing
 ├── operand: BinaryOperation at (Center, Center, Center)
 ├── status: Oceananigans.Fields.FixedTime{Float64}
-└── data: 10×10×10 OffsetArray(::Array{Float64, 3}, -2:7, -2:7, -2:7) with eltype Float64 with indices -2:7×-2:7×-2:7
+└── data: 10×10×10 StaticStridesOffsetArray(::Array{Float64, 3}, -2:7, -2:7, -2:7) with eltype Float64 with indices -2:7×-2:7×-2:7
     └── max=0.0, min=0.0, mean=0.0
 ```
 
@@ -558,7 +556,7 @@ fts[5]
 ├── grid: 4×4×4 RectilinearGrid{Float64, Periodic, Periodic, Bounded} on CPU with 3×3×3 halo
 ├── boundary conditions: FieldBoundaryConditions
 │   └── west: Periodic, east: Periodic, south: Periodic, north: Periodic, bottom: ZeroFlux, top: ZeroFlux, immersed: Nothing
-└── data: 10×10×10 OffsetArray(::Array{Float64, 3}, -2:7, -2:7, -2:7) with eltype Float64 with indices -2:7×-2:7×-2:7
+└── data: 10×10×10 StaticStridesOffsetArray(::Array{Float64, 3}, -2:7, -2:7, -2:7) with eltype Float64 with indices -2:7×-2:7×-2:7
     └── max=5.0, min=5.0, mean=5.0
 ```
 """
@@ -758,17 +756,7 @@ function manually_reconstruct_rectilinear_grid(grid, file, architecture)
 end
 
 """
-    FieldTimeSeries(path, name;
-                    backend = InMemory(),
-                    architecture = nothing,
-                    grid = nothing,
-                    location = nothing,
-                    boundary_conditions = UnspecifiedBoundaryConditions(),
-                    time_indexing = Linear(),
-                    iterations = nothing,
-                    times = nothing,
-                    combine = true,
-                    reader_kw = NamedTuple())
+$(SIGNATURES)
 
 Return a `FieldTimeSeries` containing a time-series of the field `name`
 load from JLD2 output located at `path`.
@@ -857,13 +845,7 @@ function FieldTimeSeries(file::JLD2.JLDFile, name::String;
         (:, :, :)
     end
 
-    if isnothing(architecture) # determine architecture
-        if isnothing(grid) # go to default
-            architecture = CPU()
-        else # there's a grid, use that architecture
-            architecture = Architectures.architecture(grid)
-        end
-    end
+    isnothing(architecture) && (architecture = isnothing(grid) ? CPU() : Architectures.architecture(grid))
 
     if isnothing(grid)
         grid = load_serialized_grid(handle, name)
@@ -904,44 +886,26 @@ function FieldTimeSeries(file::JLD2.JLDFile, name::String;
         isnothing(times) && (times = [handle["timeseries/t/$i"] for i in iterations])
         close(handle)
     else
-        all_iterations = []
-        all_times = []
-        iterations_per_part = Int[]
-        part_iterations = parse.(Int, keys(handle["timeseries/t"]))
-        part_times = [handle["timeseries/t/$i"] for i in part_iterations]
-        push!(all_iterations, part_iterations)
-        push!(all_times, part_times)
-        push!(iterations_per_part, length(part_iterations))
         close(handle)
 
-        for part in 2:Nparts
-            path = part_paths[part]
-            local handle = jldopen(path; reader_kw...)
-            part_iterations = parse.(Int, keys(handle["timeseries/t"]))
-            part_times = [handle["timeseries/t/$i"] for i in part_iterations]
-            push!(all_iterations, part_iterations)
-            push!(all_times, part_times)
-            push!(iterations_per_part, length(part_iterations))
-            close(handle)
+        times_per_part = map(part_paths) do part_path
+            jldopen(part_path; reader_kw...) do part
+                [part["timeseries/t/$i"] for i in keys(part["timeseries/t"])]
+            end
         end
 
-        iterations = vcat(all_iterations...)
-        times = vcat(all_times...)
+        times = vcat(times_per_part...)
     end
 
     Nt = time_indices_length(backend, times)
     @apply_regionally data = new_data(eltype(grid), grid, loc, indices, Nt)
 
-    fts_path = isnothing(Nparts) ? path : SplitFilePath(part_paths, cumsum(iterations_per_part))
+    fts_path = isnothing(Nparts) ? path : SplitFilePath(part_paths, cumsum(length.(times_per_part)))
 
     time_series = FieldTimeSeries{LX, LY, LZ}(data, grid, backend, boundary_conditions, indices,
                                               times, fts_path, name, time_indexing, reader_kw)
 
-    if isnothing(Nparts)
-        set!(time_series, path, name)
-    else
-        set!(time_series, fts_path, name)
-    end
+    set!(time_series, fts_path, name)
 
     return time_series
 end
@@ -949,14 +913,15 @@ end
 ext(path) = splitext(path) |> last
 
 function FieldTimeSeries(path::String, args...; reader_kw = NamedTuple(), kwargs...)
-    # JLD2 is the default; don't append .jld2 to paths that already carry a recognized extension
-    path = (endswith(path, ".nc") || endswith(path, ".zarr") || endswith(path, ".zip")) ?
+    # JLD2 is the default; don't append .jld2 to paths that already carry a recognized extension.
+    # A directory is a Zarr store whatever its name, such as a group inside a store.
+    path = (endswith(path, ".nc") || endswith(path, ".zarr") || endswith(path, ".zip") || isdir(path)) ?
            path : auto_extension(path, ".jld2")
     typed_path = if ext(path) == ".jld2"
                      JLD2Path(path)
                  elseif ext(path) == ".nc"
                      NetCDFPath(path)
-                 elseif ext(path) == ".zarr" || ext(path) == ".zip"
+                 elseif ext(path) == ".zarr" || ext(path) == ".zip" || isdir(path)
                      ZarrPath(path)
                  else
                      error("Unsupported file extension: $(path)")
@@ -1042,13 +1007,7 @@ function Fields.Field(location, file::JLD2.JLDFile, name::String, iter;
                       reader_kw = NamedTuple())
 
     # Default to CPU if neither architecture nor grid is specified
-    if isnothing(architecture)
-        if isnothing(grid)
-            architecture = CPU()
-        else
-            architecture = Architectures.architecture(grid)
-        end
-    end
+    isnothing(architecture) && (architecture = isnothing(grid) ? CPU() : Architectures.architecture(grid))
 
     isnothing(grid) && (grid = load_serialized_grid(file, name))
     raw_data = file["timeseries/$name/$iter"]
@@ -1108,7 +1067,7 @@ function BoundaryConditions.fill_halo_regions!(fts::InMemoryFTS)
     partitioned_indices = collect(Iterators.partition(time_indices(fts), MAX_FTS_TUPLE_SIZE))
     Ni = length(partitioned_indices)
 
-    asyncmap(1:Ni) do i
+    for i in 1:Ni
         indices = partitioned_indices[i]
         fts_tuple = Tuple(fts[n] for n in indices)
         fill_halo_regions!(fts_tuple)

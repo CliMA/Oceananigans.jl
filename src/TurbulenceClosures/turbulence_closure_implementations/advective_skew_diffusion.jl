@@ -4,7 +4,6 @@ using Oceananigans.Grids: inactive_node, peripheral_node
 
 # Fallback
 compute_eddy_velocities!(closure_fields, closure, model; parameters = :xyz) = nothing
-compute_eddy_velocities!(closure_fields, ::NoSkewAdvectionISSD, model; parameters = :xyz) = nothing
 
 function compute_eddy_velocities!(closure_fields, closure::SkewAdvectionISSD, model; parameters = :xyz)
     uₑ = closure_fields.u
@@ -26,8 +25,8 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Return the tapering factor `min(1, Sₘₐₓ² / S²)`, where `S² = Sx² + Sy²`
-that multiplies all components of the isopycnal slope tensor.
+Return the tapering factor `min(1, Sₘₐₓ² / S²)` of [Gerdes et al. (1991)](@cite Gerdes1991),
+where `S² = Sx² + Sy²`, that multiplies all components of the isopycnal slope tensor.
 
 References
 ==========
@@ -40,36 +39,23 @@ R. Gerdes, C. Koberle, and J. Willebrand. (1991), "The influence of numerical ad
     return min(one(Sx), Sₘ² / S²)
 end
 
-# Slope in x-direction at F, C, F locations, zeroed out on peripheries
-@inline function Sxᶠᶜᶠ(i, j, k, grid, b, C)
-    bx   = ℑzᵃᵃᶠ(i, j, k, grid, ∂xᵣ_b, b, C)
-    bz   = ℑxᶠᵃᵃ(i, j, k, grid, ∂z_b, b, C)
-    ∂x_z = ∂x_zᶠᶜᶠ(i, j, k, grid)
-    Sx   = ifelse(bz == 0, ∂x_z, - bx / bz + ∂x_z)
-
-    inactive = peripheral_node(i, j, k, grid, Face(), Center(), Face())
-
-    return ifelse(inactive, zero(grid), Sx)
-end
-
-# Slope in y-direction at C, F, F locations, zeroed out on peripheries
-@inline function Syᶜᶠᶠ(i, j, k, grid, b, C)
-    by   = ℑzᵃᵃᶠ(i, j, k, grid, ∂yᵣ_b, b, C)
-    bz   = ℑyᵃᶠᵃ(i, j, k, grid, ∂z_b, b, C)
-    ∂y_z = ∂y_zᶜᶠᶠ(i, j, k, grid)
-    Sy   = ifelse(bz == 0, ∂y_z, - by / bz + ∂y_z)
-
-    inactive = peripheral_node(i, j, k, grid, Center(), Face(), Face())
-
-    return ifelse(inactive, zero(grid), Sy)
-end
-
 # Isopycnal slope, floored and switched off in unstable stratification exactly like the
 # slope entering the isopycnal rotation tensor of the diffusive formulation.
 @inline function isopycnal_slope(bh, bz, ∂h_z, grid, slope_model)
     FT = eltype(grid)
     bz = max(bz, convert(FT, slope_model.minimum_bz))
     return ifelse(bz <= 0, zero(grid), -bh / bz) + ∂h_z
+end
+
+@inline function calc_tapering(bx, by, bz, ∂x_z, ∂y_z, grid, slope_model, slope_limiter)
+    FT = eltype(grid)
+    Sₘ = convert(FT, slope_limiter.max_slope)
+    bz = max(bz, convert(FT, slope_model.minimum_bz))
+
+    Sx = - bx / bz + ∂x_z
+    Sy = - by / bz + ∂y_z
+
+    return ifelse(bz <= 0, zero(grid), min(one(grid), Sₘ^2 / (Sx^2 + Sy^2)))
 end
 
 # Buoyancy gradients at (F, C, F), the location of the x-component of the eddy streamfunction
@@ -140,7 +126,6 @@ end
 
 # Single closure version
 @inline closure_auxiliary_velocity(clo, K, val_tracer_name) = nothing
-@inline closure_auxiliary_velocity(::NoSkewAdvectionISSD, K, val_tracer_name) = nothing
 @inline closure_auxiliary_velocity(::SkewAdvectionISSD, K, val_tracer_name) = (u = K.u, v = K.v, w = K.w)
 
 # 2-tuple closure

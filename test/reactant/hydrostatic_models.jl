@@ -45,7 +45,7 @@ using Statistics: mean
             @testset "Compiled time_step! (raise=true)" begin
                 Δt = 0.001
                 Nt = 4
-                compiled_run! = @compile raise=true raise_first=true sync=true run_timesteps!(model, Δt, Nt)
+                compiled_run! = @compile compile_options=reactant_compile_options() run_timesteps!(model, Δt, Nt)
                 compiled_run!(model, Δt, Nt)
                 @test model.clock.iteration == Nt
             end
@@ -81,7 +81,7 @@ using Statistics: mean
                 Δt     = 0.001
                 nsteps = 4
 
-                compiled_grad = Reactant.@compile raise=true raise_first=true sync=true grad_loss(
+                compiled_grad = Reactant.@compile compile_options=reactant_compile_options() grad_loss(
                     model, dmodel, T_init, dT_init, Δt, nsteps)
                 @test compiled_grad !== nothing
 

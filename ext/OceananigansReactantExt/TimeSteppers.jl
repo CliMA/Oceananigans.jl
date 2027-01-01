@@ -1,40 +1,38 @@
 module TimeSteppers
 
-using ..Architectures: ReactantState
-using ..Grids: ShardedGrid, ReactantGrid
+using ..Architectures: ReactantState, ShardedDistributed
+using ..Grids: ReactantGrid
 
-using Reactant
-using Oceananigans
-
-using Oceananigans: AbstractModel, Distributed
-using Oceananigans.Grids: architecture
+using Reactant: Reactant, ConcreteRNumber, Sharding
+using Oceananigans: Oceananigans
+using Oceananigans: AbstractModel, Distributed, initialize!
+using Oceananigans.BoundaryConditions: cache_boundary_conditions!, initialize_boundary_conditions!
+using Oceananigans.Architectures: architecture
+using Oceananigans.Utils: kernel_time_step
 using Oceananigans.TimeSteppers:
     TimeSteppers as OceananigansTimeSteppers,
     update_state!,
     tick!,
-    tick_stage!,
-    step_lagrangian_particles!,
+    substep_lagrangian_particles!,
     step_closure_prognostics!,
     QuasiAdamsBashforth2TimeStepper,
     RungeKutta3TimeStepper,
     SplitRungeKuttaTimeStepper,
-    cache_previous_tendencies!
-
-import Oceananigans.TimeSteppers: Clock, first_time_step!, time_step!,
-                                  ab2_step!, maybe_prepare_first_time_step!,
-                                  materialize_clock!, convert_time
-import Oceananigans: initialize!
+    cache_previous_tendencies!,
+    Clock,
+    time_step!,
+    ab2_step!
 
 const ReactantModel{TS} = Union{
     AbstractModel{TS, <:ReactantState},
     AbstractModel{TS, <:Distributed{<:ReactantState}}
 }
 
-function Clock(grid::ReactantGrid)
+function Oceananigans.TimeSteppers.Clock(grid::ReactantGrid)
     FT = eltype(grid)
     arch = architecture(grid)
 
-    sharding = if arch isa Distributed
+    sharding = if arch isa ShardedDistributed
         Sharding.Replicated(arch.connectivity)
     else
         Sharding.NoSharding()
@@ -71,9 +69,9 @@ const TracedReactantClock = Oceananigans.TimeSteppers.Clock{<:Reactant.TracedRNu
 # which fails. Explicitly constructing Clock{TracedRNumber{FT}} avoids this: the field
 # type matches the value type so new() succeeds, and EnsureReturnType is not triggered
 # for a composite type parameter.
-function convert_time(grid, clock::TracedReactantClock)
+function Oceananigans.TimeSteppers.convert_time(grid, clock::TracedReactantClock)
     FT  = eltype(grid)
-    new_time = convert(FT, clock.time)   # promote_to(TracedRNumber{FT}, clock.time)
+    new_time = OceananigansTimeSteppers.clock_convert(FT, clock.time)
     return Clock(; time          = new_time,
                    last_Δt       = clock.last_Δt,
                    last_stage_Δt = clock.last_stage_Δt,
@@ -98,17 +96,15 @@ function Base.setproperty!(clock::ConcreteReactantClock, prop::Symbol, value)
 end
 
 # Reactant handles initialization via first_time_step!, so this is a no-op.
-maybe_prepare_first_time_step!(::ReactantModel, Δt, callbacks) = nothing
-maybe_prepare_first_time_step!(::ReactantModel{<:RungeKutta3TimeStepper}, Δt, callbacks) = nothing
-maybe_prepare_first_time_step!(::ReactantModel{<:SplitRungeKuttaTimeStepper}, Δt, callbacks) = nothing
+Oceananigans.TimeSteppers.maybe_prepare_first_time_step!(::ReactantModel, Δt, callbacks) = nothing
+Oceananigans.TimeSteppers.maybe_prepare_first_time_step!(::ReactantModel{<:RungeKutta3TimeStepper}, Δt, callbacks) = nothing
+Oceananigans.TimeSteppers.maybe_prepare_first_time_step!(::ReactantModel{<:SplitRungeKuttaTimeStepper}, Δt, callbacks) = nothing
 
 # For QAB2, last_Δt and last_stage_Δt are always the same value after tick!.
 # Alias them so Reactant's tracer sees one buffer, avoiding XLA buffer donation errors.
 # We use setfield! to bypass the ReactantClock setproperty! override, which would
 # convert through Float64 and create a new ConcreteRNumber (breaking the alias).
-const ConcreteClock = Clock{<:Reactant.ConcreteRNumber}
-
-function materialize_clock!(clock::ConcreteClock, ::QuasiAdamsBashforth2TimeStepper)
+function Oceananigans.TimeSteppers.materialize_clock!(clock::ConcreteReactantClock, ::QuasiAdamsBashforth2TimeStepper)
     setfield!(clock, :last_stage_Δt, getfield(clock, :last_Δt))
     return nothing
 end
@@ -124,7 +120,9 @@ end
 
 const QAB2TS{FT} = QuasiAdamsBashforth2TimeStepper{FT}
 
-function time_step!(model::ReactantModel{<:QAB2TS{FT}}, Δt; callbacks=[], euler=false) where FT
+function Oceananigans.TimeSteppers.time_step!(model::ReactantModel{<:QAB2TS{FT}}, Δt; callbacks=[], euler=false) where FT
+    kernel_Δt = kernel_time_step(architecture(model.grid), model.grid, Δt)
+
     # If euler, then set χ = -0.5
     minus_point_five = convert(FT, -0.5)
     ab2_timestepper = model.timestepper
@@ -132,14 +130,15 @@ function time_step!(model::ReactantModel{<:QAB2TS{FT}}, Δt; callbacks=[], euler
     χ₀ = ab2_timestepper.χ # Save initial value
     ab2_timestepper.χ = χ
 
-    ab2_step!(model, Δt, callbacks)
+    cache_boundary_conditions!(model)
+    substep_lagrangian_particles!(model, kernel_Δt, 1)
+    ab2_step!(model, kernel_Δt, callbacks)
     cache_previous_tendencies!(model)
 
     tick!(model.clock, Δt)
 
-    step_closure_prognostics!(model, Δt)
+    step_closure_prognostics!(model, kernel_Δt)
     update_state!(model, callbacks)
-    step_lagrangian_particles!(model, Δt)
 
     # Return χ to initial value
     ab2_timestepper.χ = χ₀
@@ -151,21 +150,23 @@ end
 ##### first_time_step! for Reactant
 #####
 
-function first_time_step!(model::ReactantModel, Δt)
+function Oceananigans.TimeSteppers.first_time_step!(model::ReactantModel, Δt)
     initialize!(model)
+    initialize_boundary_conditions!(model)
     update_state!(model)
     time_step!(model, Δt)
     return nothing
 end
 
-function first_time_step!(model::ReactantModel{<:Oceananigans.TimeSteppers.QuasiAdamsBashforth2TimeStepper}, Δt)
+function Oceananigans.TimeSteppers.first_time_step!(model::ReactantModel{<:Oceananigans.TimeSteppers.QuasiAdamsBashforth2TimeStepper}, Δt)
     initialize!(model)
+    initialize_boundary_conditions!(model)
     update_state!(model)
     time_step!(model, Δt, euler=true)
     return nothing
 end
 
-function Oceananigans.TimeSteppers.tick_time!(clock::Oceananigans.TimeSteppers.Clock{<:Reactant.TracedRNumber}, Δt)
+function Oceananigans.TimeSteppers.tick_time!(clock::TracedReactantClock, Δt)
     t_next = Oceananigans.TimeSteppers.next_time(clock, Δt)
     clock.time.mlir_data = t_next.mlir_data
     return t_next

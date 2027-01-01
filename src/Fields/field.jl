@@ -1,16 +1,17 @@
-import Oceananigans: prognostic_state, restore_prognostic_state!
-using Oceananigans.BoundaryConditions:  construct_boundary_conditions_kernels, NFBC, MCBC,
-    BoundaryCondition, AbstractBoundaryConditionClassification, LeftBoundary, RightBoundary,
-    Zipper, validate_boundary_condition_architecture, validate_boundary_condition_topology
-using Oceananigans.Grids: parent_index_range, default_indices, validate_indices,
-    index_range_contains, halo_size, offset_data, interior_parent_indices
-using Oceananigans.Utils: @apply_regionally, getregion
+using Oceananigans: prognostic_state, restore_prognostic_state!
 using Oceananigans.Architectures: CPU, convert_to_device, on_architecture
+using Oceananigans.BoundaryConditions: AbstractBoundaryConditionClassification, BoundaryCondition, LeftBoundary, MCBC,
+                                       NFBC, RightBoundary, Zipper, construct_boundary_conditions_kernels,
+                                       halo_fill_args, validate_boundary_condition_architecture,
+                                       validate_boundary_condition_topology
+using Oceananigans.Grids: default_indices, halo_size, index_range_contains, interior_parent_indices, offset_data,
+                          parent_index_range, validate_indices
+using Oceananigans.Utils: @apply_regionally, getregion
 
-using LinearAlgebra: LinearAlgebra
-using KernelAbstractions: @kernel, @index
 using Base: @propagate_inbounds
 using GPUArraysCore: @allowscalar
+using KernelAbstractions: @index, @kernel
+using LinearAlgebra: LinearAlgebra
 using ReactantCore: ReactantCore
 using Statistics: Statistics
 
@@ -18,14 +19,15 @@ using Statistics: Statistics
 ##### The bees knees
 #####
 
-struct Field{LX, LY, LZ, O, G, I, D, T, B, S, F} <: AbstractField{LX, LY, LZ, G, T, 3}
-    grid :: G
-    data :: D
-    boundary_conditions :: B
-    indices :: I
-    operand :: O
-    status :: S
-    communication_buffers :: F
+# Mutable, so that a field is held and passed by reference. All of its properties are constant.
+mutable struct Field{LX, LY, LZ, O, G, I, D, T, B, S, F} <: AbstractField{LX, LY, LZ, G, T, 3}
+    const grid :: G
+    const data :: D
+    const boundary_conditions :: B
+    const indices :: I
+    const operand :: O
+    const status :: S
+    const communication_buffers :: F
 
     # Inner constructor that does not validate _anything_!
     Base.@constprop :aggressive function Field{LX, LY, LZ}(grid::G, data::D, bcs::B, indices::I, op::O, status::S, buffers::F) where {LX, LY, LZ, G, D, B, O, S, I, F}
@@ -34,6 +36,26 @@ struct Field{LX, LY, LZ, O, G, I, D, T, B, S, F} <: AbstractField{LX, LY, LZ, G,
         return new{LX, LY, LZ, O, G, I, D, T, typeof(local_bcs), S, F}(grid, data, local_bcs, indices, op, status, buffers)
     end
 end
+
+"""
+    KernelField{LX, LY, LZ}(data, indices=nothing)
+
+Kernel-adapted (immutable) type for reduced `Field`s and for boundary conditions that are `Field`s windowed to a plane.
+Note that any other `Field` does not use this type: it is adapted to its `data`, a `StaticStridesOffsetArray`.
+"""
+struct KernelField{LX, LY, LZ, I, D, T} <: AbstractField{LX, LY, LZ, Nothing, T, 3}
+    data :: D
+    indices :: I
+
+    KernelField{LX, LY, LZ}(data::D, indices::I=nothing) where {LX, LY, LZ, D, I} =
+        new{LX, LY, LZ, I, D, eltype(data)}(data, indices)
+end
+
+Adapt.adapt_structure(to, f::KernelField{LX, LY, LZ}) where {LX, LY, LZ} =
+    KernelField{LX, LY, LZ}(adapt(to, f.data), f.indices)
+Adapt.parent_type(::Type{<:KernelField{LX, LY, LZ, I, D}}) where {LX, LY, LZ, I, D} = D
+
+const FieldOrKernelField{LX, LY, LZ} = Union{Field{LX, LY, LZ}, KernelField{LX, LY, LZ}}
 
 #####
 ##### Constructor utilities
@@ -52,13 +74,14 @@ function validate_field_data(loc, data, grid, indices)
     return nothing
 end
 
-validate_boundary_condition_location(bc, ::Center, side) = nothing          # anything goes for centers
-validate_boundary_condition_location(::Nothing, ::Nothing, side) = nothing  # its nothing or nothing
-
 const ValidFaceBCS = Union{NFBC, Nothing, Missing, MCBC}
-validate_boundary_condition_location(::ValidFaceBCS, ::Face, side) = nothing  # only open, connected or nothing on faces
-validate_boundary_condition_location(bc, loc, side) = # everything else is wrong!
-    throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc)!"))
+
+validate_boundary_condition_location(bc, ::Center, side)            = nothing  # anything goes for centers
+validate_boundary_condition_location(::Nothing, ::Nothing, side)    = nothing  # its nothing or nothing
+validate_boundary_condition_location(::ValidFaceBCS, ::Face, side)  = nothing  # only open, connected or nothing on faces
+validate_boundary_condition_location(bc, loc, side)                 =  throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc)!")) # everything else is wrong!
+validate_boundary_condition_location(bc::Zipper, loc::Center, side) = side == :north ? nothing : throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc) (north only)!"))
+validate_boundary_condition_location(bc::Zipper, loc::Face, side)   = side == :north ? nothing : throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc) (north only)!"))
 
 validate_boundary_conditions(loc, grid, ::Missing) = nothing
 validate_boundary_conditions(loc, grid, ::Nothing) = nothing
@@ -76,7 +99,7 @@ function validate_boundary_conditions(loc, grid, bcs)
         validate_boundary_condition_topology(bc, topo, side)
 
         # Check that boundary condition is valid given field location
-        topo isa Bounded && validate_boundary_condition_location(bc, ℓ, side)
+        topo isa BoundaryTopology && validate_boundary_condition_location(bc, ℓ, side)
 
         # Check that boundary condition arrays, if used, are on the right architecture
         validate_boundary_condition_architecture(bc, architecture(grid), side)
@@ -84,13 +107,6 @@ function validate_boundary_conditions(loc, grid, bcs)
 
     return nothing
 end
-
-# Some special validation for a zipper boundary condition
-validate_boundary_condition_location(bc::Zipper, loc::Center, side) =
-    side == :north ? nothing : throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc) (north only)!"))
-
-validate_boundary_condition_location(bc::Zipper, loc::Face, side) =
-    side == :north ? nothing : throw(ArgumentError("Cannot specify $side boundary condition $bc on a field at $(loc) (north only)!"))
 
 
 #####
@@ -121,7 +137,7 @@ location in `(x, y, z)` respectively.
 Keyword arguments
 =================
 
-- `data :: OffsetArray`: An offset array with the fields data. If nothing is provided the
+- `data :: AbstractOffsetArray`: An offset array with the fields data. If nothing is provided the
   field is filled with zeros.
 - `boundary_conditions`: If nothing is provided, then field is created using the default
   boundary conditions via [`FieldBoundaryConditions`](@ref).
@@ -143,7 +159,7 @@ julia> ω = Field{Face, Face, Center}(grid)
 ├── grid: 2×3×4 RectilinearGrid{Float64, Periodic, Periodic, Bounded} on CPU with 2×3×3 halo
 ├── boundary conditions: FieldBoundaryConditions
 │   └── west: Periodic, east: Periodic, south: Periodic, north: Periodic, bottom: ZeroFlux, top: ZeroFlux, immersed: Nothing
-└── data: 6×9×10 OffsetArray(::Array{Float64, 3}, -1:4, -2:6, -2:7) with eltype Float64 with indices -1:4×-2:6×-2:7
+└── data: 6×9×10 StaticStridesOffsetArray(::Array{Float64, 3}, -1:4, -2:6, -2:7) with eltype Float64 with indices -1:4×-2:6×-2:7
     └── max=0.0, min=0.0, mean=0.0
 ```
 
@@ -164,7 +180,7 @@ julia> ωₛ = Field(∂x(v) - ∂y(u), indices=(:, :, grid.Nz))
 ├── indices: (:, :, 4:4)
 ├── operand: BinaryOperation at (Face, Face, Center)
 ├── status: time=0.0
-└── data: 6×9×1 OffsetArray(::Array{Float64, 3}, -1:4, -2:6, 4:4) with eltype Float64 with indices -1:4×-2:6×4:4
+└── data: 6×9×1 StaticStridesOffsetArray(::Array{Float64, 3}, -1:4, -2:6, 4:4) with eltype Float64 with indices -1:4×-2:6×4:4
     └── max=0.166667, min=-0.25, mean=-0.0208333
 ```
 """
@@ -191,7 +207,7 @@ Field(z::ZeroField; kw...) = z
 Field(f::Field; indices=f.indices) = view(f, indices...) # hmm...
 
 """
-    CenterField(grid, T=eltype(grid); kw...)
+$(SIGNATURES)
 
 Return a `Field{Center, Center, Center}` on `grid`.
 Additional keyword arguments are passed to the `Field` constructor.
@@ -199,7 +215,7 @@ Additional keyword arguments are passed to the `Field` constructor.
 CenterField(grid::AbstractGrid, ::Type{T}=eltype(grid); kw...) where T = Field((Center(), Center(), Center()), grid, T; kw...)
 
 """
-    XFaceField(grid, T=eltype(grid); kw...)
+$(SIGNATURES)
 
 Return a `Field{Face, Center, Center}` on `grid`.
 Additional keyword arguments are passed to the `Field` constructor.
@@ -207,7 +223,7 @@ Additional keyword arguments are passed to the `Field` constructor.
 XFaceField(grid::AbstractGrid, ::Type{T}=eltype(grid); kw...) where T = Field((Face(), Center(), Center()), grid, T; kw...)
 
 """
-    YFaceField(grid, T=eltype(grid); kw...)
+$(SIGNATURES)
 
 Return a `Field{Center, Face, Center}` on `grid`.
 Additional keyword arguments are passed to the `Field` constructor.
@@ -215,7 +231,7 @@ Additional keyword arguments are passed to the `Field` constructor.
 YFaceField(grid::AbstractGrid, ::Type{T}=eltype(grid); kw...) where T = Field((Center(), Face(), Center()), grid, T; kw...)
 
 """
-    ZFaceField(grid, T=eltype(grid); kw...)
+$(SIGNATURES)
 
 Return a `Field{Center, Center, Face}` on `grid`.
 Additional keyword arguments are passed to the `Field` constructor.
@@ -241,11 +257,11 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Return an `OffsetArray` of `parent(data)`.
+Return a `StaticStridesOffsetArray` of `parent(data)`.
 
 If `indices` is not (:, :, :), a `view` of `parent(data)` with `indices`.
 
-If `indices === (:, :, :)`, return an `OffsetArray` of `parent(data)`.
+If `indices === (:, :, :)`, return a `StaticStridesOffsetArray` of `parent(data)`.
 """
 function offset_windowed_data(data, data_indices, loc, grid, view_indices)
     halo = halo_size(grid)
@@ -292,7 +308,7 @@ julia> set!(c, rand(size(c)...))
 ├── grid: 2×3×4 RectilinearGrid{Float64, Periodic, Periodic, Bounded} on CPU with 2×3×3 halo
 ├── boundary conditions: FieldBoundaryConditions
 │   └── west: Periodic, east: Periodic, south: Periodic, north: Periodic, bottom: ZeroFlux, top: ZeroFlux, immersed: Nothing
-└── data: 6×9×10 OffsetArray(::Array{Float64, 3}, -1:4, -2:6, -2:7) with eltype Float64 with indices -1:4×-2:6×-2:7
+└── data: 6×9×10 StaticStridesOffsetArray(::Array{Float64, 3}, -1:4, -2:6, -2:7) with eltype Float64 with indices -1:4×-2:6×-2:7
     └── max=0.972136, min=0.0149088, mean=0.626341
 
 julia> v = view(c, :, 2:3, 1:2)
@@ -301,7 +317,7 @@ julia> v = view(c, :, 2:3, 1:2)
 ├── boundary conditions: FieldBoundaryConditions
 │   └── west: Periodic, east: Periodic, south: Nothing, north: Nothing, bottom: Nothing, top: Nothing, immersed: Nothing
 ├── indices: (:, 2:3, 1:2)
-└── data: 6×2×2 OffsetArray(view(::Array{Float64, 3}, :, 5:6, 4:5), -1:4, 2:3, 1:2) with eltype Float64 with indices -1:4×2:3×1:2
+└── data: 6×2×2 StaticStridesOffsetArray(view(::Array{Float64, 3}, :, 5:6, 4:5), -1:4, 2:3, 1:2) with eltype Float64 with indices -1:4×2:3×1:2
     └── max=0.972136, min=0.0149088, mean=0.59198
 
 julia> size(v)
@@ -331,12 +347,12 @@ function Base.view(f::Field, i, j, k)
     @apply_regionally begin
         view_indices = map(convert_colon_indices, view_indices, f.indices)
 
-        # Choice: OffsetArray of view of OffsetArray, or OffsetArray of view?
-        #     -> the first retains a reference to the original f.data (an OffsetArray)
+        # Choice: offset array of view of offset array, or offset array of view?
+        #     -> the first retains a reference to the original f.data (a StaticStridesOffsetArray)
         #     -> the second loses it, so we'd have to "re-offset" the underlying data to access.
         #     -> we choose the second here, opting to "reduce indirection" at the cost of "index recomputation".
         #
-        # OffsetArray around a view of parent with appropriate indices:
+        # StaticStridesOffsetArray around a view of parent with appropriate indices:
         windowed_data = offset_windowed_data(f.data, f.indices, loc, grid, view_indices)
 
         boundary_conditions = FieldBoundaryConditions(view_indices, f.boundary_conditions)
@@ -355,7 +371,7 @@ function Base.view(f::Field, i, j, k)
                  status)
 end
 
-const WindowedData = OffsetArray{<:Any, <:Any, <:SubArray}
+const WindowedData = StaticStridesOffsetArray{<:Any, <:Any, <:Any, <:Any, <:SubArray}
 const WindowedField = Field{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:WindowedData}
 
 # Conveniences
@@ -385,7 +401,7 @@ instantiate(T::NTuple{N, <:Type}) where N = map(instantiate, T)
 interior_view_indices(field_indices, interior_indices)   = Colon()
 interior_view_indices(::Colon,       interior_indices)   = interior_indices
 
-function interior(a::OffsetArray,
+function interior(a::AbstractOffsetArray,
                   Loc::Tuple,
                   Topo::Tuple,
                   sz::NTuple{N, Int},
@@ -413,23 +429,23 @@ $(TYPEDSIGNATURES)
 Return a view of `f` that excludes halo points.
 """
 interior(f::Field) = interior(f.data, location(f), f.grid, f.indices)
-interior(a::OffsetArray, loc, grid, indices) = interior(a, loc, topology(grid), size(grid), halo_size(grid), indices)
+interior(a::AbstractOffsetArray, loc, grid, indices) = interior(a, loc, topology(grid), size(grid), halo_size(grid), indices)
 interior(f::Field, I...) = view(interior(f), I...)
 
 ReactantCore.materialize_traced_array(f::Field) =
     ReactantCore.materialize_traced_array(interior(f))
 
 # Don't use axes(f) to checkbounds; use axes(f.data)
-Base.checkbounds(f::Field, I...) = Base.checkbounds(f.data, I...)
+Base.checkbounds(f::FieldOrKernelField, I...) = Base.checkbounds(f.data, I...)
 
-@propagate_inbounds Base.getindex(f::Field, inds...) = getindex(f.data, inds...)
+@propagate_inbounds Base.getindex(f::FieldOrKernelField, inds...) = getindex(f.data, inds...)
 @propagate_inbounds Base.getindex(f::Field, i::Int)  = parent(f)[i]
-@propagate_inbounds Base.setindex!(f::Field, val, i, j, k) = setindex!(f.data, val, i, j, k)
-@propagate_inbounds Base.lastindex(f::Field) = lastindex(f.data)
-@propagate_inbounds Base.lastindex(f::Field, dim) = lastindex(f.data, dim)
+@propagate_inbounds Base.setindex!(f::FieldOrKernelField, val, i, j, k) = setindex!(f.data, val, i, j, k)
+@propagate_inbounds Base.lastindex(f::FieldOrKernelField) = lastindex(f.data)
+@propagate_inbounds Base.lastindex(f::FieldOrKernelField, dim) = lastindex(f.data, dim)
 
 @inline Base.fill!(f::Field, val) = fill!(parent(f), val)
-@inline Base.parent(f::Field) = parent(f.data)
+@inline Base.parent(f::FieldOrKernelField) = parent(f.data)
 Adapt.adapt_structure(to, f::Field) = Adapt.adapt(to, f.data)
 Adapt.parent_type(::Type{<:Field{LX, LY, LZ, O, G, I, D}}) where {LX, LY, LZ, O, G, I, D} = D
 
@@ -545,23 +561,17 @@ compute_at!(field::Field, ::Nothing) = compute!(field, nothing)
 ##### Fields that are reduced along one or more dimensions
 #####
 
-const XReducedField = Field{Nothing}
-const YReducedField = Field{<:Any, Nothing}
-const ZReducedField = Field{<:Any, <:Any, Nothing}
+const XReducedField = FieldOrKernelField{Nothing}
+const YReducedField = FieldOrKernelField{<:Any, Nothing}
+const ZReducedField = FieldOrKernelField{<:Any, <:Any, Nothing}
 
-const YZReducedField = Field{<:Any, Nothing, Nothing}
-const XZReducedField = Field{Nothing, <:Any, Nothing}
-const XYReducedField = Field{Nothing, Nothing, <:Any}
+const YZReducedField = FieldOrKernelField{<:Any, Nothing, Nothing}
+const XZReducedField = FieldOrKernelField{Nothing, <:Any, Nothing}
+const XYReducedField = FieldOrKernelField{Nothing, Nothing, <:Any}
 
-const XYZReducedField = Field{Nothing, Nothing, Nothing}
+const XYZReducedField = FieldOrKernelField{Nothing, Nothing, Nothing}
 
-const ReducedField = Union{XReducedField,
-                           YReducedField,
-                           ZReducedField,
-                           YZReducedField,
-                           XZReducedField,
-                           XYReducedField,
-                           XYZReducedField}
+const ReducedField = Union{XReducedField, YReducedField, ZReducedField}
 
 @propagate_inbounds Base.getindex(r::XReducedField, i, j, k) = getindex(r.data, 1, j, k)
 @propagate_inbounds Base.getindex(r::YReducedField, i, j, k) = getindex(r.data, i, 1, k)
@@ -590,7 +600,17 @@ const ReducedField = Union{XReducedField,
 # Boundary conditions reduced in two directions --- the surviving index sits in the same slot on both admissible boundaries
 @inline BoundaryConditions.getbc(condition::XYReducedField, ::Integer, k::Integer, grid::AbstractGrid, args...) = @inbounds condition[1, 1, k]
 @inline BoundaryConditions.getbc(condition::YZReducedField, i::Integer, ::Integer, grid::AbstractGrid, args...) = @inbounds condition[i, 1, 1]
-# A field reduced in x and z is ambiguous: the surviving index is the first one on x boundaries and the second one on z boundaries
+
+# A field reduced in x and z has its y index first on x boundaries and second on z boundaries.
+# Regularized boundary conditions wrap it in an `XZReducedCondition` that knows its boundary;
+# otherwise we guess the boundary from the grid, as for a `FieldTimeSeries` reduced in x and z.
+@inline function BoundaryConditions.getbc(condition::XZReducedField, i₁::Integer, i₂::Integer, grid::AbstractGrid, args...)
+    Nz = size(grid, 3)
+    j = ifelse(Nz == 1, i₁, i₂)
+    return @inbounds condition[1, j, 1]
+end
+
+@inline BoundaryConditions.xz_reduced_getbc(condition::XZReducedField, j, grid, args...) = @inbounds condition[1, j, 1]
 
 # 0D boundary conditions --- easy case
 @inline BoundaryConditions.getbc(condition::XYZReducedField, ::Integer, ::Integer, ::AbstractGrid, args...) = @inbounds condition[1, 1, 1]
@@ -604,9 +624,11 @@ const ReducedField = Union{XReducedField,
 # is the window's own slot rather than 1 (which is what reduced fields and plain 2D arrays use).
 # The locations are restricted to `Face`/`Center` so these do not overlap with the reduced fields above.
 const FaceOrCenter = Union{Face, Center}
-const XPlaneField = Field{<:FaceOrCenter, <:FaceOrCenter, <:FaceOrCenter, <:Any, <:Any, <:Tuple{<:AbstractRange, Colon, Colon}}
-const YPlaneField = Field{<:FaceOrCenter, <:FaceOrCenter, <:FaceOrCenter, <:Any, <:Any, <:Tuple{Colon, <:AbstractRange, Colon}}
-const ZPlaneField = Field{<:FaceOrCenter, <:FaceOrCenter, <:FaceOrCenter, <:Any, <:Any, <:Tuple{Colon, Colon, <:AbstractRange}}
+const PlaneFieldAlong{I} = Union{Field{<:FaceOrCenter, <:FaceOrCenter, <:FaceOrCenter, <:Any, <:Any, I},
+                                 KernelField{<:FaceOrCenter, <:FaceOrCenter, <:FaceOrCenter, I}}
+const XPlaneField = PlaneFieldAlong{<:Tuple{<:AbstractRange, Colon, Colon}}
+const YPlaneField = PlaneFieldAlong{<:Tuple{Colon, <:AbstractRange, Colon}}
+const ZPlaneField = PlaneFieldAlong{<:Tuple{Colon, Colon, <:AbstractRange}}
 
 const PlaneField = Union{XPlaneField, YPlaneField, ZPlaneField}
 
@@ -617,13 +639,7 @@ const PlaneField = Union{XPlaneField, YPlaneField, ZPlaneField}
 function Adapt.adapt_structure(to, bc::BoundaryCondition{<:AbstractBoundaryConditionClassification, <:PlaneField})
     plane_field = bc.condition
     LX, LY, LZ = location(plane_field)
-    condition = Field{LX, LY, LZ}(nothing,
-                                  adapt(to, plane_field.data),
-                                  nothing,
-                                  plane_field.indices,
-                                  nothing,
-                                  nothing,
-                                  nothing)
+    condition = KernelField{LX, LY, LZ}(adapt(to, plane_field.data), plane_field.indices)
     return BoundaryCondition(adapt(to, bc.classification), condition)
 end
 
@@ -634,7 +650,7 @@ end
 # methods above read it there), or neither, in which case it is windowed to its plane on (`Face`) or
 # adjacent to (`Center`) the boundary.
 function BoundaryConditions.regularize_boundary_condition(condition::Field, grid, loc, dim, side, args...)
-    indices = condition.indices
+    indices = axes_indices(condition)
     tangential_dims = filter(!=(dim), (1, 2, 3))
 
     all(indices[d] isa Colon for d in tangential_dims) ||
@@ -646,14 +662,21 @@ function BoundaryConditions.regularize_boundary_condition(condition::Field, grid
                             "or windowed along it to a single plane if at all, but has location $(location(condition)) " *
                             "and indices $indices."))
 
-    return window_to_boundary(condition, dim, side)
+    windowed = window_to_boundary(condition, dim, side)
+
+    return xz_reduced_boundary_condition(windowed, Val(dim))
 end
+
+xz_reduced_boundary_condition(condition, dim) = condition
+xz_reduced_boundary_condition(condition::XZReducedField, dim) = BoundaryConditions.xz_reduced_condition(condition, dim)
+
+xz_reduced_boundary_condition(condition::XYZReducedField, dim) = condition
 
 boundary_plane(::Type{LeftBoundary},  condition, dim) = 1
 boundary_plane(::Type{RightBoundary}, condition, dim) = size(condition, dim)
 
 function window_to_boundary(condition, dim, side)
-    windowed = !(condition.indices[dim] isa Colon)
+    windowed = !(axes_indices(condition)[dim] isa Colon)
     reduced = location(condition)[dim] === Nothing
     (windowed || reduced) && return condition
     window = ntuple(d -> d == dim ? boundary_plane(side, condition, dim) : Colon(), 3)
@@ -663,39 +686,17 @@ end
 # Preserve location when adapting fields reduced on one or more dimensions
 function Adapt.adapt_structure(to, reduced_field::ReducedField)
     LX, LY, LZ = location(reduced_field)
-    return Field{LX, LY, LZ}(nothing,
-                             adapt(to, reduced_field.data),
-                             nothing,
-                             nothing,
-                             nothing,
-                             nothing,
-                             nothing)
+    return KernelField{LX, LY, LZ}(adapt(to, reduced_field.data))
 end
 
 #####
 ##### Field reductions
 #####
 
-const XReducedAbstractField = AbstractField{Nothing}
-const YReducedAbstractField = AbstractField{<:Any, Nothing}
-const ZReducedAbstractField = AbstractField{<:Any, <:Any, Nothing}
-
-const YZReducedAbstractField = AbstractField{<:Any, Nothing, Nothing}
-const XZReducedAbstractField = AbstractField{Nothing, <:Any, Nothing}
-const XYReducedAbstractField = AbstractField{Nothing, Nothing, <:Any}
-
-const XYZReducedAbstractField = AbstractField{Nothing, Nothing, Nothing}
-
-const ReducedAbstractField = Union{XReducedAbstractField,
-                                   YReducedAbstractField,
-                                   ZReducedAbstractField,
-                                   YZReducedAbstractField,
-                                   XZReducedAbstractField,
-                                   XYReducedAbstractField,
-                                   XYZReducedAbstractField}
+const ReducedAbstractField = Union{XReducedAF, YReducedAF, ZReducedAF}
 
 """
-    dot!(r, a::AbstractField, b::AbstractField; condition = nothing)
+$(SIGNATURES)
 
 Store the dot product of `a` and `b` in the one-element array `r`, which lives on the same
 architecture as `a` and `b`, and return `r`. Unlike `LinearAlgebra.dot`, `dot!` does not copy
@@ -706,15 +707,15 @@ dot!(r, a::AbstractField, b::AbstractField; condition = nothing) = local_dot!(r,
 # The dot product over the cells of `a` and `b` that live on this rank; distributed fields
 # extend `dot!` to reduce it across ranks
 function local_dot!(r, a::AbstractField, b::AbstractField; condition = nothing)
-    ca = condition_operand(a, condition, 0)
-    cb = condition_operand(b, condition, 0)
-
-    B = ca * cb # Binary operation
     fill!(r, 0)
-
-    Base.mapreducedim!(identity, +, r, reduction_operand(B))
+    Base.mapreducedim!(identity, +, r, reduction_operand(dot_operand(a, b, condition)))
     return r
 end
+
+# The lazy operand whose sum is the dot product of `a` and `b` under `condition`: the product of
+# `a` and `b`, each conditioned as by `condition_operand`. `AbstractOperations` extends it to
+# condition the product once for fields at the same location.
+dot_operand(a, b, condition) = condition_operand(a, condition, 0) * condition_operand(b, condition, 0)
 
 function LinearAlgebra.dot(a::AbstractField, b::AbstractField; condition = nothing)
     r = dot!(zeros(a.grid, 1), a, b; condition)
@@ -723,7 +724,7 @@ end
 
 function LinearAlgebra.norm(a::AbstractField; condition = nothing)
     r = zeros(a.grid, 1)
-    Base.mapreducedim!(x -> x * x, +, r, reduction_operand(condition_operand(a, condition, 0)))
+    Base.mapreducedim!(x -> x * x, +, r, reduction_operand(condition_operand(a, condition, zero(eltype(a)))))
     return @allowscalar sqrt(r[1])
 end
 
@@ -776,14 +777,6 @@ function reduced_location(loc::Tuple{<:PossibleLocs, <:PossibleLocs, <:PossibleL
     else
         return Tuple(i ∈ dims ? nothing : loc[i] for i in 1:3)
     end
-end
-
-function reduced_dimension(loc)
-    dims = ()
-    for i in 1:3
-        loc[i] == Nothing ? dims = (dims..., i) : dims
-    end
-    return dims
 end
 
 get_neutral_mask(::AllReduction) = true
@@ -916,9 +909,9 @@ Base.extrema(f, c::AbstractField; kwargs...) = (minimum(f, c; kwargs...), maximu
 # The search is fused: a lazy broadcast of (value, linear index) pairs is folded in place
 # on the CPU, or consumed by `mapreducedim!` on the GPU — which GPUArrays dispatches on
 # the one-element destination — so neither the operand nor the pairs are materialized.
-function locate_extremum(better, c::AbstractField, condition, mask)
-    mask = convert_mask(eltype(c), mask)
-    operand = condition_operand(c, condition, mask)
+function locate_extremum(better, f, c::AbstractField, condition, mask)
+    mask = convert_mask(mapped_eltype(f, c), mask)
+    operand = condition_operand(f, c, condition, mask)
 
     # Ties resolve to the smaller linear index, matching Base
     tiebreak((x, i), (y, j)) = better(x, y) ? (y, j) :
@@ -926,7 +919,7 @@ function locate_extremum(better, c::AbstractField, condition, mask)
 
     # Everything is 1-based from here: a windowed interior is a 1-based view and a
     # `ConditionalOperation` has 1-based axes, so no offset axes enter the search
-    values = operand === c ? interior(c) : operand
+    values = search_values(c, operand)
 
     value, i = fold_pairs(architecture(c), tiebreak, values, (mask, 1))
     positional = CartesianIndices(size(values))[i]
@@ -935,6 +928,10 @@ function locate_extremum(better, c::AbstractField, condition, mask)
     # windowed fields too; for default fields the shift vanishes
     return value, CartesianIndex(Tuple(positional) .+ first.(axes(c)) .- 1)
 end
+
+# Dispatch detects when `condition_operand` passed `c` through; `operand === c` can be false for windowed fields
+@inline search_values(c::C, operand::C) where C = interior(c)
+@inline search_values(c, operand) = operand
 
 function fold_pairs(::Architectures.CPU, tiebreak, values, init)
     result = init
@@ -953,10 +950,15 @@ function fold_pairs(arch, tiebreak, values, init)
     return first(Array(result))
 end
 
-Base.findmax(c::AbstractField; condition = nothing, mask = -Inf) = locate_extremum(Base.isless,    c, condition, mask)
-Base.findmin(c::AbstractField; condition = nothing, mask = Inf)  = locate_extremum(Base.isgreater, c, condition, mask)
+Base.findmax(f, c::AbstractField; condition = nothing, mask = -Inf) = locate_extremum(Base.isless,    f, c, condition, mask)
+Base.findmin(f, c::AbstractField; condition = nothing, mask = Inf)  = locate_extremum(Base.isgreater, f, c, condition, mask)
+Base.findmax(c::AbstractField; kwargs...) = findmax(identity, c; kwargs...)
+Base.findmin(c::AbstractField; kwargs...) = findmin(identity, c; kwargs...)
 Base.argmax(c::AbstractField; kwargs...) = last(findmax(c; kwargs...))
 Base.argmin(c::AbstractField; kwargs...) = last(findmin(c; kwargs...))
+
+divide_by_length!(r, L) = parent(r) ./= L
+divide_by_length!(r, L::Field) = parent(r) ./= parent(L)
 
 function Statistics._mean(f, c::AbstractField, ::Colon; condition = nothing, mask = 0)
     mask = convert_mask(mapped_eltype(f, c), mask)
@@ -969,11 +971,7 @@ function Statistics._mean(f, c::AbstractField, dims; condition = nothing, mask =
     operand = condition_operand(f, c, condition, mask)
     r = sum(operand; dims)
     L = conditional_length(operand, dims)
-    if L isa Field
-        parent(r) ./= parent(L)
-    else
-        parent(r) ./= L
-    end
+    divide_by_length!(r, L)
     return r
 end
 
@@ -983,13 +981,8 @@ Statistics.mean(c::AbstractField; condition = nothing, dims=:) = Statistics._mea
 function Statistics.mean!(f::Function, r::ReducedAbstractField, a::AbstractField; condition = nothing, mask = 0)
     mask = convert_mask(mapped_eltype(f, a), mask)
     sum!(f, r, a; condition, mask, init=true)
-    dims = reduced_dimension(location(r))
-    L = conditional_length(condition_operand(f, a, condition, mask), dims)
-    if L isa Field
-        parent(r) ./= parent(L)
-    else
-        parent(r) ./= L
-    end
+    L = conditional_length(condition_operand(f, a, condition, mask), reduced_dimensions(r))
+    divide_by_length!(r, L)
     return r
 end
 
@@ -1007,7 +1000,7 @@ function BoundaryConditions.fill_halo_regions!(field::Field, positional_args...;
             field.indices,
             instantiated_location(field),
             field.grid,
-            positional_args...)
+            halo_fill_args(field.boundary_conditions, positional_args)...)
 
     # Manually convert args... to be
     # passed to the fill_halo_regions! function.
@@ -1037,16 +1030,16 @@ Grids.nodes(f::Field; kwargs...) = nodes(f.grid, instantiated_location(f)...; in
 # `copyto!` straight into the existing device array. Serializing the device array directly
 # makes JLD2 reconstruct a *new* device array on read, doubling GPU memory at pickup and
 # OOMing for large fields. `parent` keeps the same indexing as `restored`'s parent below.
-function prognostic_state(field::Field)
+function Oceananigans.prognostic_state(field::Field)
     return (; data = on_architecture(CPU(), parent(field)),
               boundary_conditions = prognostic_state(field.boundary_conditions))
 end
 
-function restore_prognostic_state!(restored::Field, from)
+function Oceananigans.restore_prognostic_state!(restored::Field, from)
     # `from.data` is a host-side copy of the parent data; restore region-by-region when needed.
     @apply_regionally copyto!(parent(restored), from.data)
     haskey(from, :boundary_conditions) && restore_prognostic_state!(restored.boundary_conditions, from.boundary_conditions)
     return restored
 end
 
-restore_prognostic_state!(::Field, ::Nothing) = nothing
+Oceananigans.restore_prognostic_state!(::Field, ::Nothing) = nothing

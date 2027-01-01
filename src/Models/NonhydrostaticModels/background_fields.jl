@@ -1,7 +1,7 @@
-using Oceananigans.Fields: ZeroField, ConstantField, AbstractField, FunctionField, location
-using Oceananigans.Utils: prettysummary
+using Adapt: Adapt, adapt
 
-using Adapt
+using Oceananigans.Fields: AbstractField, ConstantField, FunctionField, ZeroField, location
+using Oceananigans.Utils: prettysummary
 
 function background_velocity_fields(fields, grid, clock)
     u = get(fields, :u, ZeroField())
@@ -71,7 +71,7 @@ struct BackgroundField{F, P}
 end
 
 """
-    BackgroundField(func; parameters=nothing)
+$(SIGNATURES)
 
 Returns a `BackgroundField` to be passed to `NonhydrostaticModel` for use
 as a background velocity or tracer field.
@@ -90,14 +90,10 @@ func(x, y, z, t, parameters)
 """
 BackgroundField(func; parameters=nothing) = BackgroundField(func, parameters)
 
-# Fallback, assuming a function
 regularize_background_field(LX, LY, LZ, f::BackgroundField, grid, clock) =
     FunctionField{LX, LY, LZ}(f.func, grid; clock, parameters=f.parameters)
 
 regularize_background_field(LX, LY, LZ, f::BackgroundField{<:Number}, grid, clock) = ConstantField(f.func)
-
-regularize_background_field(LX, LY, LZ, f::BackgroundField{<:Function}, grid, clock) =
-    FunctionField{LX, LY, LZ}(f.func, grid; clock, parameters=f.parameters)
 
 regularize_background_field(LX, LY, LZ, func::Function, grid, clock) =
     FunctionField{LX, LY, LZ}(func, grid; clock=clock)

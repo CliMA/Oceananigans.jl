@@ -1,8 +1,5 @@
-using Oceananigans.TimeSteppers: _ab2_step_field!
-using Oceananigans.Operators: σ⁻, σⁿ, ∂t_σ
-using Oceananigans.TurbulenceClosures: implicit_step!
-
-import Oceananigans.TimeSteppers: ab2_step!
+using Oceananigans.Operators: σ⁻, σ⁻¹ⁿ, σⁿ, ∂t_σ
+using Oceananigans.TimeSteppers: _ab2_step_field!, implicit_step!
 
 #####
 ##### Step everything
@@ -15,7 +12,7 @@ Advance `HydrostaticFreeSurfaceModel` by one Adams-Bashforth 2nd-order time step
 
 Dispatches to the appropriate method based on the free surface type (explicit or implicit).
 """
-ab2_step!(model::HydrostaticFreeSurfaceModel, Δt, callbacks) =
+TimeSteppers.ab2_step!(model::HydrostaticFreeSurfaceModel, Δt, callbacks) =
     hydrostatic_ab2_step!(model, model.free_surface, model.grid, Δt, callbacks)
 
 """
@@ -28,18 +25,19 @@ The order of operations for explicit free surfaces is:
 1. Compute momentum flux boundary conditions (3D tendencies are computed in `update_state!`)
 2. Advance the free surface (barotropic step)
 3. Compute transport velocities for tracer advection
-4. Compute tracer tendencies
+4. Compute tracer tendencies and execute the `TracerTendencyCallsite` callbacks
 5. Advance grid scaling (for z-star coordinates)
 6. Advance velocities using AB2
 7. Correct barotropic mode
-8. Advance tracers using AB2
+8. Step open boundary conditions of the corrected velocities and correct the radiated boundary columns
+9. Advance tracers using AB2
 """
 function hydrostatic_ab2_step!(model, free_surface, grid, Δt, callbacks)
     FT = eltype(grid)
     χ  = convert(FT, model.timestepper.χ)
 
     @apply_regionally begin
-        update_transport_velocities!(model.transport_velocities, model.velocities, model.free_surface)
+        update_transport_velocities!(model, model.free_surface)
 
         compute_momentum_flux_bcs!(model)
         ab2_step_velocities!(model.velocities, model, Δt, χ)
@@ -54,19 +52,28 @@ function hydrostatic_ab2_step!(model, free_surface, grid, Δt, callbacks)
 
     # Mask and fill velocity halos
     u, v, _ = model.velocities
-    fill_halo_regions!((u, v), model.clock, fields(model); async=true)
+    fill_velocity_halos_before_correction!(u, v, model, grid, model.free_surface)
 
     # Computing tracer tendencies
-    @apply_regionally begin
-        compute_tracer_tendencies!(model)
+    @apply_regionally compute_tracer_tendencies!(model)
+    execute_tracer_tendency_callbacks!(model, callbacks)
 
+    @apply_regionally begin
         # Advance grid
         ab2_step_grid!(model.grid, model, model.vertical_coordinate, Δt, χ)
 
         # Correct the barotropic mode and advance tracers
         correct_barotropic_mode!(model, Δt)
+
+        # Open boundaries see the corrected velocity, which the interior keeps
+        step_boundary_conditions!((u, v), model.clock, fields(model), Δt)
+
+        # Bring the radiated boundary columns back onto the barotropic transport
+        correct_radiating_boundary_columns!(model, free_surface)
         ab2_step_tracers!(model.tracers, model, Δt, χ)
     end
+
+    fill_velocity_halos_after_correction!(u, v, model, grid, model.free_surface)
 
     return nothing
 end
@@ -81,12 +88,15 @@ For implicit free surfaces, a predictor-corrector approach is used:
 2. Enforce targeted open boundary transports on the predictor velocity
 3. Solve implicit free surface equation
 4. Correct velocities for the updated barotropic pressure gradient
-5. Advance grid scaling (for z-star coordinates)
-6. Advance tracers using AB2
+5. Compute tracer tendencies and execute the `TracerTendencyCallsite` callbacks
+6. Advance grid scaling (for z-star coordinates)
+7. Advance tracers using AB2
 """
 function hydrostatic_ab2_step!(model, free_surface::ImplicitFreeSurface, grid, Δt, callbacks)
     FT = eltype(grid)
     χ  = convert(FT, model.timestepper.χ)
+
+    u, v, _ = model.velocities
 
     @apply_regionally begin
         update_transport_velocities!(model.transport_velocities, model.velocities, model.free_surface)
@@ -96,6 +106,7 @@ function hydrostatic_ab2_step!(model, free_surface::ImplicitFreeSurface, grid, �
 
         # Finally Substep! Advance grid, tracers, (predictor) momentum
         ab2_step_velocities!(model.velocities, model, Δt, χ)
+        step_boundary_conditions!((u, v), model.clock, fields(model), Δt)
     end
 
     # Enforce targeted open boundary transports on the predictor velocity, before the
@@ -111,13 +122,15 @@ function hydrostatic_ab2_step!(model, free_surface::ImplicitFreeSurface, grid, �
         mask_immersed_horizontal_velocities!(model.velocities)
     end
 
-    u, v, _ = model.velocities
     fill_halo_regions!((u, v), model.clock, fields(model))
 
     @apply_regionally begin
         compute_transport_velocities!(model, free_surface)
         compute_tracer_tendencies!(model)
+    end
+    execute_tracer_tendency_callbacks!(model, callbacks)
 
+    @apply_regionally begin
         # Advance grid (z-star scaling)
         ab2_step_grid!(model.grid, model, model.vertical_coordinate, Δt, χ)
 
@@ -191,7 +204,9 @@ end
                    fields(model),
                    Δt,
                    model.advection.momentum,
-                   model.velocities)
+                   model.velocities,
+                   nothing,
+                   model.forcing[name])
     return nothing
 end
 
@@ -221,6 +236,7 @@ function ab2_step_tracers!(tracers, model, Δt, χ)
     foreach_name(tracers) do val_tracer_index, val_tracer_name
         ab2_step_tracer!(model, Δt, χ, val_tracer_index, val_tracer_name)
     end
+    step_boundary_conditions!(tracers, model.clock, fields(model), Δt)
     return nothing
 end
 
@@ -251,7 +267,9 @@ end
                    fields(model),
                    Δt,
                    c_advection,
-                   c_velocities)
+                   c_velocities,
+                   nothing,
+                   model.forcing[tracer_name])
     return nothing
 end
 
@@ -267,11 +285,11 @@ end
     α = 3*one(FT)/2 + χ
     β = 1*one(FT)/2 + χ
 
-    σᶜᶜⁿ = σⁿ(i, j, k, grid, Center(), Center(), Center())
-    σᶜᶜ⁻ = σ⁻(i, j, k, grid, Center(), Center(), Center())
+    σ⁻¹ᶜᶜⁿ = σ⁻¹ⁿ(i, j, k, grid, Center(), Center(), Center())
+    σᶜᶜ⁻   =   σ⁻(i, j, k, grid, Center(), Center(), Center())
 
     @inbounds begin
         ∂t_σθ = α * Gⁿ[i, j, k] - β * G⁻[i, j, k]
-        θ[i, j, k] = (σᶜᶜ⁻ * θ[i, j, k] + Δt * ∂t_σθ) / σᶜᶜⁿ
+        θ[i, j, k] = (σᶜᶜ⁻ * θ[i, j, k] + Δt * ∂t_σθ) * σ⁻¹ᶜᶜⁿ
     end
 end

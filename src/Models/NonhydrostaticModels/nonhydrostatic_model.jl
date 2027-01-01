@@ -1,25 +1,26 @@
+using Oceananigans: prognostic_state, restore_prognostic_state!
 using Oceananigans.Advection: Centered, adapt_advection_order, materialize_advection
-using Oceananigans.Architectures: AbstractArchitecture
-using Oceananigans.Biogeochemistry: validate_biogeochemistry, AbstractBiogeochemistry, biogeochemical_auxiliary_fields
+using Oceananigans.Architectures: AbstractArchitecture, architecture
+using Oceananigans.Biogeochemistry: AbstractBiogeochemistry, biogeochemical_auxiliary_fields, validate_biogeochemistry
 using Oceananigans.BoundaryConditions: MixedBoundaryCondition, needs_implicit_solver,
                                        regularize_field_boundary_conditions, validate_implicit_explicit_flux_locations
-using Oceananigans.BuoyancyFormulations: validate_buoyancy, materialize_buoyancy
-using Oceananigans.DistributedComputations: Distributed
-using Oceananigans.Fields: Field, tracernames, VelocityFields, CenterField, ZFaceField
-using Oceananigans.Forcings: model_forcing
-using Oceananigans.Grids: topology, inflate_halo_size, with_halo, architecture, halo_size
+using Oceananigans.BuoyancyFormulations: materialize_buoyancy, validate_buoyancy
+using Oceananigans.Fields: CenterField, Field, VelocityFields, ZFaceField, tracernames
+using Oceananigans.Forcings: model_forcing, penetrative_radiation
+using Oceananigans.Grids: architecture, topology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
-using Oceananigans.Models: AbstractModel, extract_boundary_conditions, materialize_free_surface, validate_tracer_advection, materialize_tracers, timestepper_name
-using Oceananigans.Solvers: FFTBasedPoissonSolver
-using Oceananigans.TimeSteppers: Clock, TimeStepper, update_state!, materialize_clock!, AbstractLagrangianParticles, time_discretization
-using Oceananigans.TurbulenceClosures: validate_closure, with_tracers, build_closure_fields, implicit_diffusion_solver, VerticallyImplicitTimeDiscretization, initialize_closure_fields!
+using Oceananigans.Models: AbstractModel, extract_boundary_conditions, materialize_free_surface, materialize_tracers,
+                           timestepper_name, total_velocities, validate_model_halo, validate_tracer_advection
+using Oceananigans.Solvers: FFTBasedPoissonSolver, ConjugateGradientPoissonSolver
+using Oceananigans.TimeSteppers: AbstractLagrangianParticles, Clock, TimeStepper, materialize_clock!,
+                                 materialize_lagrangian_particles,
+                                 time_discretization, update_state!
+using Oceananigans.TurbulenceClosures: VerticallyImplicitTimeDiscretization, build_closure_fields,
+                                       materialize_buoyancy_gradients,
+                                       implicit_diffusion_solver, initialize_closure_fields!, validate_closure,
+                                       with_penetrative_radiation, with_tracers
 using Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities: FlavorOfCATKE
 using Oceananigans.Utils: tupleit
-
-import Oceananigans: prognostic_state, restore_prognostic_state!
-import Oceananigans.Architectures: architecture
-import Oceananigans.Models: total_velocities
-import Oceananigans.TurbulenceClosures: buoyancy_force, buoyancy_tracers
 
 const ParticlesOrNothing = Union{Nothing, AbstractLagrangianParticles}
 const AbstractBGCOrNothing = Union{Nothing, AbstractBiogeochemistry}
@@ -59,28 +60,7 @@ end
 supported_timesteppers = (:QuasiAdamsBashforth2, :RungeKutta3)
 
 """
-    NonhydrostaticModel(grid;
-                        clock = Clock(grid),
-                        advection = Centered(),
-                        momentum_advection = advection,
-                        tracer_advection = advection,
-                        buoyancy = nothing,
-                        coriolis = nothing,
-                        stokes_drift = nothing,
-                        forcing::NamedTuple = NamedTuple(),
-                        closure = nothing,
-                        boundary_conditions::NamedTuple = NamedTuple(),
-                        tracers = (),
-                        timestepper = :RungeKutta3,
-                        background_fields::NamedTuple = NamedTuple(),
-                        particles::ParticlesOrNothing = nothing,
-                        biogeochemistry::AbstractBGCOrNothing = nothing,
-                        velocities = nothing,
-                        nonhydrostatic_pressure = nothing,
-                        hydrostatic_pressure_anomaly = DefaultHydrostaticPressureAnomaly(),
-                        closure_fields = nothing,
-                        pressure_solver = nothing,
-                        auxiliary_fields = NamedTuple())
+$(SIGNATURES)
 
 Construct a model for a non-hydrostatic, incompressible fluid on `grid`, using the Boussinesq
 approximation when `buoyancy != nothing`. By default, all Bounded directions are rigid and impenetrable.
@@ -128,6 +108,10 @@ Keyword arguments
                                     represents only the part of pressure that deviates from the hydrostatic anomaly.
                                     If `nothing` (default), the anomaly is not computed. Note: for grids with periodic vertical topology,
                                     the hydrostatic pressure anomaly is set to `nothing` by default.
+  - `top_pressure`: The weight of a solid top on the fluid beneath it, as a kinematic pressure added to the
+                    `hydrostatic_pressure_anomaly` of every column of a grid with an immersed top.
+                    May be a [`TopPressure`](@ref), or anything that can `set!` a `Field{Center, Center, Nothing}`.
+                    Default: `nothing`.
   - `closure_fields`: Diffusivity fields. Default: `nothing`.
   - `pressure_solver`: Pressure solver to be used in the model. If `nothing` (default), the model constructor
     chooses the default based on the `grid` provide.
@@ -153,6 +137,7 @@ function NonhydrostaticModel(grid;
                              velocities = nothing,
                              hydrostatic_pressure_anomaly = DefaultHydrostaticPressureAnomaly(),
                              nonhydrostatic_pressure = nothing,
+                             top_pressure = nothing,
                              closure_fields = nothing,
                              pressure_solver = nothing,
                              auxiliary_fields = NamedTuple())
@@ -215,6 +200,9 @@ function NonhydrostaticModel(grid;
     isnothing(hydrostatic_pressure_anomaly) || hydrostatic_pressure_anomaly isa Field{Center, Center, Center} ||
         throw(ArgumentError("hydrostatic_pressure_anomaly must be `nothing` or `CenterField(grid)`."))
 
+    isnothing(top_pressure) || !isnothing(hydrostatic_pressure_anomaly) ||
+        throw(ArgumentError("A top_pressure requires a hydrostatic_pressure_anomaly."))
+
     # We don't support CAKTE for NonhydrostaticModel yet.
     closure = validate_closure(closure)
     first_closure = closure isa Tuple ? first(closure) : closure
@@ -224,16 +212,14 @@ function NonhydrostaticModel(grid;
     all_auxiliary_fields = merge(auxiliary_fields, biogeochemical_auxiliary_fields(biogeochemistry))
     tracers, auxiliary_fields = validate_biogeochemistry(tracers, all_auxiliary_fields, biogeochemistry, grid, clock)
     validate_buoyancy(buoyancy, tracernames(tracers))
-    buoyancy = materialize_buoyancy(buoyancy, grid)
-
-    !isnothing(particles) && arch isa Distributed && error("LagrangianParticles are not supported on Distributed architectures.")
+    buoyancy = materialize_buoyancy(buoyancy, grid; materialize_gradients=materialize_buoyancy_gradients(closure))
 
     # Tracer and timestepper names become type parameters from here on, so that the
     # containers built from them can be inferred. `invokelatest` keeps the compiler from
     # inferring `materialize_nonhydrostatic_model` with the names unknown as well.
     settings = (; clock, momentum_advection, tracer_advection, buoyancy, coriolis, stokes_drift, forcing, closure,
                   free_surface, boundary_conditions, tracers, background_fields, particles, biogeochemistry,
-                  velocities, hydrostatic_pressure_anomaly, nonhydrostatic_pressure, closure_fields,
+                  velocities, hydrostatic_pressure_anomaly, nonhydrostatic_pressure, top_pressure, closure_fields,
                   pressure_solver, auxiliary_fields)
 
     return Base.invokelatest(materialize_nonhydrostatic_model, grid, Val(tracernames(tracers)), timestepper_name(timestepper), settings)
@@ -244,7 +230,7 @@ function materialize_nonhydrostatic_model(grid, ::Val{tracer_names}, timestepper
 
     (; clock, momentum_advection, tracer_advection, buoyancy, coriolis, stokes_drift, forcing, closure,
        free_surface, boundary_conditions, tracers, background_fields, particles, biogeochemistry,
-       velocities, hydrostatic_pressure_anomaly, nonhydrostatic_pressure, closure_fields,
+       velocities, hydrostatic_pressure_anomaly, nonhydrostatic_pressure, top_pressure, closure_fields,
        pressure_solver, auxiliary_fields) = settings
 
     arch = architecture(grid)
@@ -258,7 +244,8 @@ function materialize_nonhydrostatic_model(grid, ::Val{tracer_names}, timestepper
     advection = merge(momentum_advection_tuple, tracer_advection_tuple)
     advection = materialize_model_advection(advection, grid)
 
-    grid = inflate_grid_halo_size(grid, values(advection)..., closure)
+    # Check halos and throw an error if the grid's halo is too small
+    validate_model_halo(grid, values(advection)..., closure)
 
     # Collect boundary conditions for all model prognostic fields and, if specified, some model
     # auxiliary fields. Boundary conditions are "regularized" based on the _name_ of the field:
@@ -307,7 +294,7 @@ function build_nonhydrostatic_model(grid, ::Val{tracer_names}, timestepper,
                                     advection, buoyancy, boundary_conditions, closure, settings) where tracer_names
 
     (; clock, coriolis, stokes_drift, forcing, free_surface, tracers, background_fields, particles, biogeochemistry,
-       velocities, hydrostatic_pressure_anomaly, nonhydrostatic_pressure, closure_fields, pressure_solver,
+       velocities, hydrostatic_pressure_anomaly, nonhydrostatic_pressure, top_pressure, closure_fields, pressure_solver,
        auxiliary_fields) = settings
 
     arch = architecture(grid)
@@ -320,11 +307,23 @@ function build_nonhydrostatic_model(grid, ::Val{tracer_names}, timestepper,
     # Either check grid-correctness, or construct tuples of fields
     velocities         = VelocityFields(velocities, grid, boundary_conditions)
     tracers            = materialize_tracers(tracers, tracer_names, grid, boundary_conditions)
-    pressures          = (pNHS=nonhydrostatic_pressure, pHY′=hydrostatic_pressure_anomaly)
+    top_pressure           = materialize_top_pressure(top_pressure, grid, buoyancy)
+    pressures          = (pNHS=nonhydrostatic_pressure, pHY′=hydrostatic_pressure_anomaly, top_pressure)
     closure_fields = build_closure_fields(closure_fields, grid, clock, tracer_names, boundary_conditions, closure)
 
     if isnothing(pressure_solver)
         pressure_solver = nonhydrostatic_pressure_solver(grid, free_surface)
+    end
+
+    if pressure_solver isa ConjugateGradientPoissonSolver && !isnothing(free_surface)
+        top_bc = nonhydrostatic_pressure.boundary_conditions.top
+        preconditioner = free_surface_preconditioner(pressure_solver.conjugate_gradient_solver.preconditioner, free_surface)
+        pressure_solver = ConjugateGradientPoissonSolver(grid;
+                            preconditioner,
+                            reltol = pressure_solver.conjugate_gradient_solver.reltol,
+                            abstol = pressure_solver.conjugate_gradient_solver.abstol,
+                            maxiter = pressure_solver.conjugate_gradient_solver.maxiter,
+                            top_bc = top_bc)
     end
 
     # Materialize background fields
@@ -338,7 +337,7 @@ function build_nonhydrostatic_model(grid, ::Val{tracer_names}, timestepper,
     implicit_solver = implicit_diffusion_solver(time_discretization(closure), grid)
     bc_needs_solver = any(map(field -> needs_implicit_solver(field.boundary_conditions), prognostic_fields))
 
-    if isnothing(implicit_solver) && (needs_implicit_solver(advection) || bc_needs_solver)
+    if isnothing(implicit_solver) && (needs_implicit_solver(advection) || bc_needs_solver || needs_implicit_solver(forcing))
         implicit_solver = implicit_diffusion_solver(VerticallyImplicitTimeDiscretization(), grid)
     end
 
@@ -346,8 +345,10 @@ function build_nonhydrostatic_model(grid, ::Val{tracer_names}, timestepper,
     advecting_vertical_velocity = needs_implicit_solver(advection) ? ZFaceField(grid) : nothing
 
     timestepper = TimeStepper(timestepper, grid, prognostic_fields; implicit_solver)
+    particles = materialize_lagrangian_particles(particles, timestepper, grid)
 
     # Materialize forcing for model tracer and velocity fields.
+    closure = with_penetrative_radiation(closure, penetrative_radiation(forcing))
     forcing = model_forcing(forcing, model_fields, prognostic_fields)
 
     # Initialize boundary transport container
@@ -365,50 +366,24 @@ function build_nonhydrostatic_model(grid, ::Val{tracer_names}, timestepper,
     return model
 end
 
-architecture(model::NonhydrostaticModel) = model.architecture
-timestepper(model::NonhydrostaticModel) = model.timestepper
+Architectures.architecture(model::NonhydrostaticModel) = model.architecture
+Simulations.timestepper(model::NonhydrostaticModel) = model.timestepper
 
-# Kept out of the constructor so the mapping does not capture `grid`, which is rebound by
-# `inflate_grid_halo_size` and would therefore be boxed.
 function materialize_model_advection(advection, grid)
     advection = map(scheme -> adapt_advection_order(scheme, grid), advection)
     return map(scheme -> materialize_advection(scheme, grid), advection)
 end
 
-Base.@constprop :aggressive @inline function inflate_grid_halo_size(grid, tendency_terms...)
-    user_halo = halo_size(grid)
-    required_halo = inflate_halo_size(user_halo..., grid, tendency_terms...)
-    needs_inflation = any(map(<, user_halo, required_halo))
-    return inflate_grid_halo_size(needs_inflation, grid, required_halo)
-end
-
-# `needs_inflation` folds to a compile-time constant when the halo sizes do, so the grid type is
-# known to the compiler whenever the user grid already has sufficient halos
-@inline inflate_grid_halo_size(needs_inflation::Bool, grid, required_halo) =
-    needs_inflation ? with_inflated_halo(grid, required_halo) : grid
-
-@noinline function with_inflated_halo(grid, required_halo)
-    Hx, Hy, Hz = required_halo
-    @warn "Inflating model grid halo size to ($Hx, $Hy, $Hz) and recreating grid. " *
-          "Note that an ImmersedBoundaryGrid requires an extra halo point in all non-flat directions compared to a non-immersed boundary grid. " *
-          "The model grid will be different from the input grid. To avoid this warning, " *
-          "pass halo=($Hx, $Hy, $Hz) when constructing the grid."
-
-    return with_halo((Hx, Hy, Hz), grid)
-end
-
 # return the total advective velocities
-@inline total_velocities(m::NonhydrostaticModel) = sum_of_velocities(m.velocities, m.background_fields.velocities)
-buoyancy_force(model::NonhydrostaticModel) = model.buoyancy
-buoyancy_tracers(model::NonhydrostaticModel) = model.tracers
+@inline Models.total_velocities(m::NonhydrostaticModel) = sum_of_velocities(m.velocities, m.background_fields.velocities)
+TurbulenceClosures.buoyancy_force(model::NonhydrostaticModel) = model.buoyancy
+TurbulenceClosures.buoyancy_tracers(model::NonhydrostaticModel) = model.tracers
 
 #####
 ##### Initialization
 #####
 
-import Oceananigans: initialize!
-
-function initialize!(model::NonhydrostaticModel)
+function Oceananigans.initialize!(model::NonhydrostaticModel)
     initialize_closure_fields!(model.closure_fields, model.closure, model)
     return nothing
 end
@@ -417,7 +392,7 @@ end
 ##### Checkpointing
 #####
 
-function prognostic_state(model::NonhydrostaticModel)
+function Oceananigans.prognostic_state(model::NonhydrostaticModel)
     return (clock = prognostic_state(model.clock),
             particles = prognostic_state(model.particles),
             velocities = prognostic_state(model.velocities),
@@ -425,10 +400,11 @@ function prognostic_state(model::NonhydrostaticModel)
             closure_fields = prognostic_state(model.closure_fields),
             timestepper = prognostic_state(model.timestepper),
             auxiliary_fields = prognostic_state(model.auxiliary_fields),
-            boundary_transport = prognostic_state(model.boundary_transport))
+            boundary_transport = prognostic_state(model.boundary_transport),
+            biogeochemistry = prognostic_state(model.biogeochemistry))
 end
 
-function restore_prognostic_state!(restored::NonhydrostaticModel, from)
+function Oceananigans.restore_prognostic_state!(restored::NonhydrostaticModel, from)
     restore_prognostic_state!(restored.clock, from.clock)
     restore_prognostic_state!(restored.particles, from.particles)
     restore_prognostic_state!(restored.velocities, from.velocities)
@@ -437,7 +413,8 @@ function restore_prognostic_state!(restored::NonhydrostaticModel, from)
     restore_prognostic_state!(restored.closure_fields, from.closure_fields)
     restore_prognostic_state!(restored.auxiliary_fields, from.auxiliary_fields)
     restore_prognostic_state!(restored.boundary_transport, from.boundary_transport)
+    restore_prognostic_state!(restored.biogeochemistry, from.biogeochemistry)
     return restored
 end
 
-restore_prognostic_state!(::NonhydrostaticModel, ::Nothing) = nothing
+Oceananigans.restore_prognostic_state!(::NonhydrostaticModel, ::Nothing) = nothing

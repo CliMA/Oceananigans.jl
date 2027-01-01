@@ -65,7 +65,6 @@ adapt_advection_order(::Flat, advection, N, grid) = advection
 # For the moment, we do not adapt the advection order for the VectorInvariant advection scheme
 adapt_advection_order(advection::VectorInvariant, grid::AbstractGrid) = advection
 adapt_advection_order(advection::Nothing, grid::AbstractGrid) = nothing
-adapt_advection_order(advection::Nothing, N::Int, grid::AbstractGrid) = nothing
 adapt_advection_order(advection, N, grid) = advection
 
 #####
@@ -76,7 +75,7 @@ function adapt_advection_order(advection::Centered{B}, N::Int, grid::AbstractGri
     if N >= B
         return advection
     else
-        return Centered(; order=2N)
+        return Centered(eltype(grid); order=2N)
     end
 end
 
@@ -84,13 +83,13 @@ function adapt_advection_order(advection::UpwindBiased{B}, N::Int, grid::Abstrac
     if N >= B
         return advection
     else
-        return UpwindBiased(; order=2N-1)
+        return UpwindBiased(eltype(grid); order=2N-1)
     end
 end
 function adapt_advection_order(advection::WENO{B}, N::Int, grid::AbstractGrid) where B
     if N >= B
         return advection
     else
-        return WENO(order=2N-1)
+        return WENO(eltype(grid); order=2N-1)
     end
 end

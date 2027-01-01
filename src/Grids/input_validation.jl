@@ -46,17 +46,11 @@ end
 ##### Input validation
 #####
 
-function validate_topology(topology)
-    for T in topology
-        if !isa(T(), AbstractTopology)
-            e = "$T is not a valid topology! " *
-                "Valid topologies are: Periodic, Bounded, Flat."
-            throw(ArgumentError(e))
-        end
-    end
-
-    return topology
-end
+validate_topology(topology::Tuple{Any, Any, Any}) = map(validate_topology, topology)
+validate_topology((L, R)::Tuple{Any, Any}) = TwoSided{L, R}
+validate_topology(T::Type{<:Union{Periodic, Flat, TwoSided}}) = T
+validate_topology(T::Type{<:Union{Closed, Open, Connected, CenterFolded, FaceFolded, CenterFoldConnected, FaceFoldConnected}}) = TwoSided{T, T}
+validate_topology(T) = throw(ArgumentError("$T is not a valid topology; valid topologies are Periodic, Flat, Bounded, or a pair of side topologies."))
 
 function validate_size(TX, TY, TZ, sz)
     sz = tupleit(sz)
@@ -170,16 +164,6 @@ validate_dimension_specification(::Type{Flat}, ξ::Function,       dir, N, FT) =
 validate_dimension_specification(::Type{Flat}, ξ::Tuple,  dir, N, FT) = map(FT, ξ)
 validate_dimension_specification(::Type{Flat}, ::Nothing, dir, N, FT) = nothing
 validate_dimension_specification(::Type{Flat}, ξ::Number, dir, N, FT) = convert(FT, ξ)
-
-function validate_vertically_stretched_grid_xy(TX, TY, FT, x, y)
-    x = validate_dimension_specification(TX, x, :x, FT)
-    y = validate_dimension_specification(TY, y, :y, FT)
-
-    Lx = x[2] - x[1]
-    Ly = y[2] - y[1]
-
-    return FT(Lx), FT(Ly), FT.(x), FT.(y)
-end
 
 validate_unit_vector(ê::ZDirection, FT::DataType=Float64) = ê
 validate_unit_vector(ê::NegativeZDirection, FT::DataType=Float64) = ê

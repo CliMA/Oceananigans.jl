@@ -1,9 +1,9 @@
 using KernelAbstractions: @kernel, @index
+using Oceananigans.AbstractOperations: BinaryOperation
+using Oceananigans.Fields: location, Field, ReducedField, instantiated_location,
+                           ConstantField, OneField, ZeroField
 using Oceananigans.Grids: interior_indices
 using Oceananigans.Utils: KernelParameters
-using Oceananigans.AbstractOperations: BinaryOperation
-using Oceananigans.Fields: location, Field, ReducedField, instantiated_location
-using Oceananigans.Fields: ConstantField, OneField, ZeroField
 
 instantiate(T::Type) = T()
 instantiate(t) = t
@@ -20,18 +20,9 @@ end
 mask_immersed_field!(::Tuple{}) = nothing
 
 # No masking for constant fields, numbers or nothing
-mask_immersed_field!(::OneField, args...; kw...) = nothing
-mask_immersed_field!(::ZeroField, args...; kw...) = nothing
-mask_immersed_field!(::ConstantField, args...; kw...) = nothing
-mask_immersed_field!(::Number, args...; kw...) = nothing
-mask_immersed_field!(::Nothing, args...; kw...) = nothing
-
-# No masking for constant fields, numbers or nothing
-mask_immersed_field_xy!(::OneField, args...; kw...) = nothing
-mask_immersed_field_xy!(::ZeroField, args...; kw...) = nothing
-mask_immersed_field_xy!(::ConstantField, args...; kw...) = nothing
-mask_immersed_field_xy!(::Number, args...; kw...) = nothing
-mask_immersed_field_xy!(::Nothing, args...; kw...) = nothing
+const NothingToMask = Union{OneField, ZeroField, ConstantField, Number, Nothing}
+mask_immersed_field!(::NothingToMask, args...; kw...) = nothing
+mask_immersed_field_xy!(::NothingToMask, args...; kw...) = nothing
 
 # Pass the location as instances rather than types: types passed as values are only inferred as
 # `DataType` unless the callee happens to be inlined, which makes the kernel launch type-unstable.
@@ -155,11 +146,13 @@ end
 ### Efficient masking for `OnlyZReducedField` and an `AbstractGridFittedBottom`
 ###
 
-const AGFBIBG = ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:Any, <:AbstractGridFittedBottom}
+# Grid-fitted bottoms without an immersed top
+const BottomOnlyIBG = ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:Any,
+                                           <:Union{GridFittedBottom, PartialCellBottom}}
 
 const CenterOrFace = Union{Center, Face}
 const OnlyZReducedField = Field{<:CenterOrFace, <:CenterOrFace, Nothing}
 
-# Does not require a sweep
-mask_immersed_field!(field::OnlyZReducedField, grid::AGFBIBG, loc, value) =
+# Does not require a sweep; with an immersed top the column is swept like any `ReducedField`
+mask_immersed_field!(field::OnlyZReducedField, grid::BottomOnlyIBG, loc, value) =
     mask_immersed_field_xy!(field, grid, loc, value, size(grid, 3))
