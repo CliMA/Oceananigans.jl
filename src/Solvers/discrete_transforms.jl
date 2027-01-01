@@ -196,4 +196,5 @@ function maybe_twiddle_backward!(A, twiddle)
     return nothing
 end
 
-backward_normalization(FT, transforms) = convert(FT, prod(transform.normalization for transform in transforms.backward))
+# The product is taken over a tuple of numbers: Reactant would trace a reduction over the transforms
+backward_normalization(FT, transforms) = convert(FT, prod(map(transform -> transform.normalization, values(transforms.backward))))
