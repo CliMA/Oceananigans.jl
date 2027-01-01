@@ -784,6 +784,20 @@ end
                         ifelse((i < 1) & (j == grid.Ny+1),       f(1, grid.Ny-i+1, k, grid, args...) + f(i, grid.Ny, k, grid, args...),
                                                                  f(i, j, k, grid, args...) + f(i, j-1, k, grid, args...)))))
 
+# The corner branches above are for quantities at centers in the direction along which they do not interpolate, where index
+# `N+1` is a halo. A quantity on faces in that direction lies on the panel's edge at `N+1`, where the plain average is right.
+@inline Operators.ℑxᶠᶠᵃ(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind{FT}, f::F, args...) where {FT, F<:Function} =
+    ifelse(j == grid.Ny+1, FT(0.5) * (f(i, j, k, grid, args...) + f(i-1, j, k, grid, args...)),
+                           Operators.ℑxᶠᵃᵃ(i, j, k, grid, f, args...))
+
+@inline Operators.ℑyᶠᶠᵃ(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind{FT}, f::F, args...) where {FT, F<:Function} =
+    ifelse(i == grid.Nx+1, FT(0.5) * (f(i, j, k, grid, args...) + f(i, j-1, k, grid, args...)),
+                           Operators.ℑyᵃᶠᵃ(i, j, k, grid, f, args...))
+
+# From y-faces to x-faces: first to the centers in y, for the same reason. (`ℑxyᶜᶠᵃ` already interpolates in this order.)
+@inline Operators.ℑxyᶠᶜᵃ(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind, f, args...) =
+    Operators.ℑxᶠᵃᵃ(i, j, k, grid, Operators.ℑyᵃᶜᵃ, f, args...)
+
 @inline Operators.δxTᶠᵃᵃ(i, j, k, grid::ConformalCubedSpherePanelGridOfSomeKind, f::F, args...) where F<:Function =
     @inbounds ifelse((i == 1) & (j < 1),               f(1, j, k, grid, args...)           - f(j, 1, k, grid, args...),
               ifelse((i == grid.Nx+1) & (j < 1),       f(grid.Nx-j+1, 1, k, grid, args...) - f(grid.Nx, j, k, grid, args...),

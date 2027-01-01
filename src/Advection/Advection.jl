@@ -32,7 +32,7 @@ using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, AGFBIBG, LaterallyV
 using Oceananigans.Operators: ∂t_σ, Ax_qᶠᶜᶜ, Axᶠᶜᶜ, Ay_qᶜᶠᶜ, Ayᶜᶠᶜ, Az_qᶜᶜᶠ,
                               Ax⁻¹ᶠᶜᶜ, Ay⁻¹ᶜᶠᶜ, Azᶜᶜᶜ, Azᶜᶜᶠ, Az⁻¹ᶜᶠᶜ, Az⁻¹ᶠᶜᶜ, V⁻¹ᶜᶜᶠ, V⁻¹ᶜᶠᶜ, V⁻¹ᶠᶜᶜ,
                               Δx_qᶜᶠᶜ, Δx⁻¹ᶠᶜᶜ, Δy_qᶠᶜᶜ, Δy⁻¹ᶜᶠᶜ,
-                              δxᶜᵃᵃ, δxᶠᵃᵃ, δyᵃᶜᵃ, δyᵃᶠᵃ, δzᵃᵃᶜ, ℑxᶜᵃᵃ, ℑxᶠᵃᵃ, ℑyᵃᶜᵃ, ℑyᵃᶠᵃ, ℑzᵃᵃᶜ, ℑzᵃᵃᶠ,
+                              δxᶜᵃᵃ, δxᶠᵃᵃ, δyᵃᶜᵃ, δyᵃᶠᵃ, δzᵃᵃᶜ, ℑxᶜᵃᵃ, ℑxᶠᵃᵃ, ℑxᶠᶠᵃ, ℑyᵃᶜᵃ, ℑyᵃᶠᵃ, ℑyᶠᶠᵃ, ℑzᵃᵃᶜ, ℑzᵃᵃᶠ,
                               calc_reconstruction_stencil, stencil_coefficients,
                               vorticity_flux_xᶠᶜᶜ, vorticity_flux_yᶜᶠᶜ
 using Oceananigans.Utils: Utils, SIGNATURES, TYPEDSIGNATURES, getvalue

@@ -38,6 +38,15 @@ using Oceananigans.Grids: Flat, XFlatGrid, YFlatGrid, ZFlatGrid, peripheral_node
 @inline ℑzᵃᵃᶜ(i, j, k, grid::AG, f::Number, args...) = f
 
 #####
+##### Interpolation from velocity faces to corners
+#####
+
+# Like `ℑxᶠᵃᵃ` of a quantity on y-faces, and `ℑyᵃᶠᵃ` of a quantity on x-faces. They differ from those on the panels of a
+# cubed sphere, whose interpolation near a corner depends on whether index `N+1` is the panel's edge (faces) or a halo (centers).
+@inline ℑxᶠᶠᵃ(i, j, k, grid, f, args...) = ℑxᶠᵃᵃ(i, j, k, grid, f, args...)
+@inline ℑyᶠᶠᵃ(i, j, k, grid, f, args...) = ℑyᵃᶠᵃ(i, j, k, grid, f, args...)
+
+#####
 ##### Double interpolation
 #####
 
