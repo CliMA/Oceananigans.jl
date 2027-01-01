@@ -19,7 +19,7 @@ using SparseArrays: SparseMatrixCSC
 using Oceananigans.Architectures: Architectures, CPU, architecture, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: Field, XFaceField, YFaceField, interior
-using Oceananigans.Grids: Center, Face, halo_size, topology
+using Oceananigans.Grids: Center, Face, halo_size
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels, ExplicitFreeSurface, PrescribedVelocityFields, ZCoordinate
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: CompleteHaloFilling, ForwardBackwardScheme,

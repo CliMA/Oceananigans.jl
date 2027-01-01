@@ -13,14 +13,14 @@ export VertexFrames
 
 using Adapt: Adapt, adapt
 using KernelAbstractions: @kernel, @index
-using LinearAlgebra: Diagonal, Symmetric, pinv
+using LinearAlgebra: Symmetric, pinv
 
 using Oceananigans.Advection: Advection, KineticEnergyUpwinding, VectorInvariant, WENO, weno_order
 using Oceananigans.Architectures: Architectures, CPU, architecture, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Coriolis: fᶠᶠᵃ
-using Oceananigans.Fields: CenterField, Field, XFaceField, YFaceField
-using Oceananigans.Grids: Grids, Center, Face
+using Oceananigans.Fields: CenterField, XFaceField, YFaceField
+using Oceananigans.Grids: Grids
 using Oceananigans.Operators
 using Oceananigans.Utils: Utils, MultiRegionObject, getregion, launch!
 
@@ -28,9 +28,9 @@ using ..BarotropicSolvers: center_location, vector_locations
 using ..StarStencils: corner_distance
 using ..PanelExchanges: array_position, exchange!, halo_sources, level_parameters, panel_arrays, panel_exchange, panel_value, set_panel_value!, supports_exchange
 using ..MultiRegion: ConformalCubedSphereGrid, MultiRegionGrids, volume_flux_operator
-using ..StarVolumeFluxes: FaceNumbers, LinearFlows, PatchGeometry, PatchMesh, Point, Row, StarVolumeFlux, apply_star!, arc, cartesian, cell_vertices, collect_row, correct_flux_rows!,
-                          circulations, combine, counterclockwise, cross³, cube_vertex_corners, dot³, edges_to_cube_vertex, face_number, flux_row, interior_face, interior_vertex, norm³, number_of_faces, patch_flux_piece, rotation_value, rotations,
-                          set_line_mean_velocity!, tangent_basis, tangent³, three_gauss_points, unit³, vector, vorticity_row
+using ..StarVolumeFluxes: FaceNumbers, LinearFlows, PatchGeometry, PatchMesh, Point, Row, StarVolumeFlux, arc, cell_vertices, collect_row, correct_flux_rows!,
+                          circulations, combine, cross³, cube_vertex_corners, dot³, edges_to_cube_vertex, face_number, flux_row, interior_face, interior_vertex, norm³, number_of_faces, patch_flux_piece, rotation_value, rotations,
+                          tangent³, three_gauss_points, unit³, vector, vorticity_row
 
 include("cubed_sphere_vertex_frame_weights.jl")
 
@@ -85,7 +85,7 @@ by an amount that hardly shrinks, so the error of its gradient grows as the grid
 moves the change to where the grid is closer to orthogonal and reduces the error.
 
 The evolved velocities are line means of the velocity along the lines between cell centers, and not velocities normal to
-the faces; see [`StarVolumeFlux`](@ref), which the grid must have. Use [`set_line_mean_velocity!`](@ref) for initial conditions.
+the faces; see [`StarVolumeFlux`](@ref), which the grid must have. Use [`set_line_mean_velocity!`](@ref Oceananigans.MultiRegion.set_line_mean_velocity!) for initial conditions.
 
 The geometry needs `upwinding = KineticEnergyUpwinding()` and `WENO(order = 5)` for the vorticity. Its WENO weights measure the
 smoothness of the reconstructed samples themselves, relative to their size, so the `vorticity_stencil` is not used.

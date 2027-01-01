@@ -206,8 +206,8 @@ end
 function vorticity_row(g, q)
     m = g.mesh
     r = m.vertices[q]
-    ring = vcat(m.centers[m.vertex_cells[q]], m.face_points[m.vertex_faces[q]])
-    ring = ring[counterclockwise(r, ring, collect(eachindex(ring)))]
+    points = vcat(m.centers[m.vertex_cells[q]], m.face_points[m.vertex_faces[q]])
+    ring = points[counterclockwise(r, points, collect(eachindex(points)))]
     area = abs(sum(triangle_area(r, ring[n], ring[mod1(n + 1, end)]) for n in eachindex(ring)))
     return Row([f => s / area for (f, s) in zip(m.vertex_faces[q], m.vertex_signs[q])])
 end

@@ -256,9 +256,9 @@ function symmetric_correction(g, flux_rows, vertices, inner, outer; ridge = 1e-3
             c, q = view(partner_circulations, :, l), partner((l, entry_pair[l]))
             blocks[position[n]] .+= c .* c'
             q > 0 || continue
-            m = entry_row[q]
-            below = position[original[m]]
-            below >= position[n] && (get!(() -> zeros(6, 6), blocks, below) .+= factors[:, m] .* partner_circulations[:, q] .* c')
+            partner_row = entry_row[q]
+            below = position[original[partner_row]]
+            below >= position[n] && (get!(() -> zeros(6, 6), blocks, below) .+= factors[:, partner_row] .* partner_circulations[:, q] .* c')
         end
         for (below, block) in blocks
             block .*= members[n] .* free[:, order[below]] .* free[:, n]'
@@ -290,33 +290,23 @@ end
 
 # An order of elimination in which the factor of a symmetric matrix stays sparse: first the points on one side of a line through the middle, then
 # those on the other side, and last the ones that separate the two. `neighbors[n]` are the points coupled to n
-function nested_dissection(points, neighbors, set = collect(eachindex(points)))
-    order = Int[]
-    side = zeros(Int, length(points))    # the part that a point is in, with a new number for every part
-    parts = 0
+nested_dissection(points, neighbors, set = collect(eachindex(points))) = dissect!(Int[], zeros(Int, length(points)), Ref(0), points, neighbors, set)
 
-    function dissect!(set)
-        if length(set) <= 32
-            append!(order, set)
-            return nothing
-        end
-        extents = [maximum(points[n][d] for n in set) - minimum(points[n][d] for n in set) for d in 1:3]
-        sorted = sort(set; by = n -> (points[n][argmax(extents)], n))
-        half = length(sorted) ÷ 2
-        first_half, second_half = sorted[1:half], sorted[half+1:end]
-        parts += 1
-        side[second_half] .= parts
-        separates(n) = any(m -> side[m] == parts, neighbors[n])
-        separator = filter(separates, first_half)
-        rest = filter(!separates, first_half)
-        dissect!(rest)
-        dissect!(second_half)
-        append!(order, separator)
-        return nothing
-    end
-
-    dissect!(set)
-    return order
+# `side[n]` is the part that point n is in, with a new number for every part
+function dissect!(order, side, parts, points, neighbors, set)
+    length(set) <= 32 && return append!(order, set)
+    extents = [maximum(points[n][d] for n in set) - minimum(points[n][d] for n in set) for d in 1:3]
+    sorted = sort(set; by = n -> (points[n][argmax(extents)], n))
+    half = length(sorted) ÷ 2
+    first_half, second_half = sorted[1:half], sorted[half+1:end]
+    part = parts[] += 1
+    side[second_half] .= part
+    separates(n) = any(m -> side[m] == part, neighbors[n])
+    separator = filter(separates, first_half)
+    rest = filter(!separates, first_half)
+    dissect!(order, side, parts, points, neighbors, rest)
+    dissect!(order, side, parts, points, neighbors, second_half)
+    return append!(order, separator)
 end
 
 # An image of all faces under a symmetry of the grid around the vertex: face f goes to `faces[f]`, 0 if that is not in the mesh, and `signs[f]` is -1

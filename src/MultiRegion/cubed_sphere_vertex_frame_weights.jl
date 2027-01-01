@@ -147,11 +147,13 @@ blend(λ, fitted, native) = λ == 1 ? fitted : collect_row(vcat([q => λ * w for
 
 opposite_face(m, c, f) = (n = findfirst(==(f), m.cell_faces[c]); m.cell_faces[c][isodd(n) ? n + 1 : n - 1])
 
+other(pair, n) = only(p for p in pair if p != n)
+
 # The faces crossed by the grid line that leaves cell c through face f
 function faces_along_line(m, c, f, n)
     faces = [f]
     while length(faces) < n
-        c = only(d for d in m.face_cells[f] if d != c)
+        c = other(m.face_cells[f], c)
         f = opposite_face(m, c, f)
         push!(faces, f)
     end
@@ -170,12 +172,14 @@ function native_velocity_sample_rows(g, c)
             end for (before, after) in lines for k in 1:6]
 end
 
+continuing_face(m, e, q) = only(f for f in m.vertex_faces[q] if isempty(intersect(m.face_cells[f], m.face_cells[e])))
+
 # The vertices on the grid line through face e, starting from its end vertex q
 function vertices_along_line(m, e, q, n)
     vertices = [q]
     while length(vertices) < n
-        e = only(f for f in m.vertex_faces[q] if isempty(intersect(m.face_cells[f], m.face_cells[e])))
-        q = only(p for p in m.face_ends[e] if p != q)
+        e = continuing_face(m, e, q)
+        q = other(m.face_ends[e], q)
         push!(vertices, q)
     end
     return vertices
@@ -294,12 +298,12 @@ function VertexPatch(grid, radius, fade_radius, planetary_vorticity)
     spacing = Dict(f => metric(Δxᶠᶜᶜ, Δyᶜᶠᶜ, f) for f in eachindex(m.face_points) if interior_face(m, f))
     rescale(row, scale) = Row([f => w * spacing[f] * scale(f) for (f, w) in row])
 
-    velocity_samples = [rescale(row, f -> 1 / g.length[f]) for row in velocity_samples]
+    velocity_rows = [rescale(row, f -> 1 / g.length[f]) for row in velocity_samples]
 
     vertex_numbers = renumbering(vorticity_samples, vorticity_correction)
     vertices = sort!(collect(keys(vertex_numbers)); by = q -> vertex_numbers[q])
     circulation = [rescale(vorticity_rows[q], _ -> 1 / R) for q in vertices]
-    face_numbers = renumbering(circulation, velocity_samples)
+    face_numbers = renumbering(circulation, velocity_rows)
 
     f_vertices = map(vertices) do q
         isnothing(planetary_vorticity) && return 0.0
@@ -318,7 +322,7 @@ function VertexPatch(grid, radius, fade_radius, planetary_vorticity)
 
     return VertexPatch(stencils(circulation, face_numbers),
                        stencils(vorticity_samples, vertex_numbers), stencils(vorticity_correction, vertex_numbers),
-                       stencils(velocity_samples, face_numbers),
+                       stencils(velocity_rows, face_numbers),
                        panel_points(arch, sort!(points(1))), panel_points(arch, sort!(points(2))),
                        panel_points(arch, targets(1)), panel_points(arch, targets(2)),
                        panel_points(arch, cell_points),

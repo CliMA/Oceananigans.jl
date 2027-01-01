@@ -21,7 +21,7 @@ using Oceananigans.Grids: Center, Face, static_column_depthᶜᶠᵃ, static_col
 using Oceananigans.Operators
 using Oceananigans.Utils: getregion
 
-using ..PanelExchanges: exchange!, panel_exchange, halo_sources
+using ..PanelExchanges: exchange!, halo_sources
 using ..StarStencils: corner_distance, u_correction, u_extra_points, u_star_points, v_correction, v_extra_points, v_star_points
 
 struct BarotropicSolver{A, S, C, D, R, W, F, E, X}

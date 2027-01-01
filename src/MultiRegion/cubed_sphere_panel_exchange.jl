@@ -14,7 +14,7 @@ using KernelAbstractions: @kernel, @index
 using Oceananigans.Architectures: architecture, convert_to_device, device, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: Field
-using Oceananigans.Grids: Center, Face, halo_size
+using Oceananigans.Grids: halo_size
 using Oceananigans.Utils: getregion
 
 """
