@@ -214,6 +214,11 @@ end
     @apply_regionally linear_operation!(q, p, args...)
 end
 
+@inline function perform_preconditioning!(z, preconditioner, r, args...)
+    @apply_regionally z = precondition!(z, preconditioner, r, args...)
+    return z
+end
+
 function iterate!(x, solver, b, args...)
     r = solver.residual
     p = solver.search_direction
@@ -223,7 +228,7 @@ function iterate!(x, solver, b, args...)
 
     # Preconditioned:   z = P * r
     # Unpreconditioned: z = r
-    @apply_regionally z = precondition!(solver.preconditioner_product, solver.preconditioner, r, args...)
+    z = perform_preconditioning!(solver.preconditioner_product, solver.preconditioner, r, args...)
 
     ρ = dot!(solver.ρ, z, r)
 
