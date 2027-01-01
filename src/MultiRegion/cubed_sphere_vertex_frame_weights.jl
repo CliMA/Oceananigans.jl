@@ -216,8 +216,37 @@ function flux_row(g, pieces, f)
     return collect_row(entries)
 end
 
-# Transport to the left of the center line of face e, from the fluxes through the seven faces of its two cells: the
-# four-face mean plus, if `exact`, the smallest change that makes it exact for every rotation
+# Circulation along, and transport to the left of, the center line of face f, for the six flows that are linear in the plane
+# tangent at o: the rotations about s, t and o, which are exact rotations of the sphere, and the gradients of x² + y², x² - y²
+# and x y, where x and y are the distances from o along s and t in units of h
+function linear_flow_functionals(g, f, o, s, t, h)
+    a, b = g.mesh.centers[collect(g.mesh.face_cells[f])]
+    p = g.mesh.face_points[f]
+    x(r) = dot³(r, s) / h
+    y(r) = dot³(r, t) / h
+    potentials(r) = (x(r)^2 + y(r)^2, x(r)^2 - y(r)^2, x(r) * y(r)) ./ 2
+    gradients(r) = (x(r) .* s .+ y(r) .* t, x(r) .* s .- y(r) .* t, (y(r) .* s .+ x(r) .* t) ./ 2)
+
+    transports = zeros(3)
+    for (start, stop) in ((a, p), (p, b))
+        θ = arc(start, stop)
+        n = unit³(cross³(cross³(start, stop), start))
+        for (ξ, w) in three_gauss_points
+            α = θ * (1 + ξ) / 2
+            r = cos(α) .* start .+ sin(α) .* n
+            left = cross³(r, cos(α) .* n .- sin(α) .* start)
+            transports .+= (θ * w) .* dot³.(gradients(r), Ref(left))
+        end
+    end
+
+    rotations(v) = [dot³(v, s), dot³(v, t), dot³(v, o) / h]
+    return vcat(rotations(g.rotation[f]), collect(h .* (potentials(b) .- potentials(a)))), vcat(rotations(a .- b), transports)
+end
+
+# Transport to the left of the center line of face e, from the circulations that the fluxes through the seven faces of its two
+# cells read. It starts from the four-face mean, made exact for every rotation with the smallest change of the seven weights. If
+# `exact`, the smallest change of the weights of the circulations then makes it exact for all flows that are linear in the tangent
+# plane. Without that, its outflow from the cell around a cube vertex is 1.8 times that of a smooth divergent flow, at any resolution
 function transport_row(g, flux_rows, e, exact)
     m = g.mesh
     a, b = m.face_cells[e]
@@ -225,14 +254,21 @@ function transport_row(g, flux_rows, e, exact)
     faces = unique(f for c in (a, b) for f in m.cell_faces[c])
     crosses(f) = isempty(intersect(m.face_ends[f], m.face_ends[e])) == false && f != e
     w = [crosses(f) ? sign(dot³(m.face_normals[f], left)) / 4 : 0.0 for f in faces]
+    combine(w) = collect_row(h => wᶠ * wʰ for (f, wᶠ) in zip(faces, w) for (h, wʰ) in flux_rows[f])
+    exact || return combine(w)
 
-    if exact
-        M = reduce(hcat, [vector(rotation_value(flux_rows[f], g.rotation)) for f in faces])
-        target = vector(m.centers[a] .- m.centers[b])
-        w .+= pinv(M) * (target - M * w)
-    end
+    M = reduce(hcat, [vector(rotation_value(flux_rows[f], g.rotation)) for f in faces])
+    target = vector(m.centers[a] .- m.centers[b])
+    w .+= pinv(M) * (target - M * w)
+    row = combine(w)
 
-    return collect_row(h => wᶠ * wʰ for (f, wᶠ) in zip(faces, w) for (h, wʰ) in flux_rows[f])
+    o, h = m.face_points[e], g.length[e]
+    s = unit³(tangent³(g.direction[e], o))
+    functionals(f) = linear_flow_functionals(g, f, o, s, cross³(o, s), h)
+    M = reduce(hcat, [first(functionals(f)) for (f, _) in row])
+    weights = last.(row)
+    weights .+= M' * (Symmetric(M * M') \ (last(functionals(e)) - M * weights))
+    return Row(first.(row) .=> weights)
 end
 
 # Two-point vorticity mean at face e, plus the smallest change over the six vertices of its two cells that makes

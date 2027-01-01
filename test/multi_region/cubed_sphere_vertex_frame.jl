@@ -10,7 +10,7 @@ using Oceananigans.MultiRegion: CubedSphereVertexFrames, StarVolumeFluxes, StarV
 using Oceananigans.MultiRegion.BarotropicSolvers: center_location, vector_locations
 using Oceananigans.MultiRegion.PanelExchanges: exchange!, panel_exchange
 using Oceananigans.MultiRegion.StarVolumeFluxes: apply_star!, cartesian
-using Oceananigans.Operators: Δxᶠᶜᶜ, Δyᶜᶠᶜ, Δxᶜᶠᶜ, Δyᶠᶜᶜ, Azᶜᶜᶜ, ζ₃ᶠᶠᶜ, δxᶠᶜᶜ, δyᶜᶠᶜ
+using Oceananigans.Operators: ℑxyᶠᶜᵃ, ℑxyᶜᶠᵃ, Δx_qᶜᶠᶜ, Δy_qᶠᶜᶜ, Δxᶠᶜᶜ, Δyᶜᶠᶜ, Δxᶜᶠᶜ, Δyᶠᶜᶜ, Azᶜᶜᶜ, ζ₃ᶠᶠᶜ, δxᶠᶜᶜ, δyᶜᶠᶜ
 using Oceananigans.Utils: @apply_regionally, getregion, launch!
 
 const Ω = (0.37, -0.81, 0.45) ./ norm((0.37, -0.81, 0.45))
@@ -236,6 +236,88 @@ cell_distance(i, j, N) = min(steps(i, N + 1), steps(i + 1, N + 1)) + min(steps(j
             error = max(error, abs(fitted[e] - sum(w[m, i, j] * fluxes[f[3]][i + f[1], j + f[2], 1] for (m, f) in enumerate(faces[d]))))
         end
         @test error < 1e-12
+    end
+
+    @testset "Transport of a divergent flow around the cube vertices" begin
+        # Without relative vorticity and with f = 1, the curl of the vorticity flux is minus the divergence. The flow is the gradient of z + x y
+        U = velocity_fields(grid)
+        set_line_mean_velocity!(U, r -> (∇ = (r[2], r[1], 1.0); ∇ .- dot(∇, r) .* r))
+        unit_f = materialize_advection(frames(; radius, planetary_vorticity = FPlane(f = 1)), grid)
+        update!(unit_f, U)
+        Q = unit_f.reconstruction_geometry.vorticity_flux
+        fill_halo_regions!((Q.u, Q.v))
+        error = 0.0
+        for r in 1:6, i in (1, N + 1), j in (1, N + 1)
+            g = getregion(grid, r)
+            x, y, z = cartesian(g.λᶠᶠᵃ[i, j], g.φᶠᶠᵃ[i, j])
+            error = max(error, abs(ζ₃ᶠᶠᶜ(i, j, 1, g, getregion(Q.u, r), getregion(Q.v, r)) - (2z + 6x * y)))
+        end
+        @info "Divergence of a smooth flow at the cube vertices, from the transports of the vorticity flux" error
+        @test error < 0.05
+    end
+
+    @testset "Work of the vorticity flux with constant vorticity" begin
+        # The kinetic energy is half the sum of (circulation along a center line) × (volume flux through its face), and the vorticity flux
+        # changes it at the rate (volume flux) × (transport across the center line), summed over all faces. An antisymmetric operator does no work
+        ũ, ṽ = XFaceField(grid), YFaceField(grid)
+        faces = (((0, 0, 1), (-1, 0, 1), (1, 0, 1), (-1, 0, 2), (0, 0, 2), (-1, 1, 2), (0, 1, 2)), ((0, 0, 2), (0, -1, 2), (0, 1, 2), (0, -1, 1), (0, 0, 1), (1, -1, 1), (1, 0, 1)))
+
+        function work(scheme, U)        # over the kinetic energy; `nothing` for the velocities and the four-point mean without a `StarVolumeFlux`
+            fill_halo_regions!((U.u, U.v))
+            compute_face_normal_velocities!(ũ, ṽ, U.u, U.v)
+            isnothing(scheme) || update!(scheme, U)
+            rate, energy = 0.0, 0.0
+            for r in 1:6
+                g, u, v = getregion(grid, r), getregion(U.u, r), getregion(U.v, r)
+                fluxes = isnothing(scheme) ? (u, v) : (getregion(ũ, r), getregion(ṽ, r))
+                F = zeros(N, N, 2)
+                for j in 1:N, i in 1:N
+                    if isnothing(scheme)
+                        F[i, j, 1] = ℑxyᶠᶜᵃ(i, j, 1, g, Δx_qᶜᶠᶜ, v) / Δxᶠᶜᶜ(i, j, 1, g)
+                        F[i, j, 2] = -ℑxyᶜᶠᵃ(i, j, 1, g, Δy_qᶠᶜᶜ, u) / Δyᶜᶠᶜ(i, j, 1, g)
+                    else
+                        for d in 1:2
+                            w = scheme.reconstruction_geometry.transport_weights[r][d]
+                            F[i, j, d] = sum(w[n, i, j] * fluxes[f[3]][i + f[1], j + f[2], 1] for (n, f) in enumerate(faces[d]))
+                        end
+                    end
+                end
+                if !isnothing(scheme)
+                    p = scheme.reconstruction_geometry.patch
+                    for (d, targets) in enumerate((p.u_targets[r], p.v_targets[r])), n in axes(targets, 2)
+                        i, j, e = targets[:, n]
+                        F[i, j, d] = sum(p.transport.weights[l, e] * p.velocity[p.transport.columns[l, e], 1] for l in axes(p.transport.weights, 1))
+                    end
+                end
+                for j in 1:N, i in 1:N
+                    a, b = Δxᶠᶜᶜ(i, j, 1, g) * Δyᶠᶜᶜ(i, j, 1, g), Δxᶜᶠᶜ(i, j, 1, g) * Δyᶜᶠᶜ(i, j, 1, g)
+                    rate += a * fluxes[1][i, j, 1] * F[i, j, 1] + b * fluxes[2][i, j, 1] * F[i, j, 2]
+                    energy += (a * fluxes[1][i, j, 1] * u[i, j, 1] + b * fluxes[2][i, j, 1] * v[i, j, 1]) / 2
+                end
+            end
+            return rate / energy
+        end
+
+        # random velocities on all faces, or only within a few edges of the cube vertices, and a smooth flow
+        function random_velocities(seed, width)
+            Random.seed!(seed)
+            U = velocity_fields(grid)
+            for r in 1:6, j in 1:N, i in 1:N
+                u_distance(i, j, N) <= width && (getregion(U.u, r)[i, j, 1] = randn())
+                v_distance(i, j, N) <= width && (getregion(U.v, r)[i, j, 1] = randn())
+            end
+            return U
+        end
+        smooth = velocity_fields(grid)
+        set_line_mean_velocity!(smooth, r -> (∇ = (r[2], r[1], 1.0); rotation(r) .* r[3] .+ ∇ .- dot(∇, r) .* r))
+
+        four_faces = materialize_advection(frames(; radius, transport_radius = -1), grid)
+        everywhere, near = [random_velocities(s, N) for s in 1:20], [random_velocities(s, 3) for s in 1:20]
+        rates = map((no_star = nothing, four_faces, fitted = scheme)) do s
+            (everywhere = maximum(abs(work(s, U)) for U in everywhere), near_vertices = maximum(abs(work(s, U)) for U in near), smooth = work(s, smooth))
+        end
+        @info "Largest work of the vorticity flux, over the kinetic energy and the vorticity" rates.no_star rates.four_faces rates.fitted
+        @test maximum(abs, values(rates.four_faces)) < 1e-13
     end
 
     @testset "Planetary vorticity" begin

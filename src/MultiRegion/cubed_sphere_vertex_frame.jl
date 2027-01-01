@@ -60,7 +60,8 @@ The momentum equation is
 - `ζ`, the vorticity at a face, is a fifth-order WENO reconstruction along the straight line that crosses the line
   between the two cell centers at a right angle.
 - `F` is the volume transport across the line between the two cell centers: a combination of the volume fluxes through the
-  seven faces of these cells, from the [`StarVolumeFlux`](@ref) of the grid.
+  seven faces of these cells, from the [`StarVolumeFlux`](@ref) of the grid. At fitted faces the weights of the velocities in
+  these fluxes are then changed, as little as possible, so that `F` is exact for all flows that are linear in the tangent plane.
 - `K`, the kinetic energy, is one value per cell, so its gradient creates no vorticity. It is the sum, over two
   orthogonal straight lines through the cell center, of the fifth-order WENO reconstruction of the squared velocity
   along the line, biased by the flow along that line.
@@ -86,7 +87,8 @@ Keyword arguments
 
 - `radius`: distance from the cube vertices, in edges, within which fitted values are used. At least 4.
 - `fade_radius`: distance from which on only native values are used. At least `radius`.
-- `transport_radius`: distance from the cube vertices, in edges, within which `F` is exact for rotations; beyond, it is the
+- `transport_radius`: distance from the cube vertices, in edges, within which `F` is exact for rotations, and at fitted faces for all
+  flows that are linear in the tangent plane; beyond, it is the
   plain mean of four volume fluxes. A change close to the vertices creates a vorticity error that does not converge.
 - `planetary_vorticity`: a Coriolis object whose `f` is added to `ζ`; the model's `coriolis` must then be `nothing`.
 """
