@@ -62,8 +62,8 @@ For initial conditions, use `set!(model; u, v)` with eastward and northward comp
 `(λ, φ, z)`, or [`set_line_mean_velocity!`](@ref). Use [`compute_face_normal_velocities!`](@ref) to diagnose the normal velocities. Closures,
 output and time step limits read the evolved velocities.
 
-The model needs a static vertical coordinate, and either an `ExplicitFreeSurface` or a `SplitExplicitFreeSurface` with
-`extend_halos = false` and the `ForwardBackwardScheme`. Over a `GridFittedBottom` the fluxes are restricted to the active
+The model needs an `ExplicitFreeSurface`, or a `SplitExplicitFreeSurface` with `extend_halos = false` and the
+`ForwardBackwardScheme`, which a `ZStarCoordinate` requires. Over a `GridFittedBottom` the fluxes are restricted to the active
 faces of each level; other immersed boundaries and panels split into several regions are not supported. The operator is
 not written to grid files.
 

@@ -175,6 +175,6 @@ end
         @info "coastline, day 5" drift maximum(maximum(abs, x) for x in state[1:12])
         @test all(x -> all(isfinite, x), state)
         @test maximum(maximum(abs, x) for x in state[1:12]) < 80
-        @test drift < 0.05
+        @test abs(drift) < 0.05
     end
 end
