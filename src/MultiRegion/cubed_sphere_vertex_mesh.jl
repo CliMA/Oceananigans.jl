@@ -229,4 +229,3 @@ function flux_row(g, pieces, f)
     end
     return collect_row(entries)
 end
-
