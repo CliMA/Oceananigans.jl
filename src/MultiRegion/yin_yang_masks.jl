@@ -138,8 +138,19 @@ function interior_stencil_start(i★, j★, s, (Nx, Ny), allowed = (i, j) -> tru
     return nothing
 end
 
-# The halo nodes of a panel with `Nx × Ny` interior cells and horizontal halo `(Hx, Hy)`.
-halo_nodes((Nx, Ny), (Hx, Hy)) = [(i, j) for j in 1-Hy:Ny+Hy for i in 1-Hx:Nx+Hx if !(1 ≤ i ≤ Nx && 1 ≤ j ≤ Ny)]
+# The four disjoint rectangular strips covering the horizontal halos of a panel with `Nx × Ny` interior
+# cells and horizontal halo `(Hx, Hy)`: south, north, west, east.
+halo_strips((Nx, Ny), (Hx, Hy)) = (
+    (1-Hx:Nx+Hx, 1-Hy:0),     # south
+    (1-Hx:Nx+Hx, Ny+1:Ny+Hy), # north
+    (1-Hx:0,     1:Ny),       # west
+    (Nx+1:Nx+Hx, 1:Ny),       # east
+)
+
+# The halo nodes of a panel with `Nx × Ny` interior cells and horizontal halo `(Hx, Hy)`,
+# ordered strip by strip (south, north, west, east), each in column-major order.
+halo_nodes((Nx, Ny), (Hx, Hy)) =
+    [(i, j) for (is, js) in halo_strips((Nx, Ny), (Hx, Hy)) for j in js for i in is]
 
 # The cells on either side of a node along a panel axis: its own cell at `Center`, the two it separates at `Face`
 adjacent_cells(i, ::Center) = (i,)

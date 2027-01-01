@@ -1,10 +1,5 @@
 using Oceananigans.Fields: AbstractField, compute_at!
 
-# TODO: figure out how to support this
-# using Oceananigans.OutputReaders: FieldTimeSeries
-# using Oceananigans.Units: Time
-# fetch_output(fts::FieldTimeSeries, model) = fetch_output(fts[Time(model.clock)])
-
 # Needed to support `fetch_output` with `model::Nothing`.
 time(model) = model.clock.time
 time(::Nothing) = nothing
@@ -71,7 +66,8 @@ end
 
 function fetch_and_convert_output(output, model, writer)
     fetched = fetch_output(output, model)
-    return convert_output(output, fetched, writer)
+    sliced = slice_fetched_output(fetched, output, writer.indices, writer.with_halos)
+    return convert_output(output, sliced, writer)
 end
 
 fetch_and_convert_output(output::ConstantFields, model, writer) = output[1, 1, 1]

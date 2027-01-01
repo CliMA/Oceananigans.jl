@@ -4,6 +4,7 @@ using Oceananigans.BoundaryConditions:
     BoundaryCondition,
     ContinuousBoundaryFunction,
     DiscreteBoundaryFunction,
+    IMEXFlux,
     fill_halo_event!,
     needs_implicit_solver,
     MultiRegionFillHalo,
@@ -12,8 +13,6 @@ using Oceananigans.BoundaryConditions:
 using Oceananigans.DistributedComputations: fill_send_buffers!
 using Oceananigans.Fields: reduced_dimensions
 using Oceananigans.Operators: assumed_field_location
-
-@inline bc_str(::MultiRegionObject) = "MultiRegion Boundary Conditions"
 
 BoundaryConditions.needs_implicit_solver(bcs::MultiRegionObject) = any(needs_implicit_solver, bcs.regional_objects)
 
@@ -194,14 +193,7 @@ end
                                     fc.kernels,
                                     getregion(fc.ordered_bcs, i))
 
-@regional BoundaryCondition, XZReducedCondition{D}, ContinuousBoundaryFunction{X, Y, Z, I}, DiscreteBoundaryFunction
-
-# Everything goes for multi-region BC
-validate_boundary_condition_location(::MultiRegionObject, ::Center, side) = nothing
-validate_boundary_condition_location(::MultiRegionObject, ::Face,   side) = nothing
-
-validate_boundary_condition_topology(::MultiRegionObject, ::Periodic, side) = nothing
-validate_boundary_condition_topology(::MultiRegionObject, ::Flat,     side) = nothing
+@regional BoundaryCondition, XZReducedCondition{D}, ContinuousBoundaryFunction{X, Y, Z, I}, DiscreteBoundaryFunction, IMEXFlux
 
  inject_west_boundary(connectivity, global_bc) = connectivity.west  === nothing ? global_bc : MultiRegionCommunicationBoundaryCondition(connectivity.west)
  inject_east_boundary(connectivity, global_bc) = connectivity.east  === nothing ? global_bc : MultiRegionCommunicationBoundaryCondition(connectivity.east)

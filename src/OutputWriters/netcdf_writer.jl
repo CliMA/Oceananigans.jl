@@ -82,6 +82,8 @@ Required keyword arguments
 ==========================
 
 - `filename`: Descriptive filename. `".nc"` is appended automatically if not present.
+              On `Distributed` architectures every rank writes its own file, with `_rank0`,
+              `_rank1`, etc. added to `filename`.
 
 - `schedule`: An `AbstractSchedule` that determines when output is saved. Options include:
   * `TimeInterval(dt)`: Save every `dt` seconds of simulation time

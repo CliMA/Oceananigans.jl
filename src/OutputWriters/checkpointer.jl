@@ -2,7 +2,6 @@ using Glob: Glob, glob
 using StructArrays: StructArray
 
 using Oceananigans: Oceananigans, prognostic_state, restore_prognostic_state!
-using Oceananigans.TimeSteppers: QuasiAdamsBashforth2TimeStepper
 
 const NonCheckpointingOutputWriters = Union{JLD2Writer, NetCDFWriter, ZarrWriter}
 
@@ -330,9 +329,6 @@ end
 ##### Checkpointing file-based output writers
 #####
 
-output_key_to_symbol(name::Symbol) = name
-output_key_to_symbol(name::AbstractString) = Symbol(name)
-
 output_lookup_key(::JLD2Writer, name::Symbol) = name
 output_lookup_key(::NetCDFWriter, name::Symbol) = string(name)
 output_lookup_key(::ZarrWriter, name::Symbol) = name
@@ -340,11 +336,11 @@ output_lookup_key(::ZarrWriter, name::Symbol) = name
 find_written_iterations!(writer) = nothing
 
 function Oceananigans.prognostic_state(writer::NonCheckpointingOutputWriters)
-    wta_outputs = NamedTuple(output_key_to_symbol(name) => prognostic_state(output)
+    wta_outputs = NamedTuple(Symbol(name) => prognostic_state(output)
                              for (name, output) in pairs(writer.outputs)
                              if output isa WindowedTimeAverage)
 
-    derivative_outputs = NamedTuple(output_key_to_symbol(name) => prognostic_state(output)
+    derivative_outputs = NamedTuple(Symbol(name) => prognostic_state(output)
                                     for (name, output) in pairs(writer.outputs)
                                     if output isa TimeDerivative)
 

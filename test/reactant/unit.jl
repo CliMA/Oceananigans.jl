@@ -952,6 +952,17 @@ end
             @test traced_time_step_type[] == Reactant.TracedRNumber{FT}
         end
     end
+
+    grid = RectilinearGrid(ReactantState(), Float32; size = (4, 4, 4), extent = (1, 1, 1))
+    model = HydrostaticFreeSurfaceModel(grid;
+                                        free_surface = ExplicitFreeSurface(),
+                                        momentum_advection = nothing,
+                                        tracer_advection = nothing,
+                                        timestepper = :QuasiAdamsBashforth2)
+    for Δt in (1.0, Reactant.ConcreteRNumber(1.0))
+        hlo = string(Reactant.@code_hlo time_step!(model, Δt))
+        @test !occursin(r"tensor<[^>]+xf64>", hlo)
+    end
 end
 
 # A compiled step assigns a traced Δt to the discretization, which a host number cannot hold

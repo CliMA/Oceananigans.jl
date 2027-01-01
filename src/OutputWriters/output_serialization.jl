@@ -152,15 +152,10 @@ function materialize_parameterized_output_type(expression)
     base_type = materialize_serialized_output(first(expression.args))
     parameters = map(materialize_serialized_output, expression.args[2:end])
 
-    if base_type === Tuple
-        return Tuple{parameters...}
-    elseif base_type === ColumnEnsembleSize
-        return ColumnEnsembleSize{parameters...}
-    elseif base_type === TwoSided
-        return TwoSided{parameters...}
-    end
+    base_type in (Tuple, ColumnEnsembleSize, TwoSided) ||
+        throw(ArgumentError("Unsupported serialized parametric type: $base_type"))
 
-    throw(ArgumentError("Unsupported serialized parametric type: $base_type"))
+    return base_type{parameters...}
 end
 
 function materialize_serialized_output_call(expression)
