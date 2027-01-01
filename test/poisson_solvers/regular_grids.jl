@@ -17,12 +17,12 @@ two_dimensional_topologies = [(Flat,     Bounded,  Bounded),
                               (Periodic, Flat,     Bounded),
                               (Periodic, Bounded,  Flat)]
 
-@testset "Poisson solvers 1" begin
-    @info "Testing Poisson solvers..."
+# Topology without module qualification, e.g. "Periodic, Bounded, Bounded"
+topology_name(topo) = join(nameof.(topo), ", ")
 
+@testset "Poisson solvers 1" begin
     for arch in archs
-        @testset "Poisson solver instantiation [$(typeof(arch))]" begin
-            @info "  Testing Poisson solver instantiation [$(typeof(arch))]..."
+        @testset "Poisson solver instantiation [$(summary(arch))]" begin
             for FT in float_types
 
                 grids_3d = [RectilinearGrid(arch, FT, size=(2, 2, 2), extent=(1, 1, 1)),
@@ -65,30 +65,25 @@ two_dimensional_topologies = [(Flat,     Bounded,  Bounded),
             end
         end
 
-        @testset "Divergence-free solution [$(typeof(arch))]" begin
-            @info "  Testing divergence-free solution [$(typeof(arch))]..."
-
-            for topo in topos, N in [7, 16]
+        @testset "Divergence-free solution [$(summary(arch))]" begin
+            @testset "$(topology_name(topo)) topology on square grids with N = $N" for topo in topos, N in [7, 16]
                 grids = [RectilinearGrid(arch, topology=topo, size=(N, N, N), extent=(1, 1, 1)),
                          RectilinearGrid(arch, topology=topo, size=(1, N, N), extent=(1, 1, 1)),
                          RectilinearGrid(arch, topology=topo, size=(N, 1, N), extent=(1, 1, 1)),
                          RectilinearGrid(arch, topology=topo, size=(N, N, 1), extent=(1, 1, 1))]
 
                 for grid in grids
-                    N == 7 && @info "    Testing $(topology(grid)) topology on square grids [$(typeof(arch))]..."
                     @test divergence_free_poisson_solution(grid)
                 end
             end
 
-            for topo in two_dimensional_topologies, N in [7, 16]
+            @testset "$(topology_name(topo)) topology on square grids with N = $N" for topo in two_dimensional_topologies, N in [7, 16]
                 grid = RectilinearGrid(arch, size=(N, N), extent=(1, 1), topology=topo)
-                N == 7 && @info "    Testing $(topology(grid)) topology on square grids [$(typeof(arch))]..."
                 @test divergence_free_poisson_solution(grid)
             end
 
             Ns = [11, 16]
-            for topo in topos
-                @info "    Testing $topo topology on rectangular grids with even and prime sizes [$(typeof(arch))]..."
+            @testset "$(topology_name(topo)) topology on rectangular grids with even and prime sizes" for topo in topos
                 for Nx in Ns, Ny in Ns, Nz in Ns
                     grid = RectilinearGrid(arch, topology=topo, size=(Nx, Ny, Nz), extent=(1, 1, 1))
                     @test divergence_free_poisson_solution(grid)
@@ -104,12 +99,9 @@ two_dimensional_topologies = [(Flat,     Bounded,  Bounded),
             end
         end
 
-        @testset "Convergence to analytic solution [$(typeof(arch))]" begin
-            @info "  Testing convergence to analytic solution [$(typeof(arch))]..."
-            for topo in topos
-                @test poisson_solver_convergence(arch, topo, 2^6, 2^7)
-                @test poisson_solver_convergence(arch, topo, 67, 131, mode=2)
-            end
+        @testset "Convergence to analytic solution [$(summary(arch)), $(topology_name(topo))]" for topo in topos
+            test_poisson_solver_convergence(arch, topo, 2^6, 2^7)
+            test_poisson_solver_convergence(arch, topo, 67, 131, mode=2)
         end
     end
 end
