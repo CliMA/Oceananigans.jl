@@ -156,7 +156,8 @@ the GPU heuristic uses regardless of the dimensions the kernel spans.
 @inline cpu_workgroup(W1::Int) = W1
 @inline cpu_workgroup(W1::Int, W2::Int, Wz...) = W1 == 1 ? (1, W2) : (W1, 1)
 
-@inline launch_workgroup(workgroup, default) = isnothing(workgroup) ? default : StaticSize(workgroup)
+@inline launch_workgroup(workgroup, default) = StaticSize(workgroup)
+@inline launch_workgroup(::Nothing, default) = default
 
 # To be extended in the `Grids` modules for non-trivial peripheries,
 # for all other cases, `periphery_offset` is zero.
