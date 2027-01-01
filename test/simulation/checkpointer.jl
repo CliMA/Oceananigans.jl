@@ -4,11 +4,15 @@ using Glob
 using NCDatasets
 
 using Oceananigans: prognostic_state, restore_prognostic_state!, prognostic_fields
+using Oceananigans.Biogeochemistry: AbstractBiogeochemistry
 using Oceananigans.TurbulenceClosures.Smagorinskys: Smagorinsky,
     DirectionallyAveragedDynamicSmagorinsky, LagrangianAveragedDynamicSmagorinsky
 using Oceananigans.Models.ShallowWaterModels: ShallowWaterScalarDiffusivity
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: ForwardBackwardScheme
 using Oceananigans.Grids: MutableVerticalDiscretization
+using Oceananigans.OutputWriters: AveragedSpecifiedTimes, next_actuation_time
+
+import Oceananigans.Biogeochemistry: update_biogeochemical_state!
 
 pickup_log = (:info, r"^Picking up simulation from checkpoint file .+\.jld2; last modified \(UTC\): ")
 checkpointing_log = (:info, r"^Checkpointing done: time=.+, size=.+$")
@@ -202,23 +206,60 @@ function test_minimal_restore(arch, FT, model_type)
     return nothing
 end
 
-function test_checkpointer_cleanup(arch)
+function test_checkpointer_cleanup(arch; asynchronous=false)
     grid = RectilinearGrid(arch, size=(1, 1, 1), extent=(1, 1, 1))
     model = NonhydrostaticModel(grid; buoyancy=SeawaterBuoyancy(), tracers=(:T, :S))
     simulation = Simulation(model; Δt=0.2, stop_iteration=10, verbose=false)
 
-    prefix = "checkpointer_cleanup_$(typeof(arch))"
+    prefix = "checkpointer_cleanup_$(typeof(arch))_$(asynchronous)"
     simulation.output_writers[:checkpointer] = Checkpointer(model;
                                                             schedule = IterationInterval(3),
                                                             prefix = prefix,
-                                                            cleanup = true)
+                                                            cleanup = true,
+                                                            asynchronous)
 
     @test_nowarn run!(simulation)
 
     [@test !isfile("$(prefix)_iteration$i.jld2") for i in 1:10 if i != 9]
     @test isfile("$(prefix)_iteration9.jld2")
+    @test isempty(glob("$(prefix)_iteration*.partial"))
 
     rm("$(prefix)_iteration9.jld2", force=true)
+
+    return nothing
+end
+
+# The model keeps stepping while the checkpoint is written, so this checks the file holds the state at the write
+function test_asynchronous_checkpoint_restart(arch)
+    grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
+    bubble(x, y, z) = exp(-10 * ((x - 1/2)^2 + (y - 1/2)^2 + (z + 1/2)^2))
+
+    model = NonhydrostaticModel(grid; buoyancy=SeawaterBuoyancy(), tracers=(:T, :S))
+    set!(model, T=bubble, S=bubble, u=0.1)
+    simulation = Simulation(model; Δt=0.01, stop_iteration=10, verbose=false)
+
+    prefix = "asynchronous_checkpoint_$(typeof(arch))"
+    simulation.output_writers[:checkpointer] = Checkpointer(model;
+                                                            schedule = IterationInterval(5),
+                                                            prefix = prefix,
+                                                            asynchronous = true)
+
+    @test_nowarn run!(simulation)
+    @test isfile("$(prefix)_iteration5.jld2")
+    @test isempty(glob("$(prefix)_iteration*.partial"))
+
+    restored_model = NonhydrostaticModel(grid; buoyancy=SeawaterBuoyancy(), tracers=(:T, :S))
+    restored_simulation = Simulation(restored_model; Δt=0.01, stop_iteration=10, verbose=false)
+    @test_logs pickup_log set!(restored_simulation; checkpoint="$(prefix)_iteration5.jld2")
+    @test iteration(restored_simulation) == 5
+
+    run!(restored_simulation)
+
+    for name in keys(prognostic_fields(model))
+        @test Array(interior(prognostic_fields(model)[name])) ≈ Array(interior(prognostic_fields(restored_model)[name]))
+    end
+
+    rm.(glob("$(prefix)_iteration*.jld2"), force=true)
 
     return nothing
 end
@@ -525,7 +566,7 @@ function test_checkpointing_zstar_coordinate(arch, timestepper)
     return nothing
 end
 
-function test_checkpointing_implicit_free_surface(arch, solver_method)
+function test_checkpointing_free_surface(arch, free_surface, timestepper)
     Nx, Ny, Nz = 16, 16, 16
     Lx, Ly, Lz = 1000, 1000, 1000
     Δt = 0.1
@@ -535,8 +576,7 @@ function test_checkpointing_implicit_free_surface(arch, solver_method)
     function make_model()
         grid = RectilinearGrid(arch, size=(Nx, Ny, Nz), extent=(Lx, Ly, Lz),
                                topology=(Bounded, Bounded, Bounded))
-        free_surface = ImplicitFreeSurface(solver_method=solver_method)
-        return HydrostaticFreeSurfaceModel(grid; free_surface,
+        return HydrostaticFreeSurfaceModel(grid; free_surface, timestepper,
                                            buoyancy = SeawaterBuoyancy(),
                                            tracers = (:T, :S))
     end
@@ -552,7 +592,7 @@ function test_checkpointing_implicit_free_surface(arch, solver_method)
     set!(model, T=bubble, S=bubble)
     simulation = Simulation(model; Δt=Δt, stop_iteration=5, verbose=false)
 
-    prefix = "implicit_free_surface_checkpointing_$(typeof(arch))_$(solver_method)"
+    prefix = "$(nameof(typeof(free_surface)))_checkpointing_$(typeof(arch))_$(timestepper)"
     simulation.output_writers[:checkpointer] = Checkpointer(model,
                                                             schedule = IterationInterval(5),
                                                             prefix = prefix)
@@ -841,6 +881,95 @@ function test_checkpointing_auxiliary_fields(arch)
     return nothing
 end
 
+function stateless_auxiliary_fields_simulation(arch, Model, dir)
+    grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
+    clock = Clock(grid)
+    c = CenterField(grid)
+
+    auxiliary_fields = (operation = 2c,
+                        function_field = FunctionField{Center, Center, Center}((x, y, z, t) -> t, grid; clock))
+
+    model = Model(grid; clock, auxiliary_fields)
+    simulation = Simulation(model; Δt=0.1, stop_iteration=5, verbose=false)
+    simulation.output_writers[:checkpointer] = Checkpointer(model; schedule=IterationInterval(5), dir)
+    return simulation
+end
+
+function test_checkpointing_stateless_auxiliary_fields(arch, Model)
+    dir = mktempdir()
+
+    simulation = stateless_auxiliary_fields_simulation(arch, Model, dir)
+    @test_nowarn run!(simulation)
+
+    # Operations and FunctionFields are computed on the fly, so they add nothing to checkpoints
+    @test prognostic_state(simulation.model.auxiliary_fields) == (operation = nothing, function_field = nothing)
+
+    restored_simulation = stateless_auxiliary_fields_simulation(arch, Model, dir)
+    @test_logs pickup_log set!(restored_simulation; checkpoint=:latest)
+    @test iteration(restored_simulation) == 5
+
+    rm(dir; recursive=true)
+
+    return nothing
+end
+
+# A stand-in for a sediment model: `sediment` evolves with the model but is not a tracer,
+# so the biogeochemistry checkpoints it by extending `prognostic_state`
+struct SedimentBiogeochemistry{S} <: AbstractBiogeochemistry
+    sediment :: S
+end
+
+function update_biogeochemical_state!(bgc::SedimentBiogeochemistry, model)
+    interior(bgc.sediment) .+= 1
+    return nothing
+end
+
+Oceananigans.prognostic_state(bgc::SedimentBiogeochemistry) = (; sediment = prognostic_state(bgc.sediment))
+
+function Oceananigans.restore_prognostic_state!(bgc::SedimentBiogeochemistry, from)
+    restore_prognostic_state!(bgc.sediment, from.sediment)
+    return bgc
+end
+
+Oceananigans.restore_prognostic_state!(::SedimentBiogeochemistry, ::Nothing) = nothing
+
+# Most biogeochemical models keep all of their state in `model.tracers`
+struct StatelessBiogeochemistry <: AbstractBiogeochemistry end
+
+function sediment_simulation(arch, Model, dir)
+    grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
+    biogeochemistry = SedimentBiogeochemistry(Field{Center, Center, Nothing}(grid))
+    model = Model(grid; biogeochemistry)
+    simulation = Simulation(model; Δt=0.1, stop_iteration=5, verbose=false)
+    simulation.output_writers[:checkpointer] = Checkpointer(model; schedule=IterationInterval(5), dir)
+    return simulation
+end
+
+function test_checkpointing_biogeochemistry(arch, Model)
+    dir = mktempdir()
+
+    simulation = sediment_simulation(arch, Model, dir)
+    @test_nowarn run!(simulation)
+    sediment = Array(interior(simulation.model.biogeochemistry.sediment))
+
+    restored_simulation = sediment_simulation(arch, Model, dir)
+    fresh_sediment = Array(interior(restored_simulation.model.biogeochemistry.sediment))
+    @test fresh_sediment != sediment
+
+    @test_logs pickup_log set!(restored_simulation; checkpoint=:latest)
+    restored_sediment = Array(interior(restored_simulation.model.biogeochemistry.sediment))
+    @test restored_sediment == sediment
+
+    # Biogeochemistry without state of its own adds nothing to checkpoints
+    grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
+    stateless_model = Model(grid; biogeochemistry=StatelessBiogeochemistry())
+    @test isnothing(prognostic_state(stateless_model).biogeochemistry)
+
+    rm(dir; recursive=true)
+
+    return nothing
+end
+
 function test_checkpointing_closure_fields(arch, FT)
     N = 8
     L = 1
@@ -1110,16 +1239,16 @@ function test_checkpointing_tke_dissipation_closure(arch, FT, timestepper)
                                            tracers = (:T, :S))
     end
 
+    if timestepper == :SplitRungeKutta3
+        # See: https://github.com/CliMA/Oceananigans.jl/issues/5127
+        @test_broken make_model() isa HydrostaticFreeSurfaceModel
+        return nothing
+    end
+
     # Reference run: 10 iterations continuously
     ref_model = make_model()
     set!(ref_model, T=T_init, S=35, u=u_init)
     ref_simulation = Simulation(ref_model; Δt=Δt, stop_iteration=10, verbose=false)
-
-    if timestepper == :SplitRungeKutta3
-        # See: https://github.com/CliMA/Oceananigans.jl/issues/5127
-        @test_broken run!(ref_simulation) |> isnothing
-        return nothing
-    end
 
     @test_nowarn run!(ref_simulation)
 
@@ -1160,6 +1289,72 @@ function test_checkpointing_tke_dissipation_closure(arch, FT, timestepper)
     # fields can have tiny differences due to floating-point ordering with RK3 I think.
     atol = timestepper == :SplitRungeKutta3 ? 1e-16 : 0
     test_model_equality(new_model, ref_model; atol)
+
+    rm.(glob("$(prefix)_iteration*.jld2"), force=true)
+
+    return nothing
+end
+
+@inline field_free_surface_forcing(i, j, k, grid, clock, fields, Fη) = @inbounds Fη[i, j, 1]
+
+function test_zstar_restart_with_externally_updated_free_surface_forcing(arch, timestepper)
+    Nx, Ny, Nz = 8, 8, 4
+    Lx, Ly, Lz = 1000, 1000, 100
+    Δt = 1
+
+    # Mimics a coupled model that updates the free-surface forcing after each ocean step
+    function update_forcing!(Fη, model)
+        n = model.clock.iteration
+        F₀ = 1e-4
+        set!(Fη, (x, y) -> F₀ * cos(n / 2) * sin(2π * x / Lx) * cos(2π * y / Ly))
+        return nothing
+    end
+
+    function make_simulation(stop_iteration)
+        grid = RectilinearGrid(arch, size=(Nx, Ny, Nz), x=(0, Lx), y=(0, Ly),
+                               z=MutableVerticalDiscretization((-Lz, 0)))
+
+        Fη = Field{Center, Center, Nothing}(grid)
+        forcing = (; η = Forcing(field_free_surface_forcing; discrete_form=true, parameters=Fη))
+        free_surface = SplitExplicitFreeSurface(grid; substeps=10)
+
+        model = HydrostaticFreeSurfaceModel(grid; timestepper, free_surface, forcing,
+                                            buoyancy = SeawaterBuoyancy(),
+                                            tracers = (:T, :S))
+
+        set!(model, T=(x, y, z) -> 20 + 0.01z, S=35)
+
+        simulation = Simulation(model; Δt, stop_iteration, verbose=false)
+        simulation.callbacks[:forcing] = Callback(sim -> update_forcing!(Fη, sim.model))
+
+        return simulation, Fη
+    end
+
+    ref_simulation, _ = make_simulation(10)
+    run!(ref_simulation)
+
+    prefix = "zstar_forced_restart_$(typeof(arch))_$(timestepper)"
+    simulation, _ = make_simulation(5)
+    simulation.output_writers[:checkpointer] = Checkpointer(simulation.model; schedule=IterationInterval(5), prefix)
+    run!(simulation)
+
+    new_simulation, new_Fη = make_simulation(10)
+    new_simulation.output_writers[:checkpointer] = Checkpointer(new_simulation.model; schedule=IterationInterval(5), prefix)
+    set!(new_simulation; checkpoint=:latest)
+
+    # The coupled model restores its own state, including the forcing computed after the last step
+    update_forcing!(new_Fη, new_simulation.model)
+    run!(new_simulation)
+
+    ref_model = ref_simulation.model
+    new_model = new_simulation.model
+
+    @test iteration(new_simulation) == iteration(ref_simulation) == 10
+    @test maximum(abs, interior(ref_model.free_surface.displacement)) > 0
+
+    test_model_equality(new_model, ref_model)
+    @test Array(parent(new_model.grid.z.∂t_σ)) == Array(parent(ref_model.grid.z.∂t_σ))
+    @test Array(parent(new_model.grid.z.ηⁿ)) == Array(parent(ref_model.grid.z.ηⁿ))
 
     rm.(glob("$(prefix)_iteration*.jld2"), force=true)
 
@@ -1316,6 +1511,87 @@ function test_stateful_schedule_checkpointing(arch, schedule_type)
     return nothing
 end
 
+function test_changed_specified_times_pickup(arch)
+    dir = mktempdir()
+
+    function recording_simulation(times, stop_time)
+        grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
+        simulation = Simulation(NonhydrostaticModel(grid); Δt=0.25, stop_time, verbose=false)
+        simulation.output_writers[:checkpointer] = Checkpointer(simulation.model; schedule=TimeInterval(2), dir, prefix="checkpoint")
+        actuation_times = Float64[]
+        simulation.callbacks[:record] = Callback(sim -> push!(actuation_times, time(sim)), SpecifiedTimes(times...))
+        return simulation, actuation_times
+    end
+
+    simulation, _ = recording_simulation([1, 3, 4], 2)
+    run!(simulation)
+
+    # Drop the time that was already reached before the checkpoint
+    restored, actuation_times = recording_simulation([3, 4], 4)
+    @test_logs pickup_log set!(restored; checkpoint=:latest)
+    run!(restored)
+
+    @test actuation_times == [3, 4]
+
+    rm(dir; recursive=true)
+    return nothing
+end
+
+function adaptive_simulation(arch, dir)
+    grid = RectilinearGrid(arch, size=(8, 8), x=(0, 1), z=(0, 1), topology=(Periodic, Flat, Bounded))
+    model = NonhydrostaticModel(grid; advection=WENO(order=3))
+    set!(model, u=(x, z) -> sin(2π * x) * z)
+    simulation = Simulation(model; Δt=0.01, stop_time=1, verbose=false)
+    conjure_time_step_wizard!(simulation, IterationInterval(1); cfl=0.5)
+    simulation.output_writers[:checkpointer] = Checkpointer(model; schedule=TimeInterval(0.5), dir, prefix="checkpoint")
+    return simulation
+end
+
+function test_adaptive_time_step_pickup(arch)
+    dir = mktempdir()
+
+    simulation = adaptive_simulation(arch, dir)
+    time_steps = Dict{Int, Float64}()
+    add_callback!(simulation, sim -> time_steps[iteration(sim)] = sim.Δt)
+    run!(simulation)
+
+    checkpoint_iteration = minimum(n for n in keys(time_steps) if n > 0 && isfile(joinpath(dir, "checkpoint_iteration$n.jld2")))
+    @test checkpoint_iteration < iteration(simulation)
+
+    restored_simulation = adaptive_simulation(arch, dir)
+    @test_logs pickup_log set!(restored_simulation; iteration=checkpoint_iteration)
+    @test restored_simulation.Δt == time_steps[checkpoint_iteration]
+    @test restored_simulation.Δt > restored_simulation.model.clock.last_Δt # the step to the checkpoint was shortened
+
+    run!(restored_simulation)
+    @test iteration(restored_simulation) == iteration(simulation)
+    @test restored_simulation.Δt == simulation.Δt
+    test_model_equality(restored_simulation.model, simulation.model)
+
+    rm(dir; recursive=true)
+    return nothing
+end
+
+function test_changed_fixed_time_step_pickup(arch)
+    dir = mktempdir()
+
+    function fixed_time_step_simulation(Δt, stop_iteration)
+        grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
+        simulation = Simulation(NonhydrostaticModel(grid); Δt, stop_iteration, verbose=false)
+        simulation.output_writers[:checkpointer] = Checkpointer(simulation.model; schedule=IterationInterval(2), dir, prefix="checkpoint")
+        return simulation
+    end
+
+    run!(fixed_time_step_simulation(0.5, 2))
+
+    restored_simulation = fixed_time_step_simulation(0.25, 4)
+    @test_logs pickup_log run!(restored_simulation; pickup=2)
+    @test time(restored_simulation) == 2 * 0.5 + 2 * 0.25
+
+    rm(dir; recursive=true)
+    return nothing
+end
+
 mutable struct ActuationCounter <: Function
     actuations :: Int
 end
@@ -1442,8 +1718,8 @@ end
 # This test verifies that checkpointing in the middle of a time-averaging window
 # produces the exact same result as a continuous (uninterrupted) run.
 #
-# With AveragedTimeInterval(1.0, window=0.5) and Δt=0.1:
-# - Output is written every 1.0 time units
+# With AveragedTimeInterval(1.0, window=0.5) or AveragedSpecifiedTimes([1.0, 2.0], window=0.5) and Δt=0.1:
+# - Output is written at time 1.0
 # - Each output is the time-average over the preceding 0.5 time window
 # - The first averaging window spans time 0.5 → 1.0 (iterations 5-10)
 #
@@ -1462,12 +1738,12 @@ end
 #    continues to iteration 10
 #
 # At iteration 10, the test verifies:
-# - Both runs completed exactly 1 averaging window (actuations == 1)
+# - Both runs have the same averaging and output schedule state
 # - The final time-averaged results are identical (wta_A.result ≈ wta_B.result)
 #
 # If the WindowedTimeAverage state isn't properly checkpointed/restored, the restored
 # simulation would lose the partial accumulated average and produce incorrect output.
-function test_windowed_time_average_continuation_correctness(arch, WriterType)
+function test_windowed_time_average_continuation_correctness(arch, WriterType, schedule)
     Nx, Ny, Nz = 8, 8, 8
     Lx, Ly, Lz = 1, 1, 1
     Δt = 0.1
@@ -1492,8 +1768,8 @@ function test_windowed_time_average_continuation_correctness(arch, WriterType)
 
     simulation_A = Simulation(model_A; Δt=Δt, stop_iteration=10, verbose=false)
 
-    simulation_A.output_writers[:averaged] = WriterType(model_A, model_A.velocities,
-                                                       schedule = AveragedTimeInterval(1.0, window=0.5),
+    simulation_A.output_writers[:averaged] = WriterType(model_A, model_A.velocities;
+                                                       schedule,
                                                        filename = "$(prefix_A)$(ext)",
                                                        overwrite_files = true)
 
@@ -1509,8 +1785,8 @@ function test_windowed_time_average_continuation_correctness(arch, WriterType)
     simulation_B.output_writers[:checkpointer] = Checkpointer(model_B,
                                                               schedule = IterationInterval(7),
                                                               prefix = prefix_B)
-    simulation_B.output_writers[:averaged] = WriterType(model_B, model_B.velocities,
-                                                        schedule = AveragedTimeInterval(1.0, window=0.5),
+    simulation_B.output_writers[:averaged] = WriterType(model_B, model_B.velocities;
+                                                        schedule,
                                                         filename = "$(prefix_B)$(ext)",
                                                         overwrite_files = true)
 
@@ -1529,8 +1805,8 @@ function test_windowed_time_average_continuation_correctness(arch, WriterType)
     simulation_B_new.output_writers[:checkpointer] = Checkpointer(model_B_new,
                                                                   schedule = IterationInterval(7),
                                                                   prefix = prefix_B)
-    simulation_B_new.output_writers[:averaged] = WriterType(model_B_new, model_B_new.velocities,
-                                                            schedule = AveragedTimeInterval(1.0, window=0.5),
+    simulation_B_new.output_writers[:averaged] = WriterType(model_B_new, model_B_new.velocities;
+                                                            schedule,
                                                             filename = "$(prefix_B)_restored$(ext)",
                                                             overwrite_files = true)
 
@@ -1541,9 +1817,8 @@ function test_windowed_time_average_continuation_correctness(arch, WriterType)
     wta_A = simulation_A.output_writers[:averaged].outputs[output_key]
     wta_B = simulation_B_new.output_writers[:averaged].outputs[output_key]
 
-    # Both should have completed exactly 1 averaging window
-    @test wta_A.schedule.actuations == 1
-    @test wta_B.schedule.actuations == 1
+    @test next_actuation_time(wta_A.schedule) == next_actuation_time(wta_B.schedule)
+    @test simulation_A.output_writers[:averaged].schedule.actuations == simulation_B_new.output_writers[:averaged].schedule.actuations
 
     # The accumulated averages should be identical
     @test all(Array(wta_A.result) .≈ Array(wta_B.result))
@@ -1552,6 +1827,47 @@ function test_windowed_time_average_continuation_correctness(arch, WriterType)
     rm.(glob("$(prefix_B)*$(ext)"), force=true)
     rm.(glob("$(prefix_B)_iteration*.jld2"), force=true)
 
+    return nothing
+end
+
+# Checkpoint mid-window with specified times [1, 2], pick up with [1, 2, 3]:
+# the restored writer must write only the completed average at t = 2.
+function test_extended_averaged_specified_times_pickup(arch, WriterType)
+    dir = mktempdir()
+    ext = WriterType == JLD2Writer ? ".jld2" : ".nc"
+    output_key = WriterType == JLD2Writer ? :u : "u"
+    u_init(x, y, z) = sin(2π * x) * cos(2π * y)
+
+    function averaged_simulation(times, stop_iteration, filename)
+        grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
+        model = NonhydrostaticModel(grid)
+        set!(model, u=u_init, v=0.1)
+        simulation = Simulation(model; Δt=0.1, stop_iteration, verbose=false)
+        simulation.output_writers[:checkpointer] = Checkpointer(model; schedule=IterationInterval(17), dir, prefix="checkpoint")
+        simulation.output_writers[:averaged] = WriterType(model, model.velocities; dir, filename,
+                                                          schedule = AveragedSpecifiedTimes(times, window=0.5),
+                                                          overwrite_files = true)
+        return simulation
+    end
+
+    continuous = averaged_simulation([1.0, 2.0, 3.0], 22, "continuous$ext")
+    run!(continuous)
+
+    interrupted = averaged_simulation([1.0, 2.0], 17, "interrupted$ext")
+    run!(interrupted)
+
+    restored = averaged_simulation([1.0, 2.0, 3.0], 22, "restored$ext")
+    @test_logs pickup_log set!(restored; checkpoint=:latest)
+    @test_nowarn run!(restored)
+
+    @test part_file_times(joinpath(dir, "continuous$ext")) ≈ [0, 1, 2]
+    @test part_file_times(joinpath(dir, "restored$ext")) ≈ [2]
+
+    wta_continuous = continuous.output_writers[:averaged].outputs[output_key]
+    wta_restored = restored.output_writers[:averaged].outputs[output_key]
+    @test Array(wta_continuous.result) ≈ Array(wta_restored.result)
+
+    rm(dir; recursive=true)
     return nothing
 end
 
@@ -1747,6 +2063,29 @@ function test_checkpoint_missing_file_warning(arch)
 
     # Simulation should still be at iteration 0
     @test iteration(simulation) == 0
+
+    return nothing
+end
+
+function test_pickup_with_directory_in_prefix(arch)
+    grid = RectilinearGrid(arch, size=(1, 1, 1), extent=(1, 1, 1))
+    directory = mktempdir()
+    prefix = joinpath(directory, "directory_in_prefix")
+
+    function checkpointed_simulation(stop_iteration)
+        simulation = Simulation(NonhydrostaticModel(grid); Δt=1, stop_iteration, verbose=false)
+        simulation.output_writers[:checkpointer] = Checkpointer(simulation.model; schedule=IterationInterval(2), prefix)
+        return simulation
+    end
+
+    run!(checkpointed_simulation(4))
+    @test isfile(joinpath(directory, "directory_in_prefix_iteration4.jld2"))
+
+    simulation = checkpointed_simulation(6)
+    @test_logs pickup_log set!(simulation; checkpoint=:latest)
+    @test iteration(simulation) == 4
+
+    rm(directory; recursive=true)
 
     return nothing
 end
@@ -2047,7 +2386,7 @@ function test_open_boundary_condition_scheme_checkpointing(arch, timestepper, sc
     Δt = 0.5
 
     function make_simulation(stop_iteration)
-        grid = RectilinearGrid(arch, topology=(Bounded, Bounded, Bounded), size=(Nx, Ny, Nz), extent=(10, 10, 10))
+        grid = RectilinearGrid(arch, topology=(Open, Bounded, Bounded), size=(Nx, Ny, Nz), extent=(10, 10, 10))
         obc = NormalFlowBoundaryCondition(0.1, scheme=scheme)
         u_bcs = FieldBoundaryConditions(west=obc, east=obc)
         reservoir = ValueBoundaryCondition(1, scheme=Oceananigans.BoundaryConditions.TracerReservoir(inflow_length_scale=1))
@@ -2272,8 +2611,14 @@ for arch in archs
         test_minimal_restore(arch, Float64, model_type)
     end
 
-    @testset "Checkpointer cleanup [$(typeof(arch))]" begin
-        test_checkpointer_cleanup(arch)
+    for asynchronous in (false, true)
+        @testset "Checkpointer cleanup [$(typeof(arch)), asynchronous=$asynchronous]" begin
+            test_checkpointer_cleanup(arch; asynchronous)
+        end
+    end
+
+    @testset "Asynchronous checkpoint restart [$(typeof(arch))]" begin
+        test_asynchronous_checkpoint_restart(arch)
     end
 
     for model_type in (:nonhydrostatic, :hydrostatic)
@@ -2310,9 +2655,20 @@ for arch in archs
         end
     end
 
-    for solver_method in (:PreconditionedConjugateGradient,)
-        @testset "ImplicitFreeSurface checkpointing [$(typeof(arch)), $solver_method]" begin
-            test_checkpointing_implicit_free_surface(arch, solver_method)
+    for timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+        @testset "ZStarCoordinate restart with externally updated forcing [$(typeof(arch)), $timestepper]" begin
+            test_zstar_restart_with_externally_updated_free_surface_forcing(arch, timestepper)
+        end
+    end
+
+    @testset "ImplicitFreeSurface checkpointing [$(typeof(arch)), PreconditionedConjugateGradient]" begin
+        free_surface = ImplicitFreeSurface(solver_method=:PreconditionedConjugateGradient)
+        test_checkpointing_free_surface(arch, free_surface, :QuasiAdamsBashforth2)
+    end
+
+    for timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+        @testset "ExplicitFreeSurface checkpointing [$(typeof(arch)), $timestepper]" begin
+            test_checkpointing_free_surface(arch, ExplicitFreeSurface(), timestepper)
         end
     end
 
@@ -2338,6 +2694,18 @@ for arch in archs
 
     @testset "Auxiliary fields checkpointing [$(typeof(arch))]" begin
         test_checkpointing_auxiliary_fields(arch)
+    end
+
+    for Model in (NonhydrostaticModel, HydrostaticFreeSurfaceModel)
+        @testset "Stateless auxiliary fields checkpointing [$(nameof(Model))] [$(typeof(arch))]" begin
+            test_checkpointing_stateless_auxiliary_fields(arch, Model)
+        end
+    end
+
+    for Model in (NonhydrostaticModel, HydrostaticFreeSurfaceModel)
+        @testset "Biogeochemistry checkpointing [$(nameof(Model))] [$(typeof(arch))]" begin
+            test_checkpointing_biogeochemistry(arch, Model)
+        end
     end
 
     for FT in (Float64, Float32)
@@ -2397,6 +2765,18 @@ for arch in archs
         end
     end
 
+    @testset "SpecifiedTimes changed between runs [$(typeof(arch))]" begin
+        test_changed_specified_times_pickup(arch)
+    end
+
+    @testset "Adaptive time step pickup [$(typeof(arch))]" begin
+        test_adaptive_time_step_pickup(arch)
+    end
+
+    @testset "Fixed time step changed between runs [$(typeof(arch))]" begin
+        test_changed_fixed_time_step_pickup(arch)
+    end
+
     @testset "Stateful callback checkpointing [$(typeof(arch))]" begin
         test_stateful_callback_checkpointing(arch)
     end
@@ -2407,9 +2787,17 @@ for arch in archs
         end
     end
 
+    for WriterType in (JLD2Writer, NetCDFWriter),
+        schedule in (AveragedTimeInterval(1.0, window=0.5), AveragedSpecifiedTimes([1.0, 2.0], window=0.5))
+
+        @testset "WindowedTimeAverage continuation correctness [$WriterType, $(nameof(typeof(schedule)))] [$(typeof(arch))]" begin
+            test_windowed_time_average_continuation_correctness(arch, WriterType, schedule)
+        end
+    end
+
     for WriterType in (JLD2Writer, NetCDFWriter)
-        @testset "WindowedTimeAverage continuation correctness [$WriterType] [$(typeof(arch))]" begin
-            test_windowed_time_average_continuation_correctness(arch, WriterType)
+        @testset "AveragedSpecifiedTimes extended between runs [$WriterType] [$(typeof(arch))]" begin
+            test_extended_averaged_specified_times_pickup(arch, WriterType)
         end
     end
 
@@ -2437,6 +2825,7 @@ for arch in archs
     @testset "Edge cases [$(typeof(arch))]" begin
         test_checkpoint_empty_tracers(arch)
         test_checkpoint_missing_file_warning(arch)
+        test_pickup_with_directory_in_prefix(arch)
         test_pickup_mode_selection_and_default(arch)
     end
 

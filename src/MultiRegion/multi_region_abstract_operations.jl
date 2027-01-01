@@ -1,4 +1,5 @@
-using Oceananigans.AbstractOperations: UnaryOperation, BinaryOperation, MultiaryOperation, Derivative, KernelFunctionOperation, ConditionalOperation
+using Oceananigans.AbstractOperations: UnaryOperation, BinaryOperation, MultiaryOperation, Derivative, KernelFunctionOperation, ConditionalOperation,
+                                       intersect_indices
 
 # Field and FunctionField (both fields with "grids attached")
 const MultiRegionUnaryOperation{LX, LY, LZ, O, A, I}          = UnaryOperation{LX, LY, LZ, O, A, I, <:MultiRegionGrids} where {LX, LY, LZ, O, A, I}
@@ -20,15 +21,13 @@ Base.size(f::MultiRegionAbstractOperation) = size(getregion(f.grid, 1))
 @inline Utils.isregional(f::MultiRegionAbstractOperation) = true
 @inline Utils.regions(f::MultiRegionAbstractOperation) = regions(f.grid)
 
-for T in [:BinaryOperation, :UnaryOperation, :MultiaryOperation, :Derivative, :ConditionalOperation]
-    @eval begin
-        @inline Utils.getregion(f::$T{LX, LY, LZ}, r) where {LX, LY, LZ} =
-                                $T{LX, LY, LZ}(Tuple(_getregion(getproperty(f, n), r) for n in fieldnames($T))...)
+# The operands' indices are `MultiRegionObject`s, so intersect them region by region
+Fields.indices(β::MultiRegionBinaryOperation) = construct_regionally(intersect_indices, location(β), β.a, β.b)
+Fields.indices(Π::MultiRegionMultiaryOperation) = construct_regionally(intersect_indices, location(Π), Π.args...)
+Fields.indices(κ::MultiRegionKernelFunctionOperation) = construct_regionally(intersect_indices, location(κ), κ.arguments...)
 
-        @inline Utils._getregion(f::$T{LX, LY, LZ}, r) where {LX, LY, LZ} =
-                                 $T{LX, LY, LZ}(Tuple(getregion(getproperty(f, n), r) for n in fieldnames($T))...)
-    end
-end
+@regional BinaryOperation{LX, LY, LZ}, UnaryOperation{LX, LY, LZ}, MultiaryOperation{LX, LY, LZ}, Derivative{LX, LY, LZ},
+          ConditionalOperation{LX, LY, LZ}
 
 @inline Utils.getregion(κ::KernelFunctionOperation{LX, LY, LZ}, r) where {LX, LY, LZ} =
                         KernelFunctionOperation{LX, LY, LZ}(_getregion(κ.kernel_function, r),

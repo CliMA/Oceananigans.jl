@@ -4,7 +4,8 @@ using Oceananigans.BoundaryConditions: PBC, ZFBC, VBC, NFBC, Zipper, Impenetrabl
 using Oceananigans.BoundaryConditions: Mixed, MixedBoundaryCondition
 using Oceananigans.BoundaryConditions: Zipper, ContinuousBoundaryFunction, DiscreteBoundaryFunction, regularize_field_boundary_conditions
 using Oceananigans.BoundaryConditions: compute_x_bcs!, compute_y_bcs!, compute_z_bcs!
-using Oceananigans.Fields: Face, Center
+using Oceananigans.Fields: Face, Center, KernelField
+using Oceananigans.Grids: Pole, with_halo
 
 simple_bc(ξ, η, t) = exp(ξ) * cos(η) * sin(t)
 
@@ -58,10 +59,48 @@ end
         @test default_bcs_N.north isa Nothing
         @test default_bcs_N.south isa Nothing
 
+        # Whether a boundary is a pole is decided on construction and kept through every rebuild of the grid
+        poles(grid) = (grid.south_pole, grid.north_pole)
+        @test poles(grid) === (Pole(), Pole())
+        @test poles(Adapt.adapt(Array, grid)) === poles(grid)
+        @test poles(with_halo((4, 4, 4), grid)) === poles(grid)
+        @test all(poles(on_architecture(arch, grid)) === poles(grid) for arch in archs)
+        @test poles(LatitudeLongitudeGrid(size=(10, 10, 10), latitude=(0, 90), longitude=(-10, 10), z=(0, 1))) === (nothing, Pole())
+        @test poles(LatitudeLongitudeGrid(size=(10, 10, 10), latitude=(-90, 0), longitude=(-10, 10), z=(0, 1))) === (Pole(), nothing)
+        @test poles(LatitudeLongitudeGrid(size=(10, 10, 10), latitude=(-30, 30), longitude=(-10, 10), z=(0, 1))) === (nothing, nothing)
+
         grid = TripolarGrid(size=(10, 10, 10), z = (0, 1))
         default_bcs = FieldBoundaryConditions(grid, loc)
         @test default_bcs.north.classification isa Zipper
         @test default_bcs.south isa ZFBC
+    end
+
+    @testset "Boundary conditions on Closed and Open sides" begin
+        grid = RectilinearGrid(size=(4, 4), x=(0, 1), z=(0, 1), topology=((Closed, Open), Flat, Bounded))
+        open_u = NormalFlowBoundaryCondition(1; scheme=PerturbationAdvection())
+        open_c = ValueBoundaryCondition(1; scheme=NormalRadiation())
+
+        boundary_conditions = (u = FieldBoundaryConditions(east=open_u), c = FieldBoundaryConditions(east=open_c))
+        model = NonhydrostaticModel(grid; tracers=:c, boundary_conditions)
+        u, v, w = model.velocities
+        c = model.tracers.c
+        @test u.boundary_conditions.west isa typeof(ImpenetrableBoundaryCondition())
+        @test u.boundary_conditions.east.classification.scheme isa PerturbationAdvection
+        @test w.boundary_conditions.west isa ZFBC
+        @test w.boundary_conditions.east isa ZFBC
+        @test c.boundary_conditions.west isa ZFBC
+        @test c.boundary_conditions.east.classification.scheme isa NormalRadiation
+
+        # The boundary-normal velocity on an Open side needs an open boundary condition
+        @test_throws ArgumentError NonhydrostaticModel(grid)
+
+        # Open schemes need an Open side
+        closed_west_u = FieldBoundaryConditions(west=open_u, east=open_u)
+        @test_throws ArgumentError NonhydrostaticModel(grid; boundary_conditions=(; u=closed_west_u))
+
+        # Fluxes through an Open side come from its exterior state
+        flux_c = FieldBoundaryConditions(east=FluxBoundaryCondition(1))
+        @test_throws ArgumentError NonhydrostaticModel(grid; tracers=:c, boundary_conditions=(u=FieldBoundaryConditions(east=open_u), c=flux_c))
     end
 
     @testset "Boundary condition instantiation" begin
@@ -407,11 +446,18 @@ end
         @test c.boundary_conditions.north isa Oceananigans.BoundaryConditions.PolarValueBoundaryCondition
         @test c.boundary_conditions.south isa Oceananigans.BoundaryConditions.PolarValueBoundaryCondition
 
-        set!(c, (x, y, z) -> x)
+        set!(c, (x, y, z) -> x + y)
         fill_halo_regions!(c)
 
-        @test all(c.data[1:10, 0,  1:10] .== 2 * mean(c.data[1:10, 1,  1:10]) .- c.data[1:10, 1,  1:10])
-        @test all(c.data[1:10, 11, 1:10] .== 2 * mean(c.data[1:10, 10, 1:10]) .- c.data[1:10, 10, 1:10])
+        # Output files of older versions hold the side of the pole as a `Symbol`
+        symbol_side(bc, side) = ValueBoundaryCondition(Oceananigans.BoundaryConditions.PolarValue(bc.condition.data, side))
+        south = symbol_side(c.boundary_conditions.south, :south)
+        north = symbol_side(c.boundary_conditions.north, :north)
+        old_bcs = FieldBoundaryConditions(polar_grid, (Center(), Center(), Center()); south, north)
+        old_c = CenterField(polar_grid; boundary_conditions=old_bcs)
+        set!(old_c, (x, y, z) -> x + y)
+        fill_halo_regions!(old_c)
+        @test parent(old_c) == parent(c)
 
         # A polar boundary paired with an impenetrable one on the other side
         one_pole_grid = LatitudeLongitudeGrid(size=(10, 10, 4), latitude=(-80, 90), longitude=(0, 360), z=(0, 1))
@@ -420,7 +466,7 @@ end
         @test v.boundary_conditions.south isa Oceananigans.BoundaryConditions.NFBC
         @test v.boundary_conditions.north isa Oceananigans.BoundaryConditions.PolarNormalFlowBoundaryCondition
 
-        set!(v, (x, y, z) -> x)
+        set!(v, (x, y, z) -> x + y)
         fill_halo_regions!(v)
         @test all(v.data[1:10, 1, 1:4] .== 0)
         @test all(v.data[1:10, 11, 1:4] .== mean(v.data[1:10, 10, 1:4]))
@@ -428,6 +474,25 @@ end
         model = HydrostaticFreeSurfaceModel(one_pole_grid; momentum_advection=nothing, tracer_advection=nothing, buoyancy=nothing)
         time_step!(model, 1)
         @test model.clock.iteration == 1
+    end
+
+    @testset "Values at the poles [$(typeof(arch))]" for arch in archs
+        polar_grid = LatitudeLongitudeGrid(arch; size=(10, 10, 10), latitude=(-90, 90), longitude=(0, 360), z=(0, 1))
+
+        c = CenterField(polar_grid)
+        set!(c, (x, y, z) -> x + y)
+        fill_halo_regions!(c)
+        c_data = on_architecture(CPU(), c.data)
+        @test c_data[1:10, 0,  1:10] ≈ 2 * mean(c_data[1:10, 1,  1:10]) .- c_data[1:10, 1,  1:10]
+        @test c_data[1:10, 11, 1:10] ≈ 2 * mean(c_data[1:10, 10, 1:10]) .- c_data[1:10, 10, 1:10]
+
+        # The first and last rows of a field at `Face` are the poles themselves
+        v = YFaceField(polar_grid)
+        set!(v, (x, y, z) -> x + y)
+        fill_halo_regions!(v)
+        v_data = on_architecture(CPU(), v.data)
+        @test all(v_data[1:10, 1,  1:10] .≈ mean(v_data[1:10, 2,  1:10]))
+        @test all(v_data[1:10, 11, 1:10] .≈ mean(v_data[1:10, 10, 1:10]))
     end
 
     @testset "Windowed Field boundary conditions [$(typeof(arch))]" for arch in archs
@@ -533,9 +598,9 @@ end
         # field itself is adapted to its bare data like any other non-reduced field (e.g. the free
         # surface displacement of a hydrostatic model is a windowed field, and must adapt like the
         # other model fields, so that the tuple of model fields stays homogeneous)
-        @test Adapt.adapt(Array, ∂z_cᵗ) isa OffsetArray
+        @test Adapt.adapt(Array, ∂z_cᵗ) isa StaticStridesOffsetArray
         adapted_top = Adapt.adapt(Array, bcs.top)
-        @test adapted_top.condition isa Field
+        @test adapted_top.condition isa KernelField
         @test adapted_top.condition.indices == ∂z_cᵗ.indices
         @test location(adapted_top.condition) == location(∂z_cᵗ)
 

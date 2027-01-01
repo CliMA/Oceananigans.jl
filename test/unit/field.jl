@@ -9,6 +9,7 @@ using Oceananigans.Fields: FractionalIndices, interpolator, instantiate
 using Oceananigans.Fields: convert_to_0_360, convert_to_λ₀_λ₀_plus360
 using Oceananigans.Fields: ZeroField, OneField, ConstantField, prognostic_state, restore_prognostic_state!
 using Oceananigans.Fields: dot!
+using Oceananigans.BoundaryConditions: getbc
 using Oceananigans.Grids: ξnode, ηnode, rnode
 using Oceananigans.Grids: total_length
 using Oceananigans.Grids: λnode
@@ -18,6 +19,31 @@ using Oceananigans.ImmersedBoundaries: mask_immersed_field!, mask_immersed_field
 
 using Random
 using GPUArraysCore: @allowscalar
+
+using Oceananigans.ImmersedBoundaries: immersed_peripheral_node, inactive_node
+
+# Reference for `dot` and `norm`: an explicit sum over the points of the field's window that are
+# neither in the immersed periphery nor inactive (on immersed grids) and satisfy `condition`
+window_range(::Colon, n) = 1:n
+window_range(r, n) = r
+
+wet_node(i, j, k, grid, ℓ) = true
+wet_node(i, j, k, grid::ImmersedBoundaryGrid, ℓ) =
+    !(immersed_peripheral_node(i, j, k, grid, ℓ...) | inactive_node(i, j, k, grid, ℓ...))
+
+function reference_dot(a, b, condition = (i, j, k, A, B) -> true)
+    grid = on_architecture(CPU(), a.grid)
+    ℓ = instantiated_location(a)
+    A, B = on_architecture(CPU(), a), on_architecture(CPU(), b)
+    ranges = map(window_range, indices(a), size(a))
+    Σ = zero(promote_type(eltype(a), eltype(b)))
+    for k in ranges[3], j in ranges[2], i in ranges[1]
+        if wet_node(i, j, k, grid, ℓ) && condition(i, j, k, A, B)
+            Σ += A[i, j, k] * B[i, j, k]
+        end
+    end
+    return Σ
+end
 
 """
     correct_field_size(grid, FieldType, Tx, Ty, Tz)
@@ -395,6 +421,39 @@ end
 
 @testset "Fields" begin
     @info "Testing Fields..."
+
+    @testset "StaticStridesOffsetArray constructor" begin
+        underlying_data = reshape(collect(1.0:12.0), 4, 3)
+        array = StaticStridesOffsetArray(underlying_data, Int32(-1), -2)
+        @test parent(array) === underlying_data
+        @test OffsetArrays.offsets(array) === (-1, -2)
+        @test_throws OverflowError StaticStridesOffsetArray(underlying_data, typemax(Int), 0)
+
+        wrapped_array = StaticStridesOffsetArray(array, 1, 1)
+        @test parent(wrapped_array) === underlying_data
+        @test OffsetArrays.offsets(wrapped_array) === (0, -1)
+
+        # slicing along one dimension returns an OffsetArray that retains the offsets of the others
+        array_slice = array[1:2, :]
+        @test array_slice isa OffsetArray
+        sliced_array = StaticStridesOffsetArray(array_slice, 3, 0)
+        @test parent(sliced_array) isa Array
+        @test OffsetArrays.offsets(sliced_array) === (3, -2)
+        @test sliced_array[4, -1] == array_slice[1, -1] == underlying_data[2, 1]
+        @test_throws OverflowError StaticStridesOffsetArray(array_slice, typemax(Int), 0)
+    end
+
+    @testset "StaticStridesOffsetArray indexing" begin
+        underlying_data = reshape(collect(1.0:60.0), 3, 4, 5)
+        array = StaticStridesOffsetArray(copy(underlying_data), -1, 2, 0)
+        @test all(array[i, j, k] == underlying_data[i + 1, j - 2, k] for i in 0:2, j in 3:6, k in 1:5)
+
+        array[2, 6, 5] = -1
+        @test parent(array)[3, 4, 5] == -1
+
+        @test_throws BoundsError(array, (3, 3, 1)) array[3, 3, 1]
+        @test_throws BoundsError(array, (0, 2, 1)) array[0, 2, 1] = 0
+    end
 
     @testset "Field initialization" begin
         @info "  Testing Field initialization..."
@@ -887,6 +946,27 @@ end
                 conditioned_r = Oceananigans.Fields.condition_operand(r, everywhere, zero(FT))
                 @test Base.size(Adapt.adapt(Array, conditioned_r)) == Base.size(r)
             end
+
+            @testset "Coordinates at extrema [$(typeof(arch)), $FT]" begin
+                c = CenterField(regular_grid)
+                set!(c, (x, y, z) -> - (x - 1/3)^2 - (y - 2)^2 - (z + 1/2)^2)
+                i, j, k = Tuple(argmax(c))
+                xᶜ = Array(xnodes(c))
+                yᶜ = Array(ynodes(c))
+                zᶜ = Array(znodes(c))
+                @test at_maximum(c, :x) == xᶜ[i]
+                @test at_maximum(c, (:y, :z)) == (yᶜ[j], zᶜ[k])
+                @test at_minimum(c, :z) == zᶜ[last(Tuple(argmin(c)))]
+                @test at_maximum(abs, c, :z) == zᶜ[last(Tuple(argmin(c)))]
+                @test findmax(abs, c) == (abs(minimum(c)), argmin(c))
+                @test_throws ArgumentError at_maximum(c, :q)
+
+                # Fields at other locations are interpolated to the location of the extremum
+                w = ZFaceField(regular_grid)
+                set!(w, (x, y, z) -> z)
+                @test at_maximum(c, w) ≈ zᶜ[k]
+                @test at_maximum(c, c) == maximum(c)
+            end
         end
 
         @testset "Boolean reductions [$(typeof(arch))]" for arch in archs
@@ -953,6 +1033,25 @@ end
 
             @test mean(c) ≈ @allowscalar mean(interior(c))
             @test mean(windowed_c) ≈ @allowscalar mean(interior(windowed_c))
+        end
+    end
+
+    @testset "index_binary_search matches the early-return search it replaces" begin
+        function early_return_search(vec, val, N)
+            low, high = 0, N - 1
+            while low + 1 < high
+                mid = Oceananigans.Fields.middle_point(low, high)
+                vec[mid + 1] == val && return (mid + 1, mid + 1)
+                vec[mid + 1] < val ? (low = mid) : (high = mid)
+            end
+            return (low + 1, high + 1)
+        end
+
+        Random.seed!(1234)
+        for N in 1:64, vec in (cumsum(rand(N)), collect(1.0:N), sort(rand(1:5, N) .* 1.0))
+            for val in vcat(vec, vec .+ 1e-3, vec .- 1e-3, [-1e9, 1e9, NaN])
+                @test Oceananigans.Fields.index_binary_search(vec, val, N) == early_return_search(vec, val, N)
+            end
         end
     end
 
@@ -1091,8 +1190,8 @@ end
                 @test all(interior(interpolated_field) .≈ interior(reference_field))
             end
 
-            # 3D source → 1D column target: the column's specified (x, y) must drive
-            # horizontal sampling of the source.
+            # 3D source → 1D column target: interpolate! requires matching Flat-ness,
+            # so interpolating from a non-Flat source to a Flat destination must throw.
             source_3d_grid = RectilinearGrid(arch, FT; size=(4, 4, 4), x=(0,1), y=(0,1), z=(0,1))
             source_3d = CenterField(source_3d_grid)
             set!(source_3d, (x, y, z) -> x + 2y + 3z)
@@ -1102,9 +1201,7 @@ end
                                           topology=(Flat, Flat, Bounded),
                                           x=x_col, y=y_col, z=(0,1))
             column = CenterField(column_grid)
-            interpolate!(column, source_3d)
-            expected = [x_col + 2y_col + 3z for z in znodes(column)]
-            @test all(Array(interior(column))[1, 1, :] .≈ expected)
+            @test_throws ArgumentError interpolate!(column, source_3d)
 
             grid = RectilinearGrid(arch, FT; size=(), topology=(Flat, Flat, Flat))
             for ℓ in (nothing, Center(), Face())
@@ -1139,6 +1236,34 @@ end
             for (λ, expected) in ((5.0, 1), (180.0, 18.5), (350.0, 35.5), (357.0, 36.2))
                 fi = FractionalIndices((λ, 0.0, 0.0), global_grid, Center(), Center(), Center())
                 @test fi.i ≈ expected
+            end
+        end
+    end
+
+    @testset "Interpolation across periodic boundaries of stretched grids" begin
+        @info "  Testing interpolation across periodic boundaries of stretched grids..."
+
+        # Points in the outer half of the first or last cell lie between an interior node and a halo node.
+        rectilinear = RectilinearGrid(size=(4, 1, 1), x=[0, 1, 3, 6, 10], y=(0, 1), z=(0, 1),
+                                      topology=(Periodic, Periodic, Bounded))
+
+        spherical = LatitudeLongitudeGrid(size=(4, 1, 1), longitude=[0, 60, 180, 300, 360],
+                                          latitude=(-10, 10), z=(0, 1), topology=(Periodic, Bounded, Bounded))
+
+        for (grid, points) in ((rectilinear, ((9.0, 4 + 1/2.5), (0.2, 2.2/2.5))),
+                               (spherical, ((350.0, 4 + 20/60), (10.0, 40/60))))
+
+            c = CenterField(grid)
+            set!(c, reshape([1, 2, 3, 4], 4, 1, 1))
+            fill_halo_regions!(c)
+
+            for (ξ, expected_index) in points
+                fi = FractionalIndices((ξ, 0.5, 0.5), grid, Center(), Center(), Center())
+                @test fi.i ≈ expected_index
+
+                # Linear interpolation between c[4] (at index 0 or 4) and c[1] (at index 1 or 5).
+                expected = expected_index > 1 ? 4 + (expected_index - 4) * (1 - 4) : 4 + expected_index * (1 - 4)
+                @test @allowscalar interpolate((ξ, 0.5, 0.5), c) ≈ expected
             end
         end
     end
@@ -1275,7 +1400,7 @@ end
 
 
         # Test OrthogonalSphericalShellGrid (TripolarGrid)
-        fold_topologies = (RightCenterFolded, RightFaceFolded)
+        fold_topologies = (CenterFolded, FaceFolded)
         for arch in archs, FT in float_types
             @testset "$fold_topology TripolarGrid" for fold_topology in fold_topologies
                 grid = TripolarGrid(arch, FT, size = (8, 10, 4), fold_topology = fold_topology)
@@ -1415,4 +1540,102 @@ end
             @test dot(η, η) == 5 * 5 * 16
         end
     end
+
+    @testset "Dot products and norms on (immersed, windowed) fields" begin
+        @info "  Testing dot!, dot and norm against explicit sums..."
+        for arch in archs, FT in float_types
+            underlying_grid = LatitudeLongitudeGrid(arch, FT, size=(12, 8, 4), longitude=(0, 360), latitude=(-60, 60), z=(-1, 0))
+
+            # Land (bottom at the surface), shallow and deep columns
+            bottom(λ, φ) = λ < 90 ? 0 : (φ > 0 ? -0.6 : -0.3)
+            immersed_grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(bottom))
+
+            for grid in (underlying_grid, immersed_grid)
+                Nz = size(grid, 3)
+                for (a, b) in ((ZFaceField(grid, indices=(:, :, Nz+1)), ZFaceField(grid, indices=(:, :, Nz+1))),
+                               (CenterField(grid), CenterField(grid)),
+                               (ZFaceField(grid), ZFaceField(grid)))
+
+                    # Random values, also in immersed and halo regions, which must not contribute
+                    Random.seed!(1234)
+                    parent(a) .= on_architecture(arch, randn(FT, size(parent(a))))
+                    parent(b) .= on_architecture(arch, randn(FT, size(parent(b))))
+
+                    r = on_architecture(arch, zeros(FT, 1))
+                    tol = sqrt(eps(FT))
+
+                    # No condition
+                    expected = reference_dot(a, b)
+                    @test dot!(r, a, b) === r
+                    @test isapprox(Array(r)[1], expected; rtol=tol, atol=tol)
+                    @test isapprox(dot(a, b), expected; rtol=tol, atol=tol)
+                    @test isapprox(norm(a), sqrt(reference_dot(a, a)); rtol=tol, atol=tol)
+
+                    # A condition on the indices
+                    west(i, j, k, grid, co) = i > 4
+                    expected = reference_dot(a, b, (i, j, k, A, B) -> i > 4)
+                    @test isapprox(Array(dot!(r, a, b; condition=west))[1], expected; rtol=tol, atol=tol)
+                    @test isapprox(dot(a, b; condition=west), expected; rtol=tol, atol=tol)
+                    @test isapprox(norm(a; condition=west), sqrt(reference_dot(a, a, (i, j, k, A, B) -> i > 4)); rtol=tol, atol=tol)
+
+                    # A condition on the operand: each of `a` and `b` is conditioned on its own values
+                    positive(i, j, k, grid, co) = @inbounds co.operand[i, j, k] > 0
+                    expected = reference_dot(a, b, (i, j, k, A, B) -> A[i, j, k] > 0 && B[i, j, k] > 0)
+                    @test isapprox(Array(dot!(r, a, b; condition=positive))[1], expected; rtol=tol, atol=tol)
+                    @test isapprox(norm(a; condition=positive), sqrt(reference_dot(a, a, (i, j, k, A, B) -> A[i, j, k] > 0)); rtol=tol, atol=tol)
+
+                    # A Boolean array condition (array conditions index the field's own indices, so not windowed fields)
+                    if indices(a) == (:, :, :)
+                        mask = rand(Bool, size(a))
+                        in_mask(i, j, k, A, B) = mask[i, j, k]
+                        expected = reference_dot(a, b, in_mask)
+                        @test isapprox(Array(dot!(r, a, b; condition=mask))[1], expected; rtol=tol, atol=tol)
+                        @test isapprox(norm(a; condition=mask), sqrt(reference_dot(a, a, in_mask)); rtol=tol, atol=tol)
+                    end
+                end
+            end
+        end
+    end
+
+end
+
+# Stands in for the array type of a GPU: arrays are adapted to plain data, as the arguments of a GPU kernel must be
+struct PlainDataArray{T, N} <: AbstractArray{T, N}
+    pointer :: Ptr{T}
+    size :: NTuple{N, Int}
+end
+
+Base.size(a::PlainDataArray) = a.size
+Base.IndexStyle(::Type{<:PlainDataArray}) = IndexLinear()
+Base.getindex(a::PlainDataArray, i::Int) = unsafe_load(a.pointer, i)
+Base.setindex!(a::PlainDataArray, v, i::Int) = unsafe_store!(a.pointer, v, i)
+
+struct PlainDataAdaptor end
+Adapt.adapt_storage(::PlainDataAdaptor, a::Array) = PlainDataArray(pointer(a), size(a))
+
+@testset "Fields are adapted to plain data for kernels" begin
+    grid = RectilinearGrid(CPU(), size=(4, 5, 6), extent=(1, 1, 1))
+
+    for LX in (Center, Nothing), LY in (Center, Nothing), LZ in (Center, Nothing)
+        field = Field{LX, LY, LZ}(grid)
+        interior(field) .= reshape(1:length(field), size(field))
+        adapted = Adapt.adapt(PlainDataAdaptor(), field)
+        @test isbits(adapted)
+
+        GC.@preserve field begin
+            @test all(adapted[i, j, k] == field[i, j, k] for i in 1:4, j in 1:5, k in 1:6)
+            @test checkbounds(adapted, 1, 1, 1) === nothing
+            @test lastindex(adapted, 1) == lastindex(field.data, 1)
+            adapted[2, 3, 4] = -1
+            @test field[2, 3, 4] == -1
+        end
+    end
+
+    # Boundary conditions windowed to a plane keep their window
+    c = CenterField(grid)
+    set!(c, (x, y, z) -> z)
+    bcs = FieldBoundaryConditions(grid, (Center(), Center(), Center()); top=ValueBoundaryCondition(c))
+    adapted = Adapt.adapt(PlainDataAdaptor(), bcs.top)
+    @test isbits(adapted)
+    @test GC.@preserve c getbc(adapted, 1, 1, grid) == c[1, 1, 6]
 end

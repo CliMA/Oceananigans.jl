@@ -1,10 +1,95 @@
 include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
-using Oceananigans.Fields: FunctionField
+using Oceananigans.Fields: FunctionField, ZeroField, OneField, ConstantField
+using Oceananigans.OutputWriters: NoFileSplitting, spawn_write
 
 #####
 ##### JLD2Writer tests
 #####
+
+function test_background_write_while_main_thread_is_busy()
+    task = spawn_write(() -> nothing)
+    start_time = time_ns()
+    # Wait without yielding, so that the write cannot borrow this thread
+    while !istaskdone(task) && time_ns() - start_time < 10e9
+        GC.safepoint()
+    end
+    @test istaskdone(task)
+    return nothing
+end
+
+function test_jld2_constant_field_output(arch)
+    grid = RectilinearGrid(arch, size=(1, 1, 1), extent=(1, 1, 1))
+    model = NonhydrostaticModel(grid)
+    simulation = Simulation(model; Δt=1, stop_iteration=1, verbose=false)
+    outputs = (z = ZeroField(), o = OneField(), c = ConstantField(10))
+
+    dir = mktempdir()
+    filepath = joinpath(dir, "test_constants.jld2")
+    simulation.output_writers[:constants] = JLD2Writer(model, outputs;
+                                                       dir,
+                                                       schedule = TimeInterval(1),
+                                                       filename = "test_constants.jld2",
+                                                       overwrite_files = true)
+    run!(simulation)
+
+    jldopen(filepath) do file
+        @test file["timeseries/z/0"] == 0
+        @test file["timeseries/o/0"] == 1
+        @test file["timeseries/c/0"] == 10
+    end
+
+    rm(dir; recursive=true)
+
+    return nothing
+end
+
+# A kernel function that holds many fields, so that a field of its operation is large
+struct ManyFieldsKernelFunction{F}
+    fields :: F
+end
+
+@inline (kernel::ManyFieldsKernelFunction)(i, j, k, grid) = @inbounds kernel.fields[1][i, j, k]
+Adapt.adapt_structure(to, kernel::ManyFieldsKernelFunction) = ManyFieldsKernelFunction(Adapt.adapt(to, kernel.fields))
+
+function test_jld2_large_outputs(arch)
+    grid = RectilinearGrid(arch, size=(2, 2, 8), extent=(1, 1, 1))
+    model = NonhydrostaticModel(grid)
+
+    names = ntuple(n -> Symbol(:c, n), 45)
+    kernel = ManyFieldsKernelFunction(NamedTuple{names}(ntuple(n -> CenterField(grid), 45)))
+    operation = KernelFunctionOperation{Center, Center, Center}(kernel, grid)
+    outputs = (; slice = Field(operation; indices=(:, :, 1)),
+                 column = Field(Integral(operation, dims=3)))
+
+    # Initializing and writing the outputs must not need stack in proportion to their
+    # size, so run the simulation on a task with a 1 MiB stack.
+    mktempdir() do dir
+        simulation = Simulation(model; Δt=1, stop_iteration=1, verbose=false)
+        simulation.output_writers[:large] = JLD2Writer(model, outputs;
+                                                       dir,
+                                                       filename = "large_outputs.jld2",
+                                                       schedule = IterationInterval(1),
+                                                       overwrite_files = true)
+
+        task = Task(() -> run!(simulation), 2^20)
+        schedule(task)
+        outcome = try
+            wait(task)
+            :completed
+        catch err
+            err.task.exception
+        end
+        @test outcome === :completed
+
+        jldopen(joinpath(dir, "large_outputs.jld2")) do file
+            @test file["timeseries/slice/serialized/indices"] == (:, :, 1:1)
+            @test haskey(file, "timeseries/column/1")
+        end
+    end
+
+    return nothing
+end
 
 function jld2_sliced_field_output(model, outputs=model.velocities)
 
@@ -38,6 +123,62 @@ function jld2_sliced_field_output(model, outputs=model.velocities)
     rm("test.jld2")
 
     return size(u₁) == (2, 2, 4) && size(v₁) == (2, 2, 4) && size(w₁) == (2, 2, 5)
+end
+
+# Outputs keep their halos while they are computed; `with_halos = false` slices them off when writing
+function test_deferred_halo_slicing(arch)
+    grid = RectilinearGrid(arch, size=(4, 4, 4), halo=(2, 2, 2), extent=(1, 1, 1))
+    Nx, Ny, Nz = size(grid)
+    model = NonhydrostaticModel(grid)
+    u, v, w = model.velocities
+    set!(model, u = (x, y, z) -> sin(2π * x) + 2y + 3z)
+
+    surface_u² = Field(u * u; indices=(:, :, Nz))
+    outputs = (; u, surface_u², mean_u=Average(u, dims=1), sliced_u=view(u, 0:3, :, :))
+    filename = "test_deferred_halo_slicing.jld2"
+
+    writer = JLD2Writer(model, outputs; filename,
+                        schedule = IterationInterval(1),
+                        array_type = Array{Float64},
+                        with_halos = false,
+                        overwrite_files = true)
+
+    # The output that is computed has halos
+    @test size(parent(writer.outputs.surface_u²)) == (Nx + 4, Ny + 4, 1)
+
+    Oceananigans.write_output!(writer, model)
+
+    compute!(surface_u²)
+    mean_u = Field(Average(u, dims=1))
+
+    jldopen(filename) do file
+        @test file["timeseries/u/0"] == Array(interior(u))
+        @test file["timeseries/surface_u²/0"] == Array(interior(surface_u²))
+        @test file["timeseries/mean_u/0"] == Array(interior(mean_u))
+        @test file["timeseries/sliced_u/0"] == Array(interior(u, 1:3, :, :))
+        @test file["timeseries/surface_u²/serialized/indices"] == (1:Nx, 1:Ny, Nz:Nz)
+        @test file["timeseries/sliced_u/serialized/indices"] == (1:3, 1:Ny, 1:Nz)
+    end
+
+    rm(filename)
+
+    return nothing
+end
+
+# Checkpoints written before halo slicing was deferred hold time averages without halos
+function test_restoring_halo_free_time_average(arch)
+    grid = RectilinearGrid(arch, size=(4, 4, 4), halo=(2, 2, 2), extent=(1, 1, 1))
+    c = CenterField(grid)
+    average = WindowedTimeAverage(c; schedule=AveragedTimeInterval(2.0, window=1.0))
+
+    halo_free_result = reshape(collect(1.0:64), 4, 4, 4)
+    state = Oceananigans.prognostic_state(average)
+    Oceananigans.restore_prognostic_state!(average, merge(state, (; result=halo_free_result)))
+    @test Array(average.result)[3:6, 3:6, 3:6] == halo_free_result
+
+    @test_throws DimensionMismatch Oceananigans.restore_prognostic_state!(average, merge(state, (; result=zeros(3, 3, 3))))
+
+    return nothing
 end
 
 function test_jld2_size_file_splitting(arch, compress)
@@ -142,6 +283,38 @@ function test_jld2_time_file_splitting(arch)
     return nothing
 end
 
+function test_jld2_duplicate_iterations(arch; file_splitting, asynchronous, new_writer)
+    dir = mktempdir()
+    grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
+    model = NonhydrostaticModel(grid, tracers=:c)
+
+    function simulation_to(stop_iteration)
+        simulation = Simulation(model; Δt=1, stop_iteration, verbose=false)
+        simulation.output_writers[:jld2] = JLD2Writer(model, model.tracers; dir, filename="duplicates", asynchronous,
+                                                      file_splitting=deepcopy(file_splitting), schedule=IterationInterval(1))
+        simulation.output_writers[:checkpointer] = Checkpointer(model; dir, schedule=IterationInterval(5), prefix="checkpoint")
+        return simulation
+    end
+
+    simulation = simulation_to(12)
+    run!(simulation)
+
+    # Picking up from iteration 10 rewinds the clock behind the output of iterations 11 and 12.
+    # The tracer is 0 in the first run and -1 after the pickup.
+    new_writer && (simulation = simulation_to(16))
+    simulation.stop_iteration = 16
+    set!(simulation; checkpoint=joinpath(dir, "checkpoint_iteration10.jld2"))
+    set!(model, c=-1)
+    @test_logs (:warn, r"^Iteration 11 ") (:warn, r"^Iteration 12 ") min_level=Logging.Warn run!(simulation)
+
+    c = FieldTimeSeries(joinpath(dir, "duplicates.jld2"), "c")
+    @test c.times == 0:16
+    @test Array(interior(c))[1, 1, 1, :] == [zeros(13); fill(-1, 4)]
+
+    rm(dir; recursive=true)
+    return nothing
+end
+
 function test_jld2_file_splitting_overhead_error(arch)
     grid = RectilinearGrid(arch, size=(4, 4, 4), extent=(1, 1, 1))
     model = NonhydrostaticModel(grid)
@@ -168,17 +341,21 @@ function test_jld2_compression(arch)
     grid = RectilinearGrid(arch, size=(16, 16, 16), extent=(1, 1, 1))
     model = NonhydrostaticModel(grid; tracers=:c)
 
-    file_sizes = Dict{Bool, Int}()
+    compressors = ("none" => false,
+                   "deflate" => true,
+                   "zstd" => ZstdFilter(),
+                   "shuffle-zstd" => [Shuffle(), ZstdFilter(1)])
+    file_sizes = Dict{String, Int}()
 
     mktempdir() do dir
-        for compress in (false, true)
+        for (label, compress) in compressors
             model.clock.iteration = 0
             model.clock.time = 0.0
             set!(model, c=(x, y, z) -> exp(z))
 
             simulation = Simulation(model; Δt=1, stop_iteration=1, verbose=false)
 
-            filename = joinpath(dir, "compression_test_$compress.jld2")
+            filename = joinpath(dir, "compression_test_$label.jld2")
             simulation.output_writers[:tracers] = JLD2Writer(model, model.tracers;
                                                              filename,
                                                              schedule = IterationInterval(1),
@@ -187,14 +364,16 @@ function test_jld2_compression(arch)
 
             run!(simulation)
 
-            file_sizes[compress] = filesize(filename)
+            file_sizes[label] = filesize(filename)
         end
 
-        c_uncompressed = FieldTimeSeries(joinpath(dir, "compression_test_false.jld2"), "c")
-        c_compressed = FieldTimeSeries(joinpath(dir, "compression_test_true.jld2"), "c")
+        c_uncompressed = FieldTimeSeries(joinpath(dir, "compression_test_none.jld2"), "c")
 
-        @test parent(c_compressed) == parent(c_uncompressed)
-        @test file_sizes[true] < file_sizes[false]
+        for label in ("deflate", "zstd", "shuffle-zstd")
+            c_compressed = FieldTimeSeries(joinpath(dir, "compression_test_$label.jld2"), "c")
+            @test parent(c_compressed) == parent(c_uncompressed)
+            @test file_sizes[label] < file_sizes["none"]
+        end
     end
     return nothing
 end
@@ -208,8 +387,9 @@ function test_jld2_compress_keyword_precedence(arch)
                                      schedule = IterationInterval(1),
                                      kwargs...)
 
-    @test writer().jld2_kw[:compress] == true
+    @test writer().jld2_kw[:compress] == [Shuffle(), ZstdFilter(1)]
     @test writer(compress=false).jld2_kw[:compress] == false
+    @test writer(compress=true).jld2_kw[:compress] == true
     @test writer(jld2_kw=Dict{Symbol, Any}(:compress => true)).jld2_kw[:compress] == true
 
     # An explicit :compress entry in jld2_kw takes precedence over the compress keyword
@@ -540,6 +720,9 @@ for arch in archs
         test_field_slicing("sliced_funcs_jld2_test.jld2", ("u", "v", "w"), (4, 4, 4), (4, 4, 4), (4, 4, 5))
         test_field_slicing("sliced_func_fields_jld2_test.jld2", ("αt", "background_u"), (2, 4, 4), (2, 4, 4))
 
+        test_deferred_halo_slicing(arch)
+        test_restoring_halo_free_time_average(arch)
+
         ####
         #### File splitting
         ####
@@ -548,6 +731,10 @@ for arch in archs
         test_jld2_time_file_splitting(arch)
         test_jld2_file_splitting_overhead_error(arch)
 
+        for file_splitting in (NoFileSplitting(), TimeInterval(4)), asynchronous in (false, true), new_writer in (false, true)
+            test_jld2_duplicate_iterations(arch; file_splitting, asynchronous, new_writer)
+        end
+
         #####
         ##### Compression
         #####
@@ -555,6 +742,15 @@ for arch in archs
         test_jld2_compression(arch)
         test_jld2_compress_keyword_precedence(arch)
         test_jld2_size_file_splitting(arch, true)
+
+        test_asynchronous_output(JLD2Writer, arch)
+
+        has_spare_thread = Threads.nthreads(:default) > 1 || Threads.threadpool() === :interactive
+        has_spare_thread && test_background_write_while_main_thread_is_busy()
+
+        for FT in (Float32, Float64)
+            test_output_buffer_reuse(JLD2Writer, arch, FT)
+        end
 
         #####
         ##### Time-averaging
@@ -581,5 +777,8 @@ for arch in archs
         run!(simulation)
         ηt = FieldTimeSeries(filename, "η")
         @test size(parent(ηt[1])) == (4, 4, 1)
+
+        test_jld2_constant_field_output(arch)
+        test_jld2_large_outputs(arch)
     end
 end

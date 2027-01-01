@@ -1,18 +1,7 @@
 using KernelAbstractions: @kernel, @index
 
-using Oceananigans.Grids: node_names
 using Oceananigans.Architectures: cpu_architecture, GPU, CPU, ReactantState
-
-#####
-##### Utilities
-#####
-
-function tuple_string(tup::Tuple)
-    str = prod(string(t, ", ") for t in tup)
-    return str[1:end-2] # remove trailing ", "
-end
-
-tuple_string(tup::Tuple{}) = ""
+using Oceananigans.Grids: node_names
 
 #####
 ##### set!
@@ -45,7 +34,7 @@ end
 
 # This interface helps us do things like set distributed fields
 set!(u::Field, f::Function, args...) = set_to_function!(u, f)
-set!(u::Field, a::Union{Array, OffsetArray}, args...) = set_to_array!(u, a)
+set!(u::Field, a::Union{Array, AbstractOffsetArray}, args...) = set_to_array!(u, a)
 
 """
 $(TYPEDSIGNATURES)
@@ -108,9 +97,9 @@ function set_to_function!(u, f, clock=nothing)
     catch err
         u_loc = Tuple(L() for L in location(u))
 
-        arg_str  = tuple_string(node_names(u.grid, u_loc...))
-        loc_str  = tuple_string(location(u))
-        topo_str = tuple_string(topology(u.grid))
+        arg_str  = join(node_names(u.grid, u_loc...), ", ")
+        loc_str  = join(location(u), ", ")
+        topo_str = join(topology(u.grid), ", ")
 
         msg = string("An error was encountered within set! while setting the field", '\n', '\n',
                      "    ", prettysummary(u), '\n', '\n',
@@ -275,5 +264,10 @@ end
 Base.copyto!(f::Field, src::Base.Broadcast.Broadcasted{<:Base.Broadcast.DefaultArrayStyle}) = copyto!(interior(f), src)
 Base.copyto!(f::Field, src::Base.Broadcast.Broadcasted{Base.Broadcast.DefaultArrayStyle{0}}) = copyto!(interior(f), src)
 Base.copyto!(f::Field, src::AbstractArray) = copyto!(interior(f), src)
-Base.copyto!(f::Field, src::OffsetArray) = copyto!(interior(f), parent(src))
+Base.copyto!(f::Field, src::AbstractOffsetArray) = copyto!(interior(f), parent(src))
 Base.copyto!(f::Field, src::Field) = copyto!(parent(f), parent(src))
+
+# Disambiguation with SparseArrays.CHOLMOD
+Base.copyto!(f::Field, src::CHOLMOD.Dense) = copyto!(interior(f), src)
+Base.copyto!(f::Field{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, T}, src::CHOLMOD.Dense{T}) where T<:CHOLMOD.VTypes =
+    copyto!(interior(f), src)

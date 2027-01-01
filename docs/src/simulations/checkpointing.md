@@ -122,7 +122,14 @@ If a `Checkpointer` is configured, it will be used. Otherwise, a file named
 Checkpointing saves the **prognostic state** which is data that evolves during simulation. This includes
 prognostic model fields (velocities, tracers, diffusivities, etc.), the clock, the state of the
 time stepper, output writer state, turbulence closure state, free surface state, and Lagrangian particle
-properties.
+properties. Auxiliary `Field`s are checkpointed too, while auxiliary `AbstractOperation`s and `FunctionField`s
+are computed on the fly and have nothing to checkpoint. Biogeochemical models that evolve state outside of
+the tracers, such as sediment fields, checkpoint it by extending `Oceananigans.prognostic_state` and
+`Oceananigans.restore_prognostic_state!`.
+
+The time step `simulation.Δt` is restored if the simulation has a [`TimeStepWizard`](@ref) callback,
+so that adaptive time stepping continues where it left off. Otherwise the simulation keeps the `Δt` it was
+constructed with, which allows a run with a fixed time step to be picked up with a different one.
 
 Static configuration is **not** checkpointed. This includes the grid, boundary conditions, forcing
 functions, closure parameters, model options, and callbacks.

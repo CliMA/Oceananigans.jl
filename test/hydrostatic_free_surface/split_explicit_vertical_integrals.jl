@@ -6,8 +6,10 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: materialize_free_surface
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: SplitExplicitFreeSurface
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: compute_barotropic_mode!,
+                                                                                  barotropic_corrector_kernel_parameters,
                                                                                   barotropic_split_explicit_corrector!,
                                                                                   initialize_free_surface_state!
+using Oceananigans.Utils: contiguousrange
 
 barotropic_boundary_conditions(grid) =
     (U = FieldBoundaryConditions(grid, (Face(), Center(), nothing)),
@@ -177,6 +179,54 @@ barotropic_boundary_conditions(grid) =
             simulation.callbacks[:nan_checker] = Callback(nan_checker, IterationInterval(1))
 
             @test_nowarn run!(simulation)
+        end
+
+        @testset "Barotropic corrector vertical kernel bounds [$arch]" begin
+            grid_bounded_h4 = RectilinearGrid(arch; size=(4, 4, 3), halo=(4, 4, 4), extent=(1, 1, 1),
+                                              topology=(Periodic, Periodic, Bounded))
+            @test contiguousrange(barotropic_corrector_kernel_parameters(grid_bounded_h4)) == (-2:7, -2:7, 1:3)
+            @test contiguousrange(barotropic_corrector_kernel_parameters(grid_bounded_h4; include_vertical_halos=true)) == (-2:7, -2:7, 0:4)
+
+            grid_bounded_h1 = RectilinearGrid(arch; size=(4, 4, 3), halo=(2, 2, 1), extent=(1, 1, 1),
+                                              topology=(Periodic, Periodic, Bounded))
+            @test contiguousrange(barotropic_corrector_kernel_parameters(grid_bounded_h1)) == (0:5, 0:5, 1:3)
+            @test contiguousrange(barotropic_corrector_kernel_parameters(grid_bounded_h1; include_vertical_halos=true)) == (0:5, 0:5, 1:3)
+
+            grid_periodic_h4 = RectilinearGrid(arch; size=(4, 4, 3), halo=(4, 4, 4), extent=(1, 1, 1),
+                                               topology=(Periodic, Periodic, Periodic))
+            @test contiguousrange(barotropic_corrector_kernel_parameters(grid_periodic_h4)) == (-2:7, -2:7, 1:3)
+            @test contiguousrange(barotropic_corrector_kernel_parameters(grid_periodic_h4; include_vertical_halos=true)) == (-2:7, -2:7, -2:6)
+
+            grid_flat_z = RectilinearGrid(arch; size=(4, 4), halo=(4, 4), extent=(1, 1),
+                                          topology=(Periodic, Periodic, Flat))
+            @test contiguousrange(barotropic_corrector_kernel_parameters(grid_flat_z)) == (-2:7, -2:7, 1:1)
+            @test contiguousrange(barotropic_corrector_kernel_parameters(grid_flat_z; include_vertical_halos=true)) == (-2:7, -2:7, 1:1)
+
+            # Verify barotropic_split_explicit_corrector! updates k = 0:Nz+1 on Bounded z
+            # while leaving outer unused vertical halos untouched.
+            velocities = VelocityFields(grid_bounded_h4)
+            sefs = materialize_free_surface(SplitExplicitFreeSurface(grid_bounded_h4; substeps=4),
+                                            velocities, grid_bounded_h4, barotropic_boundary_conditions(grid_bounded_h4))
+            u = velocities.u
+            v = velocities.v
+            U, V = sefs.barotropic_velocities
+            parent(u) .= 0
+            parent(v) .= 0
+            set!(U, 2)
+            set!(V, 3)
+            fill_halo_regions!((U, V))
+
+            barotropic_split_explicit_corrector!(u, v, sefs, grid_bounded_h4)
+            u_cpu = Array(parent(u))
+            v_cpu = Array(parent(v))
+            # OffsetArray indices: 1-Hz:Nz+Hz = -3:7 -> 1-based positions 1:11, so k=0:4 are 4:8.
+            # Horizontal interior i,j = 1:4 -> 1-based positions 5:8.
+            @test all(u_cpu[5:8, 5:8, 4:8] .≈ 2)
+            @test all(v_cpu[5:8, 5:8, 4:8] .≈ 3)
+            @test all(u_cpu[:, :, 1:3] .== 0)
+            @test all(u_cpu[:, :, 9:11] .== 0)
+            @test all(v_cpu[:, :, 1:3] .== 0)
+            @test all(v_cpu[:, :, 9:11] .== 0)
         end
     end # end of architecture loop
 end # end of testset

@@ -32,13 +32,7 @@ end
 function partition_topology(p::YPartition, grid)
     TX, TY, TZ = topology(grid)
 
-    return Tuple((TX, (TY == Periodic ?
-                       FullyConnected :
-                       i == 1 ?
-                       RightConnected :
-                       i == length(p) ?
-                       LeftConnected :
-                       FullyConnected), TZ) for i in 1:length(p))
+    return Tuple((TX, insert_connected_topology(TY, length(p), i), TZ) for i in 1:length(p))
 end
 
 divide_direction(x::Tuple, p::EqualYPartition) =
@@ -53,14 +47,14 @@ partition(a::Field, p::EqualYPartition, args...) = partition(a.data, p, args...)
 
 function partition(a::AbstractArray, ::EqualYPartition, local_size, region, arch)
     idxs = default_indices(length(size(a)))
-    offsets = (a.offsets[1], Tuple(0 for i in 1:length(idxs)-1)...)
-    return on_architecture(arch, OffsetArray(a[local_size[1]*(region-1)+1+offsets[1]:local_size[1]*region-offsets[1], idxs[2:end]...], offsets...))
+    offsets = (OffsetArrays.offsets(a)[1], Tuple(0 for i in 1:length(idxs)-1)...)
+    return on_architecture(arch, StaticStridesOffsetArray(a[local_size[1]*(region-1)+1+offsets[1]:local_size[1]*region-offsets[1], idxs[2:end]...], offsets...))
 end
 
-function partition(a::OffsetArray, ::EqualYPartition, local_size, region, arch)
+function partition(a::AbstractOffsetArray, ::EqualYPartition, local_size, region, arch)
     idxs    = default_indices(length(size(a)))
-    offsets = (0, a.offsets[2], Tuple(0 for i in 1:length(idxs)-2)...)
-    return on_architecture(arch, OffsetArray(a[idxs[1], local_size[2]*(region-1)+1+offsets[2]:local_size[2]*region-offsets[2], idxs[3:end]...], offsets...))
+    offsets = (0, OffsetArrays.offsets(a)[2], Tuple(0 for i in 1:length(idxs)-2)...)
+    return on_architecture(arch, StaticStridesOffsetArray(a[idxs[1], local_size[2]*(region-1)+1+offsets[2]:local_size[2]*region-offsets[2], idxs[3:end]...], offsets...))
 end
 
 ####
@@ -90,23 +84,6 @@ function reconstruct_extent(mrg, p::YPartition)
     return (; x, y, z)
 end
 
-function reconstruct_global_array(ma::ArrayMRO{T, N}, p::EqualYPartition, arch) where {T, N}
-    local_size = size(first(ma.regional_objects))
-    global_Ny  = local_size[2] * length(p)
-    idxs = default_indices(length(local_size))
-    arr_out = zeros(eltype(first(ma.regional_objects)), local_size[1], global_Ny, local_size[3:end]...)
-
-    n = local_size[2]
-
-    for r = 1:length(p)
-        init = Int(n * (r - 1) + 1)
-        fin  = Int(n * r)
-        arr_out[idxs[1], init:fin, idxs[3:end]...] .= on_architecture(CPU(), ma[r])[idxs[1], 1:fin-init+1, idxs[3:end]...]
-    end
-
-    return on_architecture(arch, arr_out)
-end
-
 function compact_data!(global_field, global_grid, data::MultiRegionObject, p::EqualYPartition)
     Ny = size(global_grid)[2]
     n = Ny / length(p)
@@ -120,20 +97,4 @@ function compact_data!(global_field, global_grid, data::MultiRegionObject, p::Eq
     fill_halo_regions!(global_field)
 
     return nothing
-end
-
-#####
-##### Boundary-specific Utils
-#####
-
-const YPartitionConnectivity = Union{RegionalConnectivity{North, South}, RegionalConnectivity{South, North}}
-
-####
-#### Global index flattening
-####
-
-@inline function displaced_xy_index(i, j, grid, region, p::YPartition)
-    j′ = j + grid.Ny * (region - 1)
-    t  = i + (j′ - 1) * grid.Nx
-    return t
 end
