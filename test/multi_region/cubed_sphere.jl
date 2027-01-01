@@ -273,6 +273,8 @@ end
         @test grid isa OrthogonalSphericalShellGrid
     end
 
+    @test eltype(ConformalCubedSphereGrid(cs32_filepath, CPU(), Float32; Nz, z)) == Float32
+
     for arch in archs
         @info "  Testing conformal cubed sphere grid from file [$(typeof(arch))]..."
 

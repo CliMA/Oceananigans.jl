@@ -155,13 +155,13 @@ function SplitExplicitFreeSurfaces.has_normal_flow(bcs::MultiRegionObject)
 end
 
 #####
-##### Velocities set from geographic components on a YinYangGrid
+##### Velocities set from geographic components on cubed-sphere and Yin-Yang grids
 #####
 
-HydrostaticFreeSurfaceModels.intrinsic_coordinate_grid(::YinYangGridOfSomeKind) = true
+HydrostaticFreeSurfaceModels.intrinsic_coordinate_grid(::CubedSphereOrYinYangGrid) = true
 
 # Both geographic components are set at the nodes of u and of v, then rotated into each panel's basis
-function HydrostaticFreeSurfaceModels.set_from_extrinsic_velocities!(velocities, grid::YinYangGridOfSomeKind, u, v)
+function HydrostaticFreeSurfaceModels.set_from_extrinsic_velocities!(velocities, grid::CubedSphereOrYinYangGrid, u, v)
     vₑᶠᶜ = XFaceField(grid)
     uₑᶜᶠ = YFaceField(grid)
     set!(velocities.u, u)
