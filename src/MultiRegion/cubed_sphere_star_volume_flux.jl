@@ -8,17 +8,17 @@
 
 module StarVolumeFluxes
 
-export StarVolumeFlux, set_line_mean_velocity!, compute_face_normal_velocities!
+export StarVolumeFlux, LinearFlowCorrection, set_line_mean_velocity!, compute_face_normal_velocities!
 
 using Adapt: Adapt
 using DocStringExtensions: TYPEDSIGNATURES
 using KernelAbstractions: @kernel, @index
-using LinearAlgebra: Diagonal, I, norm
+using LinearAlgebra: Diagonal, I, Symmetric, dot, norm
 
 using Oceananigans.Architectures: Architectures, CPU, architecture, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: Field, XFaceField, YFaceField, interior
-using Oceananigans.Grids: Center, Face, topology
+using Oceananigans.Grids: Center, Face, halo_size, topology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModels, ExplicitFreeSurface, PrescribedVelocityFields, ZCoordinate
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: CompleteHaloFilling, ForwardBackwardScheme,
@@ -27,12 +27,13 @@ using Oceananigans.Operators
 using Oceananigans.TimeSteppers: MultiStageTimeStepper, SSPRungeKutta3TimeStepper
 using Oceananigans.Utils: Utils, getregion, launch!
 
+using ..StarStencils: RegionalCorrection, corner_distance, u_correction, u_extra_points, u_star_points, v_correction, v_extra_points, v_star_points
 using ..BarotropicSolvers: BarotropicSolver, center_location, solve_barotropic!, supports_forcing, vector_locations
-using ..PanelExchanges: exchange!, panel_exchange, supports_exchange
+using ..PanelExchanges: exchange!, halo_sources, panel_exchange, supports_exchange
 using ..MultiRegion: MultiRegion, MultiRegionGrids, number_of_regions, volume_flux_operator
 
 """
-    StarVolumeFlux(; radius = Inf)
+    StarVolumeFlux(; radius = Inf, correction = nothing)
 
 **Experimental, opt-in.** An operator that computes the volume fluxes through the cell faces of a `ConformalCubedSphereGrid`
 from the evolved velocities, for the keyword `volume_flux_operator` of the grid:
@@ -61,28 +62,36 @@ The model needs a static vertical coordinate, and either an `ExplicitFreeSurface
 `extend_halos = false` and the `ForwardBackwardScheme`. Immersed boundaries and panels split into several regions are not
 supported. The operator is not written to grid files.
 
-Keyword argument
-================
+Keyword arguments
+=================
 
 - `radius`: distance from the cube vertices, in edges, within which the operator is used; beyond, the evolved velocity is
   taken as the normal velocity. The default, everywhere, avoids the false divergence that a cutoff creates and that grows
   with resolution.
+
+- `correction`: a [`LinearFlowCorrection`](@ref) adds the velocities on up to 14 more faces around the cube vertices, for volume fluxes that are
+  also close to exact for flows that vary linearly. Default: `nothing`.
 """
-struct StarVolumeFlux{W}
+struct StarVolumeFlux{W, C}
     radius :: Float64
     weights :: W     # per panel, `(wu, wv)`, each 7 × (N+1) × (N+1), the same at every level; `nothing` until in a grid
+    correction :: C
 end
 
-StarVolumeFlux(; radius = Inf) = StarVolumeFlux(Float64(radius), nothing)
+function StarVolumeFlux(; radius = Inf, correction = nothing)
+    isnothing(correction) || radius == Inf || throw(ArgumentError("a correction of the StarVolumeFlux needs `radius = Inf`"))
+    return StarVolumeFlux(Float64(radius), nothing, correction)
+end
 
-Base.summary(H::StarVolumeFlux) = string("StarVolumeFlux(radius=", H.radius, ")")
+Base.summary(H::StarVolumeFlux) = string("StarVolumeFlux(radius=", H.radius, isnothing(H.correction) ? "" : string(", correction=", summary(H.correction)), ")")
 Base.show(io::IO, H::StarVolumeFlux) = print(io, summary(H))
 
-Architectures.on_architecture(arch, H::StarVolumeFlux) = StarVolumeFlux(H.radius, on_architecture(arch, H.weights))
+Architectures.on_architecture(arch, H::StarVolumeFlux) = StarVolumeFlux(H.radius, on_architecture(arch, H.weights), on_architecture(arch, H.correction))
 
 function MultiRegion.materialize_volume_flux_operator(H::StarVolumeFlux, grid)
     number_of_regions(grid) == 6 || throw(ArgumentError("StarVolumeFlux needs one region per panel"))
-    return StarVolumeFlux(H.radius, ntuple(p -> panel_flux_weights(grid, p, H.radius), 6))
+    weights = ntuple(p -> panel_flux_weights(grid, p, H.radius), 6)
+    return StarVolumeFlux(H.radius, materialize_correction(H.correction, weights, grid)...)
 end
 
 #####
@@ -194,33 +203,39 @@ function panel_flux_weights(grid, p, flux_radius)
     return on_architecture(architecture(grid), wu), on_architecture(architecture(grid), wv)
 end
 
+include("cubed_sphere_vertex_mesh.jl")
+include("cubed_sphere_star_correction.jl")
 
 #####
 ##### Normal velocities
 #####
 
 # Weights in the order of `panel_flux_weights`. At i = N+1 (j = N+1), only ũ (ṽ) is meaningful
-@kernel function _compute_normal_velocities!(ũ, ṽ, wu, wv, u, v)
+@kernel function _compute_normal_velocities!(ũ, ṽ, wu, wv, correction, N, u, v)
     i, j, k = @index(Global, NTuple)
+    uᵖ(m, n) = @inbounds u[i + m, j + n, k]
+    vᵖ(m, n) = @inbounds v[i + m, j + n, k]
     @inbounds begin
         ũ[i, j, k] = wu[1, i, j] * u[i, j, k] + wu[2, i, j] * u[i, j-1, k] + wu[3, i, j] * u[i, j+1, k] +
                      wu[4, i, j] * v[i-1, j, k] + wu[5, i, j] * v[i, j, k] +
-                     wu[6, i, j] * v[i-1, j+1, k] + wu[7, i, j] * v[i, j+1, k]
+                     wu[6, i, j] * v[i-1, j+1, k] + wu[7, i, j] * v[i, j+1, k] +
+                     u_correction(i, j, N, correction, uᵖ, vᵖ)
 
         ṽ[i, j, k] = wv[1, i, j] * v[i, j, k] + wv[2, i, j] * v[i-1, j, k] + wv[3, i, j] * v[i+1, j, k] +
                      wv[4, i, j] * u[i, j-1, k] + wv[5, i, j] * u[i, j, k] +
-                     wv[6, i, j] * u[i+1, j-1, k] + wv[7, i, j] * u[i+1, j, k]
+                     wv[6, i, j] * u[i+1, j-1, k] + wv[7, i, j] * u[i+1, j, k] +
+                     v_correction(i, j, N, correction, uᵖ, vᵖ)
     end
 end
 
 # On all faces of the cells of each panel. This includes those stored by a neighbor, so that a divergence needs no
-# exchange of halos. Reads the first halo point of `u` and `v`
+# exchange of halos. Reads the first halo point of `u` and `v`, and the second one with a correction
 function apply_star!(ũ, ṽ, H::StarVolumeFlux, u, v, Nz)
     grid = u.grid
     N = size(getregion(grid, 1), 1)
     for r in 1:6
         launch!(architecture(grid), getregion(grid, r), (N + 1, N + 1, Nz), _compute_normal_velocities!,
-                getregion(ũ, r), getregion(ṽ, r), H.weights[r]..., getregion(u, r), getregion(v, r))
+                getregion(ũ, r), getregion(ṽ, r), H.weights[r]..., panel_correction(H.correction, r), N, getregion(u, r), getregion(v, r))
     end
     return nothing
 end
@@ -287,7 +302,7 @@ function HFSM.materialize_volume_fluxes(grid::MultiRegionGrids, velocities, free
 
     exchange = panel_exchange(grid, vector_locations)
     solver = free_surface isa SplitExplicitFreeSurface ?
-        BarotropicSolver(grid, H.weights, panel_exchange(grid, center_location), exchange) : nothing
+        BarotropicSolver(grid, H.weights, ntuple(p -> panel_correction(H.correction, p), 6), panel_exchange(grid, center_location), exchange) : nothing
 
     return StarVolumeFluxFields(H, velocities, barotropic_velocities, exchange, solver)
 end

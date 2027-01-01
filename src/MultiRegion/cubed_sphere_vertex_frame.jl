@@ -24,11 +24,13 @@ using Oceananigans.Grids: Grids, Center, Face
 using Oceananigans.Operators
 using Oceananigans.Utils: Utils, MultiRegionObject, getregion, launch!
 
-using ..BarotropicSolvers: center_location
-using ..PanelExchanges: array_position, exchange!, level_parameters, panel_arrays, panel_exchange, supports_exchange
+using ..BarotropicSolvers: center_location, vector_locations
+using ..StarStencils: corner_distance
+using ..PanelExchanges: array_position, exchange!, halo_sources, level_parameters, panel_arrays, panel_exchange, supports_exchange
 using ..MultiRegion: ConformalCubedSphereGrid, MultiRegionGrids, volume_flux_operator
-using ..StarVolumeFluxes: Point, StarVolumeFlux, apply_star!, arc, cartesian, cross³, dot³, flux_piece, norm³, set_line_mean_velocity!,
-                          tangent_basis, tangent³, three_gauss_points, triangle_area, unit³, vector
+using ..StarVolumeFluxes: FaceNumbers, LinearFlows, PatchGeometry, PatchMesh, Point, Row, StarVolumeFlux, apply_star!, arc, cartesian, cell_vertices, collect_row, correct_flux_rows!,
+                          circulations, combine, counterclockwise, cross³, cube_vertex_corners, dot³, edges_to_cube_vertex, face_number, flux_row, interior_face, interior_vertex, norm³, number_of_faces, patch_flux_piece, rotation_value, rotations,
+                          set_line_mean_velocity!, tangent_basis, tangent³, three_gauss_points, unit³, vector, vorticity_row
 
 include("cubed_sphere_vertex_frame_weights.jl")
 
@@ -59,9 +61,9 @@ The momentum equation is
 
 - `ζ`, the vorticity at a face, is a fifth-order WENO reconstruction along the straight line that crosses the line
   between the two cell centers at a right angle.
-- `F` is the volume transport across the line between the two cell centers: a combination of the volume fluxes through the
-  seven faces of these cells, from the [`StarVolumeFlux`](@ref) of the grid. At fitted faces the weights of the velocities in
-  these fluxes are then changed, as little as possible, so that `F` is exact for all flows that are linear in the tangent plane.
+- `F` is the volume transport across the line between the two cell centers: a combination of the volume fluxes, from the
+  [`StarVolumeFlux`](@ref) of the grid, through the seven faces of these cells and the two faces that continue the face along the grid line. The weights are as close as
+  possible to the mean of four fluxes, and make `F` exact for all flows that are linear in the tangent plane.
 - `K`, the kinetic energy, is one value per cell, so its gradient creates no vorticity. It is the sum, over two
   orthogonal straight lines through the cell center, of the fifth-order WENO reconstruction of the squared velocity
   along the line, biased by the flow along that line.
@@ -87,9 +89,8 @@ Keyword arguments
 
 - `radius`: distance from the cube vertices, in edges, within which fitted values are used. At least 4.
 - `fade_radius`: distance from which on only native values are used. At least `radius`.
-- `transport_radius`: distance from the cube vertices, in edges, within which `F` is exact for rotations, and at fitted faces for all
-  flows that are linear in the tangent plane; beyond, it is the
-  plain mean of four volume fluxes. A change close to the vertices creates a vorticity error that does not converge.
+- `transport_radius`: distance from the cube vertices, in edges, within which `F` is exact for all flows that are linear in
+  the tangent plane; beyond, it is the plain mean of four volume fluxes. A change close to the vertices creates a vorticity error that does not converge.
 - `planetary_vorticity`: a Coriolis object whose `f` is added to `ζ`; the model's `coriolis` must then be `nothing`.
 """
 struct VertexFrames{C, P, T, K, Q, X}
@@ -98,7 +99,7 @@ struct VertexFrames{C, P, T, K, Q, X}
     fade_radius :: Int
     transport_radius :: Float64
     patch :: P               # weights and buffers near the vertices; `nothing` until materialized on a grid
-    transport_weights :: T   # per panel, `(tu, tv)`, each 7 × N × N: from normal velocities to transports across center lines
+    transport_weights :: T   # per panel, `(tu, tv)`, each 9 × N × N: from normal velocities to transports across center lines
     kinetic_energy :: K
     vorticity_flux :: Q      # `(; u, v)`: F ζ divided by the spacing between the cell centers
     exchange :: X            # of the first halo point of `kinetic_energy`
@@ -135,7 +136,7 @@ function Advection.materialize_reconstruction_geometry(s::VertexFrames, scheme, 
     minimum(Grids.halo_size(getregion(grid, 1))[1:2]) >= 4 ||
         throw(ArgumentError("VertexFrames needs a horizontal halo of at least 4"))
 
-    patch = VertexPatch(grid, s.radius, s.fade_radius, s.transport_radius, s.planetary_vorticity)
+    patch = VertexPatch(grid, s.radius, s.fade_radius, s.planetary_vorticity)
     vorticity_flux = (u = XFaceField(grid), v = YFaceField(grid))
     return VertexFrames(s.planetary_vorticity, s.radius, s.fade_radius, s.transport_radius, patch,
                         build_transport_weights(grid, s.transport_radius), CenterField(grid), vorticity_flux,
@@ -197,7 +198,7 @@ end
 @inline absolute_vorticity(i, j, k, grid, ::Nothing, u, v) = ζ₃ᶠᶠᶜ(i, j, k, grid, u, v)
 @inline absolute_vorticity(i, j, k, grid, f, u, v) = ζ₃ᶠᶠᶜ(i, j, k, grid, u, v) + fᶠᶠᵃ(i, j, k, grid, f)
 
-@kernel function _compute_native_terms!(K, Qu, Qv, grid, f, u, v, ũ, ṽ, tu, tv)
+@kernel function _compute_native_terms!(K, Qu, Qv, grid, f, u, v, ũ, ṽ, tu, tv, N, last_fitted_ring)
     i, j, k = @index(Global, NTuple)
 
     @inbounds begin
@@ -207,17 +208,22 @@ end
                                    v[i, j-2, k]^2, v[i, j-1, k]^2, v[i, j, k]^2, v[i, j+1, k]^2, v[i, j+2, k]^2, v[i, j+3, k]^2)
         K[i, j, k] = (Kx + Ky) / 2
 
-        # the transport across the center line of a u face is along y, from the normal velocities on the faces of its two cells
+        # the transport across the center line of a u face is along y, from the normal velocities at `u_transport_points`.
+        # Near the vertices only the transport is stored here
         F = tu[1, i, j] * ũ[i, j, k] + tu[2, i, j] * ũ[i-1, j, k] + tu[3, i, j] * ũ[i+1, j, k] +
-            tu[4, i, j] * ṽ[i-1, j, k] + tu[5, i, j] * ṽ[i, j, k] + tu[6, i, j] * ṽ[i-1, j+1, k] + tu[7, i, j] * ṽ[i, j+1, k]
+            tu[4, i, j] * ṽ[i-1, j, k] + tu[5, i, j] * ṽ[i, j, k] + tu[6, i, j] * ṽ[i-1, j+1, k] + tu[7, i, j] * ṽ[i, j+1, k] +
+            tu[8, i, j] * ũ[i, j-1, k] + tu[9, i, j] * ũ[i, j+1, k]
         ζ(n) = absolute_vorticity(i, j + n, k, grid, f, u, v)
-        Qu[i, j, k] = F * upwind_reconstruction(F >= 0, ζ(-2), ζ(-1), ζ(0), ζ(1), ζ(2), ζ(3))
+        fitted = min(corner_distance(i, j, N), corner_distance(i, j + 1, N)) <= last_fitted_ring
+        Qu[i, j, k] = fitted ? F : F * upwind_reconstruction(F >= 0, ζ(-2), ζ(-1), ζ(0), ζ(1), ζ(2), ζ(3))
 
         # and that of a v face is along -x
         F = tv[1, i, j] * ṽ[i, j, k] + tv[2, i, j] * ṽ[i, j-1, k] + tv[3, i, j] * ṽ[i, j+1, k] +
-            tv[4, i, j] * ũ[i, j-1, k] + tv[5, i, j] * ũ[i, j, k] + tv[6, i, j] * ũ[i+1, j-1, k] + tv[7, i, j] * ũ[i+1, j, k]
+            tv[4, i, j] * ũ[i, j-1, k] + tv[5, i, j] * ũ[i, j, k] + tv[6, i, j] * ũ[i+1, j-1, k] + tv[7, i, j] * ũ[i+1, j, k] +
+            tv[8, i, j] * ṽ[i-1, j, k] + tv[9, i, j] * ṽ[i+1, j, k]
         η(n) = absolute_vorticity(i + n, j, k, grid, f, u, v)
-        Qv[i, j, k] = F * upwind_reconstruction(F >= 0, η(3), η(2), η(1), η(0), η(-1), η(-2))
+        fitted = min(corner_distance(i, j, N), corner_distance(i + 1, j, N)) <= last_fitted_ring
+        Qv[i, j, k] = fitted ? F : F * upwind_reconstruction(F >= 0, η(3), η(2), η(1), η(0), η(-1), η(-2))
     end
 end
 
@@ -244,12 +250,13 @@ end
     @inbounds ζ[q, k] = apply_row(circulation, q, velocity, k) + f[q]
 end
 
-@kernel function _compute_patch_vorticity_flux!(Q, targets, stride, levels_below, transport, samples, correction, velocity, ζ)
+@kernel function _compute_patch_vorticity_flux!(Q, targets, stride, levels_below, samples, correction, ζ)
     e, k = @index(Global, NTuple)
-    F = apply_row(transport, e, velocity, k)
+    n, l = @inbounds targets[1, e], targets[2, e] + stride * (k + levels_below - 1)
+    F = @inbounds Q[n][l]       # the transport, from `_compute_native_terms!`
     z = ntuple(n -> apply_row(samples, 6 * (e - 1) + n, ζ, k), Val(6))
     ζᶠ = upwind_reconstruction(F >= 0, z...) + apply_row(correction, e, ζ, k)
-    @inbounds Q[targets[1, e]][targets[2, e] + stride * (k + levels_below - 1)] = F * ζᶠ
+    @inbounds Q[n][l] = F * ζᶠ
 end
 
 @kernel function _compute_patch_kinetic_energy!(K, targets, stride, levels_below, samples, velocity)
@@ -287,12 +294,14 @@ function Advection.update_reconstruction_geometry!(s::VertexFrames, velocities, 
     grid = u.grid
     arch = architecture(grid)
     K, Q, patch = s.kinetic_energy, s.vorticity_flux, s.patch
+    N = size(getregion(grid, 1), 1)
+    last_fitted_ring = max(s.radius, s.fade_radius - 1)
 
     for r in 1:6
         panel = getregion(grid, r)
         launch!(arch, panel, :xyz, _compute_native_terms!, getregion(K, r), getregion(Q.u, r), getregion(Q.v, r),
                 panel, s.planetary_vorticity, getregion(u, r), getregion(v, r), getregion(ũ, r), getregion(ṽ, r),
-                s.transport_weights[r]...)
+                s.transport_weights[r]..., N, last_fitted_ring)
     end
 
     gather_velocity!(patch, grid, u, v)
@@ -302,8 +311,7 @@ function Advection.update_reconstruction_geometry!(s::VertexFrames, velocities, 
     flux_arrays, energy_arrays = panel_arrays((Q.u, Q.v)), panel_arrays((K,))
     stride, _, levels_below = level_parameters(grid, first(energy_arrays))
     launch!(arch, panel, (size(patch.face_targets, 2), Nz), _compute_patch_vorticity_flux!,
-            flux_arrays, patch.face_targets, stride, levels_below, patch.transport, patch.vorticity_samples, patch.vorticity_correction,
-            patch.velocity, patch.vorticity)
+            flux_arrays, patch.face_targets, stride, levels_below, patch.vorticity_samples, patch.vorticity_correction, patch.vorticity)
     launch!(arch, panel, (size(patch.kinetic_energy_targets, 2), Nz), _compute_patch_kinetic_energy!,
             energy_arrays, patch.kinetic_energy_targets, stride, levels_below, patch.velocity_samples, patch.velocity)
 

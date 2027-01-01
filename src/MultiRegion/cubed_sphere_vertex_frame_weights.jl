@@ -3,274 +3,6 @@
 ##### nodes on the unit sphere.
 #####
 
-# ids sorted counterclockwise about o
-function counterclockwise(o, points, ids)
-    e₁, e₂ = tangent_basis(o)
-    return ids[sortperm([atan(dot³(p, e₂), dot³(p, e₁)) for p in points])]
-end
-
-#####
-##### The cells around the vertices, with the panels joined
-#####
-
-struct PatchMesh
-    vertices :: Vector{Point}
-    centers :: Vector{Point}
-    cell_faces :: Vector{NTuple{4, Int}}      # opposite faces are 1 and 2, 3 and 4
-    face_points :: Vector{Point}
-    face_ends :: Vector{NTuple{2, Int}}
-    face_cells :: Vector{NTuple{2, Int}}      # in the direction of the stored velocity; 0 outside the patch
-    face_normals :: Vector{Point}
-    face_owners :: Vector{NTuple{4, Int}}     # (panel, i, j, 1 for u or 2 for v), with 1 ≤ i, j ≤ N
-    cell_owners :: Vector{NTuple{3, Int}}
-    vertex_owners :: Vector{NTuple{3, Int}}   # one panel's (panel, i, j), with 1 ≤ i, j ≤ N+1
-    vertex_faces :: Vector{Vector{Int}}
-    vertex_signs :: Vector{Vector{Float64}}   # of the faces in the counterclockwise circulation
-    vertex_cells :: Vector{Vector{Int}}
-end
-
-# Identify points that two panels share. Panels store them with separate roundoff
-struct PointFinder
-    buckets :: Dict{NTuple{3, Int}, Vector{Int}}
-    points :: Vector{Point}
-end
-
-PointFinder() = PointFinder(Dict{NTuple{3, Int}, Vector{Int}}(), Point[])
-
-function find_or_add!(finder, x; width = 1e-3, tolerance = 1e-5)
-    key = floor.(Int, x ./ width)
-    for a in -1:1, b in -1:1, c in -1:1, n in get(finder.buckets, key .+ (a, b, c), ())
-        norm³(finder.points[n] .- x) < tolerance && return n, false
-    end
-    push!(finder.points, x)
-    push!(get!(() -> Int[], finder.buckets, key), length(finder.points))
-    return length(finder.points), true
-end
-
-function PatchMesh(grid, width)
-    N = size(getregion(grid, 1), 1)
-    near(i, j) = min(i - 1, N - i) < width && min(j - 1, N - j) < width
-
-    vertices, faces = PointFinder(), PointFinder()
-    centers, cell_faces, cell_owners = Point[], NTuple{4, Int}[], NTuple{3, Int}[]
-    face_ends, face_normals, face_owners, adjacent = NTuple{2, Int}[], Point[], NTuple{4, Int}[], Vector{Int}[]
-    vertex_owners = NTuple{3, Int}[]
-
-    for p in 1:6
-        g = on_architecture(CPU(), getregion(grid, p))
-        node(λ, φ, i, j) = cartesian(Float64(λ[i, j]), Float64(φ[i, j]))
-
-        function vertex(i, j)
-            q, new = find_or_add!(vertices, node(g.λᶠᶠᵃ, g.φᶠᶠᵃ, i, j))
-            new && push!(vertex_owners, (p, i, j))
-            return q
-        end
-
-        function face(i, j, d)
-            r = d == 1 ? node(g.λᶠᶜᵃ, g.φᶠᶜᵃ, i, j) : node(g.λᶜᶠᵃ, g.φᶜᶠᵃ, i, j)
-            f, new = find_or_add!(faces, r)
-            a, b = vertex(i, j), d == 1 ? vertex(i, j + 1) : vertex(i + 1, j)
-            t = unit³(tangent³(vertices.points[b] .- vertices.points[a], r))
-            n = d == 1 ? cross³(t, r) : cross³(r, t)
-
-            if new
-                push!(face_ends, (a, b)); push!(face_normals, n); push!(face_owners, (p, i, j, d)); push!(adjacent, Int[])
-            elseif i <= N && j <= N     # this panel stores the velocity
-                face_ends[f], face_normals[f], face_owners[f] = (a, b), n, (p, i, j, d)
-            end
-
-            return f
-        end
-
-        for j in 1:N, i in 1:N
-            near(i, j) || continue
-            push!(centers, node(g.λᶜᶜᵃ, g.φᶜᶜᵃ, i, j))
-            push!(cell_owners, (p, i, j))
-            push!(cell_faces, (face(i, j, 1), face(i+1, j, 1), face(i, j, 2), face(i, j+1, 2)))
-            for f in cell_faces[end]
-                push!(adjacent[f], length(centers))
-            end
-        end
-    end
-
-    face_cells = map(eachindex(face_ends)) do f
-        length(adjacent[f]) == 2 || return (0, 0)
-        a, b = adjacent[f]
-        return dot³(centers[b] .- centers[a], face_normals[f]) > 0 ? (a, b) : (b, a)
-    end
-
-    vertex_faces = [Int[] for _ in vertices.points]
-    for f in eachindex(face_ends), q in face_ends[f]
-        push!(vertex_faces[q], f)
-    end
-
-    vertex_signs = [[sign(dot³(r, cross³(faces.points[f] .- r, face_normals[f]))) for f in vertex_faces[q]]
-                    for (q, r) in enumerate(vertices.points)]
-
-    vertex_cells = [counterclockwise(r, centers[ids], ids)
-                    for (r, ids) in zip(vertices.points, [unique(c for f in fs for c in adjacent[f]) for fs in vertex_faces])]
-
-    return PatchMesh(vertices.points, centers, cell_faces, faces.points, face_ends, face_cells, face_normals,
-                     face_owners, cell_owners, vertex_owners, vertex_faces, vertex_signs, vertex_cells)
-end
-
-interior_face(m, f) = m.face_cells[f] != (0, 0)
-interior_vertex(m, q) = all(f -> interior_face(m, f), m.vertex_faces[q])
-cell_vertices(m, c) = unique(q for f in m.cell_faces[c] for q in m.face_ends[f])
-
-# number of edges to the nearest cube vertex, where three faces meet
-function edges_to_cube_vertex(m)
-    distance = fill(typemax(Int), length(m.vertices))
-    front = [q for q in eachindex(m.vertices) if length(m.vertex_faces[q]) == 3 && interior_vertex(m, q)]
-    length(front) == 8 || error("found $(length(front)) cube vertices instead of 8")
-    distance[front] .= 0
-    steps = 0
-
-    while !isempty(front)
-        steps += 1
-        next = Int[]
-        for q in front, f in m.vertex_faces[q], p in m.face_ends[f]
-            distance[p] > steps && (distance[p] = steps; push!(next, p))
-        end
-        front = next
-    end
-
-    return distance
-end
-
-#####
-##### Linear operators on circulations c = (line mean) × (length of the center line)
-#####
-
-const Row = Vector{Pair{Int, Float64}}
-
-struct PatchGeometry
-    mesh :: PatchMesh
-    length :: Vector{Float64}          # of the center line: two great-circle arcs that meet at the face point
-    rotation :: Vector{Point}          # the circulation of the rotation Ω × r is dot(Ω, rotation)
-    direction :: Vector{Point}         # from the first to the second cell center
-    middle :: Vector{Point}
-    face_width :: Vector{Float64}
-end
-
-function PatchGeometry(m)
-    F = eachindex(m.face_points)
-    ends(f) = (m.centers[m.face_cells[f][1]], m.centers[m.face_cells[f][2]])
-    on_interior(g, default) = [interior_face(m, f) ? g(f) : default for f in F]
-    zero³ = (0.0, 0.0, 0.0)
-
-    len = on_interior(0.0) do f
-        a, b = ends(f)
-        arc(a, m.face_points[f]) + arc(m.face_points[f], b)
-    end
-
-    # ∫ r × dr along an arc from x to y
-    arc_vector(x, y) = arc(x, y) .* unit³(cross³(x, y))
-    rotation = on_interior(zero³) do f
-        a, b = ends(f)
-        arc_vector(a, m.face_points[f]) .+ arc_vector(m.face_points[f], b)
-    end
-
-    direction = on_interior(f -> unit³(ends(f)[2] .- ends(f)[1]), zero³)
-    middle = on_interior(f -> unit³(ends(f)[1] .+ ends(f)[2]), zero³)
-    width = [arc(m.vertices[a], m.vertices[b]) for (a, b) in m.face_ends]
-
-    return PatchGeometry(m, len, rotation, direction, middle, width)
-end
-
-rotation_value(row, vectors) = reduce((x, y) -> x .+ y, (w .* vectors[f] for (f, w) in row); init = (0.0, 0.0, 0.0))
-
-function collect_row(entries)
-    row = Dict{Int, Float64}()
-    for (f, w) in entries
-        row[f] = get(row, f, 0.0) + w
-    end
-    return sort!([f => w for (f, w) in row if w != 0]; by = first)
-end
-
-# Circulation around the dual cell of vertex q, divided by its area
-function vorticity_row(g, q)
-    m = g.mesh
-    r = m.vertices[q]
-    ring = vcat(m.centers[m.vertex_cells[q]], m.face_points[m.vertex_faces[q]])
-    ring = ring[counterclockwise(r, ring, collect(eachindex(ring)))]
-    area = abs(sum(triangle_area(r, ring[n], ring[mod1(n + 1, end)]) for n in eachindex(ring)))
-    return Row([f => s / area for (f, s) in zip(m.vertex_faces[q], m.vertex_signs[q])])
-end
-
-# Without the metric operator each face keeps half of (face width) / (length of the center line)
-function patch_flux_piece(g::PatchGeometry, q, with_metric_operator)
-    m = g.mesh
-    faces = m.vertex_faces[q]
-    with_metric_operator || return Matrix(Diagonal([g.face_width[f] / g.length[f] / 2 for f in faces]))
-    return flux_piece(m.vertices[q], [m.centers[collect(m.face_cells[f])] for f in faces], m.vertex_signs[q])
-end
-
-function flux_row(g, pieces, f)
-    entries = Pair{Int, Float64}[]
-    for q in g.mesh.face_ends[f]
-        faces = g.mesh.vertex_faces[q]
-        n = findfirst(==(f), faces)
-        append!(entries, faces .=> pieces[q][n, :])
-    end
-    return collect_row(entries)
-end
-
-# Circulation along, and transport to the left of, the center line of face f, for the six flows that are linear in the plane
-# tangent at o: the rotations about s, t and o, which are exact rotations of the sphere, and the gradients of x² + y², x² - y²
-# and x y, where x and y are the distances from o along s and t in units of h
-function linear_flow_functionals(g, f, o, s, t, h)
-    a, b = g.mesh.centers[collect(g.mesh.face_cells[f])]
-    p = g.mesh.face_points[f]
-    x(r) = dot³(r, s) / h
-    y(r) = dot³(r, t) / h
-    potentials(r) = (x(r)^2 + y(r)^2, x(r)^2 - y(r)^2, x(r) * y(r)) ./ 2
-    gradients(r) = (x(r) .* s .+ y(r) .* t, x(r) .* s .- y(r) .* t, (y(r) .* s .+ x(r) .* t) ./ 2)
-
-    transports = zeros(3)
-    for (start, stop) in ((a, p), (p, b))
-        θ = arc(start, stop)
-        n = unit³(cross³(cross³(start, stop), start))
-        for (ξ, w) in three_gauss_points
-            α = θ * (1 + ξ) / 2
-            r = cos(α) .* start .+ sin(α) .* n
-            left = cross³(r, cos(α) .* n .- sin(α) .* start)
-            transports .+= (θ * w) .* dot³.(gradients(r), Ref(left))
-        end
-    end
-
-    rotations(v) = [dot³(v, s), dot³(v, t), dot³(v, o) / h]
-    return vcat(rotations(g.rotation[f]), collect(h .* (potentials(b) .- potentials(a)))), vcat(rotations(a .- b), transports)
-end
-
-# Transport to the left of the center line of face e, from the circulations that the fluxes through the seven faces of its two
-# cells read. It starts from the four-face mean, made exact for every rotation with the smallest change of the seven weights. If
-# `exact`, the smallest change of the weights of the circulations then makes it exact for all flows that are linear in the tangent
-# plane. Without that, its outflow from the cell around a cube vertex is 1.8 times that of a smooth divergent flow, at any resolution
-function transport_row(g, flux_rows, e, exact)
-    m = g.mesh
-    a, b = m.face_cells[e]
-    left = cross³(g.middle[e], g.direction[e])
-    faces = unique(f for c in (a, b) for f in m.cell_faces[c])
-    crosses(f) = isempty(intersect(m.face_ends[f], m.face_ends[e])) == false && f != e
-    w = [crosses(f) ? sign(dot³(m.face_normals[f], left)) / 4 : 0.0 for f in faces]
-    combine(w) = collect_row(h => wᶠ * wʰ for (f, wᶠ) in zip(faces, w) for (h, wʰ) in flux_rows[f])
-    exact || return combine(w)
-
-    M = reduce(hcat, [vector(rotation_value(flux_rows[f], g.rotation)) for f in faces])
-    target = vector(m.centers[a] .- m.centers[b])
-    w .+= pinv(M) * (target - M * w)
-    row = combine(w)
-
-    o, h = m.face_points[e], g.length[e]
-    s = unit³(tangent³(g.direction[e], o))
-    functionals(f) = linear_flow_functionals(g, f, o, s, cross³(o, s), h)
-    M = reduce(hcat, [first(functionals(f)) for (f, _) in row])
-    weights = last.(row)
-    weights .+= M' * (Symmetric(M * M') \ (last(functionals(e)) - M * weights))
-    return Row(first.(row) .=> weights)
-end
-
 # Two-point vorticity mean at face e, plus the smallest change over the six vertices of its two cells that makes
 # (transport) × (vorticity) exact for every rotation
 function face_vorticity_row(g, vorticity_rows, e)
@@ -483,7 +215,6 @@ Adapt.adapt_structure(to, s::FixedStencils) = FixedStencils(adapt(to, s.columns)
 
 struct VertexPatch{S, L, T, A, F}
     circulation :: S             # line-mean velocities to relative vorticity
-    transport :: S               # line-mean velocities to the transport across the center line over the grid's spacing
     vorticity_samples :: S       # six rows per face
     vorticity_correction :: S    # fitted two-point mean minus the mean of samples 3 and 4
     velocity_samples :: S        # twelve rows per cell
@@ -500,7 +231,7 @@ struct VertexPatch{S, L, T, A, F}
     vorticity :: A
 end
 
-Base.summary(p::VertexPatch) = string("VertexPatch with ", size(p.transport.columns, 2), " faces and ",
+Base.summary(p::VertexPatch) = string("VertexPatch with ", size(p.face_targets, 2), " faces and ",
                                       size(p.velocity_samples.columns, 2) ÷ 12, " cells")
 Base.show(io::IO, p::VertexPatch) = print(io, summary(p))
 
@@ -519,7 +250,7 @@ end
 
 renumbering(rows...) = Dict(old => new for (new, old) in enumerate(sort!(unique(first(e) for list in rows for row in list for e in row))))
 
-function VertexPatch(grid, radius, fade_radius, transport_radius, planetary_vorticity)
+function VertexPatch(grid, radius, fade_radius, planetary_vorticity)
     arch = architecture(grid)
     FT = eltype(grid)
     R = Float64(getregion(grid, 1).radius)
@@ -534,12 +265,9 @@ function VertexPatch(grid, radius, fade_radius, transport_radius, planetary_vort
     faces = filter(f -> interior_face(m, f) && fraction(m.face_ends[f]) > 0, eachindex(m.face_points))
     cells = filter(c -> fraction(cell_vertices(m, c)) > 0, eachindex(m.centers))
 
-    pieces = Dict(q => patch_flux_piece(g, q, distance[q] <= volume_flux_operator(grid).radius) for q in eachindex(m.vertices) if interior_vertex(m, q))
-    vorticity_rows = Dict(q => vorticity_row(g, q) for q in keys(pieces))
-    flux_rows = Dict(f => flux_row(g, pieces, f) for f in eachindex(m.face_points) if all(q -> haskey(pieces, q), m.face_ends[f]))
+    vorticity_rows = Dict(q => vorticity_row(g, q) for q in eachindex(m.vertices) if interior_vertex(m, q))
 
-    transport = Vector{Row}(undef, length(faces))
-    correction = Vector{Row}(undef, length(faces))
+    vorticity_correction = Vector{Row}(undef, length(faces))
     vorticity_samples = Vector{Row}(undef, 6length(faces))
     velocity_samples = Vector{Row}(undef, 12length(cells))
 
@@ -550,8 +278,7 @@ function VertexPatch(grid, radius, fade_radius, transport_radius, planetary_vort
         vorticity_samples[6n-5:6n] .= λ == 1 ? samples : blend.(λ, samples, native_vorticity_sample_rows(g, f))
         # the two-point mean of the native samples needs no correction
         middle = [q => -w / 2 for k in 3:4 for (q, w) in samples[k]]
-        correction[n] = Row([q => λ * w for (q, w) in collect_row(vcat(face_vorticity_row(g, vorticity_rows, f), middle))])
-        transport[n] = transport_row(g, flux_rows, f, minimum(distance[q] for q in m.face_ends[f]) <= transport_radius)
+        vorticity_correction[n] = Row([q => λ * w for (q, w) in collect_row(vcat(face_vorticity_row(g, vorticity_rows, f), middle))])
     end
 
     Threads.@threads for n in eachindex(cells)
@@ -567,13 +294,12 @@ function VertexPatch(grid, radius, fade_radius, transport_radius, planetary_vort
     spacing = Dict(f => metric(Δxᶠᶜᶜ, Δyᶜᶠᶜ, f) for f in eachindex(m.face_points) if interior_face(m, f))
     rescale(row, scale) = Row([f => w * spacing[f] * scale(f) for (f, w) in row])
 
-    transport = [rescale(row, _ -> 1 / spacing[f]) for (f, row) in zip(faces, transport)]
     velocity_samples = [rescale(row, f -> 1 / g.length[f]) for row in velocity_samples]
 
-    vertex_numbers = renumbering(vorticity_samples, correction)
+    vertex_numbers = renumbering(vorticity_samples, vorticity_correction)
     vertices = sort!(collect(keys(vertex_numbers)); by = q -> vertex_numbers[q])
     circulation = [rescale(vorticity_rows[q], _ -> 1 / R) for q in vertices]
-    face_numbers = renumbering(circulation, transport, velocity_samples)
+    face_numbers = renumbering(circulation, velocity_samples)
 
     f_vertices = map(vertices) do q
         isnothing(planetary_vorticity) && return 0.0
@@ -590,8 +316,8 @@ function VertexPatch(grid, radius, fade_radius, transport_radius, planetary_vort
     stencils(rows, numbers) = FixedStencils(arch, FT, rows, numbers)
     buffer(n) = on_architecture(arch, zeros(FT, n, Nz))
 
-    return VertexPatch(stencils(circulation, face_numbers), stencils(transport, face_numbers),
-                       stencils(vorticity_samples, vertex_numbers), stencils(correction, vertex_numbers),
+    return VertexPatch(stencils(circulation, face_numbers),
+                       stencils(vorticity_samples, vertex_numbers), stencils(vorticity_correction, vertex_numbers),
                        stencils(velocity_samples, face_numbers),
                        panel_points(arch, sort!(points(1))), panel_points(arch, sort!(points(2))),
                        panel_points(arch, targets(1)), panel_points(arch, targets(2)),
@@ -604,53 +330,144 @@ function VertexPatch(grid, radius, fade_radius, transport_radius, planetary_vort
 end
 
 #####
-##### Transports on every face
+##### Transports across center lines, at every face
 #####
 
-# Weights of the normal velocities on the seven faces of two cells in the transport between their centers: as in
-# `transport_row`, but on the panels, from the normal velocities of the rotations about three axes
-function build_transport_weights(grid, transport_radius)
-    fluxes = (Field{Face, Center, Nothing}(grid), Field{Center, Face, Nothing}(grid))
-    velocities = (u = Field{Face, Center, Nothing}(grid), v = Field{Center, Face, Nothing}(grid))
-    rotations = map(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))) do axis
-        set_line_mean_velocity!(velocities, r -> cross³(axis, r))
-        apply_star!(fluxes..., volume_flux_operator(grid), velocities.u, velocities.v, 1)
-        fill_halo_regions!(fluxes)
-        return map(field -> ntuple(p -> deepcopy(on_architecture(CPU(), getregion(field, p).data)), 6), fluxes)
+# The faces that the transport at a u or v face reads, as (m, n, 1 for ũ or 2 for ṽ): the face, the two opposite to it in its two
+# cells, the four others of these cells, and the two that continue it along the grid line
+const u_transport_points = ((0, 0, 1), (-1, 0, 1), (1, 0, 1), (-1, 0, 2), (0, 0, 2), (-1, 1, 2), (0, 1, 2), (0, -1, 1), (0, 1, 1))
+const v_transport_points = map(((m, n, d),) -> (n, m, 3 - d), u_transport_points)
+
+# to the left of the center line of face e
+function transports(flows::LinearFlows, g, e)
+    (; s, t, h) = flows
+    a, b = g.mesh.centers[collect(g.mesh.face_cells[e])]
+    p = g.mesh.face_points[e]
+    strains = (0.0, 0.0, 0.0)
+    for (start, stop) in ((a, p), (p, b))
+        θ = arc(start, stop)
+        n = unit³(cross³(cross³(start, stop), start))
+        for (ξ, w) in three_gauss_points
+            α = θ * (1 + ξ) / 2
+            r = cos(α) .* start .+ sin(α) .* n
+            left = cross³(r, cos(α) .* n .- sin(α) .* start)
+            x, y, sˡ, tˡ = dot³(r, s) / h, dot³(r, t) / h, dot³(s, left), dot³(t, left)
+            strains = strains .+ (θ * w) .* (x * sˡ + y * tˡ, x * sˡ - y * tˡ, y * sˡ + x * tˡ)
+        end
     end
-    return ntuple(p -> panel_transport_weights(grid, p, rotations, transport_radius), 6)
+    return (rotations(flows, a .- b)..., strains...)    # the stream function of a rotation is linear in the position
 end
 
-function panel_transport_weights(grid, p, rotations, transport_radius)
-    g = on_architecture(CPU(), getregion(grid, p))
+# Transport to the left of the center line of face e, from the volume fluxes through up to nine faces. The weights are those of the mean of
+# the four faces that share a vertex with e and belong to its two cells, and if `exact`, plus the smallest change that makes the transport exact for the six
+# flows that are linear in the tangent plane. Without the two faces that continue e, a rotation about e and the strain 2xy have almost the
+# same fluxes, and the weights that tell them apart are large
+function transport_row(g, flux_rows, e, exact; tolerance = 1e-2)
+    m = g.mesh
+    a, b = m.face_cells[e]
+    left = cross³(g.middle[e], g.direction[e])
+    cell_faces = unique(f for c in (a, b) for f in m.cell_faces[c])
+    faces = unique(vcat(cell_faces, [f for q in m.face_ends[e] for f in m.vertex_faces[q]]))
+    crosses(f) = f != e && f in cell_faces && !isempty(intersect(m.face_ends[f], m.face_ends[e]))
+    weights = [crosses(f) ? sign(dot³(m.face_normals[f], left)) / 4 : 0.0 for f in faces]
+    exact || return Row(faces .=> weights)
+
+    flows = LinearFlows(g, e, 1.0)
+    M = zeros(6, length(faces))
+    for (n, f) in enumerate(faces)
+        M[:, n] .= combine(flux_rows[f], h -> circulations(flows, g, h)) ./ flows.h
+    end
+    weights .+= pinv(M; rtol = tolerance) * (collect(transports(flows, g, e)) ./ flows.h .- M * weights)
+    return Row(faces .=> weights)
+end
+
+# The rows of the quarters of the panels around one cube vertex. A third of them is enough: the three panels are images of each other
+struct TransportTable
+    numbers :: Vector{FaceNumbers}    # for the eight vertices
+    faces :: Matrix{Int}              # 9 × the faces numbered on the first panel; 0 if there are fewer
+    weights :: Matrix{Float64}
+end
+
+function TransportTable(grid, transport_radius)
+    N = size(getregion(grid, 1), 1)
+    half = N ÷ 2 + 1
+    width = min(half + 5, N)        # the transports read the next faces, whose corrected fluxes read two more
+    numbers = [FaceNumbers(N, 2half + 6, corners) for (_, corners) in cube_vertex_corners(grid)]
+    corners = first(numbers).corners
+
+    function near(p, i, j)
+        k = findfirst(c -> c[1] == p, corners)
+        return !isnothing(k) && abs(i - corners[k][2]) < width && abs(j - corners[k][3]) < width
+    end
+
+    m = PatchMesh(near, grid)
+    g = PatchGeometry(m)
+    H = volume_flux_operator(grid)
+    interior = [interior_vertex(m, q) for q in eachindex(m.vertices)]
+    distance(q) = ((_, i, j) = m.vertex_owners[q]; corner_distance(i, j, N))
+    pieces = Vector{Matrix{Float64}}(undef, length(m.vertices))
+    Threads.@threads for q in findall(interior)
+        pieces[q] = patch_flux_piece(g, q, distance(q) <= H.radius)
+    end
+    flux_rows = [Row() for _ in m.face_points]
+    Threads.@threads for f in eachindex(m.face_points)
+        all(q -> interior[q], m.face_ends[f]) && (flux_rows[f] = flux_row(g, pieces, f))
+    end
+    correct_flux_rows!(flux_rows, m, H.correction)
+
+    number = [face_number(first(numbers), owner) for owner in m.face_owners]
+    on_first_panel = number_of_faces(first(numbers)) ÷ 3
+    faces, weights = zeros(Int, 9, on_first_panel), zeros(9, on_first_panel)
+    Threads.@threads for e in eachindex(number)
+        n, σᵉ = number[e]
+        1 <= n <= on_first_panel || continue
+        _, line, cell = Tuple(CartesianIndices((2, first(numbers).reach + 1, first(numbers).reach + 1))[n])
+        line <= half && cell <= half || continue
+        row = transport_row(g, flux_rows, e, minimum(distance(q) for q in m.face_ends[e]) <= transport_radius)
+        for (l, (f, w)) in enumerate(row)
+            nᶠ, σᶠ = number[f]
+            faces[l, n], weights[l, n] = nᶠ, w * σᵉ * σᶠ
+        end
+    end
+
+    return TransportTable(numbers, faces, weights)
+end
+
+# Weights of the normal velocities at `u_transport_points` and `v_transport_points` in the transport over the spacing of the cell centers.
+# The transport across the center line of a v face is along -x. Near a cube vertex a face may be at two of the points; the first one gets the weight
+function build_transport_weights(grid, transport_radius)
+    table = TransportTable(grid, transport_radius)
+    N = size(getregion(grid, 1), 1)
     FT = eltype(grid)
-    N = size(g, 1)
-    center(i, j) = cartesian(Float64(g.λᶜᶜᵃ[i, j]), Float64(g.φᶜᶜᵃ[i, j]))
-    distance(i, j) = min(i - 1, N + 1 - i) + min(j - 1, N + 1 - j)
-    width(i, j, d) = Float64(d == 1 ? Δyᶠᶜᶜ(i, j, 1, g) : Δxᶜᶠᶜ(i, j, 1, g))
-    flux(i, j, d) = [Float64(rotation[d][p][i, j, 1]) * width(i, j, d) / g.radius for rotation in rotations]
+    halo = Dict(point => (source, sign) for (point, source, sign) in halo_sources(grid, vector_locations; rings = 1))
+    panels = [on_architecture(CPU(), getregion(grid, p)) for p in 1:6]
+    source(i, j, p, d) = 1 <= i <= N && 1 <= j <= N ? ((i, j, p, d), 1) : get(halo, (i, j, p, d), ((0, 0, 0, 0), 0))
+    spacing(i, j, p, d) = Float64(d == 1 ? Δxᶠᶜᶜ(i, j, 1, panels[p]) : Δyᶜᶠᶜ(i, j, 1, panels[p]))
+    width((i, j, p, d)) = Float64(d == 1 ? Δyᶠᶜᶜ(i, j, 1, panels[p]) : Δxᶜᶠᶜ(i, j, 1, panels[p]))
+    on_first_panel = size(table.faces, 2)
+    number(numbers, ((i, j, p, d), sign)) = p == 0 ? (0, 0) : ((n, σ) = face_number(numbers, (p, i, j, d)); (n, σ * sign))
 
-    # `faces` are (i, j, 1 for ũ or 2 for ṽ); the transport is to the left of the line from center a to center b
-    function face_weights(faces, sign, a, b, exact, spacing)
-        w = [0, 0, 0, sign, sign, sign, sign] ./ 4
-        if exact
-            M = reduce(hcat, [flux(face...) for face in faces])
-            w .+= pinv(M) * (vector(a .- b) - M * w)
+    return ntuple(6) do p
+        numbers_at = Dict((i, j) => only(n for n in table.numbers if (p, i, j) in n.corners) for i in (1, N), j in (1, N))
+        weights = (zeros(FT, 9, N, N), zeros(FT, 9, N, N))
+        Threads.@threads for j in 1:N
+            for i in 1:N, d in 1:2
+                last_i, last_j = d == 1 ? (N + 2, N + 1) : (N + 1, N + 2)     # i and last_i - i are images
+                numbers = numbers_at[(2i <= last_i ? 1 : N, 2j <= last_j ? 1 : N)]
+                n, σᵉ = face_number(numbers, (p, i, j, d))
+                panel, e = divrem(n - 1, on_first_panel) .+ (0, 1)
+                points = map(((m, n, dᵖ),) -> source(i + m, j + n, p, dᵖ), d == 1 ? u_transport_points : v_transport_points)
+                candidates = map(s -> number(numbers, s), points)
+                for l in 1:9
+                    table.faces[l, e] == 0 && continue
+                    f = mod1(table.faces[l, e] + panel * on_first_panel, 3on_first_panel)
+                    slot = findfirst(c -> c[1] == f, candidates)
+                    isnothing(slot) && error("the transport at face $((i, j, p, d)) reads a face that is not next to it")
+                    weights[d][slot, i, j] = table.weights[l, e] * σᵉ * candidates[slot][2] * width(first(points[slot])) / spacing(i, j, p, d)
+                end
+                all(iszero, view(weights[d], :, i, j)) && error("no transport at face $((i, j, p, d))")
+            end
         end
-        return [w[n] * width(faces[n]...) / spacing for n in 1:7]
+        return map(w -> on_architecture(architecture(grid), w), weights)
     end
-
-    tu, tv = zeros(FT, 7, N, N), zeros(FT, 7, N, N)
-    Threads.@threads for j in 1:N
-        for i in 1:N
-            exact = min(distance(i, j), distance(i, j+1)) <= transport_radius
-            tu[:, i, j] .= face_weights(((i, j, 1), (i-1, j, 1), (i+1, j, 1), (i-1, j, 2), (i, j, 2), (i-1, j+1, 2), (i, j+1, 2)), 1,
-                                        center(i-1, j), center(i, j), exact, Δxᶠᶜᶜ(i, j, 1, g))
-            exact = min(distance(i, j), distance(i+1, j)) <= transport_radius
-            tv[:, i, j] .= face_weights(((i, j, 2), (i, j-1, 2), (i, j+1, 2), (i, j-1, 1), (i, j, 1), (i+1, j-1, 1), (i+1, j, 1)), -1,
-                                        center(i, j-1), center(i, j), exact, Δyᶜᶠᶜ(i, j, 1, g))
-        end
-    end
-
-    return on_architecture(architecture(grid), tu), on_architecture(architecture(grid), tv)
 end

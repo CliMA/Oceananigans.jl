@@ -5,7 +5,7 @@ using Oceananigans.Advection: KineticEnergyUpwinding, materialize_advection, upd
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces: RungeKutta3Scheme, advance_barotropic_state!, initialize_free_surface_state!,
                                                                                   iterate_split_explicit!
-using Oceananigans.MultiRegion: CubedSphereVertexFrames, StarVolumeFluxes, StarVolumeFlux, VertexFrames, set_line_mean_velocity!,
+using Oceananigans.MultiRegion: CubedSphereVertexFrames, StarVolumeFluxes, StarVolumeFlux, LinearFlowCorrection, VertexFrames, set_line_mean_velocity!,
                                  compute_face_normal_velocities!, volume_flux_operator
 using Oceananigans.MultiRegion.BarotropicSolvers: center_location, vector_locations
 using Oceananigans.MultiRegion.PanelExchanges: exchange!, panel_exchange
@@ -42,8 +42,8 @@ function tendencies(grid, scheme, velocities)
     return Gu, Gv
 end
 
-test_grid(N; Nz = 1, H = 5, flux_radius = Inf) = ConformalCubedSphereGrid(CPU(), Float64; panel_size = (N, N, Nz), z = (-1, 0), radius = 1,
-                                                       horizontal_direction_halo = H, volume_flux_operator = StarVolumeFlux(; radius = flux_radius))
+test_grid(N; Nz = 1, H = 5, flux_radius = Inf, correction = nothing) = ConformalCubedSphereGrid(CPU(), Float64; panel_size = (N, N, Nz), z = (-1, 0), radius = 1,
+                                                       horizontal_direction_halo = H, volume_flux_operator = StarVolumeFlux(; radius = flux_radius, correction))
 
 velocity_fields(grid) = (u = XFaceField(grid), v = YFaceField(grid), w = ZFaceField(grid))
 largest(field) = maximum(maximum(abs, interior(getregion(field, r))) for r in 1:6)
@@ -54,9 +54,17 @@ u_distance(i, j, N) = steps(i, N + 1) + min(steps(j, N + 1), steps(j + 1, N + 1)
 v_distance(i, j, N) = u_distance(j, i, N)
 cell_distance(i, j, N) = min(steps(i, N + 1), steps(i + 1, N + 1)) + min(steps(j, N + 1), steps(j + 1, N + 1))
 
+# The transport across the center line of a u (d = 1) or v (d = 2) face, from the normal velocities
+const transport_points = (CubedSphereVertexFrames.u_transport_points, CubedSphereVertexFrames.v_transport_points)
+transport_at(scheme, (ũ, ṽ), r, i, j, d) = sum(scheme.reconstruction_geometry.transport_weights[r][d][n, i, j] * (getregion(ũ, r), getregion(ṽ, r))[c][i + a, j + b, 1]
+                                               for (n, (a, b, c)) in enumerate(transport_points[d]))
+
 @testset "StarVolumeFlux and VertexFrames" begin
     @testset "Construction" begin
         @test_throws ArgumentError VertexFrames(radius = 3)
+        @test_throws ArgumentError LinearFlowCorrection(outer = 1/2)
+        @test_throws ArgumentError StarVolumeFlux(radius = 5, correction = LinearFlowCorrection())
+        @test_throws ArgumentError test_grid(12; correction = LinearFlowCorrection())
         without_star = ConformalCubedSphereGrid(CPU(), Float64; panel_size = (16, 16, 1), z = (-1, 0), horizontal_direction_halo = 5)
         @test isnothing(volume_flux_operator(without_star))
         @test_throws ArgumentError materialize_advection(frames(), without_star)
@@ -102,16 +110,14 @@ cell_distance(i, j, N) = min(steps(i, N + 1), steps(i + 1, N + 1)) + min(steps(j
         linear_vorticity = [sum(patch.vorticity_correction.weights[l, e] * patch.vorticity[patch.vorticity_correction.columns[l, e], 1]
                                 for l in axes(patch.vorticity_correction.weights, 1)) +
                             sum(patch.vorticity_samples.weights[l, 6 * (e - 1) + n] * patch.vorticity[patch.vorticity_samples.columns[l, 6 * (e - 1) + n], 1]
-                                for l in axes(patch.vorticity_samples.weights, 1), n in 3:4) / 2 for e in axes(patch.transport.columns, 2)]
-        transport = [sum(patch.transport.weights[l, e] * patch.velocity[patch.transport.columns[l, e], 1]
-                         for l in axes(patch.transport.weights, 1)) for e in axes(patch.transport.columns, 2)]
+                                for l in axes(patch.vorticity_samples.weights, 1), n in 3:4) / 2 for e in axes(patch.face_targets, 2)]
         error = 0.0
         for r in 1:6, (targets, d) in ((patch.u_targets[r], 1), (patch.v_targets[r], 2)), n in axes(targets, 2)
             i, j, e = targets[:, n]
             g = getregion(grid, r)
             B(i, j) = (x = cartesian(g.λᶜᶜᵃ[i, j], g.φᶜᶜᵃ[i, j]); sum(abs2, rotation(x)))
             exact = d == 1 ? (B(i, j) - B(i-1, j)) / Δxᶠᶜᶜ(i, j, 1, g) : (B(i, j) - B(i, j-1)) / Δyᶜᶠᶜ(i, j, 1, g)
-            error = max(error, abs(transport[e] * linear_vorticity[e] - exact))
+            error = max(error, abs(transport_at(scheme, (ũ, ṽ), r, i, j, d) * linear_vorticity[e] - exact))
         end
         @info "Vorticity flux of a rotation with the linear face vorticity" error
         @test error < 1e-12
@@ -206,14 +212,12 @@ cell_distance(i, j, N) = min(steps(i, N + 1), steps(i + 1, N + 1)) + min(steps(j
         ũ, ṽ = XFaceField(grid), YFaceField(grid)
         compute_face_normal_velocities!(ũ, ṽ, U.u, U.v)
         four_faces = materialize_advection(frames(; radius, transport_radius = 6), grid)
-        faces = (((0, 0, 1), (-1, 0, 1), (1, 0, 1), (-1, 0, 2), (0, 0, 2), (-1, 1, 2), (0, 1, 2)), ((0, 0, 2), (0, -1, 2), (0, 1, 2), (0, -1, 1), (0, 0, 1), (1, -1, 1), (1, 0, 1)))
         # the transport of a rotation is a difference of its stream function, dot(Ω, r)
         function transport_error(s, keep)
             error = 0.0
             for r in 1:6, d in 1:2, j in 1:N, i in 1:N
                 keep((u_distance, v_distance)[d](i, j, N)) || continue
-                g, w, fluxes = getregion(grid, r), s.reconstruction_geometry.transport_weights[r][d], (getregion(ũ, r), getregion(ṽ, r))
-                F = sum(w[n, i, j] * fluxes[f[3]][i + f[1], j + f[2], 1] for (n, f) in enumerate(faces[d]))
+                g, F = getregion(grid, r), transport_at(s, (ũ, ṽ), r, i, j, d)
                 ψ(i, j) = dot(Ω, cartesian(g.λᶜᶜᵃ[i, j], g.φᶜᶜᵃ[i, j]))
                 exact = d == 1 ? (ψ(i-1, j) - ψ(i, j)) / Δxᶠᶜᶜ(i, j, 1, g) : (ψ(i, j-1) - ψ(i, j)) / Δyᶜᶠᶜ(i, j, 1, g)
                 error = max(error, abs(F - exact))
@@ -226,16 +230,41 @@ cell_distance(i, j, N) = min(steps(i, N + 1), steps(i + 1, N + 1)) + min(steps(j
         @test near < 1e-12
         @test far > 1e-5
 
-        # Fitted faces use the same transport, computed on the mesh with the panels joined
-        update!(scheme, U)
-        fitted = [sum(patch.transport.weights[l, e] * patch.velocity[patch.transport.columns[l, e], 1] for l in axes(patch.transport.weights, 1)) for e in axes(patch.transport.columns, 2)]
-        error = 0.0
-        for r in 1:6, (d, targets) in enumerate((patch.u_targets[r], patch.v_targets[r])), n in axes(targets, 2)
-            i, j, e = targets[:, n]
-            w, fluxes = scheme.reconstruction_geometry.transport_weights[r][d], (getregion(ũ, r), getregion(ṽ, r))
-            error = max(error, abs(fitted[e] - sum(w[m, i, j] * fluxes[f[3]][i + f[1], j + f[2], 1] for (m, f) in enumerate(faces[d]))))
+        # On the mesh with the panels joined, for random velocities: the faces that the panels read in their halos are the right ones
+        for corrected in (false, true)
+            local grid = test_grid(16; correction = corrected ? LinearFlowCorrection() : nothing)
+            local s = materialize_advection(frames(radius = 4), grid)
+            m = StarVolumeFluxes.PatchMesh(grid, 17)
+            g = StarVolumeFluxes.PatchGeometry(m)
+            pieces = [StarVolumeFluxes.patch_flux_piece(g, q, true) for q in eachindex(m.vertices)]
+            flux_rows = [StarVolumeFluxes.flux_row(g, pieces, f) for f in eachindex(m.face_points)]
+            StarVolumeFluxes.correct_flux_rows!(flux_rows, m, volume_flux_operator(grid).correction)
+            @test length(flux_rows) == 12 * 16^2
+            Random.seed!(11)
+            a, b = XFaceField(grid), YFaceField(grid)
+            for r in 1:6, f in (a, b)
+                interior(getregion(f, r)) .= randn.()
+            end
+            fill_halo_regions!((a, b))
+            width((r, i, j, d)) = (q = getregion(grid, r); d == 1 ? Δyᶠᶜᶜ(i, j, 1, q) : Δxᶜᶠᶜ(i, j, 1, q))
+            spacing((r, i, j, d)) = (q = getregion(grid, r); d == 1 ? Δxᶠᶜᶜ(i, j, 1, q) : Δyᶜᶠᶜ(i, j, 1, q))
+            flux(f) = ((r, i, j, d) = m.face_owners[f]; getregion((a, b)[d], r)[i, j, 1] * width(m.face_owners[f]))
+            largest_difference, reads, linear = 0.0, 0, 0.0
+            for e in eachindex(m.face_points)
+                row = CubedSphereVertexFrames.transport_row(g, flux_rows, e, true)
+                r, i, j, d = m.face_owners[e]
+                expected = sum(w * flux(f) for (f, w) in row) / spacing(m.face_owners[e])
+                largest_difference = max(largest_difference, abs(transport_at(s, (a, b), r, i, j, d) - expected))
+                reads = max(reads, length(row))
+                flows = StarVolumeFluxes.LinearFlows(g, e, 1)
+                through(f) = StarVolumeFluxes.combine(flux_rows[f], h -> StarVolumeFluxes.circulations(flows, g, h))
+                linear = max(linear, maximum(abs, StarVolumeFluxes.combine(row, through) .- CubedSphereVertexFrames.transports(flows, g, e)) / flows.h)
+            end
+            @info "Transports on the panels and on the joined mesh" corrected largest_difference linear_flows = linear
+            @test reads == 9
+            @test largest_difference < 1e-11
+            @test linear < 1e-12
         end
-        @test error < 1e-12
     end
 
     @testset "Transport of a divergent flow around the cube vertices" begin
@@ -260,7 +289,6 @@ cell_distance(i, j, N) = min(steps(i, N + 1), steps(i + 1, N + 1)) + min(steps(j
         # The kinetic energy is half the sum of (circulation along a center line) × (volume flux through its face), and the vorticity flux
         # changes it at the rate (volume flux) × (transport across the center line), summed over all faces. An antisymmetric operator does no work
         ũ, ṽ = XFaceField(grid), YFaceField(grid)
-        faces = (((0, 0, 1), (-1, 0, 1), (1, 0, 1), (-1, 0, 2), (0, 0, 2), (-1, 1, 2), (0, 1, 2)), ((0, 0, 2), (0, -1, 2), (0, 1, 2), (0, -1, 1), (0, 0, 1), (1, -1, 1), (1, 0, 1)))
 
         function work(scheme, U)        # over the kinetic energy; `nothing` for the velocities and the four-point mean without a `StarVolumeFlux`
             fill_halo_regions!((U.u, U.v))
@@ -277,16 +305,8 @@ cell_distance(i, j, N) = min(steps(i, N + 1), steps(i + 1, N + 1)) + min(steps(j
                         F[i, j, 2] = -ℑxyᶜᶠᵃ(i, j, 1, g, Δy_qᶠᶜᶜ, u) / Δyᶜᶠᶜ(i, j, 1, g)
                     else
                         for d in 1:2
-                            w = scheme.reconstruction_geometry.transport_weights[r][d]
-                            F[i, j, d] = sum(w[n, i, j] * fluxes[f[3]][i + f[1], j + f[2], 1] for (n, f) in enumerate(faces[d]))
+                            F[i, j, d] = transport_at(scheme, (ũ, ṽ), r, i, j, d)
                         end
-                    end
-                end
-                if !isnothing(scheme)
-                    p = scheme.reconstruction_geometry.patch
-                    for (d, targets) in enumerate((p.u_targets[r], p.v_targets[r])), n in axes(targets, 2)
-                        i, j, e = targets[:, n]
-                        F[i, j, d] = sum(p.transport.weights[l, e] * p.velocity[p.transport.columns[l, e], 1] for l in axes(p.transport.weights, 1))
                     end
                 end
                 for j in 1:N, i in 1:N
@@ -437,14 +457,15 @@ cell_distance(i, j, N) = min(steps(i, N + 1), steps(i + 1, N + 1)) + min(steps(j
         @test mesh_error < 1e-12
     end
 
-    @testset "Volume fluxes in HydrostaticFreeSurfaceModel: $name" for (name, free_surface) in
+    @testset "Volume fluxes in HydrostaticFreeSurfaceModel: $name, correction = $correction" for (name, free_surface) in
             (("explicit", ExplicitFreeSurface(gravitational_acceleration = 1)),
-             ("split-explicit", SplitExplicitFreeSurface(substeps = 12, extend_halos = false, gravitational_acceleration = 1)))
+             ("split-explicit", SplitExplicitFreeSurface(substeps = 12, extend_halos = false, gravitational_acceleration = 1))),
+        correction in (nothing, LinearFlowCorrection())
 
         local N, grid, scheme, U
         N = 16
         grid = ConformalCubedSphereGrid(CPU(), Float64; panel_size = (N, N, 3), z = [-1, -0.5, -0.2, 0], radius = 1, horizontal_direction_halo = 5,
-                                        volume_flux_operator = StarVolumeFlux())
+                                        volume_flux_operator = StarVolumeFlux(; correction))
         flow(r) = 0.1 .* (sin(3r[2]) + r[3], r[1] * r[3] - r[1], cos(2r[1]))
         area = [Azᶜᶜᶜ(i, j, 1, getregion(grid, r)) for i in 1:N, j in 1:N, r in 1:6]
         height(model) = cat((interior(getregion(model.free_surface.displacement, r), :, :, 1) for r in 1:6)...; dims = 3)
@@ -520,6 +541,107 @@ cell_distance(i, j, N) = min(steps(i, N + 1), steps(i + 1, N + 1)) + min(steps(j
         @test error < 1e-10
     end
 
+    @testset "Correction of the volume fluxes for linear flows" begin
+        local N, grid, U
+        N = 24
+        star, grid = test_grid(N), test_grid(N; correction = LinearFlowCorrection())
+        H = volume_flux_operator(grid)
+        @test occursin("LinearFlowCorrection", summary(H))
+
+        # Each stored face of both grids has a number; the operators as matrices from circulations to volume fluxes
+        number(i, j, r, d) = i + N * (j - 1 + N * (d - 1 + 2 * (r - 1)))
+        halo = Dict(point => (number(source...), sign) for (point, source, sign) in StarVolumeFluxes.halo_sources(grid, vector_locations; rings = 2))
+        source(i, j, r, d) = 1 <= i <= N && 1 <= j <= N ? (number(i, j, r, d), 1) : halo[(i, j, r, d)]
+        spacing(i, j, r, d) = (local g = getregion(grid, r); d == 1 ? Δxᶠᶜᶜ(i, j, 1, g) : Δyᶜᶠᶜ(i, j, 1, g))
+        width(i, j, r, d) = (local g = getregion(grid, r); d == 1 ? Δyᶠᶜᶜ(i, j, 1, g) : Δxᶜᶠᶜ(i, j, 1, g))
+        spacings = [spacing(i, j, r, d) for i in 1:N, j in 1:N, d in 1:2, r in 1:6]
+
+        # rows of the faces that panels store, or of the copies of those that a neighbor stores
+        function operator_matrix(H; copies = false)
+            local A = zeros(12N^2, 12N^2)
+            for r in 1:6, d in 1:2, j in 1:N+1, i in 1:N+1
+                (d == 1 ? j : i) <= N && (i > N || j > N) == copies || continue
+                e, σ = source(i, j, r, d)
+                points = d == 1 ? (StarVolumeFluxes.u_star_points, StarVolumeFluxes.u_extra_points) : (StarVolumeFluxes.v_star_points, StarVolumeFluxes.v_extra_points)
+                extra = isnothing(H.correction) ? () : ((H.correction.weights[r].wu, H.correction.weights[r].wv)[d],)
+                for (w, p) in zip((H.weights[r][d], extra...), points), (l, (m, n, c)) in enumerate(p)
+                    w[l, i, j] == 0 && continue
+                    f, s = source(i + m, j + n, r, c)
+                    A[e, f] += w[l, i, j] * σ * s * width(i, j, r, d) / spacings[f]
+                end
+            end
+            return A
+        end
+
+        A₀, A = operator_matrix(volume_flux_operator(star)), operator_matrix(H)
+        asymmetry = norm(A - A') / norm(A)
+        scale = Diagonal(1 ./ sqrt.(diag(A₀)))
+        λ = eigvals(Symmetric(scale * (A + A') / 2 * scale))
+        C = operator_matrix(H; copies = true)
+        rows = findall(e -> any(!=(0), view(C, e, :)), 1:12N^2)
+        @info "Corrected star" asymmetry smallest = first(λ) largest = last(λ) per_row = maximum(count(!=(0), A; dims = 2))
+        @test asymmetry < 1e-14
+        @test 0.8 < first(λ) && last(λ) < 1.2
+        @test length(rows) == 12N
+        @test count(e -> any(!=(0), view(A, e, :)), 1:12N^2) == 12N^2     # A holds the rows of all stored faces
+        @test maximum(abs, C[rows, :] .- A[rows, :]) < 1e-14
+        @test A * vec(spacings) ≉ A₀ * vec(spacings)
+
+        # The six flows that are linear in the tangent plane of a face
+        m = StarVolumeFluxes.PatchMesh(grid, 8)
+        g = StarVolumeFluxes.PatchGeometry(m)
+        pieces = Dict(q => StarVolumeFluxes.patch_flux_piece(g, q, true) for q in eachindex(m.vertices) if StarVolumeFluxes.interior_vertex(m, q))
+        flux_rows = Dict(f => StarVolumeFluxes.flux_row(g, pieces, f) for f in eachindex(m.face_points) if all(q -> haskey(pieces, q), m.face_ends[f]))
+        flux_rows = [get(flux_rows, f, StarVolumeFluxes.Row()) for f in eachindex(m.face_points)]
+        corrected_rows = StarVolumeFluxes.correct_flux_rows!(copy(flux_rows), m, H.correction)
+        distance = StarVolumeFluxes.edges_to_cube_vertex(m)
+        function linear_flow_error(rows, f)
+            flows = StarVolumeFluxes.LinearFlows(g, f, 1)
+            return abs.(StarVolumeFluxes.combine(rows[f], h -> StarVolumeFluxes.circulations(flows, g, h)) .- StarVolumeFluxes.volume_fluxes(flows, g, f)) ./ flows.h
+        end
+        near = [f for f in eachindex(corrected_rows) if !isempty(corrected_rows[f]) && minimum(distance[q] for q in m.face_ends[f]) <= 2]
+        largest_error(rows) = maximum(maximum(linear_flow_error(rows, f)) for f in near)
+        @info "Volume fluxes of linear flows" before = largest_error(flux_rows) after = largest_error(corrected_rows)
+        @test length(near) >= 8 * 3 * 7
+        @test largest_error(corrected_rows) < largest_error(flux_rows) / 10
+
+        # A flow without divergence, zonal with shear
+        function false_divergence(grid)
+            local U = velocity_fields(grid)
+            set_line_mean_velocity!(U, r -> 4r[3]^2 * sqrt(max(0, 1 - r[3]^2)) .* (-r[2], r[1], 0))
+            ũ, ṽ = XFaceField(grid), YFaceField(grid)
+            compute_face_normal_velocities!(ũ, ṽ, U.u, U.v)
+            return maximum(1:6) do r
+                g, a, b = getregion(grid, r), getregion(ũ, r), getregion(ṽ, r)
+                maximum(abs(Δy_qᶠᶜᶜ(i+1, j, 1, g, a) - Δy_qᶠᶜᶜ(i, j, 1, g, a) + Δx_qᶜᶠᶜ(i, j+1, 1, g, b) - Δx_qᶜᶠᶜ(i, j, 1, g, b)) / Azᶜᶜᶜ(i, j, 1, g) for i in 1:N, j in 1:N)
+            end
+        end
+        before, after = false_divergence(star), false_divergence(grid)
+        @info "Divergence of a sheared zonal flow" before after
+        @test after < before / 5
+
+        # The fields that the model computes are those of the matrix, and both panels at a seam have the same bits after the exchange
+        U = velocity_fields(grid)
+        Random.seed!(7)
+        for r in 1:6, f in (U.u, U.v)
+            interior(getregion(f, r)) .= randn.()
+        end
+        fill_halo_regions!((U.u, U.v))
+        a, b = XFaceField(grid), YFaceField(grid)
+        compute_face_normal_velocities!(a, b, U.u, U.v)
+        stored(x, y) = [getregion((x, y)[d], r)[i, j, 1] for i in 1:N, j in 1:N, d in 1:2, r in 1:6]
+        widths = [width(i, j, r, d) for i in 1:N, j in 1:N, d in 1:2, r in 1:6]
+        @test vec(stored(a, b) .* widths) ≈ A * vec(stored(U.u, U.v) .* spacings) rtol = 1e-13
+        same = true
+        for r in 1:6, d in 1:2, n in 1:N
+            i, j = d == 1 ? (N + 1, n) : (n, N + 1)
+            f, s = source(i, j, r, d)
+            same &= getregion((a, b)[d], r)[i, j, 1] == s * stored(a, b)[f]
+        end
+        @test same
+
+    end
+
     @testset "Exchange of halos in one launch" begin
         grid = test_grid(16; Nz = 3, H = 6)
         for (fields, locations) in (((XFaceField(grid), YFaceField(grid)), vector_locations),
@@ -539,8 +661,9 @@ cell_distance(i, j, N) = min(steps(i, N + 1), steps(i + 1, N + 1)) + min(steps(j
         end
     end
 
-    @testset "Free surface on all panels at once, timestepper = $timestepper" for timestepper in (:SplitRungeKutta3, :QuasiAdamsBashforth2)
-        grid = test_grid(16; Nz = 3, H = 6)
+    @testset "Free surface on all panels at once, timestepper = $timestepper, correction = $correction" for
+            timestepper in (:SplitRungeKutta3, :QuasiAdamsBashforth2), correction in (nothing, LinearFlowCorrection())
+        grid = test_grid(16; Nz = 3, H = 6, correction)
         model = HydrostaticFreeSurfaceModel(grid; timestepper, momentum_advection = nothing, buoyancy = nothing,
                                             free_surface = SplitExplicitFreeSurface(substeps = 10, extend_halos = false, gravitational_acceleration = 1))
         set_line_mean_velocity!(model.velocities, r -> 0.1 .* (sin(3r[2]) + r[3], r[1] * r[3] - r[1], cos(2r[1])))
