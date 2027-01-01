@@ -283,7 +283,7 @@ function LatitudeLongitudeGrid(architecture::AbstractArchitecture = CPU(),
 
     # The metrics are computed where the coordinates extend one cell further, so a rotated grid, whose halos can be
     # anywhere on the sphere, gets coordinates one cell beyond its halos to have its metrics in all of them
-    horizontal_halo = isnothing(rotation) ? halo : map((H, T) -> T === Flat ? H : H + 1, halo, topology)
+    horizontal_halo = coordinate_halo(rotation, halo, topology)
 
     Lλ, λᶠᵃᵃ, λᶜᵃᵃ, Δλᶠᵃᵃ, Δλᶜᵃᵃ = generate_coordinate(FT, topology, size, horizontal_halo, longitude, :longitude, 1, architecture)
     Lφ, φᵃᶠᵃ, φᵃᶜᵃ, Δφᵃᶠᵃ, Δφᵃᶜᵃ = generate_coordinate(FT, topology, size, horizontal_halo, latitude,  :latitude,  2, architecture)
@@ -342,6 +342,9 @@ function with_precomputed_metrics(grid)
                                              Azᶜᶜᵃ, Azᶠᶜᵃ, Azᶜᶠᵃ, Azᶠᶠᵃ, grid.radius,
                                              grid.south_pole, grid.north_pole, grid.orientation)
 end
+
+coordinate_halo(::Nothing, halo, topology) = halo
+coordinate_halo(rotation, halo, topology) = map((H, T) -> T === Flat ? H : H + 1, halo, topology)
 
 validate_rotation(::Nothing) = nothing
 
@@ -460,7 +463,7 @@ function constructor_arguments(grid::LatitudeLongitudeGrid)
                   :radius => grid.radius,
                   :precompute_metrics => metrics_precomputed(grid))
 
-    isnothing(grid.orientation) || (kwargs[:rotation] = LatitudeLongitudeRotation(grid.orientation.north_pole))
+    kwargs[:rotation] = rotation_argument(grid.orientation)
 
     return args, kwargs
 end
@@ -513,7 +516,7 @@ function slice(grid::LatitudeLongitudeGrid, i, j, k;
                                :precompute_metrics => metrics_precomputed(grid),
                                :longitude => longitude′, :latitude => latitude′, :z => z′)
 
-    isnothing(grid.orientation) || (kwargs[:rotation] = LatitudeLongitudeRotation(grid.orientation.north_pole))
+    kwargs[:rotation] = rotation_argument(grid.orientation)
 
     return LatitudeLongitudeGrid(arch, FT; kwargs...)
 end

@@ -27,6 +27,10 @@ grid_orientation(FT, ::Nothing) = nothing
 grid_orientation(FT, rotation::GridRotation) = GridRotation(FT, LatitudeLongitudeRotation(rotation.north_pole))
 grid_orientation(FT, rotation::LatitudeLongitudeRotation) = GridRotation(FT, rotation)
 
+# The `rotation` keyword argument that rebuilds a grid with the given orientation
+rotation_argument(::Nothing) = nothing
+rotation_argument(orientation::GridRotation) = LatitudeLongitudeRotation(orientation.north_pole)
+
 # The sine of the geographic latitude of the point at the grid's own longitude λ′ and latitude φ′ (degrees),
 # sin φ = sin φ₀ sin φ′ - cos φ₀ cos φ′ cos λ′
 @inline function geographic_sine_latitude(r::GridRotation, λ′, φ′)
