@@ -28,7 +28,7 @@ end
             set!(d, 2)
 
             for arguments in ((), (Clock(grid), (; c, d)))
-                fill_halo_regions!((c, d), arguments...)
+                fill_halo_regions!((; c, d), arguments...)
                 @test edge_halo_error(c, 1) == 0
                 @test edge_halo_error(d, 2) == 0
             end
@@ -40,6 +40,45 @@ end
         set!(model, T = 1, S = 2)
         @test edge_halo_error(model.tracers.T, 1) == 0
         @test edge_halo_error(model.tracers.S, 2) == 0
+    end
+end
+
+@testset "Closure fields that are a pair of scalars keep their own halo values" begin
+    for arch in archs
+        grid = ConformalCubedSphereGrid(arch; panel_size = (8, 8, 2), z = (-1, 0), horizontal_direction_halo = 3)
+        closure = ConvectiveAdjustmentVerticalDiffusivity(convective_κz = 1, background_κz = 1, convective_νz = 2, background_νz = 2)
+        model = HydrostaticFreeSurfaceModel(grid; closure, tracers = :b, buoyancy = BuoyancyTracer(),
+                                              free_surface = SplitExplicitFreeSurface(grid; substeps = 5, extend_halos = false))
+        κ = model.closure_fields
+        set!(κ.κᶜ, 1)
+        set!(κ.κᵘ, 2)
+        fill_halo_regions!(κ; only_local_halos = true)
+        @test edge_halo_error(κ.κᶜ, 1) == 0
+        @test edge_halo_error(κ.κᵘ, 2) == 0
+    end
+end
+
+# The tracers of a model do not depend on how many others there are, and a uniform one stays uniform
+@testset "Two tracers on the conformal cubed sphere evolve as they do beside a third" begin
+    for arch in archs
+        grid = ConformalCubedSphereGrid(arch; panel_size = (16, 16, 1), z = (-1000, 0), horizontal_direction_halo = 4)
+        models = map(((:c, :one), (:c, :one, :another))) do tracers
+            model = HydrostaticFreeSurfaceModel(grid; tracers, buoyancy = nothing, tracer_advection = WENO(),
+                                                  momentum_advection = WENOVectorInvariant(order = 5),
+                                                  free_surface = SplitExplicitFreeSurface(grid; substeps = 20, extend_halos = false))
+            set!(model, c = (λ, φ, z) -> sind(φ) + cosd(λ) * cosd(φ), one = 1, u = (λ, φ, z) -> cosd(φ))
+            for _ in 1:5
+                time_step!(model, 1200)
+            end
+            model
+        end
+        two, three = models
+        for region in 1:6
+            values(name, model) = Array(interior(getregion(getproperty(model.tracers, name), region)))
+            @test values(:c, two) == values(:c, three)
+            @test values(:one, two) == values(:one, three)
+            @test maximum(abs, values(:one, two) .- 1) < 1e-12
+        end
     end
 end
 

@@ -159,17 +159,19 @@ end
     end
 end
 
-# A tuple of two fields is exchanged as a horizontal vector only when its members are staggered like the components
-# of one, at (Face, Center) and (Center, Face). Any other pair (two tracers, say) is filled field by field by the
-# generic tuple method. Fields that form a vector at other locations are passed to the two-field methods below.
-const CubedSphereFaceCenterField = CubedSphereField{<:Face, <:Center}
-const CubedSphereCenterFaceField = CubedSphereField{<:Center, <:Face}
+BoundaryConditions.fill_halo_regions!(fields::Tuple{CubedSphereField, CubedSphereField}, args...; signed=true, kwargs...) =
+    fill_halo_regions!(fields..., args...; signed, kwargs...)
 
-BoundaryConditions.fill_halo_regions!((u, v)::Tuple{CubedSphereFaceCenterField, CubedSphereCenterFaceField}, args...; signed=true, kwargs...) =
-    fill_halo_regions!(u, v, args...; signed, kwargs...)
+# A plain tuple of two fields is a pair that trades places across rotated panel edges, such as the components of a vector.
+# The fields of a `NamedTuple` (tracers, closure fields) are such a pair only if they are staggered like one;
+# otherwise they are scalars, and each is filled by itself, as in a `NamedTuple` of any other length.
+const CubedSphereVector = Tuple{CubedSphereField{<:Face, <:Center}, CubedSphereField{<:Center, <:Face}}
 
-BoundaryConditions.fill_halo_regions!((v, u)::Tuple{CubedSphereCenterFaceField, CubedSphereFaceCenterField}, args...; signed=true, kwargs...) =
-    fill_halo_regions!(u, v, args...; signed, kwargs...)
+fill_named_pair!(fields::CubedSphereVector, args...; kwargs...) = fill_halo_regions!(fields, args...; kwargs...)
+fill_named_pair!(fields, args...; kwargs...) = foreach(field -> fill_halo_regions!(field, args...; kwargs...), fields)
+
+BoundaryConditions.fill_halo_regions!(fields::NamedTuple{<:Any, <:Tuple{CubedSphereField, CubedSphereField}}, args::Vararg{Any, N}; kwargs...) where N =
+    fill_named_pair!(values(fields), args...; kwargs...)
 
 function BoundaryConditions.fill_halo_regions!(field_1::CubedSphereField{<:Center, <:Center},
                                                field_2::CubedSphereField{<:Center, <:Center}, args...; signed=true, kwargs...)
