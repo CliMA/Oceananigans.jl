@@ -5,8 +5,8 @@
 @inline active_Ax_qᶠᶜᶜ(i, j, k, grid, u) = ifelse(immersed_peripheral_node(i, j, k, grid, Face(), Center(), Center()), zero(grid), Ax_qᶠᶜᶜ(i, j, k, grid, u))
 @inline active_Ay_qᶜᶠᶜ(i, j, k, grid, v) = ifelse(immersed_peripheral_node(i, j, k, grid, Center(), Face(), Center()), zero(grid), Ay_qᶜᶠᶜ(i, j, k, grid, v))
 
-# Mean Δz of the active velocity faces at corner (i, j), else of the active cells around it (used by TriadScheme)
-@inline function corner_thicknessᶠᶠᶜ(i, j, k, grid)
+# Corner thickness h: mean Δz of the active velocity faces at corner (i, j), else of the active cells around it (used by TriadScheme)
+@inline function hᶠᶠᶜ(i, j, k, grid)
     a₁ = !peripheral_node(i, j,   k, grid, Face(), Center(), Center())
     a₂ = !peripheral_node(i, j-1, k, grid, Face(), Center(), Center())
     a₃ = !peripheral_node(i,   j, k, grid, Center(), Face(), Center())
@@ -29,7 +29,7 @@ end
 
 # Potential vorticity q = ω / h at the corner, where ω(i, j, k, grid, args...) is the relative vorticity ζ or the planetary vorticity f
 @inline function corner_potential_vorticityᶠᶠᶜ(i, j, k, grid, ω, args...)
-    h = corner_thicknessᶠᶠᶜ(i, j, k, grid)
+    h = hᶠᶠᶜ(i, j, k, grid)
     return ifelse(h == 0, zero(grid), ω(i, j, k, grid, args...) / ifelse(h == 0, one(h), h))
 end
 

@@ -8,7 +8,7 @@ using Oceananigans.ImmersedBoundaries: immersed_peripheral_node, IBG, LaterallyV
 """
     ActiveWeightedEnstrophyConserving
 
-Enstrophy-conserving Coriolis scheme with the wet-point correction
+Enstrophy-conserving Coriolis scheme with the active-node correction
 of [Jamart and Ozer (1986)](@cite JamartOzer1986).
 Near walls and immersed boundaries, each pair of a u-face and a v-face is weighted by
 ``2 / (N^u + N^v)``, where ``N^u`` is the number of active v-faces around the u-face and
@@ -26,7 +26,7 @@ struct ActiveWeightedEnstrophyConserving end
 """
     ActiveWeightedEnergyConserving
 
-Energy-conserving Coriolis scheme with the wet-point correction
+Energy-conserving Coriolis scheme with the active-node correction
 of [Jamart and Ozer (1986)](@cite JamartOzer1986).
 Near walls and immersed boundaries, each pair of a u-face and a v-face is weighted by
 ``2 / (N^u + N^v)``, where ``N^u`` is the number of active v-faces around the u-face and
@@ -122,13 +122,13 @@ const ENC = AbstractRotation{<:EnergyConserving}
                                                not_peripheral_nodeᶠᶜᶜ(i, j,   k, grid) + not_peripheral_nodeᶠᶜᶜ(i+1, j,   k, grid)
 
 # Same pair weight in both momentum equations, so each u-v pair does no net work; 1/4 in open water
-@inline wet_point_weight(grid, Nᵃ, Nᵇ) = 2 * one(grid) / max(1, Nᵃ + Nᵇ)
+@inline active_pair_weight(grid, Nᵃ, Nᵇ) = 2 * one(grid) / max(1, Nᵃ + Nᵇ)
 
-@inline weighted_Ay_vᶜᶠᶜ(i, j, k, grid, Nᵘ, v) = wet_point_weight(grid, Nᵘ, active_u_neighborsᶜᶠᶜ(i, j, k, grid)) * masked_Ay_qᶜᶠᶜ(i, j, k, grid, v)
-@inline weighted_Ax_uᶠᶜᶜ(i, j, k, grid, Nᵛ, u) = wet_point_weight(grid, Nᵛ, active_v_neighborsᶠᶜᶜ(i, j, k, grid)) * masked_Ax_qᶠᶜᶜ(i, j, k, grid, u)
+@inline weighted_Ay_vᶜᶠᶜ(i, j, k, grid, Nᵘ, v) = active_pair_weight(grid, Nᵘ, active_u_neighborsᶜᶠᶜ(i, j, k, grid)) * masked_Ay_qᶜᶠᶜ(i, j, k, grid, v)
+@inline weighted_Ax_uᶠᶜᶜ(i, j, k, grid, Nᵛ, u) = active_pair_weight(grid, Nᵛ, active_v_neighborsᶠᶜᶜ(i, j, k, grid)) * masked_Ax_qᶠᶜᶜ(i, j, k, grid, u)
 
 # Weighted v-transports at the south (i, j) and north (i, j+1) corners of a u-face
-@inline function wet_weighted_Ay_vᶠᶜᶜ(i, j, k, grid, v)
+@inline function active_weighted_Ay_vᶠᶜᶜ(i, j, k, grid, v)
     Nᵘ = active_v_neighborsᶠᶜᶜ(i, j, k, grid)
     Vˢ = weighted_Ay_vᶜᶠᶜ(i-1, j,   k, grid, Nᵘ, v) + weighted_Ay_vᶜᶠᶜ(i, j,   k, grid, Nᵘ, v)
     Vⁿ = weighted_Ay_vᶜᶠᶜ(i-1, j+1, k, grid, Nᵘ, v) + weighted_Ay_vᶜᶠᶜ(i, j+1, k, grid, Nᵘ, v)
@@ -136,7 +136,7 @@ const ENC = AbstractRotation{<:EnergyConserving}
 end
 
 # Weighted u-transports at the west (i, j) and east (i+1, j) corners of a v-face
-@inline function wet_weighted_Ax_uᶜᶠᶜ(i, j, k, grid, u)
+@inline function active_weighted_Ax_uᶜᶠᶜ(i, j, k, grid, u)
     Nᵛ = active_u_neighborsᶜᶠᶜ(i, j, k, grid)
     Uʷ = weighted_Ax_uᶠᶜᶜ(i,   j-1, k, grid, Nᵛ, u) + weighted_Ax_uᶠᶜᶜ(i,   j, k, grid, Nᵛ, u)
     Uᵉ = weighted_Ax_uᶠᶜᶜ(i+1, j-1, k, grid, Nᵛ, u) + weighted_Ax_uᶠᶜᶜ(i+1, j, k, grid, Nᵛ, u)
@@ -148,37 +148,37 @@ end
 @inline pair_area⁻¹ᶜᶠᶜ(i, j, k, grid, iᶜ) = Ax⁻¹ᶜᶠᶜ(i, j, k, grid)
 
 @inline function pair_area⁻¹ᶠᶜᶜ(i, j, k, grid::LaterallyVaryingΔzGrid, jᶜ)
-    h = corner_thicknessᶠᶠᶜ(i, jᶜ, k, grid)
+    h = hᶠᶠᶜ(i, jᶜ, k, grid)
     return Δx⁻¹ᶠᶜᶜ(i, j, k, grid) / ifelse(h == 0, one(h), h)
 end
 
 @inline function pair_area⁻¹ᶜᶠᶜ(i, j, k, grid::LaterallyVaryingΔzGrid, iᶜ)
-    h = corner_thicknessᶠᶠᶜ(iᶜ, j, k, grid)
+    h = hᶠᶠᶜ(iᶜ, j, k, grid)
     return Δy⁻¹ᶜᶠᶜ(i, j, k, grid) / ifelse(h == 0, one(h), h)
 end
 
 const AESC = AbstractRotation{<:ActiveWeightedEnstrophyConserving}
 
 @inline function x_f_cross_U(i, j, k, grid, coriolis::AESC, U)
-    Vˢ, Vⁿ = wet_weighted_Ay_vᶠᶜᶜ(i, j, k, grid, U[2])
+    Vˢ, Vⁿ = active_weighted_Ay_vᶠᶜᶜ(i, j, k, grid, U[2])
     return - ℑyᵃᶜᵃ(i, j, k, grid, fᶠᶠᵃ, coriolis) * (Vˢ * pair_area⁻¹ᶠᶜᶜ(i, j, k, grid, j) + Vⁿ * pair_area⁻¹ᶠᶜᶜ(i, j, k, grid, j+1))
 end
 
 @inline function y_f_cross_U(i, j, k, grid, coriolis::AESC, U)
-    Uʷ, Uᵉ = wet_weighted_Ax_uᶜᶠᶜ(i, j, k, grid, U[1])
+    Uʷ, Uᵉ = active_weighted_Ax_uᶜᶠᶜ(i, j, k, grid, U[1])
     return + ℑxᶜᵃᵃ(i, j, k, grid, fᶠᶠᵃ, coriolis) * (Uʷ * pair_area⁻¹ᶜᶠᶜ(i, j, k, grid, i) + Uᵉ * pair_area⁻¹ᶜᶠᶜ(i, j, k, grid, i+1))
 end
 
 const AENC = AbstractRotation{<:ActiveWeightedEnergyConserving}
 
 @inline function x_f_cross_U(i, j, k, grid, coriolis::AENC, U)
-    Vˢ, Vⁿ = wet_weighted_Ay_vᶠᶜᶜ(i, j, k, grid, U[2])
+    Vˢ, Vⁿ = active_weighted_Ay_vᶠᶜᶜ(i, j, k, grid, U[2])
     return - (fᶠᶠᵃ(i, j,   k, grid, coriolis) * Vˢ * pair_area⁻¹ᶠᶜᶜ(i, j, k, grid, j) +
               fᶠᶠᵃ(i, j+1, k, grid, coriolis) * Vⁿ * pair_area⁻¹ᶠᶜᶜ(i, j, k, grid, j+1))
 end
 
 @inline function y_f_cross_U(i, j, k, grid, coriolis::AENC, U)
-    Uʷ, Uᵉ = wet_weighted_Ax_uᶜᶠᶜ(i, j, k, grid, U[1])
+    Uʷ, Uᵉ = active_weighted_Ax_uᶜᶠᶜ(i, j, k, grid, U[1])
     return + (fᶠᶠᵃ(i,   j, k, grid, coriolis) * Uʷ * pair_area⁻¹ᶜᶠᶜ(i, j, k, grid, i) +
               fᶠᶠᵃ(i+1, j, k, grid, coriolis) * Uᵉ * pair_area⁻¹ᶜᶠᶜ(i, j, k, grid, i+1))
 end

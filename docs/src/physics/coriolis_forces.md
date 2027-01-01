@@ -140,7 +140,7 @@ where the sum is over the four triads and ``V^{\sigma}`` is the transport at the
 paired velocity point. This 12-point stencil conserves both kinetic energy and potential
 enstrophy in the limit of horizontally non-divergent flow.
 
-### Active-weighted (wet-points-only) correction
+### Active-weighted correction
 
 Near immersed boundaries on a C grid, the conventional averaging of velocities in the
 Coriolis term includes masked (land) points where velocity is zero. As shown by
@@ -154,7 +154,7 @@ Coriolis term includes masked (land) points where velocity is zero. As shown by
 This creates a **spurious numerical boundary layer** with artificial residual currents
 that are entirely an artifact of the discretization.
 
-The wet-points-only correction compensates for the missing neighbors by increasing the
+The active-weighted correction compensates for the missing neighbors by increasing the
 weights of the active (non-masked) ones. Each pair of a ``u``-face ``a`` and a neighboring
 ``v``-face ``b`` is weighted by
 ```math
@@ -167,5 +167,5 @@ both momentum equations, the corrected Coriolis term still does no work. Where `
 horizontally (partial cells, z-star), each pair is divided by the thickness of the corner it
 shares and by the horizontal spacing instead of by the face area, so the cancellation holds there too.
 
-!!! warning "When to use the wet-points-only correction"
+!!! warning "When to use the active-weighted correction"
     The active-weighted correction can reduce spurious numerical boundary layers along simple, flat immersed boundaries [JamartOzer1986](@citep). However, the larger coastal weights change the discretization next to every coastline, so results near complex topography (narrow passages, sharp capes, jagged coastlines) can differ from the standard schemes. For this reason, the standard (non-active-weighted) schemes are the default. Users should test the active-weighted schemes carefully and verify the possible benefits before adopting them in production simulations.

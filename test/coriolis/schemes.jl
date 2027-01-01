@@ -180,7 +180,7 @@ function test_coriolis_antisymmetry(FT, scheme)
 end
 
 #####
-##### 6. Immersed boundary: Jamart wet-point correction
+##### 6. Immersed boundary: Jamart active-node correction
 #####
 ##### We test that:
 ##### (a) Active-weighted = plain in the ocean interior (far from boundaries)
