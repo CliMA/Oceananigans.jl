@@ -4,7 +4,7 @@ using Oceananigans.Diagnostics: Diagnostics, hasnan
 using Oceananigans.DistributedComputations: reconstruct_global_field, CommunicationBuffers
 using Oceananigans.Fields: FunctionField, AbstractField, ZeroField, Scan, compute!, compute_at!, data_summary,
                            Fields, indices, instantiated_location, interior, set!, validate_indices
-using Oceananigans.Grids: xnodes, ynodes
+using Oceananigans.Grids: xnodes, ynodes, instantiate
 using Oceananigans.Operators: assumed_field_location
 using Oceananigans.OutputWriters: output_indices
 
@@ -17,8 +17,9 @@ const MultiRegionFunctionField{LX, LY, LZ, C, P, F} = FunctionField{LX, LY, LZ, 
 const MultiRegionScannedField{LX, LY, LZ} = Field{LX, LY, LZ, <:Scan, <:MultiRegionGrids} where {LX, LY, LZ}
 
 const GriddedMultiRegionField = Union{MultiRegionField, MultiRegionFunctionField}
-const GriddedMultiRegionFieldTuple{N, T} = NTuple{N, T} where {N, T<:GriddedMultiRegionField}
-const GriddedMultiRegionFieldNamedTuple{S, N} = NamedTuple{S, N} where {S, N<:GriddedMultiRegionFieldTuple}
+
+# A multi-region field holds one buffer per region rather than wrapping a single one, so it is its own ancestor
+Adapt.parent_type(T::Type{<:MultiRegionField}) = T
 
 # Utils
 Base.size(f::GriddedMultiRegionField) = size(getregion(f, 1))
@@ -152,13 +153,16 @@ end
 Fields.validate_indices(indices, loc, mrg::MultiRegionGrids) =
     construct_regionally(validate_indices, indices, loc, mrg.region_grids)
 
+Fields.field(loc, data::MultiRegionObject, grid::MultiRegionGrids) = Field(map(instantiate, loc), grid; data)
+
 Fields.communication_buffers(grid::MultiRegionGrid, data, bcs) =
     construct_regionally(CommunicationBuffers, grid, data, bcs)
 
 Fields.communication_buffers(grid::MultiRegionGrid, data, ::Nothing) = nothing
 Fields.communication_buffers(grid::MultiRegionGrid, data, ::Missing) = nothing
 
-# Yin-Yang halos are interpolated from the other panel's data without buffers
+# Cubed-sphere and Yin-Yang halos read directly from neighbor panel arrays without communication buffers
+Fields.communication_buffers(grid::ConformalCubedSphereGrid, data, ::MultiRegionObject) = nothing
 Fields.communication_buffers(grid::YinYangGrid, data, ::MultiRegionObject) = nothing
 
 function BoundaryConditions.regularize_field_boundary_conditions(bcs::FieldBoundaryConditions,

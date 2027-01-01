@@ -38,6 +38,7 @@ end
     return nothing
 end
 
+const NoBC = Union{Nothing, Missing}
 const NoBCs = Union{Nothing, Missing, Tuple{Vararg{Nothing}}}
 
 # Whether the halo of `bc` is filled given the `fill_normal_flow_bcs` flag
@@ -101,26 +102,15 @@ end
 @inline fill_halo_event!(c, ::Nothing, ::NoBCs, loc, grid, args...; kwargs...) = nothing
 
 #####
-##### Nothing BCs
+##### Nothing and Missing BCs
 #####
 
-@inline _fill_west_halo!(j, k, grid, c, ::Nothing, args...)   = nothing
-@inline _fill_east_halo!(j, k, grid, c, ::Nothing, args...)   = nothing
-@inline _fill_south_halo!(i, k, grid, c, ::Nothing, args...)  = nothing
-@inline _fill_north_halo!(i, k, grid, c, ::Nothing, args...)  = nothing
-@inline _fill_bottom_halo!(i, j, grid, c, ::Nothing, args...) = nothing
-@inline _fill_top_halo!(i, j, grid, c, ::Nothing, args...)    = nothing
-
-#####
-##### Missing BCS
-#####
-
-@inline _fill_west_halo!(j, k, grid, c, ::Missing, args...)   = nothing
-@inline _fill_east_halo!(j, k, grid, c, ::Missing, args...)   = nothing
-@inline _fill_south_halo!(i, k, grid, c, ::Missing, args...)  = nothing
-@inline _fill_north_halo!(i, k, grid, c, ::Missing, args...)  = nothing
-@inline _fill_bottom_halo!(i, j, grid, c, ::Missing, args...) = nothing
-@inline _fill_top_halo!(i, j, grid, c, ::Missing, args...)    = nothing
+@inline _fill_west_halo!(j, k, grid, c, ::NoBC, args...)   = nothing
+@inline _fill_east_halo!(j, k, grid, c, ::NoBC, args...)   = nothing
+@inline _fill_south_halo!(i, k, grid, c, ::NoBC, args...)  = nothing
+@inline _fill_north_halo!(i, k, grid, c, ::NoBC, args...)  = nothing
+@inline _fill_bottom_halo!(i, j, grid, c, ::NoBC, args...) = nothing
+@inline _fill_top_halo!(i, j, grid, c, ::NoBC, args...)    = nothing
 
 #####
 ##### Double-sided fill_halo! kernels

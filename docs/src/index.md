@@ -77,7 +77,7 @@ Whether you need help getting started with Oceananigans, found a bug, want Ocean
 
 * [Start a discussion](https://github.com/CliMA/Oceananigans.jl/discussions). This is great for general questions about numerics, science, experimental or under-documented features, and for getting help setting up a neat new numerical experiment.
 * [Open an issue](https://github.com/CliMA/Oceananigans.jl/issues). Issues are best if you think the Oceananigans source code needs attention: a bug, a sign error (😱), an important missing feature, or a typo in this documentation 👀.
-* [Join the NumericalEarth slack](https://join.slack.com/t/numericalearth/shared_invite/zt-3pwpvky4k-XX7RkgQgHLIUt~wtwGXN~Q) because we love to chat.
+* [Join the NumericalEarth slack](https://tally.so/r/OQPdEg) because we love to chat.
 
 ## Citing and otherwise spreading the word
 
@@ -136,6 +136,8 @@ the features they describe! Also, if you have developed a new feature in Oceanan
 ## Publications using Oceananigans
 
 If you have work using Oceananigans that you would like to have listed here, please open a pull request to add it or let us know!
+
+1. Uchida, T., Deremble, B., Constantinou, N. C., Lo Piccolo, A., Silvestri, S., and Zolina, O. G. (2026). [Effect of thickness-weighted average on wavenumber spectra of mesoscale eddy variability](https://doi.org/10.31223/X5X25C), _EarthArXiv preprint_. DOI: [10.31223/X5X25C](https://doi.org/10.31223/X5X25C)
 
 1. Ostiguy, J., Stokes, I., Peacock, T., and Musgrave, R. (2026). [Vertical mixing matters for marine carbon dioxide removal: Insights from 1D model simulations of ocean alkalinity enhancement](https://doi.org/10.70212/cdrxiv.2026607.v1), _CDRXIV preprint_. DOI: [10.70212/cdrxiv.2026607.v1](https://doi.org/10.70212/cdrxiv.2026607.v1)
 

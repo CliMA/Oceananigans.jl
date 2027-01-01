@@ -1,4 +1,4 @@
-using Oceananigans.Grids: AbstractGrid, hack_cosd, hack_sind, λnode
+using Oceananigans.Grids: AbstractGrid, hack_cosd, hack_sind, λnode, φnode
 
 """
 Notes:
@@ -405,10 +405,10 @@ end
 @inline Δλᶜᶠᵃ(i, j, k, grid::OSSG) = δxᶜᵃᵃ(i, j, k, grid, λnode, Face(),   Face(),   nothing)
 @inline Δλᶠᶠᵃ(i, j, k, grid::OSSG) = δxᶠᵃᵃ(i, j, k, grid, λnode, Center(), Face(),   nothing)
 
-@inline Δφᶜᶜᵃ(i, j, k, grid::OSSG) = δyᵃᶜᵃ(i, j, k, grid, λnode, Center(), Face(),   nothing)
-@inline Δφᶠᶜᵃ(i, j, k, grid::OSSG) = δyᵃᶜᵃ(i, j, k, grid, λnode, Face(),   Face(),   nothing)
-@inline Δφᶜᶠᵃ(i, j, k, grid::OSSG) = δyᵃᶠᵃ(i, j, k, grid, λnode, Center(), Center(), nothing)
-@inline Δφᶠᶠᵃ(i, j, k, grid::OSSG) = δyᵃᶠᵃ(i, j, k, grid, λnode, Face(),   Center(), nothing)
+@inline Δφᶜᶜᵃ(i, j, k, grid::OSSG) = δyᵃᶜᵃ(i, j, k, grid, φnode, Center(), Face(),   nothing)
+@inline Δφᶠᶜᵃ(i, j, k, grid::OSSG) = δyᵃᶜᵃ(i, j, k, grid, φnode, Face(),   Face(),   nothing)
+@inline Δφᶜᶠᵃ(i, j, k, grid::OSSG) = δyᵃᶠᵃ(i, j, k, grid, φnode, Center(), Center(), nothing)
+@inline Δφᶠᶠᵃ(i, j, k, grid::OSSG) = δyᵃᶠᵃ(i, j, k, grid, φnode, Face(),   Center(), nothing)
 
 ### Linear spacings
 
@@ -623,3 +623,9 @@ end
 Δy(i, j, grid, ℓx, ℓy) = Δy(i, j, 1, grid, ℓx, ℓy, nothing)
 Δλ(i, j, grid, ℓx, ℓy) = Δλ(i, j, 1, grid, ℓx, ℓy, nothing)
 Δφ(i, j, grid, ℓx, ℓy) = Δφ(i, j, 1, grid, ℓx, ℓy, nothing)
+
+""" The minimum Δz of the four horizontal-velocity faces of the cell `(i, j, k)`. """
+@inline min_face_Δzᶜᶜᶜ(i, j, k, grid) = min(Δzᶠᶜᶜ(i, j, k, grid), Δzᶠᶜᶜ(i+1, j, k, grid), Δzᶜᶠᶜ(i, j, k, grid), Δzᶜᶠᶜ(i, j+1, k, grid))
+@inline min_face_Δzᶜᶜᶜ(i, j, k, grid::XFlatGrid) = min(Δzᶜᶠᶜ(i, j, k, grid), Δzᶜᶠᶜ(i, j+1, k, grid))
+@inline min_face_Δzᶜᶜᶜ(i, j, k, grid::YFlatGrid) = min(Δzᶠᶜᶜ(i, j, k, grid), Δzᶠᶜᶜ(i+1, j, k, grid))
+@inline min_face_Δzᶜᶜᶜ(i, j, k, grid::XYFlatGrid) = Δzᶜᶜᶜ(i, j, k, grid)

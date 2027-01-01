@@ -13,7 +13,6 @@ using Oceananigans.ImmersedBoundaries: NotImmersed
 using Oceananigans.Solvers: reduce_partial_sums!
 
 const DistributedField         = Field{<:Any, <:Any, <:Any, <:Any, <:DistributedGrid}
-const DistributedFieldTuple    = NamedTuple{S, <:NTuple{N, DistributedField}} where {S, N}
 const DistributedAbstractField = AbstractField{<:Any, <:Any, <:Any, <:DistributedGrid}
 
 function Fields.Field(loc::Tuple{<:LX, <:LY, <:LZ}, grid::DistributedGrid, data, global_bcs, indices::Tuple, op, status) where {LX, LY, LZ}
@@ -24,6 +23,7 @@ function Fields.Field(loc::Tuple{<:LX, <:LY, <:LZ}, grid::DistributedGrid, data,
     arch = architecture(grid)
     rank = arch.local_rank
     local_bcs = inject_halo_communication_boundary_conditions(global_bcs, loc, rank, arch.connectivity, topology(grid))
+    local_bcs = FieldBoundaryConditions(indices, local_bcs) # window bcs if necessary
     buffers = communication_buffers(grid, data, local_bcs)
 
     return Field{LX, LY, LZ}(grid, data, local_bcs, indices, op, status, buffers)
@@ -82,11 +82,13 @@ end
 """
 $(TYPEDSIGNATURES)
 
-complete the halo passing of `field` among processors.
+Complete the halo passing of `field` among processors. The received halos of an asynchronous fill are unpacked
+once: for any distributed field, completing the same fill again leaves its halos as they are, so halos modified in
+between are kept rather than overwritten with the stale received values.
 """
 function synchronize_communication!(field::DistributedField)
     wait_for_messages!(field)
-    recv_from_buffers!(field.data, field.communication_buffers, field.grid)
+    take_unpack_pending!(field.communication_buffers) && recv_from_buffers!(field.data, field.communication_buffers, field.grid)
     return nothing
 end
 
@@ -123,17 +125,7 @@ end
 
 Return the partitioned dimensions of a distributed field or architecture.
 """
-function partition_dimensions(arch::Distributed)
-    R = ranks(arch)
-    dims = []
-    for r in eachindex(R)
-        if R[r] > 1
-            push!(dims, r)
-        end
-    end
-    return tuple(dims...)
-end
-
+partition_dimensions(arch::Distributed) = Tuple(findall(>(1), ranks(arch)))
 partition_dimensions(f::DistributedField) = partition_dimensions(architecture(f))
 
 function maybe_all_reduce!(op, f::ReducedAbstractField)
@@ -143,7 +135,7 @@ function maybe_all_reduce!(op, f::ReducedAbstractField)
 
     sync_device!(arch)
 
-    if any([dim ∈ partition_dims for dim in reduced_dims])
+    if any(in(partition_dims), reduced_dims)
         all_reduce_along!(op, parent(f), arch, reduced_dims)
     end
 
@@ -269,51 +261,29 @@ const DistributedImmersedField = Field{<:Any, <:Any, <:Any, <:Any, <:Distributed
     return sqrt(n²)
 end
 
-# The column sums of the fused conjugate-gradient iteration: each rank reduces
-# its own, then the ranks' sums are added on the host and copied back into `sums`
+# The column sums of the fused conjugate-gradient iteration: each rank reduces its own,
+# then the ranks' sums are added in place
 function Solvers.reduce_partial_sums!(sums, partial_sums, arch::Distributed)
     reduce_partial_sums!(sums, partial_sums, child_architecture(arch))
-    host_sums = Array(sums)
-    all_reduce!(+, host_sums, arch)
-    return copyto!(sums, host_sums)
+    synchronize_before_reduction!(arch)
+    all_reduce!(+, sums, arch)
+    return sums
 end
 
-# Distributed dot product: the local dot products are summed across ranks on the host,
-# so the result is copied back into `r`. `LinearAlgebra.dot` is built on `dot!`.
+# Distributed dot product: the local dot products are summed across ranks in place, so with
+# NCCL the result stays on the device. `LinearAlgebra.dot` is built on `dot!`.
 function Fields.dot!(r, u::DistributedAbstractField, v::DistributedAbstractField; condition=nothing)
-    local_dot!(r, u, v; condition)
-    dot_local = @allowscalar r[1]
     arch = architecture(u)
-    return fill!(r, all_reduce(+, dot_local, arch))
-end
-
-@inline function _mean(f, c::DistributedAbstractField, ::Colon; condition=nothing, mask=0)
-    operand = condition_operand(f, c, condition, mask)
-
-    global_sum = sum(operand)
-    global_length = conditional_length(operand)
-
-    return global_sum / global_length
-end
-
-@inline function _mean(f, c::DistributedAbstractField, dims; condition=nothing, mask=0)
-    operand = condition_operand(f, c, condition, mask)
-    r = sum(operand; dims)
-    L = conditional_length(operand, dims)
-
-    if L isa Field
-        parent(r) ./= parent(L)
-    else
-        parent(r) ./= L
-    end
-
+    local_dot!(r, u, v; condition)
+    synchronize_before_reduction!(arch)
+    all_reduce!(+, r, arch)
     return r
 end
 
 @inline Statistics.mean(f::Function, c::DistributedAbstractField; condition=nothing, dims=:) =
-    _mean(f, c, dims; condition)
+    Statistics._mean(f, c, dims; condition)
 
 @inline Statistics.mean(f::Function, c::DistributedAbstractField, dims; condition=nothing, mask=0) =
-    _mean(f, c, dims; condition, mask)
+    Statistics._mean(f, c, dims; condition, mask)
 
-@inline Statistics.mean(c::DistributedAbstractField; condition=nothing, dims=:) = _mean(identity, c, dims; condition)
+@inline Statistics.mean(c::DistributedAbstractField; condition=nothing, dims=:) = Statistics._mean(identity, c, dims; condition)

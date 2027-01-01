@@ -140,11 +140,14 @@ end
 const ClosureKinda = Union{Nothing, AbstractTurbulenceClosure, AbstractArray{<:AbstractTurbulenceClosure}}
 add_closure_specific_boundary_conditions(closure::ClosureKinda, bcs, args...) = bcs
 
+# Closures that evaluate buoyancy gradients many times per grid point (for example, to compute isopycnal slopes)
+# run faster when the gradients are precomputed and stored in fields once per time step.
+materialize_buoyancy_gradients(closure::ClosureKinda) = false
+
 # Interface for KE-based closures
 function shear_production end
 function buoyancy_flux end
 function dissipation end
-function hydrostatic_turbulent_kinetic_energy_tendency end
 function buoyancy_force end # to be defined by models that want to use TurbulenceClosures
 function buoyancy_tracers end # to be defined by models that want to use TurbulenceClosures
 function tracer_advecting_velocities end # to be defined by models that want to use TurbulenceClosures

@@ -4,7 +4,7 @@ using Oceananigans.BoundaryConditions: PBC, ZFBC, VBC, NFBC, Zipper, Impenetrabl
 using Oceananigans.BoundaryConditions: Mixed, MixedBoundaryCondition
 using Oceananigans.BoundaryConditions: Zipper, ContinuousBoundaryFunction, DiscreteBoundaryFunction, regularize_field_boundary_conditions
 using Oceananigans.BoundaryConditions: compute_x_bcs!, compute_y_bcs!, compute_z_bcs!
-using Oceananigans.Fields: Face, Center
+using Oceananigans.Fields: Face, Center, KernelField
 using Oceananigans.Grids: Pole, with_halo
 
 simple_bc(ξ, η, t) = exp(ξ) * cos(η) * sin(t)
@@ -446,11 +446,18 @@ end
         @test c.boundary_conditions.north isa Oceananigans.BoundaryConditions.PolarValueBoundaryCondition
         @test c.boundary_conditions.south isa Oceananigans.BoundaryConditions.PolarValueBoundaryCondition
 
-        set!(c, (x, y, z) -> x)
+        set!(c, (x, y, z) -> x + y)
         fill_halo_regions!(c)
 
-        @test all(c.data[1:10, 0,  1:10] .== 2 * mean(c.data[1:10, 1,  1:10]) .- c.data[1:10, 1,  1:10])
-        @test all(c.data[1:10, 11, 1:10] .== 2 * mean(c.data[1:10, 10, 1:10]) .- c.data[1:10, 10, 1:10])
+        # Output files of older versions hold the side of the pole as a `Symbol`
+        symbol_side(bc, side) = ValueBoundaryCondition(Oceananigans.BoundaryConditions.PolarValue(bc.condition.data, side))
+        south = symbol_side(c.boundary_conditions.south, :south)
+        north = symbol_side(c.boundary_conditions.north, :north)
+        old_bcs = FieldBoundaryConditions(polar_grid, (Center(), Center(), Center()); south, north)
+        old_c = CenterField(polar_grid; boundary_conditions=old_bcs)
+        set!(old_c, (x, y, z) -> x + y)
+        fill_halo_regions!(old_c)
+        @test parent(old_c) == parent(c)
 
         # A polar boundary paired with an impenetrable one on the other side
         one_pole_grid = LatitudeLongitudeGrid(size=(10, 10, 4), latitude=(-80, 90), longitude=(0, 360), z=(0, 1))
@@ -459,7 +466,7 @@ end
         @test v.boundary_conditions.south isa Oceananigans.BoundaryConditions.NFBC
         @test v.boundary_conditions.north isa Oceananigans.BoundaryConditions.PolarNormalFlowBoundaryCondition
 
-        set!(v, (x, y, z) -> x)
+        set!(v, (x, y, z) -> x + y)
         fill_halo_regions!(v)
         @test all(v.data[1:10, 1, 1:4] .== 0)
         @test all(v.data[1:10, 11, 1:4] .== mean(v.data[1:10, 10, 1:4]))
@@ -467,6 +474,25 @@ end
         model = HydrostaticFreeSurfaceModel(one_pole_grid; momentum_advection=nothing, tracer_advection=nothing, buoyancy=nothing)
         time_step!(model, 1)
         @test model.clock.iteration == 1
+    end
+
+    @testset "Values at the poles [$(typeof(arch))]" for arch in archs
+        polar_grid = LatitudeLongitudeGrid(arch; size=(10, 10, 10), latitude=(-90, 90), longitude=(0, 360), z=(0, 1))
+
+        c = CenterField(polar_grid)
+        set!(c, (x, y, z) -> x + y)
+        fill_halo_regions!(c)
+        c_data = on_architecture(CPU(), c.data)
+        @test c_data[1:10, 0,  1:10] ≈ 2 * mean(c_data[1:10, 1,  1:10]) .- c_data[1:10, 1,  1:10]
+        @test c_data[1:10, 11, 1:10] ≈ 2 * mean(c_data[1:10, 10, 1:10]) .- c_data[1:10, 10, 1:10]
+
+        # The first and last rows of a field at `Face` are the poles themselves
+        v = YFaceField(polar_grid)
+        set!(v, (x, y, z) -> x + y)
+        fill_halo_regions!(v)
+        v_data = on_architecture(CPU(), v.data)
+        @test all(v_data[1:10, 1,  1:10] .≈ mean(v_data[1:10, 2,  1:10]))
+        @test all(v_data[1:10, 11, 1:10] .≈ mean(v_data[1:10, 10, 1:10]))
     end
 
     @testset "Windowed Field boundary conditions [$(typeof(arch))]" for arch in archs
@@ -574,7 +600,7 @@ end
         # other model fields, so that the tuple of model fields stays homogeneous)
         @test Adapt.adapt(Array, ∂z_cᵗ) isa StaticStridesOffsetArray
         adapted_top = Adapt.adapt(Array, bcs.top)
-        @test adapted_top.condition isa Field
+        @test adapted_top.condition isa KernelField
         @test adapted_top.condition.indices == ∂z_cᵗ.indices
         @test location(adapted_top.condition) == location(∂z_cᵗ)
 

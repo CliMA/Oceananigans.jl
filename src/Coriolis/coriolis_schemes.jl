@@ -151,31 +151,37 @@ end
 # Uses triads at the two Center points flanking u and v (respectively).
 # Each triad multiplies the transport (Δx * v and Δy * u) at the diagonally-paired points.
 
-# Triads at (Center, Center) each sums 3 of the 4 surrounding f-points.
-@inline 𝒯⁺⁺(i, j, k, grid, coriolis) = fᶠᶠᵃ(i,   j+1, k, grid, coriolis) + fᶠᶠᵃ(i+1, j+1, k, grid, coriolis) + fᶠᶠᵃ(i+1, j,   k, grid, coriolis)
-@inline 𝒯⁻⁺(i, j, k, grid, coriolis) = fᶠᶠᵃ(i,   j,   k, grid, coriolis) + fᶠᶠᵃ(i,   j+1, k, grid, coriolis) + fᶠᶠᵃ(i+1, j+1, k, grid, coriolis)
-@inline 𝒯⁺⁻(i, j, k, grid, coriolis) = fᶠᶠᵃ(i+1, j+1, k, grid, coriolis) + fᶠᶠᵃ(i+1, j,   k, grid, coriolis) + fᶠᶠᵃ(i,   j,   k, grid, coriolis)
-@inline 𝒯⁻⁻(i, j, k, grid, coriolis) = fᶠᶠᵃ(i+1, j,   k, grid, coriolis) + fᶠᶠᵃ(i,   j,   k, grid, coriolis) + fᶠᶠᵃ(i,   j+1, k, grid, coriolis)
+# Triads at (Center, Center) each sums 3 of the 4 surrounding corner values of ω(i, j, k, grid, args...).
+@inline 𝒯⁺⁺(i, j, k, grid, ω, args...) = ω(i,   j+1, k, grid, args...) + ω(i+1, j+1, k, grid, args...) + ω(i+1, j,   k, grid, args...)
+@inline 𝒯⁻⁺(i, j, k, grid, ω, args...) = ω(i,   j,   k, grid, args...) + ω(i,   j+1, k, grid, args...) + ω(i+1, j+1, k, grid, args...)
+@inline 𝒯⁺⁻(i, j, k, grid, ω, args...) = ω(i+1, j+1, k, grid, args...) + ω(i+1, j,   k, grid, args...) + ω(i,   j,   k, grid, args...)
+@inline 𝒯⁻⁻(i, j, k, grid, ω, args...) = ω(i+1, j,   k, grid, args...) + ω(i,   j,   k, grid, args...) + ω(i,   j+1, k, grid, args...)
+
+# Uses triads at (i-1,j) and (i,j), paired with v-transports (Δx * v).
+@inline triad_flux_xᶠᶜᶜ(i, j, k, grid, v, ω, args...) =
+    (𝒯⁺⁺(i-1, j, k, grid, ω, args...) * masked_Ay_qᶜᶠᶜ(i-1, j+1, k, grid, v) +
+     𝒯⁻⁻(i,   j, k, grid, ω, args...) * masked_Ay_qᶜᶠᶜ(i,   j,   k, grid, v) +
+     𝒯⁺⁻(i-1, j, k, grid, ω, args...) * masked_Ay_qᶜᶠᶜ(i-1, j,   k, grid, v) +
+     𝒯⁻⁺(i,   j, k, grid, ω, args...) * masked_Ay_qᶜᶠᶜ(i,   j+1, k, grid, v)) / 12
+
+# Uses triads at (i,j-1) and (i,j), paired with u-transports (Δy * u).
+@inline triad_flux_yᶜᶠᶜ(i, j, k, grid, u, ω, args...) =
+    (𝒯⁻⁻(i, j,   k, grid, ω, args...) * masked_Ax_qᶠᶜᶜ(i,   j,   k, grid, u) +
+     𝒯⁺⁺(i, j-1, k, grid, ω, args...) * masked_Ax_qᶠᶜᶜ(i+1, j-1, k, grid, u) +
+     𝒯⁻⁺(i, j-1, k, grid, ω, args...) * masked_Ax_qᶠᶜᶜ(i,   j-1, k, grid, u) +
+     𝒯⁺⁻(i, j,   k, grid, ω, args...) * masked_Ax_qᶠᶜᶜ(i+1, j,   k, grid, u)) / 12
 
 const TS = AbstractRotation{<:TriadScheme}
 
-@inline function x_f_cross_U(i, j, k, grid, coriolis::TS, U)
-    @inbounds begin
-        return - Ay⁻¹ᶠᶜᶜ(i, j, k, grid) / 12 * (
-            𝒯⁺⁺(i-1, j, k, grid, coriolis) * masked_Ay_qᶜᶠᶜ(i-1, j+1, k, grid, U[2]) +
-            𝒯⁻⁻(i,   j, k, grid, coriolis) * masked_Ay_qᶜᶠᶜ(i,   j,   k, grid, U[2]) +
-            𝒯⁺⁻(i-1, j, k, grid, coriolis) * masked_Ay_qᶜᶠᶜ(i-1, j,   k, grid, U[2]) +
-            𝒯⁻⁺(i,   j, k, grid, coriolis) * masked_Ay_qᶜᶠᶜ(i,   j+1, k, grid, U[2]))
-    end
-end
+@inline x_f_cross_U(i, j, k, grid, coriolis::TS, U) = @inbounds - triad_f_flux_xᶠᶜᶜ(i, j, k, grid, coriolis, U[2])
+@inline y_f_cross_U(i, j, k, grid, coriolis::TS, U) = @inbounds + triad_f_flux_yᶜᶠᶜ(i, j, k, grid, coriolis, U[1])
 
-# Uses triads at (i,j-1) and (i,j), paired with u-transports (Δy * u).
-@inline function y_f_cross_U(i, j, k, grid, coriolis::TS, U)
-    @inbounds begin
-        return + Ax⁻¹ᶜᶠᶜ(i, j, k, grid) / 12 * (
-            𝒯⁻⁻(i, j,   k, grid, coriolis) * masked_Ax_qᶠᶜᶜ(i,   j,   k, grid, U[1]) +
-            𝒯⁺⁺(i, j-1, k, grid, coriolis) * masked_Ax_qᶠᶜᶜ(i+1, j-1, k, grid, U[1]) +
-            𝒯⁻⁺(i, j-1, k, grid, coriolis) * masked_Ax_qᶠᶜᶜ(i,   j-1, k, grid, U[1]) +
-            𝒯⁺⁻(i, j,   k, grid, coriolis) * masked_Ax_qᶠᶜᶜ(i+1, j,   k, grid, U[1]))
-    end
-end
+@inline triad_f_flux_xᶠᶜᶜ(i, j, k, grid, coriolis, v) = triad_flux_xᶠᶜᶜ(i, j, k, grid, v, fᶠᶠᵃ, coriolis) * Ay⁻¹ᶠᶜᶜ(i, j, k, grid)
+@inline triad_f_flux_yᶜᶠᶜ(i, j, k, grid, coriolis, u) = triad_flux_yᶜᶠᶜ(i, j, k, grid, u, fᶠᶠᵃ, coriolis) * Ax⁻¹ᶜᶠᶜ(i, j, k, grid)
+
+# As for EnergyConserving, with laterally varying Δz use q = f / h and divide by the horizontal spacing only
+@inline triad_f_flux_xᶠᶜᶜ(i, j, k, grid::LaterallyVaryingΔzGrid, coriolis, v) =
+    triad_flux_xᶠᶜᶜ(i, j, k, grid, v, corner_potential_vorticityᶠᶠᶜ, fᶠᶠᵃ, coriolis) * Δx⁻¹ᶠᶜᶜ(i, j, k, grid)
+
+@inline triad_f_flux_yᶜᶠᶜ(i, j, k, grid::LaterallyVaryingΔzGrid, coriolis, u) =
+    triad_flux_yᶜᶠᶜ(i, j, k, grid, u, corner_potential_vorticityᶠᶠᶜ, fᶠᶠᵃ, coriolis) * Δy⁻¹ᶜᶠᶜ(i, j, k, grid)

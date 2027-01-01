@@ -59,6 +59,9 @@ const CATKEVD{TD} = CATKEVerticalDiffusivity{TD} where TD
 const CATKEVDArray{TD} = AbstractArray{<:CATKEVD{TD}} where TD
 const FlavorOfCATKE{TD} = Union{CATKEVD{TD}, CATKEVDArray{TD}} where TD
 
+# The mixing length and stability functions evaluate N² at several neighboring points
+TurbulenceClosures.materialize_buoyancy_gradients(::FlavorOfCATKE) = true
+
 TurbulenceClosures.with_penetrative_radiation(closures::CATKEVDArray, radiation) = map(closure -> with_penetrative_radiation(closure, radiation), closures)
 
 """
@@ -196,16 +199,7 @@ struct CATKEClosureFields{K, L, J, U, KC, LC}
     _tupled_implicit_linear_coefficients :: LC
 end
 
-Adapt.adapt_structure(to, catke_closure_fields::CATKEClosureFields) =
-    CATKEClosureFields(adapt(to, catke_closure_fields.κu),
-                           adapt(to, catke_closure_fields.κc),
-                           adapt(to, catke_closure_fields.κe),
-                           adapt(to, catke_closure_fields.Le),
-                           adapt(to, catke_closure_fields.Jᵇ),
-                           adapt(to, catke_closure_fields.Jʳ),
-                           adapt(to, catke_closure_fields.previous_velocities),
-                           adapt(to, catke_closure_fields._tupled_tracer_diffusivities),
-                           adapt(to, catke_closure_fields._tupled_implicit_linear_coefficients))
+Adapt.@adapt_structure CATKEClosureFields
 
 function BoundaryConditions.fill_halo_regions!(catke_closure_fields::CATKEClosureFields, args...; kw...)
     κ = (catke_closure_fields.κu,
@@ -325,8 +319,13 @@ end
     Jᵇᵢⱼ = @inbounds Jᵇ[i, j, 1]
     Jʳᵢⱼ = @inbounds Jʳ[i, j, 1]
     Jᵇ⁺ = max(Jᵇᵋ, Jᵇᵢⱼ - Jʳᵢⱼ, Jᵇ★ - Jʳ★) # selects fastest (dominant) time-scale
-    t★ = f32_safe_cbrt(ℓᴰ^2 / Jᵇ⁺)
-    ϵ = Δt / t★
+
+    # The averaged fluxes are not updated in inactive columns, where ℓᴰ = 0.
+    # The `ifelse` avoids dividing by zero there, which gives NaN gradients.
+    inactive = immersed_inactive_node(i, j, k, grid, c, c, c)
+    ℓ★ = ifelse(inactive, one(ℓᴰ), ℓᴰ)
+    t★ = f32_safe_cbrt(ℓ★^2 / Jᵇ⁺)
+    ϵ = (Δt / t★) * !inactive
 
     @inbounds begin
         Jᵇ[i, j, 1] = (Jᵇᵢⱼ + ϵ * Jᵇ★) / (1 + ϵ)
