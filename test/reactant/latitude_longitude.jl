@@ -1,7 +1,6 @@
 include(joinpath(@__DIR__, "..", "setup", "reactant_test_utils.jl"))
 
 @testset "Reactant LatitudeLongitudeGrid Simulation Tests" begin
-    @info "Performing Reactanigans LatitudeLongitudeGrid simulation tests..."
     Nx, Ny, Nz = (10, 10, 10) # number of cells
     halo = (7, 7, 7)
     longitude = (0, 4)
@@ -11,42 +10,19 @@ include(joinpath(@__DIR__, "..", "setup", "reactant_test_utils.jl"))
     lat_lon_kw = (; size=(Nx, Ny, Nz), halo, longitude, latitude, z)
     stretched_lat_lon_kw = (; size=(Nx, Ny, Nz), halo, longitude=stretched_longitude, latitude, z)
 
-    for momentum_advection in (nothing, VectorInvariant(), WENOVectorInvariant())
-        hydrostatic_model_kw = (; momentum_advection, free_surface=ExplicitFreeSurface(), timestepper=:QuasiAdamsBashforth2)
-        rungekutta3_kw = merge(hydrostatic_model_kw, (; timestepper=:SplitRungeKutta3))
-        name = string(nameof(typeof(momentum_advection)))
+    for momentum_advection in (nothing, VectorInvariant(), WENOVectorInvariant()), immersed_boundary_grid in (false, true)
+        name = nameof(typeof(momentum_advection))
 
-        @info "  Testing hydrostatic LatitudeLongitudeGrid + ExplicitFreeSurface Reactant correctness with momentum_advection: $name"
-        @info "    Not immersed:"
-        test_reactant_model_correctness(LatitudeLongitudeGrid,
-                                        HydrostaticFreeSurfaceModel,
-                                        lat_lon_kw,
-                                        hydrostatic_model_kw)
+        @testset "Hydrostatic + ExplicitFreeSurface correctness [$name, $timestepper, immersed_boundary_grid=$immersed_boundary_grid]" for timestepper in (:QuasiAdamsBashforth2, :SplitRungeKutta3)
+            hydrostatic_model_kw = (; momentum_advection, free_surface=ExplicitFreeSurface(), timestepper)
+            simulation = test_reactant_model_correctness(LatitudeLongitudeGrid, HydrostaticFreeSurfaceModel, lat_lon_kw, hydrostatic_model_kw; immersed_boundary_grid)
 
-        @info "    Not immersed, SplitRungeKutta3 timestepper:"
-        test_reactant_model_correctness(LatitudeLongitudeGrid,
-                                        HydrostaticFreeSurfaceModel,
-                                        lat_lon_kw,
-                                        rungekutta3_kw)
-
-        @info "    ImmersedBoundaryGrid:"
-        simulation = test_reactant_model_correctness(LatitudeLongitudeGrid,
-                                                     HydrostaticFreeSurfaceModel,
-                                                     lat_lon_kw,
-                                                     hydrostatic_model_kw,
-                                                     immersed_boundary_grid=true)
-
-        @info "    ImmersedBoundaryGrid, SplitRungeKutta3 timestepper:"
-        simulation = test_reactant_model_correctness(LatitudeLongitudeGrid,
-                                                     HydrostaticFreeSurfaceModel,
-                                                     lat_lon_kw,
-                                                     rungekutta3_kw,
-                                                     immersed_boundary_grid=true)
-
-        η = simulation.model.free_surface.displacement
-        η_grid = η.grid
-        @test isnothing(η_grid.interior_active_cells)
-        @test isnothing(η_grid.active_z_columns)
+            if immersed_boundary_grid
+                η_grid = simulation.model.free_surface.displacement.grid
+                @test isnothing(η_grid.interior_active_cells)
+                @test isnothing(η_grid.active_z_columns)
+            end
+        end
     end
 
     #=

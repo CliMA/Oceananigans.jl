@@ -14,6 +14,19 @@ immersed_top_values(op, grid, args...) =
 z_topᶜᶜᵃ(i, j, k, grid) = z_top(i, j, grid)
 z_bottomᶜᶜᵃ(i, j, k, grid) = z_bottom(i, j, grid)
 
+const fft_solver_warning = (:warn, """
+    The FFT-based pressure_solver for NonhydrostaticModels on ImmersedBoundaryGrid
+    is approximate and will probably produce velocity fields that are divergent
+    adjacent to the immersed boundary. An experimental but improved pressure_solver
+    is available which may be used by writing
+
+        using Oceananigans.Solvers: ConjugateGradientPoissonSolver
+        pressure_solver = ConjugateGradientPoissonSolver(grid)
+        model = NonhydrostaticModel(grid; pressure_solver)
+
+    Please report issues to https://github.com/CliMA/Oceananigans.jl/issues.
+    """)
+
 function test_immersed_top_wall_distances(FT, arch)
     # The bottom snaps to -0.8 and the top to -0.3
     underlying_grid = RectilinearGrid(arch, FT, size=(2, 2, 10), extent=(1, 1, 1))
@@ -371,8 +384,8 @@ function test_immersed_top_rest_state(FT, arch)
         @test maximum(abs, interior(model.velocities.w)) ≤ tol
         @test maximum(abs, interior(model.free_surface.displacement)) ≤ tol
 
-        unloaded = NonhydrostaticModel(ibg; buoyancy=BuoyancyTracer(), tracers=:b)
-        loaded = NonhydrostaticModel(ibg; buoyancy=BuoyancyTracer(), tracers=:b, top_pressure=Φ)
+        unloaded = @test_logs fft_solver_warning NonhydrostaticModel(ibg; buoyancy=BuoyancyTracer(), tracers=:b)
+        loaded = @test_logs fft_solver_warning NonhydrostaticModel(ibg; buoyancy=BuoyancyTracer(), tracers=:b, top_pressure=Φ)
         set!(unloaded, b=b)
         set!(loaded, b=b)
         δp = Array(interior(loaded.pressures.pHY′)) .- Array(interior(unloaded.pressures.pHY′))
@@ -428,17 +441,17 @@ end
 
 @testset "Immersed top dynamics" begin
     for arch in archs, FT in float_types
-        @testset "Wall distances [$FT, $(typeof(arch))]"                       test_immersed_top_wall_distances(FT, arch)
-        @testset "CATKE beneath an immersed top [$FT, $(typeof(arch))]"        test_immersed_top_catke(FT, arch)
-        @testset "Uniform tracer beneath an immersed top [$FT, $(typeof(arch))]" test_immersed_top_uniform_tracer(FT, arch)
-        @testset "z★ conservation beneath an immersed top [$FT, $(typeof(arch))]" test_immersed_top_zstar_conservation(FT, arch)
-        @testset "z★ freshwater flux beneath an immersed top [$FT, $(typeof(arch))]" test_immersed_top_zstar_freshwater_flux(FT, arch)
-        @testset "z★ freshwater flux rest state beneath an immersed top [$FT, $(typeof(arch))]" test_immersed_top_zstar_freshwater_flux_rest_state(FT, arch)
-        @testset "z★ znode beneath an immersed top [$FT, $(typeof(arch))]"     test_immersed_top_zstar_znode(FT, arch)
-        @testset "z★ thin face depth beneath an immersed top [$FT, $(typeof(arch))]" test_immersed_top_zstar_thin_face_depth(FT, arch)
-        @testset "Top pressure potential [$FT, $(typeof(arch))]"                   test_immersed_top_pressure_potential(FT, arch)
-        @testset "Rest state beneath a loaded immersed top [$FT, $(typeof(arch))]" test_immersed_top_rest_state(FT, arch)
-        @testset "z★ rest state beneath a loaded immersed top [$FT, $(typeof(arch))]" test_immersed_top_zstar_rest_state(FT, arch)
-        @testset "Free surface faces beneath an immersed top [$FT, $(typeof(arch))]" test_immersed_top_free_surface_faces(FT, arch)
+        @testset "Wall distances [$FT, $(summary(arch))]"                       test_immersed_top_wall_distances(FT, arch)
+        @testset "CATKE beneath an immersed top [$FT, $(summary(arch))]"        test_immersed_top_catke(FT, arch)
+        @testset "Uniform tracer beneath an immersed top [$FT, $(summary(arch))]" test_immersed_top_uniform_tracer(FT, arch)
+        @testset "z★ conservation beneath an immersed top [$FT, $(summary(arch))]" test_immersed_top_zstar_conservation(FT, arch)
+        @testset "z★ freshwater flux beneath an immersed top [$FT, $(summary(arch))]" test_immersed_top_zstar_freshwater_flux(FT, arch)
+        @testset "z★ freshwater flux rest state beneath an immersed top [$FT, $(summary(arch))]" test_immersed_top_zstar_freshwater_flux_rest_state(FT, arch)
+        @testset "z★ znode beneath an immersed top [$FT, $(summary(arch))]"     test_immersed_top_zstar_znode(FT, arch)
+        @testset "z★ thin face depth beneath an immersed top [$FT, $(summary(arch))]" test_immersed_top_zstar_thin_face_depth(FT, arch)
+        @testset "Top pressure potential [$FT, $(summary(arch))]"                   test_immersed_top_pressure_potential(FT, arch)
+        @testset "Rest state beneath a loaded immersed top [$FT, $(summary(arch))]" test_immersed_top_rest_state(FT, arch)
+        @testset "z★ rest state beneath a loaded immersed top [$FT, $(summary(arch))]" test_immersed_top_zstar_rest_state(FT, arch)
+        @testset "Free surface faces beneath an immersed top [$FT, $(summary(arch))]" test_immersed_top_free_surface_faces(FT, arch)
     end
 end
