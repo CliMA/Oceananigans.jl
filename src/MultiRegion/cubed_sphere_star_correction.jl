@@ -148,9 +148,9 @@ combine(row, values) = reduce((x, y) -> x .+ y, (w .* values(f) for (f, w) in ro
 #
 # The weights x are the smallest that bring the fluxes of the six linear flows from those of `flux_rows` to their exact values, at all faces up
 # to `inner` edges from the nearest of them; between `inner` and `outer` this change goes to zero. Exactness at every face at once is out of reach by a small
-# margin, so a small multiple of the identity, `ridge`, is added to the normal equations: they are solved by conjugate gradients, in memory
-# proportional to the number of faces. Uniform flows, which the seven-face fluxes already have right, get a larger weight.
-function symmetric_correction(g, flux_rows, vertices, inner, outer; ridge = 1e-3, uniform_weight = 30.0)
+# margin, so a small multiple of the identity, `ridge`, is added to the normal equations. The iterations of conjugate gradients would grow with the
+# square of `outer`, so these equations are solved by a sparse factorization. Uniform flows, which the seven-face fluxes already have right, get a larger weight.
+function symmetric_correction(g, flux_rows, vertices, inner, outer; ridge = 1e-3, uniform_weight = 30.0, tolerance = 1e-8)
     m = g.mesh
     distance = edges_to(m, vertices)
     ring(e) = minimum(distance[p] for p in m.face_ends[e])
@@ -188,7 +188,6 @@ function symmetric_correction(g, flux_rows, vertices, inner, outer; ridge = 1e-3
 
     partner_circulations = zeros(6, length(entry_pair))
     target = zeros(6, length(rows))
-    blocks = zeros(6, 6, length(rows))
     Threads.@threads for n in eachindex(rows)
         e = rows[n]
         flows = LinearFlows(g, e, uniform_weight)
@@ -200,63 +199,92 @@ function symmetric_correction(g, flux_rows, vertices, inner, outer; ridge = 1e-3
         end
         scale = fade(ring(e))
         scale > 0 && (target[:, n] .= scale .* (volume_fluxes(flows, g, e) ./ flows.h .- combine(flux_rows[e], circulation)))
-        C = view(partner_circulations, :, entries_of_row)
-        blocks[:, :, n] .= inv(Symmetric(C * C' + ridge * I))
     end
 
+    # The weight of pair k is the sum of partner_circulations[:, l] ⋅ y[:, row] over its entries l
+    partner((l, k)) = entries[1, k] == l ? entries[2, k] : entries[1, k]    # the other entry of pair k, or 0
     x = zeros(length(pairs))
     function weights!(x, y)
         Threads.@threads for k in eachindex(x)
-            a, b = entries[1, k], entries[2, k]
-            value = 0.0
-            @inbounds for c in 1:6
-                value += partner_circulations[c, a] * y[c, entry_row[a]]
-                b > 0 && (value += partner_circulations[c, b] * y[c, entry_row[b]])
-            end
-            x[k] = value
+            x[k] = sum(dot(view(partner_circulations, :, l), view(y, :, entry_row[l])) for l in view(entries, :, k) if l > 0)
         end
     end
 
-    function normal_equations!(z, y)
+    function residual(y)
         weights!(x, y)
-        Threads.@threads for n in axes(z, 2)
-            @inbounds for c in 1:6
-                z[c, n] = ridge * y[c, n]
-            end
-            @inbounds for l in starts[n]:starts[n+1]-1, c in 1:6
-                z[c, n] += partner_circulations[c, l] * x[entry_pair[l]]
+        r = target .- ridge .* y
+        Threads.@threads for n in axes(r, 2)
+            for l in starts[n]:starts[n+1]-1, c in 1:6
+                r[c, n] -= partner_circulations[c, l] * x[entry_pair[l]]
             end
         end
+        return r
     end
 
-    function precondition!(z, r)
-        Threads.@threads for n in axes(z, 2)
-            @inbounds for c in 1:6
-                z[c, n] = sum(blocks[c, d, n] * r[d, n] for d in 1:6)
-            end
+    # The lower triangle of the normal equations, with the rows in an order that keeps their factor sparse
+    neighbors = [[entry_row[q] for l in starts[n]:starts[n+1]-1 for q in partner((l, entry_pair[l])) if q > 0] for n in eachindex(rows)]
+    order = nested_dissection(g.middle[rows], neighbors)
+    position = invperm(order)
+    columns = map(eachindex(rows)) do n
+        diagonal = zeros(6, 6) + ridge * I
+        below = Tuple{Int, Matrix{Float64}}[]
+        for l in starts[n]:starts[n+1]-1
+            c, q = view(partner_circulations, :, l), partner((l, entry_pair[l]))
+            diagonal .+= c .* c'
+            q > 0 && position[entry_row[q]] > position[n] && push!(below, (position[entry_row[q]], partner_circulations[:, q] .* c'))
         end
+        sort!(push!(below, (position[n], diagonal)); by = first)
     end
+    pointers, indices, values = Int[1], Int[], Float64[]
+    for n in order, d in 1:6
+        for (m, block) in columns[n], c in 1:6
+            m == position[n] && c < d && continue
+            push!(indices, 6 * (m - 1) + c)
+            push!(values, block[c, d])
+        end
+        push!(pointers, length(indices) + 1)
+    end
+    unknowns = 6 * length(rows)
+    factor = cholesky(Symmetric(SparseMatrixCSC(unknowns, unknowns, pointers, indices, values), :L); perm = 1:unknowns)
+    solve(r) = reshape(factor \ vec(r[:, order]), 6, :)[:, position]
 
-    y = conjugate_gradients(normal_equations!, precondition!, target)
-    weights!(x, y)
+    y = solve(target)
+    y .+= solve(residual(y))    # the equations are ill-conditioned, by the inverse of `ridge`
+    remaining = norm(residual(y)) / norm(target)
+    remaining <= tolerance ||
+        error("the flux weights near the cube vertices leave a relative residual of $remaining, more than $tolerance")
     return [(a, b, w) for ((a, b), w) in zip(pairs, x)]
 end
 
-function conjugate_gradients(operator!, precondition!, b; tolerance = 1e-12, iterations = 10_000)
-    y, r, z, Ap = zero(b), copy(b), zero(b), zero(b)
-    precondition!(z, r)
-    p, ρ, limit = copy(z), dot(r, z), tolerance * norm(b)
-    for _ in 1:iterations
-        norm(r) <= limit && return y
-        operator!(Ap, p)
-        α = ρ / dot(p, Ap)
-        y .+= α .* p
-        r .-= α .* Ap
-        precondition!(z, r)
-        ρ, previous = dot(r, z), ρ
-        p .= z .+ (ρ / previous) .* p
+# An order of elimination in which the factor of a symmetric matrix stays sparse: first the points on one side of a line through the middle, then
+# those on the other side, and last the ones that separate the two. `neighbors[n]` are the points coupled to n
+function nested_dissection(points, neighbors)
+    order = Int[]
+    side = zeros(Int, length(points))    # the part that a point is in, with a new number for every part
+    parts = 0
+
+    function dissect!(set)
+        if length(set) <= 32
+            append!(order, set)
+            return nothing
+        end
+        extents = [maximum(points[n][d] for n in set) - minimum(points[n][d] for n in set) for d in 1:3]
+        sorted = sort(set; by = n -> (points[n][argmax(extents)], n))
+        half = length(sorted) ÷ 2
+        first_half, second_half = sorted[1:half], sorted[half+1:end]
+        parts += 1
+        side[second_half] .= parts
+        separates(n) = any(m -> side[m] == parts, neighbors[n])
+        separator = filter(separates, first_half)
+        rest = filter(!separates, first_half)
+        dissect!(rest)
+        dissect!(second_half)
+        append!(order, separator)
+        return nothing
     end
-    error("the flux weights near the cube vertices did not converge in $iterations iterations")
+
+    dissect!(collect(eachindex(points)))
+    return order
 end
 
 function CorrectionTable(grid, inner, outer)

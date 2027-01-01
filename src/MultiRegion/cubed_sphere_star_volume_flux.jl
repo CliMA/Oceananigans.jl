@@ -13,7 +13,8 @@ export StarVolumeFlux, LinearFlowCorrection, set_line_mean_velocity!, compute_fa
 using Adapt: Adapt
 using DocStringExtensions: TYPEDSIGNATURES
 using KernelAbstractions: @kernel, @index
-using LinearAlgebra: Diagonal, I, Symmetric, dot, norm
+using LinearAlgebra: Diagonal, I, Symmetric, cholesky, dot, norm
+using SparseArrays: SparseMatrixCSC
 
 using Oceananigans.Architectures: Architectures, CPU, architecture, on_architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!

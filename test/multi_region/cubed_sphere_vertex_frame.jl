@@ -605,6 +605,19 @@ transport_at(scheme, (ũ, ṽ), r, i, j, d) = sum(scheme.reconstruction_geometry
         @test length(near) >= 8 * 3 * 7
         @test largest_error(corrected_rows) < largest_error(flux_rows) / 10
 
+        # The equations for the correction are solved to roundoff, also in a large region, and a solution that is not accurate is an error
+        large = StarVolumeFluxes.PatchMesh(test_grid(96), 48)
+        geometry = StarVolumeFluxes.PatchGeometry(large)
+        vertex = first(StarVolumeFluxes.cube_vertices(large))
+        vertex_distance = StarVolumeFluxes.edges_to(large, [vertex])
+        pieces = Dict(q => StarVolumeFluxes.patch_flux_piece(geometry, q, true) for q in eachindex(large.vertices) if vertex_distance[q] <= 48 && StarVolumeFluxes.interior_vertex(large, q))
+        large_rows = Dict(f => StarVolumeFluxes.flux_row(geometry, pieces, f) for f in eachindex(large.face_points) if all(q -> haskey(pieces, q), large.face_ends[f]))
+        for outer in (10, 40)
+            correction = StarVolumeFluxes.symmetric_correction(geometry, large_rows, [vertex], outer / 5, outer; tolerance = 1e-10)
+            @test 0.01 < maximum(abs(w) for (_, _, w) in correction) < 0.1
+        end
+        @test_throws "relative residual" StarVolumeFluxes.symmetric_correction(geometry, large_rows, [vertex], 2, 10; tolerance = 0)
+
         # A flow without divergence, zonal with shear
         function false_divergence(grid)
             local U = velocity_fields(grid)
