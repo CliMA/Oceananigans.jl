@@ -58,6 +58,20 @@ end
     end
 end
 
+@testset "A FieldTimeSeries of a scalar with two times keeps their own halo values" begin
+    for arch in archs
+        grid = ConformalCubedSphereGrid(arch; panel_size = (8, 8, 1), z = (-1, 0), horizontal_direction_halo = 3)
+        fts = FieldTimeSeries{Center, Center, Center}(grid, [0.0, 1.0])
+        for n in 1:2
+            set!(fts[n], n)
+        end
+        fill_halo_regions!(fts)
+        for n in 1:2
+            @test edge_halo_error(fts[n], n) == 0
+        end
+    end
+end
+
 # The tracers of a model do not depend on how many others there are, and a uniform one stays uniform
 @testset "Two tracers on the conformal cubed sphere evolve as they do beside a third" begin
     for arch in archs
