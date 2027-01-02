@@ -66,7 +66,7 @@ end
     latitude_longitude_grid(N) = LatitudeLongitudeGrid(arch; size = (N, N, 2), kw...)
 
     @testset "Convergence to the exact acceleration" begin
-        # The active-weighted schemes are left out: their wet-point correction counts the wall faces of this
+        # The active-weighted schemes are left out: their active-node correction counts the wall faces of this
         # bounded grid as inactive, which is only consistent with a velocity that vanishes there.
         for (scheme, formulation) in ((EnstrophyConserving(), NonhydrostaticFormulation()),
                                       (TriadScheme(), NonhydrostaticFormulation()),
