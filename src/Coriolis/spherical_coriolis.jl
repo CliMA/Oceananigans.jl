@@ -156,7 +156,7 @@ const OrthogonalSphericalShellGridOfSomeKind =
     SphericalCoriolis(coriolis.rotation_rate, coriolis.scheme, HydrostaticFormulation())
 
 for Scheme in (:EnstrophyConserving, :EnergyConserving, :TriadScheme,
-               :ActiveWeightedEnstrophyConserving, :ActiveWeightedEnergyConserving, :DualGridScheme)
+               :ActiveWeightedEnstrophyConserving, :ActiveWeightedEnergyConserving, :DualGridScheme, :OrientedPotential)
     @eval begin
         @inline x_f_cross_U(i, j, k, grid, coriolis::NonhydrostaticSphericalCoriolis{<:$Scheme}, U) =
             x_f_cross_U(i, j, k, grid, hydrostatic(coriolis), U) + x_f̃_cross_U(i, j, k, grid, coriolis, U)
