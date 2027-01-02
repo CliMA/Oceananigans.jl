@@ -164,16 +164,14 @@ function analytical_poisson_solver_test(arch, N, topo; FT=Float64, mode=1)
     return L¹_error
 end
 
-function poisson_solver_convergence(arch, topo, N¹, N²; FT=Float64, mode=1)
+function test_poisson_solver_convergence(arch, topo, N¹, N²; FT=Float64, mode=1)
     error¹ = analytical_poisson_solver_test(arch, N¹, topo; FT, mode)
     error² = analytical_poisson_solver_test(arch, N², topo; FT, mode)
 
     rate = log(error¹ / error²) / log(N² / N¹)
+    @test rate ≈ 2 rtol=5e-3
 
-    TX, TY, TZ = topo
-    @info "Convergence of L¹-normed error, $(typeof(arch)), $FT, ($(N¹)³ -> $(N²)³), topology=($TX, $TY, $TZ): $rate"
-
-    return isapprox(rate, 2, rtol=5e-3)
+    return nothing
 end
 
 #####

@@ -609,4 +609,18 @@ function compute_stokes_drift!(sw::FieldStokesDrift, grid)
     return nothing
 end
 
+
+#####
+##### Vertical Stokes force in the hydrostatic balance, 0 = - ∂z p + b + [(∇ × uˢ) × u]ᶻ + ∂t wˢ
+#####
+
+@inline vertical_stokes_forceᶜᶜᶠ(i, j, k, grid, ::Nothing, U, time) = zero(grid)
+@inline vertical_stokes_forceᶜᶜᶜ(i, j, k, grid, ::Nothing, U, time) = zero(grid)
+
+@inline vertical_stokes_forceᶜᶜᶠ(i, j, k, grid, stokes_drift, U, time) =
+    z_curl_Uˢ_cross_U(i, j, k, grid, stokes_drift, U, time) + ∂t_wˢ(i, j, k, grid, stokes_drift, time)
+
+@inline vertical_stokes_forceᶜᶜᶜ(i, j, k, grid, stokes_drift, U, time) =
+    ℑzᵃᵃᶜ(i, j, k, grid, vertical_stokes_forceᶜᶜᶠ, stokes_drift, U, time)
+
 end # module

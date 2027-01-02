@@ -15,7 +15,7 @@ function test_averaged_specified_times_simulation(model)
     jld_filename = "test_averaged_specified_times.jld2"
 
     model.clock.iteration = model.clock.time = 0
-    simulation = Simulation(model, Δt=1.0, stop_iteration=0)
+    simulation = Simulation(model; Δt=1.0, stop_iteration=0, verbose=false)
 
     times = [π, 2π, 3π]
     window = 1.0
@@ -49,7 +49,6 @@ end
 #####
 
 function test_averaging_scalar_window(model)
-    @info "  Testing quantitative correctness with scalar window..."
 
     # Use generic Float type to support both Float32 and Float64
     FT = eltype(model.grid)
@@ -76,7 +75,7 @@ function test_averaging_scalar_window(model)
                                     filename = jld_filename,
                                     overwrite_files = true)
 
-    simulation = Simulation(model, Δt=dt, stop_time=output_time)
+    simulation = Simulation(model; Δt=dt, stop_time=output_time, verbose=false)
     simulation.output_writers[:jld2] = jld2_output_writer
 
     # Set u to iteration number at each timestep
@@ -113,7 +112,6 @@ function test_averaging_scalar_window(model)
 end
 
 function test_averaging_varying_windows(model)
-    @info "  Testing quantitative correctness with varying windows..."
 
     # Use generic Float type to support both Float32 and Float64
     FT = eltype(model.grid)
@@ -154,7 +152,7 @@ function test_averaging_varying_windows(model)
                                     filename = jld_filename,
                                     overwrite_files = true)
 
-    simulation = Simulation(model, Δt=dt, stop_time=FT(1.0))
+    simulation = Simulation(model; Δt=dt, stop_time=FT(1.0), verbose=false)
     simulation.output_writers[:jld2] = jld2_output_writer
 
     # Set u to iteration number at each timestep
@@ -183,7 +181,6 @@ function test_averaging_varying_windows(model)
 end
 
 function test_averaging_datetime_windows(model)
-    @info "  Testing DateTime with Month windows (date-dependent)..."
 
     # This tests the critical feature that Month(1) produces different window sizes
     # for different months (28-31 days), which is the intended behavior
@@ -203,7 +200,7 @@ function test_averaging_datetime_windows(model)
     clock = Clock(time=start_time)
     datetime_model = HydrostaticFreeSurfaceModel(grid; clock)
 
-    simulation = Simulation(datetime_model, Δt=Day(1), stop_time=stop_time)
+    simulation = Simulation(datetime_model; Δt=Day(1), stop_time=stop_time, verbose=false)
 
     jld_filename = "test_datetime_month_windows.jld2"
 
@@ -265,7 +262,6 @@ function test_averaging_datetime_windows(model)
 end
 
 function test_averaging_datetime_varying_period_windows(model)
-    @info "  Testing DateTime with varying Period windows..."
 
     # Test with mixed Period types (Days and Month) to ensure variable-length windows work
     # Window 1: 10 days, Window 2: 1 Month (31 days in Jan), Window 3: 15 days
@@ -283,7 +279,7 @@ function test_averaging_datetime_varying_period_windows(model)
     clock = Clock(time=start_time)
     datetime_model = HydrostaticFreeSurfaceModel(grid; clock)
 
-    simulation = Simulation(datetime_model, Δt=Day(1), stop_time=stop_time)
+    simulation = Simulation(datetime_model; Δt=Day(1), stop_time=stop_time, verbose=false)
 
     jld_filename = "test_datetime_varying_periods.jld2"
 
@@ -345,7 +341,6 @@ end
 #####
 
 @testset "AveragedSpecifiedTimes" begin
-    @info "Testing AveragedSpecifiedTimes..."
 
     # Error handling: overlapping windows
     @test_throws ArgumentError AveragedSpecifiedTimes([1.0, 1.5, 3.0]; window=1.0)
@@ -357,11 +352,11 @@ end
         grid = RectilinearGrid(arch, topology=topo, size=(4, 4, 4), extent=(1, 1, 1))
         model = NonhydrostaticModel(grid; buoyancy=SeawaterBuoyancy(), tracers=(:T, :S))
 
-        @testset "Time averaging simulation with AveragedSpecifiedTimes [$(typeof(arch))]" begin
+        @testset "Time averaging simulation with AveragedSpecifiedTimes [$(summary(arch))]" begin
             test_averaged_specified_times_simulation(model)
         end
 
-        @testset "Averaging validation tests [$(typeof(arch))]" begin
+        @testset "Averaging validation tests [$(summary(arch))]" begin
             test_averaging_scalar_window(model)
             test_averaging_varying_windows(model)
             test_averaging_datetime_windows(model)

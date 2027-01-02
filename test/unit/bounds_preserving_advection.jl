@@ -7,6 +7,8 @@ using Oceananigans.TimeSteppers: AdaptiveVerticallyImplicitDiscretization
 using Oceananigans.Operators: Vᶜᶜᶜ
 using Random
 
+fft_solver_warning = (:warn, r"^The FFT-based pressure_solver for NonhydrostaticModels on ImmersedBoundaryGrid")
+
 function periodic_advection_setup(order, bounds, N)
     grid = RectilinearGrid(CPU(), size=(N, N, N), x=(0, 1), y=(0, 1), z=(0, 1),
                            topology=(Periodic, Periodic, Periodic), halo=(6, 6, 6))
@@ -349,7 +351,7 @@ end
                 advection = WENO(order=5, bounds=BoundsPreservation(0, 1; flux_limiter, adaptive_weight))
 
                 model = if model_type === :nonhydrostatic
-                    NonhydrostaticModel(grid; advection, tracers=:c)
+                    @test_logs (immersed ? (fft_solver_warning,) : ())... NonhydrostaticModel(grid; advection, tracers=:c)
                 else
                     HydrostaticFreeSurfaceModel(grid; tracers=:c,
                                                 momentum_advection = WENO(order=5),

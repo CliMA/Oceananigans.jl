@@ -37,8 +37,6 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
         @test Base.JLOptions().check_bounds == 0
     end
 
-    @info "Performing Reactanigans unit tests..."
-
     times = 0:1.0:4
     t = 2.1
     times = Reactant.to_rarray(times, track_numbers=Number)
@@ -60,24 +58,19 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
     @test parent(cpu_c) isa Array
     @test architecture(cpu_c.grid) isa CPU
 
-    @info "  Testing field set! with a number..."
     set!(c, 1)
     @test all(c .≈ 1)
 
-    @info "  Testing field set! with a function..."
     set!(c, (x, y, z) -> 1)
     @test all(c .≈ 1)
 
-    @info "  Testing field set! with an array..."
     a = ones(size(c)...)
     set!(c, a)
     @test all(c .≈ 1)
 
-    @info "  Testing simple kernel launch!..."
     add_one!(c)
     @test all(c .≈ 2)
 
-    @info "  Testing set!..."
     set!(c, (x, y, z) -> x + y * z)
     x, y, z = nodes(c)
 
@@ -87,7 +80,6 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
         @test c[1, 2, 3] == x[1] + y[2] * z[3]
     end
 
-    @info "  Testing fill halo regions!..."
     fill_halo_regions!(c)
 
     @allowscalar begin
@@ -97,7 +89,6 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
     d = CenterField(grid)
     parent(d) .= 2
 
-    @info "  Testing computed field..."
     cd = Field(c * d)
     compute!(cd)
 
@@ -108,29 +99,24 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
     end
 
     # Deconcretization / nondeconcretization
-    @info "  Testing Field deconcretization..."
     c′ = OceananigansReactantExt.deconcretize(c)
     @test parent(c′) isa Array
     @test architecture(c′) isa ReactantState
 
-    for FT in (Float64, Float32)
-        @info "  Testing RectilinearGrid construction [$FT]..."
+    @testset "Grid construction [$FT]" for FT in (Float64, Float32)
         sgrid = RectilinearGrid(arch, FT; size=(4, 4, 4), x=[0, 1, 2, 3, 4], y=(0, 1), z=(0, 1))
         @test architecture(sgrid) isa ReactantState
         @test architecture(sgrid.xᶠᵃᵃ) isa ReactantState
         @test architecture(sgrid.xᶜᵃᵃ) isa ReactantState
 
-        @info "  Testing LatitudeLongitudeGrid construction [$FT]..."
         llg = LatitudeLongitudeGrid(arch, FT; size = (4, 4, 4),
                                     longitude = [0, 1, 2, 3, 4],
                                     latitude = [0, 1, 2, 3, 4],
                                     z = (0, 1))
 
-        @info "  Testing RectilinearGrid eltype..."
         RFT = @jit compile_options=reactant_compile_options(raise=false, raise_first=false) eltype(sgrid)
         @test RFT == Reactant.TracedRNumber{FT}
 
-        @info "  Testing LatitudeLongitudeGrid eltype..."
         RFT = @jit compile_options=reactant_compile_options(raise=false, raise_first=false) eltype(llg)
         @test RFT == Reactant.TracedRNumber{FT}
 
@@ -143,7 +129,6 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
             end
         end
 
-        @info "  Testing constantified LatitudeLongitudeGrid construction [$FT]..."
         cpu_llg = LatitudeLongitudeGrid(CPU(), FT; size = (4, 4, 4),
                                         longitude = [0, 1, 2, 3, 4],
                                         latitude = [0, 1, 2, 3, 4],
@@ -158,12 +143,10 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
             end
         end
 
-        @info "  Testing ImmersedBoundaryGrid construction [$FT]..."
         ibg = ImmersedBoundaryGrid(llg, GridFittedBottom(ridge))
         @test architecture(ibg) isa ReactantState
         @test architecture(ibg.immersed_boundary.bottom_height) isa ReactantState
 
-        @info "  Testing constantified ImmersedBoundaryGrid construction [$FT]..."
         cpu_ibg = ImmersedBoundaryGrid(cpu_llg, GridFittedBottom(ridge))
         constant_ibg = OceananigansReactantExt.constant_with_arch(cpu_ibg, ReactantState())
         @test architecture(constant_ibg) isa ReactantState
@@ -174,7 +157,6 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
         @test parent(top_ib′.bottom_height) isa Array
         @test parent(top_ib′.top_height) isa Array
 
-        @info "  Testing constantified OrthogonalSphericalShellGrid construction [$FT]..."
         rllg = RotatedLatitudeLongitudeGrid(arch, FT; size = (4, 4, 4),
                                             north_pole = (0, 0),
                                             longitude = [0, 1, 2, 3, 4],
@@ -190,15 +172,12 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
             end
         end
 
-        @info "  Testing constantified OrthogonalSphericalShellGrid construction [$FT]..."
-        @info "    Building CPU grid [$FT]..."
         cpu_rllg = RotatedLatitudeLongitudeGrid(CPU(), FT; size = (4, 4, 4),
                                                 north_pole = (0, 0),
                                                 longitude = [0, 1, 2, 3, 4],
                                                 latitude = [0, 1, 2, 3, 4],
                                                 z = (0, 1))
 
-        @info "    Replacing architecture with ReactantState [$FT]..."
         constant_rllg = OceananigansReactantExt.constant_with_arch(cpu_rllg, ReactantState())
 
         for name in propertynames(constant_rllg)
@@ -208,7 +187,6 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
             end
         end
 
-        @info "  Testing constantified immersed OrthogonalSphericalShellGrid construction [$FT]..."
         cpu_ribg = ImmersedBoundaryGrid(cpu_rllg, GridFittedBottom(ridge))
         constant_ribg = OceananigansReactantExt.constant_with_arch(cpu_ribg, ReactantState())
         @test architecture(constant_ribg) isa ReactantState
@@ -367,7 +345,6 @@ Adapt.adapt_structure(to, z::StructuredVerticalDiscretization) =
         # `on_architecture(::ReactantState, ::LatitudeLongitudeGrid)` rebuilds the grid field by
         # field. Vertical coordinates other than `StaticVerticalDiscretization` used to hit a
         # MethodError there.
-        @info "  Testing LatitudeLongitudeGrid with MutableVerticalDiscretization..."
         grid = LatitudeLongitudeGrid(arch; size = (4, 4, 4),
                                      longitude = [0, 1, 2, 3, 4],
                                      latitude = [0, 1, 2, 3, 4],
@@ -509,7 +486,6 @@ select_snapshot!(c, fts, n) = set!(c, fts[n])
 interpolate_in_time!(c, fts, t) = set!(c, fts[Time(t)])
 
 @testset "Reactant FieldTimeSeries tests" begin
-    @info "Testing the use of a `FieldTimeSeries` on a `ReactantState` arch..."
 
     arch = ReactantState()
     Nx, Ny, Nz = (10, 10, 10) # number of cells
@@ -764,6 +740,8 @@ end
     end
 end
 
+single_device_mesh_warning = (:warn, r"^Constructing a single device mesh is not well supported")
+
 @testset "Sharded grid stride-alignment validation" begin
     aligned = OceananigansReactantExt.Grids.aligned_sharded_axis_size
     warn_straddling = OceananigansReactantExt.Grids.warn_straddling_sharded_size
@@ -848,15 +826,17 @@ end
     end
 
     # Single-device ShardedDistributed constructors remain silent and execute cleanly
-    arch1 = Distributed(ReactantState(); devices = Reactant.devices()[1:1], partition = Partition(1, 1))
+    arch1 = @test_logs single_device_mesh_warning Distributed(ReactantState(); devices = Reactant.devices()[1:1], partition = Partition(1, 1))
     @test_logs LatitudeLongitudeGrid(arch1; size = (4, 4, 2), halo = (1, 1, 1), longitude = (0, 360), latitude = (-60, 60), z = (0, 1))
     @test_logs RectilinearGrid(arch1; size = (4, 4, 2), halo = (1, 1, 1), extent = (1, 1, 1))
     @test_logs TripolarGrid(arch1; size = (12, 12, 2), halo = (4, 4, 4))
 end
 
+multi_region_warning = (:warn, "MultiRegion functionalities are experimental: help the development by reporting bugs or non-implemented features!")
+
 @testset "MultiRegionField Adapt.parent_type and tracing on ReactantState" begin
     grid = RectilinearGrid(ReactantState(); size = (8, 4, 2), extent = (1, 1, 1))
-    mrg = Oceananigans.MultiRegion.MultiRegionGrid(grid; partition = Oceananigans.MultiRegion.XPartition(2))
+    mrg = @test_logs multi_region_warning Oceananigans.MultiRegion.MultiRegionGrid(grid; partition = Oceananigans.MultiRegion.XPartition(2))
     c = CenterField(mrg)
     @test Adapt.parent_type(typeof(c)) === typeof(c)
 
@@ -899,10 +879,10 @@ end
     x = [0, 1, 3, 6, 10, 15, 21, 28, 36]
     y = [0, 1, 3, 6, 10]
     z = [0, 1, 3]
-    mrg_cpu = Oceananigans.MultiRegion.MultiRegionGrid(RectilinearGrid(CPU(); size = (8, 4, 2), x, y, z);
-                                                       partition = Oceananigans.MultiRegion.XPartition(2))
-    mrg_r = Oceananigans.MultiRegion.MultiRegionGrid(RectilinearGrid(ReactantState(); size = (8, 4, 2), x, y, z);
-                                                     partition = Oceananigans.MultiRegion.XPartition(2))
+    mrg_cpu = @test_logs multi_region_warning Oceananigans.MultiRegion.MultiRegionGrid(RectilinearGrid(CPU(); size = (8, 4, 2), x, y, z);
+                                                                                       partition = Oceananigans.MultiRegion.XPartition(2))
+    mrg_r = @test_logs multi_region_warning Oceananigans.MultiRegion.MultiRegionGrid(RectilinearGrid(ReactantState(); size = (8, 4, 2), x, y, z);
+                                                                                     partition = Oceananigans.MultiRegion.XPartition(2))
     @test minimum_xspacing(mrg_r) ≈ minimum_xspacing(mrg_cpu)
     @test minimum_yspacing(mrg_r) ≈ minimum_yspacing(mrg_cpu)
     @test minimum_zspacing(mrg_r) ≈ minimum_zspacing(mrg_cpu)
@@ -1012,7 +992,7 @@ end
 end
 
 @testset "Sharded MutableVerticalDiscretization grids" begin
-    arch1 = Distributed(ReactantState(); devices = Reactant.devices()[1:1], partition = Partition(1, 1))
+    arch1 = @test_logs single_device_mesh_warning Distributed(ReactantState(); devices = Reactant.devices()[1:1], partition = Partition(1, 1))
     z_mut = MutableVerticalDiscretization((-1000, 0))
 
     for grid in (RectilinearGrid(arch1, Float32; size = (4, 4, 2), halo = (1, 1, 1), x = (0, 1), y = (0, 1), z = z_mut),
@@ -1082,10 +1062,10 @@ end
     x = Float32[0, 1, 3, 6, 10, 15, 21, 28, 36]
     y = Float32[0, 1, 3, 6, 10]
     z = Float32[0, 1, 3]
-    mrg_cpu = Oceananigans.MultiRegion.MultiRegionGrid(RectilinearGrid(CPU(), Float32; size = (8, 4, 2), x, y, z);
-                                                       partition = Oceananigans.MultiRegion.XPartition(2))
-    mrg_r = Oceananigans.MultiRegion.MultiRegionGrid(RectilinearGrid(ReactantState(), Float32; size = (8, 4, 2), x, y, z);
-                                                     partition = Oceananigans.MultiRegion.XPartition(2))
+    mrg_cpu = @test_logs multi_region_warning Oceananigans.MultiRegion.MultiRegionGrid(RectilinearGrid(CPU(), Float32; size = (8, 4, 2), x, y, z);
+                                                                                       partition = Oceananigans.MultiRegion.XPartition(2))
+    mrg_r = @test_logs multi_region_warning Oceananigans.MultiRegion.MultiRegionGrid(RectilinearGrid(ReactantState(), Float32; size = (8, 4, 2), x, y, z);
+                                                                                     partition = Oceananigans.MultiRegion.XPartition(2))
 
     for (g_r, g_cpu) in ((llg_r, llg_cpu), (ibg_r, ibg_cpu), (mrg_r, mrg_cpu))
         for min_fn in (minimum_xspacing, minimum_yspacing, minimum_zspacing)
