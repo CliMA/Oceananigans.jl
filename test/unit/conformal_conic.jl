@@ -5,7 +5,7 @@ using Oceananigans.OrthogonalSphericalShellGrids: ConformalConic, ConformalConic
     geographic_to_conformal_conic, conformal_conic_to_geographic, conformal_conic_scale_factor, conformal_conic_rotation_angle,
     conformal_conic_xnode, conformal_conic_ynode, spherical_distance, spherical_unit_vector,
     spherical_quadrilateral_area, fill_conformal_conic_coordinates_and_metrics!
-using Oceananigans.Grids: λnode, architecture, constructor_arguments, topology, halo_size,
+using Oceananigans.Grids: λnode, φnode, λnodes, φnodes, architecture, constructor_arguments, topology, halo_size,
                           with_halo, with_number_type, znodes
 using Oceananigans.Fields: interior
 using Oceananigans.Operators: intrinsic_vector, extrinsic_vector, rotation_angle
@@ -836,6 +836,10 @@ end
                 @test λ_array[i, j] ≈ λ atol=1e-10
                 @test φ_array[i, j] ≈ φ atol=1e-10
             end
+
+            Nx, Ny = size(λnodes(grid, ℓx, ℓy))
+            @test λnodes(grid, ℓx, ℓy) == [λnode(i, j, 1, grid, ℓx, ℓy, Center()) for i in 1:Nx, j in 1:Ny]
+            @test φnodes(grid, ℓx, ℓy) == [φnode(i, j, 1, grid, ℓx, ℓy, Center()) for i in 1:Nx, j in 1:Ny]
         end
 
         Nx, Ny, _ = size(grid)
