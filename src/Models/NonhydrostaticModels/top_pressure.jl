@@ -129,7 +129,7 @@ function top_pressure_potential(grid::ImmersedTopIBG, buoyancy, reference_tracer
     reference_pressure = CenterField(underlying_grid)
     masked_pressure    = CenterField(grid)
     launch!(arch, grid, :xy, _compute_reference_hydrostatic_pressure!, reference_pressure, grid, buoyancy, reference_tracer_fields)
-    launch!(arch, grid, :xy, _update_immersed_top_hydrostatic_pressure!, masked_pressure, grid, buoyancy, masked_tracers, nothing)
+    launch!(arch, grid, :xy, _update_immersed_top_hydrostatic_pressure!, masked_pressure, grid, buoyancy, masked_tracers, nothing, nothing, nothing, nothing)
 
     Φ = Field{Center, Center, Nothing}(grid)
     launch!(arch, grid, :xy, _compute_top_pressure_potential!, Φ, grid, reference_pressure, masked_pressure)
@@ -141,7 +141,7 @@ end
 @kernel function _compute_reference_hydrostatic_pressure!(p, grid, buoyancy, C)
     i, j = @index(Global, NTuple)
     rᵗ = rnode(i, j, grid.Nz + 1, grid.underlying_grid, c, c, f)
-    integrate_immersed_top_hydrostatic_pressure!(p, i, j, grid, grid.Nz, rᵗ, zero(grid), buoyancy, C)
+    integrate_immersed_top_hydrostatic_pressure!(p, i, j, grid, grid.Nz, rᵗ, zero(grid), buoyancy, C, nothing, nothing, nothing)
 end
 
 @kernel function _compute_top_pressure_potential!(Φ, grid, pʳ, pᵐ)

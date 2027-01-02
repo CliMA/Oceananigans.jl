@@ -59,7 +59,7 @@ function default_vertical_coordinate(grid)
 end
 
 mutable struct HydrostaticFreeSurfaceModel{TS, E, A<:AbstractArchitecture, S,
-                                           G, CL, V, B, R, F, P, BGC, U, W, C, Φ, K, AF, Z, BM} <: AbstractModel{TS, A}
+                                           G, CL, V, B, R, F, P, BGC, U, W, C, Φ, K, AF, Z, BM, SD} <: AbstractModel{TS, A}
 
     architecture :: A          # Computer `Architecture` on which `Model` is run
     grid :: G                  # Grid of physical points on which `Model` is solved
@@ -81,6 +81,7 @@ mutable struct HydrostaticFreeSurfaceModel{TS, E, A<:AbstractArchitecture, S,
     auxiliary_fields :: AF     # User-specified auxiliary fields for forcing functions and boundary conditions
     vertical_coordinate :: Z   # Rulesets that define the time-evolution of the grid
     boundary_transport :: BM # Transport fields for targeted open boundary conditions (or `nothing`)
+    stokes_drift :: SD         # Stokes drift of surface waves, for the Craik-Leibovich vortex force (or `nothing`)
 end
 
 supported_timesteppers = (:QuasiAdamsBashforth2, :SplitRungeKutta2, :SplitRungeKutta3, :SplitRungeKutta4, :SplitRungeKutta5, :SSPRungeKutta3, :ModifiedRungeKutta4)
@@ -110,6 +111,10 @@ Keyword arguments
   - `tracer_advection`: The scheme that advects tracers. See `Oceananigans.Advection`.
   - `buoyancy`: The buoyancy model. See `Oceananigans.BuoyancyFormulations`.
   - `coriolis`: Parameters for the background rotation rate of the model.
+  - `stokes_drift`: Stokes drift of surface waves, such as `UniformStokesDrift`, `StokesDrift` or `FieldStokesDrift`.
+                    The velocities are then the Lagrangian-mean velocities, and the momentum equations gain the
+                    Craik-Leibovich vortex force `(∇ × uˢ) × u` and `∂t uˢ`. The vertical vortex force enters the
+                    hydrostatic pressure. Default: `nothing`.
   - `free_surface`: The free surface model. The default free-surface solver depends on the
                     geometry of the `grid`. If the `grid` is a `RectilinearGrid` that is
                     regularly spaced in the horizontal the default is an `ImplicitFreeSurface`
@@ -144,6 +149,7 @@ function HydrostaticFreeSurfaceModel(grid;
                                      tracer_advection = Centered(),
                                      buoyancy = nothing,
                                      coriolis = nothing,
+                                     stokes_drift = nothing,
                                      free_surface = default_free_surface(grid, gravitational_acceleration=defaults.gravitational_acceleration),
                                      tracers = nothing,
                                      forcing::NamedTuple = NamedTuple(),
@@ -213,7 +219,7 @@ function HydrostaticFreeSurfaceModel(grid;
     # Tracer and timestepper names become type parameters from here on, so that the
     # containers built from them can be inferred. `invokelatest` keeps the compiler from
     # inferring `materialize_hydrostatic_free_surface_model` with the names unknown as well.
-    settings = (; clock, momentum_advection, tracer_advection, buoyancy, coriolis, free_surface, tracers, forcing, closure,
+    settings = (; clock, momentum_advection, tracer_advection, buoyancy, coriolis, stokes_drift, free_surface, tracers, forcing, closure,
                   boundary_conditions, particles, biogeochemistry, velocities, pressure, top_pressure, closure_fields,
                   auxiliary_fields, vertical_coordinate)
 
@@ -291,7 +297,7 @@ end
 function build_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, timestepper,
                                               advection, buoyancy, boundary_conditions, closure, settings) where tracer_names
 
-    (; clock, coriolis, free_surface, tracers, forcing, particles, biogeochemistry, velocities, pressure, top_pressure,
+    (; clock, coriolis, stokes_drift, free_surface, tracers, forcing, particles, biogeochemistry, velocities, pressure, top_pressure,
        closure_fields, auxiliary_fields, vertical_coordinate) = settings
 
     arch = architecture(grid)
@@ -345,7 +351,7 @@ function build_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, timeste
     model = HydrostaticFreeSurfaceModel(arch, grid, clock, advection, buoyancy, coriolis,
                                         free_surface, forcing, closure, particles, biogeochemistry, velocities, transport_velocities,
                                         tracers, pressure, closure_fields, timestepper, auxiliary_fields, vertical_coordinate,
-                                        boundary_transport)
+                                        boundary_transport, stokes_drift)
 
     materialize_clock!(clock, timestepper)
     update_state!(model)

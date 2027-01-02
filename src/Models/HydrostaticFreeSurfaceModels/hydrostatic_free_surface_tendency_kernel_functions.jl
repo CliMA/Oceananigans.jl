@@ -4,6 +4,7 @@ using Oceananigans.Biogeochemistry: biogeochemical_drift_velocity,
                                     include_biogeochemistry_transitions
 using Oceananigans.Forcings: with_advective_forcing
 using Oceananigans.Operators: ∂xᶠᶜᶜ, ∂yᶜᶠᶜ
+using Oceananigans.StokesDrifts: x_curl_Uˢ_cross_U, y_curl_Uˢ_cross_U, ∂t_uˢ, ∂t_vˢ
 using Oceananigans.TurbulenceClosures: closure_auxiliary_velocity, immersed_∂ⱼ_τ₁ⱼ, immersed_∂ⱼ_τ₂ⱼ, immersed_∇_dot_qᶜ,
                                        tracer_advecting_velocities, ∂ⱼ_τ₁ⱼ, ∂ⱼ_τ₂ⱼ, ∇_dot_qᶜ
 using Oceananigans.Utils: sum_of_velocities
@@ -24,6 +25,7 @@ implicitly during time-stepping.
 @inline function hydrostatic_free_surface_u_velocity_tendency(i, j, k, grid,
                                                               advection,
                                                               coriolis,
+                                                              stokes_drift,
                                                               closure,
                                                               u_immersed_bc,
                                                               velocities,
@@ -43,6 +45,8 @@ implicitly during time-stepping.
     # is automatically included in ∂xᶠᶜᶜ, so no explicit grid_slope_contribution is needed.
     return ( - U_dot_∇u(i, j, k, grid, advection, velocities)
              - x_f_cross_U(i, j, k, grid, coriolis, velocities)
+             + x_curl_Uˢ_cross_U(i, j, k, grid, stokes_drift, velocities, clock.time)
+             + ∂t_uˢ(i, j, k, grid, stokes_drift, clock.time)
              - U_dot_∇u_hydrostatic_metric(i, j, k, grid, advection, velocities, velocities)
              - ∂ⱼ_τ₁ⱼ(i, j, k, grid, closure, closure_fields, clock, model_fields, buoyancy)
              - immersed_∂ⱼ_τ₁ⱼ(i, j, k, grid, velocities, u_immersed_bc, closure, closure_fields, clock, model_fields)
@@ -67,6 +71,7 @@ implicitly during time-stepping.
 @inline function hydrostatic_free_surface_v_velocity_tendency(i, j, k, grid,
                                                               advection,
                                                               coriolis,
+                                                              stokes_drift,
                                                               closure,
                                                               v_immersed_bc,
                                                               velocities,
@@ -86,6 +91,8 @@ implicitly during time-stepping.
     # is automatically included in ∂yᶜᶠᶜ, so no explicit grid_slope_contribution is needed.
     return ( - U_dot_∇v(i, j, k, grid, advection, velocities)
              - y_f_cross_U(i, j, k, grid, coriolis, velocities)
+             + y_curl_Uˢ_cross_U(i, j, k, grid, stokes_drift, velocities, clock.time)
+             + ∂t_vˢ(i, j, k, grid, stokes_drift, clock.time)
              - U_dot_∇v_hydrostatic_metric(i, j, k, grid, advection, velocities, velocities)
              - ∂ⱼ_τ₂ⱼ(i, j, k, grid, closure, closure_fields, clock, model_fields, buoyancy)
              - immersed_∂ⱼ_τ₂ⱼ(i, j, k, grid, velocities, v_immersed_bc, closure, closure_fields, clock, model_fields)
