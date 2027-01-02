@@ -112,6 +112,22 @@ function stepped_bottom_drag(arch, Δt; implicit, μ=0.1)
     return Array(interior(model.velocities.u))
 end
 
+# Uniform `u` in a one-cell film between an immersed bottom and an immersed top, both of which drag the film.
+function thin_film_drag(arch, Boundary, top_height, timestepper, vertical_coordinate; implicit, μ, Δt)
+    z = MutableVerticalDiscretization(collect(-5.0:0.0))
+    underlying_grid = RectilinearGrid(arch; size=(4, 4, 5), x=(0, 4), y=(0, 4), z, topology=(Periodic, Periodic, Bounded))
+    grid = ImmersedBoundaryGrid(underlying_grid, Boundary(; bottom_height=-3, top_height))
+    drag = implicit ? IMEXFluxBoundaryCondition(0, immersed_u_drag_coefficient; discrete_form=true, parameters=μ) :
+                      FluxBoundaryCondition(immersed_u_drag; discrete_form=true, parameters=μ)
+    closure = VerticalScalarDiffusivity(VerticallyImplicitTimeDiscretization(), ν=0)
+    model = HydrostaticFreeSurfaceModel(grid; closure, buoyancy=nothing, tracers=(), momentum_advection=nothing,
+                                        free_surface=SplitExplicitFreeSurface(grid; substeps=8), timestepper, vertical_coordinate,
+                                        boundary_conditions=(; u=FieldBoundaryConditions(immersed=ImmersedBoundaryCondition(top=drag, bottom=drag))))
+    set!(model, u=1)
+    time_step!(model, Δt)
+    return Array(interior(model.velocities.u))[:, :, 3]
+end
+
 # A single column whose two topmost cells are solid, so the fluid meets an immersed ceiling.
 function ceiling_column(arch)
     underlying_grid = RectilinearGrid(arch; size=6, z=(0, 6), topology=(Flat, Flat, Bounded))
@@ -220,6 +236,20 @@ end
             explicit = stepped_bottom_drag(arch, 1e-3; implicit=false)
             implicit = stepped_bottom_drag(arch, 1e-3; implicit=true)
             @test isapprox(implicit, explicit; atol=1e-7)  # μ Δt = 1e-4, so the schemes differ by O(1e-8)
+        end
+
+        @testset "Immersed top and bottom drag on a thin film [$(typeof(arch))]" begin
+            # Film of thickness Δz in cell 3 with a drag on both facets: one backward Euler step gives 1 / (1 + 2 μ Δt / Δz)
+            for (Boundary, top_height, Δz) in ((GridFittedVerticalBoundaries, -2.0, 1.0), (PartialCellVerticalBoundaries, -2.5, 0.5)),
+                (timestepper, vertical_coordinate) in ((:QuasiAdamsBashforth2, ZCoordinate()), (:SplitRungeKutta3, ZStarCoordinate()))
+
+                implicit = thin_film_drag(arch, Boundary, top_height, timestepper, vertical_coordinate; implicit=true, μ=1.0, Δt=10.0)
+                @test all(u -> isapprox(u, 1 / (1 + 20 / Δz); rtol=1e-10), implicit)
+
+                explicit = thin_film_drag(arch, Boundary, top_height, timestepper, vertical_coordinate; implicit=false, μ=1e-3, Δt=0.1)
+                implicit = thin_film_drag(arch, Boundary, top_height, timestepper, vertical_coordinate; implicit=true,  μ=1e-3, Δt=0.1)
+                @test isapprox(implicit, explicit; atol=1e-6)
+            end
         end
 
         @testset "Immersed facets follow the vertical location [$(typeof(arch))]" begin
