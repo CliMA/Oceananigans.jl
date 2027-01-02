@@ -7,7 +7,8 @@ using Oceananigans: prognostic_fields
 using Oceananigans.BoundaryConditions: has_target_transport, get_target_transport, ObliqueRadiation, MixedBoundaryCondition,
                                        cache_boundary_conditions!, step_boundary_conditions!
 using Oceananigans.Models: possible_field_time_series, boundary_total_area, needs_transport_correction
-using Oceananigans.BoundaryConditions: West, East
+using Oceananigans.BoundaryConditions: West, East, South, North, Bottom, Top
+using Oceananigans.Models: BoundaryAdjacentMean
 using Oceananigans.Grids: immersed_peripheral_node
 using Oceananigans.Solvers: ConjugateGradientPoissonSolver
 using Oceananigans.OutputReaders: extract_field_time_series
@@ -758,6 +759,36 @@ function test_open_boundary_states_are_stepped_once_per_stage(arch, FT)
     return model_data(model) == stepped
 end
 
+# The velocity normal to `side`, and the indices of the faces next to it and of the boundary faces in its interior
+boundary_adjacent_mean_case(::West,   N) = :u, :west,   (2,      :, :), (1,     :, :)
+boundary_adjacent_mean_case(::East,   N) = :u, :east,   (N,      :, :), (N + 1, :, :)
+boundary_adjacent_mean_case(::South,  N) = :v, :south,  (:, 2,      :), (:, 1,     :)
+boundary_adjacent_mean_case(::North,  N) = :v, :north,  (:, N,      :), (:, N + 1, :)
+boundary_adjacent_mean_case(::Bottom, N) = :w, :bottom, (:, :, 2     ), (:, :, 1    )
+boundary_adjacent_mean_case(::Top,    N) = :w, :top,    (:, :, N     ), (:, :, N + 1)
+
+# A `BoundaryAdjacentMean` normal flow condition, updated by the model, holds the mean of the normal velocity on the
+# faces next to its side, which halo fills impose on the boundary faces
+function test_boundary_adjacent_mean(arch, side; N = 4)
+    grid = RectilinearGrid(arch; size=(N, N, N), extent=(1, 1, 1), topology=(Bounded, Bounded, Bounded))
+    name, side_name, adjacent, boundary = boundary_adjacent_mean_case(side, N)
+
+    bam = BoundaryAdjacentMean(grid, side)
+    bcs = FieldBoundaryConditions(; (side_name => NormalFlowBoundaryCondition(bam),)...)
+    model = NonhydrostaticModel(grid; boundary_conditions = (; name => bcs))
+
+    set!(model; (name => (x, y, z) -> 1 + x * y + y * z,)...)
+    @test bam.value[] ≈ mean(Array(interior(model.velocities[name]))[adjacent...])
+
+    fill_halo_regions!(model.velocities[name], model.clock, fields(model))
+    @test all(Array(interior(model.velocities[name]))[boundary...] .== bam.value[])
+
+    time_step!(model, 1e-3)
+    @test bam.value[] ≈ mean(Array(interior(model.velocities[name]))[adjacent...])
+
+    return nothing
+end
+
 function test_open_boundary_condition_mass_conservation(arch, FT, boundary_conditions; N = 8)
     grid = RectilinearGrid(arch, FT, size=(N, N, N), extent=(1, 1, 1),
                            topology=(Open, Bounded, Bounded))
@@ -975,6 +1006,12 @@ test_boundary_conditions(C, FT, ArrayType) = (integer_bc(C, FT, ArrayType),
         test_net_zero_transport_skips_immersed_faces(arch, FT)
         test_balanced_transport_boundaries(arch, FT)
         test_net_zero_transport_for_momentum(arch, FT)
+    end
+
+    @testset "BoundaryAdjacentMean normal flow [$(summary(arch)), $(nameof(typeof(side)))]" for arch in archs,
+        side in (West(), East(), South(), North(), Bottom(), Top())
+
+        test_boundary_adjacent_mean(arch, side)
     end
 
     @testset "FieldTimeSeries boundary conditions [$(summary(arch)), $FT]" for arch in archs, FT in (Float64,)

@@ -1,4 +1,4 @@
-using Adapt: Adapt, adapt
+using Adapt: Adapt
 
 using Oceananigans: instantiated_location
 using Oceananigans.AbstractOperations: Ax, Ay, Az, grid_metric_operation
@@ -11,7 +11,9 @@ using Oceananigans.Fields: Center, Face
                          flux_field::FF = boundary_reduced_field(side, grid),
                          value::BV = Ref(zero(grid)))
 
-Store the boundary mean `value` of a `Field`. Updated by calling
+Store the area-weighted mean `value` of the velocity normal to `side` over the faces next to it, for use as the
+condition of a `NormalFlowBoundaryCondition`. Models update it before every halo fill. It can also be updated by
+calling
 
 ```jldoctest
 julia> using Oceananigans
@@ -22,14 +24,14 @@ julia> using Oceananigans.BoundaryConditions: East
 
 julia> grid = RectilinearGrid(size = (16, 16, 16), extent = (3, 4, 5));
 
-julia> cf = CenterField(grid);
+julia> u = XFaceField(grid);
 
-julia> set!(cf, (x, y, z) -> sin(2π * y / 4)); # hide output
+julia> set!(u, (x, y, z) -> sin(2π * y / 4)); # hide output
 
 julia> bam = BoundaryAdjacentMean(grid, East())
 BoundaryAdjacentMean: (0.0)
 
-julia> bam(East(), cf); # computes boundary-adjacent mean
+julia> bam(East(), u); # computes boundary-adjacent mean
 
 julia> abs(bam.value[]) < 1e-10  # essentially zero
 true
@@ -47,15 +49,16 @@ end
 
 @inline (bam::BoundaryAdjacentMean)(args...) = bam.value[]
 
-Adapt.adapt_structure(to, mo::BoundaryAdjacentMean) =
-    BoundaryAdjacentMean(; flux_fields = nothing, value = adapt(to, mo.value[]))
+# Kernels read the mean computed on the host
+Adapt.adapt_structure(to, bam::BoundaryAdjacentMean) = bam.value[]
 
 Base.show(io::IO, bam::BoundaryAdjacentMean) = print(io, summary(bam))
 Base.summary(bam::BoundaryAdjacentMean) = "BoundaryAdjacentMean: ($(bam.value[]))"
 
-@inline boundary_reduced_field(::Union{West, East}, grid)   = Field{Center, Nothing, Nothing}(grid)
-@inline boundary_reduced_field(::Union{South, North}, grid) = Field{Nothing, Center, Nothing}(grid)
-@inline boundary_reduced_field(::Union{Bottom, Top}, grid)  = Field{Nothing, Nothing, Center}(grid)
+# Located like the normal velocity, at the faces normal to the side
+@inline boundary_reduced_field(::Union{West, East}, grid)   = Field{Face, Nothing, Nothing}(grid)
+@inline boundary_reduced_field(::Union{South, North}, grid) = Field{Nothing, Face, Nothing}(grid)
+@inline boundary_reduced_field(::Union{Bottom, Top}, grid)  = Field{Nothing, Nothing, Face}(grid)
 
 @inline boundary_normal_area(::Union{West, East}, grid)   = grid_metric_operation((Face, Center, Center), Ax, grid)
 @inline boundary_normal_area(::Union{South, North}, grid) = grid_metric_operation((Center, Face, Center), Ay, grid)
