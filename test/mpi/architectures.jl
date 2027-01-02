@@ -4,7 +4,8 @@ using MPI
 using Oceananigans.DistributedComputations
 using Oceananigans.Architectures: cpu_architecture
 using Oceananigans.DistributedComputations: child_architecture, concatenate_local_sizes, partition, reconstruct_global_grid
-using Oceananigans.Grids: λnode, φnode
+using Oceananigans.Grids: λnode, φnode, LatitudeLongitudeRotation, geographic_sine_latitude, with_halo
+using Oceananigans.Operators: rotation_angle
 using Oceananigans.Operators: Azᶜᶜᶜ, Δxᶠᶜᶜ
 using CUDA
 
@@ -89,6 +90,35 @@ end
         local_φ = [φ for i in 1:Nx, φ in φnodes(local_grid, Center()), k in 1:1]
         @test local_λ == partition([λ for λ in λnodes(grid, Center()), j in 1:grid.Ny, k in 1:1], cpu_architecture(arch), size(local_λ))
         @test local_φ == partition([φ for i in 1:grid.Nx, φ in φnodes(grid, Center()), k in 1:1], cpu_architecture(arch), size(local_φ))
+    end
+end
+
+@testset "Distributed rotated grids have the nodes of the global grid" begin
+    rotation = LatitudeLongitudeRotation((70, 55))
+    kw = (size = (48, 24, 2), longitude = (0, 360), latitude = (-75, 75), z = (-10, 0), halo = (3, 3, 3), rotation)
+    C, F = Center(), Face()
+
+    for arch in archs
+        grid = LatitudeLongitudeGrid(child_architecture(arch); kw...)
+        local_grid = LatitudeLongitudeGrid(arch; kw...)
+        Nx, Ny, _ = size(local_grid)
+        @test local_grid.orientation == grid.orientation
+
+        for f in ((i, j, g) -> λnode(i, j, 1, g, F, C, C),
+                  (i, j, g) -> φnode(i, j, 1, g, C, F, C),
+                  (i, j, g) -> geographic_sine_latitude(i, j, g, F, F),
+                  (i, j, g) -> rotation_angle(i, j, g, C, C),
+                  (i, j, g) -> Azᶜᶜᶜ(i, j, 1, g),
+                  (i, j, g) -> Δxᶠᶜᶜ(i, j, 1, g))
+
+            global_values = [f(i, j, grid) for i in 1:grid.Nx, j in 1:grid.Ny, k in 1:1]
+            local_values = [f(i, j, local_grid) for i in 1:Nx, j in 1:Ny, k in 1:1]
+            @test local_values ≈ partition(global_values, cpu_architecture(arch), size(local_values))
+        end
+
+        global_grid = reconstruct_global_grid(local_grid)
+        @test global_grid.orientation == grid.orientation
+        @test with_halo((4, 4, 4), local_grid).orientation == grid.orientation
     end
 end
 

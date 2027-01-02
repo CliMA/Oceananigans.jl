@@ -134,6 +134,7 @@ function OutputWriters.NetCDFWriter(model::AbstractModel, outputs;
     # Extract grids from outputs, falling back to model grid for non-field outputs
     output_grids = OrderedDict(name => something((try grid(output) catch; nothing end), grid(model)) for (name, output) in outputs)
     unique_grids = Tuple(unique(objectid, collect(values(output_grids))))
+    foreach(validate_dimensions_grid, unique_grids)
     output_grid_map = Dict(name => findfirst(gr -> gr === output_grids[name], unique_grids) for name in keys(outputs))
 
     output_attributes = dictify(output_attributes)

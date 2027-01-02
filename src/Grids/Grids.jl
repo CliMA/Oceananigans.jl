@@ -27,7 +27,7 @@ export offset_data, new_data
 export on_architecture
 
 using Adapt: Adapt
-using DocStringExtensions: FIELDS
+using DocStringExtensions: FIELDS, TYPEDEF
 using GPUArraysCore: @allowscalar
 using OffsetArrays: OffsetArrays
 using Printf: @sprintf
@@ -189,6 +189,7 @@ include("input_validation.jl")
 include("grid_generation.jl")
 include("rectilinear_grid.jl")
 include("orthogonal_spherical_shell_grid.jl")
+include("latitude_longitude_rotation.jl")
 include("latitude_longitude_grid.jl")
 include("coordinate_transformations.jl")
 

@@ -2,7 +2,7 @@ using Oceananigans.Grids: topology, _node, φnode, φnodes, λnode, λnodes, Con
                           XFlatGrid, YFlatGrid, ZFlatGrid,
                           XYFlatGrid, YZFlatGrid, XZFlatGrid, XYZFlatGrid,
                           XRegularRG, YRegularRG, ZRegularRG,
-                          XRegularLLG, YRegularLLG, ZRegularLLG,
+                          XRegularLLG, YRegularLLG, ZRegularLLG, RotatedLLG,
                           ZRegOrthogonalSphericalShellGrid
 using Oceananigans.Operators: Δx, Δy, Δz
 using Oceananigans.Utils: interpolator, _interpolate
@@ -449,6 +449,12 @@ end
 # Interpolation to a Flat dimension is supported only from a Flat dimension
 validate_flat_interpolation(to_topology, from_topology, dim) = nothing
 validate_flat_interpolation(::Type{Flat}, ::Type{Flat}, dim) = nothing
+# The indices found from a grid's one-dimensional coordinates would be those of geographic
+# coordinates only on an unrotated grid
+validate_interpolation_grid(grid) = nothing
+validate_interpolation_grid(::RotatedLLG) =
+    throw(ArgumentError("Cannot interpolate! to or from a rotated LatitudeLongitudeGrid."))
+
 validate_flat_interpolation(::Type{Flat}, from_topology, dim) =
     throw(ArgumentError("Cannot interpolate! to a grid that is Flat in dimension $dim " *
                         "from a grid that is $from_topology in dimension $dim."))
@@ -481,6 +487,8 @@ function interpolate!(to_field::Field, from_field::AbstractField, args...)
     from_location = Tuple(L() for L in location(from_field))
     to_location   = Tuple(L() for L in location(to_field))
 
+    validate_interpolation_grid(to_grid)
+    validate_interpolation_grid(from_grid)
     map(validate_flat_interpolation, topology(to_grid), topology(from_grid), (1, 2, 3))
 
     params = KernelParameters(interior_indices(to_field))

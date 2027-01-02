@@ -1,11 +1,7 @@
-using Oceananigans.Grids: Center, LatitudeLongitudeGrid, validate_lat_lon_grid_args, λnode, φnode
+using Oceananigans.Grids: Center, LatitudeLongitudeGrid, LatitudeLongitudeRotation, validate_lat_lon_grid_args, λnode, φnode,
+                          rotate_coordinates, rotated_basis_angle
 using Oceananigans.Operators: Operators
 using Oceananigans.Utils: KernelParameters, launch!
-using StaticArrays: @SMatrix, SVector
-
-struct LatitudeLongitudeRotation{FT}
-    north_pole :: FT
-end
 
 const RotatedLatitudeLongitudeGrid{FT, TX, TY, TZ, Z} =
     OrthogonalSphericalShellGrid{FT, TX, TY, TZ, Z,
@@ -105,65 +101,6 @@ function rotate_metrics!(grid, shifted_lat_lon_grid)
     parameters = KernelParameters(-Hx:Nx+Hx+1, -Hy:Ny+Hy+1)
     launch!(arch, grid, parameters, _rotate_metrics!, grid, shifted_lat_lon_grid)
     return nothing
-end
-
-# Convert from Spherical to Cartesian
-function spherical_to_cartesian(φ, λ; radius = 1, check_latitude_bounds = true)
-    check_latitude_bounds && abs(φ) > π/2 && error("Latitude φ must be within -90 ≤ φ ≤ 90 degrees.")
-    x = radius * cos(λ) * cos(φ)
-    y = radius * sin(λ) * cos(φ)
-    z = radius * sin(φ)
-    return x, y, z
-end
-
-# Convert from Cartesian to Spherical
-function cartesian_to_spherical(x, y, z)
-    φ = atan(z, sqrt(x*x + y*y))
-    λ = atan(y, x)
-    return φ, λ
-end
-
-function cartesian_to_spherical(X)
-    x, y, z = X
-    return cartesian_to_spherical(x, y, z)
-end
-
-# Rotation about y-axis by dφ (Change in Latitude)
-y_rotation_matrix(dφ) = @SMatrix [ cos(dφ)  0  sin(dφ)
-                                   0        1  0
-                                  -sin(dφ)  0  cos(dφ)]
-
-# Rotation about z-axis by dλ (Change in Longitude)
-z_rotation_matrix(dλ) = @SMatrix [cos(dλ) -sin(dλ) 0
-                                  sin(dλ)  cos(dλ) 0
-                                  0        0       1]
-
-"""
-$(TYPEDSIGNATURES)
-
-Return the geographic longitude and latitude `(λ, φ)` corresponding to the rotated
-coordinates `(λ′, φ′)` on a grid whose north pole is located at `(λ₀, φ₀)`. All
-arguments are interpreted in degrees. The rotation aligns the grid pole with the
-geographic pole, then maps the rotated point back to geographic coordinates.
-"""
-function rotate_coordinates(λ′, φ′, λ₀, φ₀)
-    FT = typeof(float(λ′))
-    λ′, φ′, dλ, φ₀ = deg2rad(convert(FT, λ′)), deg2rad(convert(FT, φ′)), deg2rad(convert(FT, λ₀)), deg2rad(convert(FT, φ₀))
-    dφ = convert(FT, π) / 2 - φ₀
-    X′ = SVector(spherical_to_cartesian(φ′, λ′; check_latitude_bounds = false)...)
-    X = z_rotation_matrix(dλ) * y_rotation_matrix(dφ) * X′
-    φ, λ = cartesian_to_spherical(X)
-    return rad2deg(λ), rad2deg(φ)
-end
-
-# The angle θ (radians) from the geographic basis at the geographic point `(λ, φ)` to the basis of a frame whose north
-# pole is at `(λ₀, φ₀)` (degrees), with the convention of `Operators.rotation_angle`: the bearing of the frame's pole.
-@inline function rotated_basis_angle(λ, φ, λ₀, φ₀)
-    FT = typeof(deg2rad(λ))
-    λ, φ, λ₀, φ₀ = deg2rad(convert(FT, λ)), deg2rad(convert(FT, φ)), deg2rad(convert(FT, λ₀)), deg2rad(convert(FT, φ₀))
-    sinθ = cos(φ₀) * sin(λ₀ - λ)
-    cosθ = cos(φ) * sin(φ₀) - sin(φ) * cos(φ₀) * cos(λ - λ₀)
-    return atan(sinθ, cosθ)
 end
 
 # The closed-form angle between the intrinsic and geographic bases at the node `(i, j)` at `(ℓx, ℓy)`

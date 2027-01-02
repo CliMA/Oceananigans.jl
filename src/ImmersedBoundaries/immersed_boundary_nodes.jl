@@ -65,6 +65,8 @@ Grids.ξname(ibg::IBG) = ξname(ibg.underlying_grid)
 Grids.ηname(ibg::IBG) = ηname(ibg.underlying_grid)
 Grids.rname(ibg::IBG) = rname(ibg.underlying_grid)
 
+Fields.validate_interpolation_grid(grid::ImmersedBoundaryGrid) = Fields.validate_interpolation_grid(grid.underlying_grid)
+
 @inline Fields.fractional_x_index(x, locs, grid::ImmersedBoundaryGrid) = fractional_x_index(x, locs, grid.underlying_grid)
 @inline Fields.fractional_y_index(x, locs, grid::ImmersedBoundaryGrid) = fractional_y_index(x, locs, grid.underlying_grid)
 @inline Fields.fractional_z_index(x, locs, grid::ImmersedBoundaryGrid) = fractional_z_index(x, locs, grid.underlying_grid)

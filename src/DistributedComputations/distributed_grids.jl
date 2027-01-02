@@ -1,9 +1,10 @@
 using Oceananigans.Grids: Grids, AbstractGrid, AbstractTopology, LatitudeLongitudeGrid, RectilinearGrid,
-                          StaticVerticalDiscretization, architecture, constructor_arguments, cpu_face_constructor_x,
-                          cpu_face_constructor_y, cpu_face_constructor_z, generate_coordinate, generate_stretched_coordinate,
-                          get_face_node, halo_size, metrics_precomputed, pop_flat_elements, regular_nodes, size, size_summary, topology,
-                          total_length, validate_lat_lon_grid_args, validate_rectilinear_grid_args, with_halo,
-                          with_precomputed_metrics
+                          StaticVerticalDiscretization, architecture, constructor_arguments, coordinate_halo,
+                          cpu_face_constructor_x, cpu_face_constructor_y, cpu_face_constructor_z, find_north_pole,
+                          find_south_pole, generate_coordinate, generate_stretched_coordinate, get_face_node,
+                          grid_orientation, halo_size, metrics_precomputed, pop_flat_elements, regular_nodes,
+                          rotation_argument, size, size_summary, topology, total_length, validate_lat_lon_grid_args,
+                          validate_rectilinear_grid_args, validate_rotation, with_halo, with_precomputed_metrics
 
 
 # This rank's part of a regular coordinate: the nodes of the whole coordinate at this rank's indices
@@ -185,10 +186,14 @@ function Grids.LatitudeLongitudeGrid(arch::Distributed,
                                      z = nothing,
                                      topology = nothing,
                                      radius = Oceananigans.defaults.planet_radius,
-                                     halo = nothing)
+                                     halo = nothing,
+                                     rotation = nothing)
 
     topology, global_sz, halo, latitude, longitude, z, precompute_metrics =
         validate_lat_lon_grid_args(topology, size, halo, FT, latitude, longitude, z, precompute_metrics)
+
+    validate_rotation(rotation)
+    orientation = grid_orientation(FT, rotation)
 
     local_sz = local_size(arch, global_sz)
 
@@ -210,7 +215,9 @@ function Grids.LatitudeLongitudeGrid(arch::Distributed,
     # Calculate all direction (which might be stretched)
     # A direction is regular if the domain passed is a Tuple{<:Real, <:Real},
     # it is stretched if being passed is a function or vector (as for the VerticallyStretchedRectilinearGrid)
-    Lλ, λᶠᵃᵃ, λᶜᵃᵃ, Δλᶠᵃᵃ, Δλᶜᵃᵃ = generate_coordinate(FT, local_topo, local_sz, halo, λl, :longitude, 1, child_architecture(arch))
+    # a rotated grid gets coordinates one cell beyond its halos, as on a single rank
+    λ_halo = coordinate_halo(orientation, halo, local_topo)
+    Lλ, λᶠᵃᵃ, λᶜᵃᵃ, Δλᶠᵃᵃ, Δλᶜᵃᵃ = generate_coordinate(FT, local_topo, local_sz, λ_halo, λl, :longitude, 1, child_architecture(arch))
     Lz, z                        = generate_coordinate(FT, local_topo, local_sz, halo, zl, :z,         3, child_architecture(arch))
 
     # The Latitudinal direction is _special_:
@@ -231,7 +238,8 @@ function Grids.LatitudeLongitudeGrid(arch::Distributed,
                                                          Δλᶠᵃᵃ, Δλᶜᵃᵃ, λᶠᵃᵃ, λᶜᵃᵃ,
                                                          Δφᵃᶠᵃ, Δφᵃᶜᵃ, φᵃᶠᵃ, φᵃᶜᵃ,
                                                          z,
-                                                         (nothing for i=1:10)..., convert(FT, radius))
+                                                         (nothing for i=1:10)..., convert(FT, radius),
+                                                         find_south_pole(TY, φᵃᶠᵃ), find_north_pole(TY, nφ, φᵃᶠᵃ), orientation)
 
     return !precompute_metrics ? preliminary_grid : with_precomputed_metrics(preliminary_grid)
 end
@@ -320,8 +328,9 @@ function reconstruct_global_grid(grid::DistributedLatitudeLongitudeGrid)
     # Calculate all direction (which might be stretched)
     # A direction is regular if the domain passed is a Tuple{<:Real, <:Real},
     # it is stretched if being passed is a function or vector
-    Lλ, λᶠᵃᵃ, λᶜᵃᵃ, Δλᶠᵃᵃ, Δλᶜᵃᵃ = generate_coordinate(FT, TX(), Nλ, Hλ, λG, :longitude, child_arch)
-    Lφ, φᵃᶠᵃ, φᵃᶜᵃ, Δφᵃᶠᵃ, Δφᵃᶜᵃ = generate_coordinate(FT, TY(), Nφ, Hφ, φG, :latitude,  child_arch)
+    Cλ, Cφ, _ = coordinate_halo(grid.orientation, H, (TX, TY, TZ))
+    Lλ, λᶠᵃᵃ, λᶜᵃᵃ, Δλᶠᵃᵃ, Δλᶜᵃᵃ = generate_coordinate(FT, TX(), Nλ, Cλ, λG, :longitude, child_arch)
+    Lφ, φᵃᶠᵃ, φᵃᶜᵃ, Δφᵃᶠᵃ, Δφᵃᶜᵃ = generate_coordinate(FT, TY(), Nφ, Cφ, φG, :latitude,  child_arch)
     Lz, z                        = generate_coordinate(FT, (TX, TY, TZ), (Nλ, Nφ, Nz), H, zG, :z, 3, child_arch)
 
     precompute_metrics = metrics_precomputed(grid)
@@ -333,7 +342,8 @@ function reconstruct_global_grid(grid::DistributedLatitudeLongitudeGrid)
                                                          Δλᶠᵃᵃ, Δλᶜᵃᵃ, λᶠᵃᵃ, λᶜᵃᵃ,
                                                          Δφᵃᶠᵃ, Δφᵃᶜᵃ, φᵃᶠᵃ, φᵃᶜᵃ,
                                                          z,
-                                                         (nothing for i=1:10)..., grid.radius)
+                                                         (nothing for i=1:10)..., grid.radius,
+                                                         find_south_pole(TY, φᵃᶠᵃ), find_north_pole(TY, Nφ, φᵃᶠᵃ), grid.orientation)
 
     return !precompute_metrics ? preliminary_grid : with_precomputed_metrics(preliminary_grid)
 end
@@ -384,7 +394,8 @@ function scatter_local_grids(global_grid::LatitudeLongitudeGrid, arch::Distribut
     global_sz = global_size(arch, local_size)
     global_sz = pop_flat_elements(global_sz, topo)
     return LatitudeLongitudeGrid(arch, eltype(global_grid); size=global_sz, longitude=x,
-                                 latitude=y, z=z, halo=halo, topology=topo, radius=global_grid.radius)
+                                 latitude=y, z=z, halo=halo, topology=topo, radius=global_grid.radius,
+                                 rotation=rotation_argument(global_grid.orientation))
 end
 
 """

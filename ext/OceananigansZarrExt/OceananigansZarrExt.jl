@@ -20,7 +20,7 @@ using Oceananigans.DistributedComputations:
     global_communicator, concatenate_local_sizes, all_reduce
 using Oceananigans.Fields: AbstractField, location, indices, interior
 using Oceananigans.Grids:
-    OrthogonalSphericalShellGrid, Center, Face, TwoSided,
+    OrthogonalSphericalShellGrid, LatitudeLongitudeRotation, Center, Face, TwoSided,
     constructor_arguments, generate_coordinate, grid,
     validate_topology, AbstractVerticalCoordinate
 using Oceananigans.ImmersedBoundaries:
@@ -30,7 +30,7 @@ using Oceananigans.ImmersedBoundaries:
     PartialCellBottom
 using Oceananigans.Models: LagrangianParticles
 using Oceananigans.OrthogonalSphericalShellGrids:
-    Tripolar, LatitudeLongitudeRotation,
+    Tripolar,
     conformal_mapping_info
 using Oceananigans.OutputReaders:
     auto_extension

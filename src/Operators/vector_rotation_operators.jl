@@ -1,4 +1,7 @@
-using Oceananigans.Grids: φnode
+using Oceananigans.Grids: geographic_node, λnode, φnode, rotated_basis_angle
+
+# Grids whose intrinsic directions are rotated from the geographic ones
+const RotatedSphericalGrid = Union{OrthogonalSphericalShellGrid, RotatedLLG}
 
 """
 $(TYPEDSIGNATURES)
@@ -45,7 +48,7 @@ _intrinsic_ coordinate systems are equivalent. However, for other grids (e.g., f
 
 
 # `R cos θ` and `R sin θ`, where `θ` is the `rotation_angle` and `R` is positive, or zero in a degenerate cell
-@inline function scaled_rotation_cosine_and_sine(i, j, grid::OrthogonalSphericalShellGrid)
+@inline function scaled_rotation_cosine_and_sine(i, j, grid::RotatedSphericalGrid)
 
     φᶠᶠᵃ⁺⁺ = φnode(i+1, j+1, 1, grid, Face(), Face(), Center())
     φᶠᶠᵃ⁺⁻ = φnode(i+1, j,   1, grid, Face(), Face(), Center())
@@ -76,13 +79,13 @@ Return the rotation angle (in radians) of the `i, j`-th point of the `grid`.
 The rotation angle is the angle (positive counter-clockwise) that we need to rotate
 the grid's intrinsic coordinates in order to match the grid's extrinsic coordinates.
 """
-@inline function rotation_angle(i, j, grid::OrthogonalSphericalShellGrid)
+@inline function rotation_angle(i, j, grid::RotatedSphericalGrid)
     Rcosθ, Rsinθ = scaled_rotation_cosine_and_sine(i, j, grid)
     return atan(Rsinθ, Rcosθ)
 end
 
 # Normalizing by `R` is much cheaper than `cos(atan(Rsinθ, Rcosθ))`. A degenerate cell is not rotated.
-@inline function rotation_cosine_and_sine(i, j, grid::OrthogonalSphericalShellGrid)
+@inline function rotation_cosine_and_sine(i, j, grid::RotatedSphericalGrid)
     Rcosθ, Rsinθ = scaled_rotation_cosine_and_sine(i, j, grid)
     R = sqrt(Rcosθ^2 + Rsinθ^2)
     cosθ = ifelse(iszero(R), one(grid), Rcosθ / R)
@@ -91,7 +94,7 @@ end
 end
 
 # The cell-centre angle, for grids without a location-aware method
-@inline rotation_angle(i, j, grid::OrthogonalSphericalShellGrid, ℓx, ℓy) = rotation_angle(i, j, grid)
+@inline rotation_angle(i, j, grid::RotatedSphericalGrid, ℓx, ℓy) = rotation_angle(i, j, grid)
 
 # Intrinsic and extrinsic conversion for `OrthogonalSphericalShellGrid`s,
 # i.e. curvilinear grids defined on a sphere which are locally orthogonal.
@@ -100,7 +103,7 @@ end
 # uₑ, vₑ, wₑ = uᵢ, vᵢ, wᵢ
 
 # 2D vectors
-@inline function intrinsic_vector(i, j, k, grid::OrthogonalSphericalShellGrid, uₑ, vₑ)
+@inline function intrinsic_vector(i, j, k, grid::RotatedSphericalGrid, uₑ, vₑ)
 
     u = getvalue(uₑ, i, j, k, grid)
     v = getvalue(vₑ, i, j, k, grid)
@@ -114,7 +117,7 @@ end
 end
 
 # 3D vectors
-@inline function intrinsic_vector(i, j, k, grid::OrthogonalSphericalShellGrid, uₑ, vₑ, wₑ)
+@inline function intrinsic_vector(i, j, k, grid::RotatedSphericalGrid, uₑ, vₑ, wₑ)
 
     uᵢ, vᵢ = intrinsic_vector(i, j, k, grid, uₑ, vₑ)
     wᵢ = getvalue(wₑ, i, j, k, grid)
@@ -123,7 +126,7 @@ end
 end
 
 # 2D vectors
-@inline function extrinsic_vector(i, j, k, grid::OrthogonalSphericalShellGrid, uᵢ, vᵢ)
+@inline function extrinsic_vector(i, j, k, grid::RotatedSphericalGrid, uᵢ, vᵢ)
 
     u = getvalue(uᵢ, i, j, k, grid)
     v = getvalue(vᵢ, i, j, k, grid)
@@ -137,10 +140,17 @@ end
 end
 
 # 3D vectors
-@inline function extrinsic_vector(i, j, k, grid::OrthogonalSphericalShellGrid, uᵢ, vᵢ, wᵢ)
+@inline function extrinsic_vector(i, j, k, grid::RotatedSphericalGrid, uᵢ, vᵢ, wᵢ)
 
     uₑ, vₑ = extrinsic_vector(i, j, k, grid, uᵢ, vᵢ)
     wₑ = getvalue(wᵢ, i, j, k, grid)
 
     return uₑ, vₑ, wₑ
+end
+
+# The closed-form angle between the intrinsic and geographic bases at the node `(i, j)` at `(ℓx, ℓy)`
+@inline function rotation_angle(i, j, grid::RotatedLLG, ℓx, ℓy)
+    λ, φ = geographic_node(i, j, grid, ℓx, ℓy)
+    λ₀, φ₀ = grid.orientation.north_pole
+    return rotated_basis_angle(λ, φ, λ₀, φ₀)
 end

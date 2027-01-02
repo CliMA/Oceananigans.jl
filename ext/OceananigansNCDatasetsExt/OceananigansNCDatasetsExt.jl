@@ -26,10 +26,10 @@ using Oceananigans.Architectures: Architectures, CPU, GPU, architecture, child_a
 using Oceananigans.Fields: Fields, AbstractField, Field, data, interior, set!, Reduction, location, indices
 using Oceananigans.Grids:
     Center, Face, TwoSided, grid, topology, nodes, λnodes, φnodes, rnodes, constructor_arguments,
-    generate_coordinate, validate_topology, AbstractVerticalCoordinate, OrthogonalSphericalShellGrid
+    generate_coordinate, validate_topology, AbstractVerticalCoordinate, OrthogonalSphericalShellGrid, LatitudeLongitudeRotation
 using Oceananigans.OrthogonalSphericalShellGrids:
     TripolarGrid, RotatedLatitudeLongitudeGrid,
-    Tripolar, LatitudeLongitudeRotation,
+    Tripolar,
     conformal_mapping_info
 using Oceananigans.ImmersedBoundaries:
     ImmersedBoundaryGrid, GridFittedBottom, GridFittedBoundary, PartialCellBottom,
@@ -52,6 +52,7 @@ using Oceananigans.OutputReaders:
 using Oceananigans.OutputWriters:
     OutputWriters,
     NetCDFWriter,
+    validate_dimensions_grid,
     write_grid_reconstruction_data!,
     convert_for_netcdf,
     materialize_from_netcdf,

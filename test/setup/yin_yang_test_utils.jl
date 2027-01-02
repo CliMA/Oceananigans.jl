@@ -12,7 +12,7 @@ location_field(ℓx, ℓy, grid) = Field{typeof(ℓx), typeof(ℓy), Center}(gri
 wrap_longitude(λ) = mod(λ + 180, 360) - 180
 node_coordinates(i, j, grid, ℓx, ℓy) = (λnode(i, j, 1, grid, ℓx, ℓy, Center()),
                                         φnode(i, j, 1, grid, ℓx, ℓy, Center()))
-north_pole(panel) = panel.conformal_mapping.north_pole
+north_pole(panel) = panel.orientation.north_pole
 convergence_rates(errors) = log2.(errors[1:end-1] ./ errors[2:end])
 regional_parents(field) = Tuple(Array(parent(getregion(field, r))) for r in 1:2)
 interior_nodes(grid) = [(i, j) for j in 1:size(grid, 2) for i in 1:size(grid, 1)]

@@ -195,10 +195,10 @@ end
 function Oceananigans.Architectures.on_architecture(arch::ReactantState, grid::LatitudeLongitudeGrid)
     TX, TY, TZ = topology(grid)
     props = Tuple(_to_reactant(getfield(grid, n)) for n in fieldnames(typeof(grid))
-                  if n ∉ (:architecture, :Nx, :Ny, :Nz, :Hx, :Hy, :Hz, :Lx, :Ly, :Lz, :radius, :south_pole, :north_pole))
+                  if n ∉ (:architecture, :Nx, :Ny, :Nz, :Hx, :Hy, :Hz, :Lx, :Ly, :Lz, :radius, :south_pole, :north_pole, :orientation))
     return LatitudeLongitudeGrid{TX, TY, TZ}(arch,
         grid.Nx, grid.Ny, grid.Nz, grid.Hx, grid.Hy, grid.Hz,
-        grid.Lx, grid.Ly, grid.Lz, props..., grid.radius, grid.south_pole, grid.north_pole)
+        grid.Lx, grid.Ly, grid.Lz, props..., grid.radius, grid.south_pole, grid.north_pole, grid.orientation)
 end
 
 function Oceananigans.Architectures.on_architecture(new_arch::ShardedDistributed, old_grid::LatitudeLongitudeGrid)
@@ -223,7 +223,7 @@ function Oceananigans.Architectures.on_architecture(new_arch::ShardedDistributed
                                              old_grid.Hx, old_grid.Hy, old_grid.Hz,
                                              old_grid.Lx, old_grid.Ly, old_grid.Lz,
                                              new_properties...,
-                                             old_grid.radius, old_grid.south_pole, old_grid.north_pole)
+                                             old_grid.radius, old_grid.south_pole, old_grid.north_pole, old_grid.orientation)
 end
 
 end # module

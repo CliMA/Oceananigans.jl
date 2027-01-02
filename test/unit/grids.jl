@@ -9,7 +9,11 @@ using Oceananigans.Grids: total_extent, with_halo, ColumnEnsembleSize, inactive_
 using Oceananigans.OrthogonalSphericalShellGrids: RotatedLatitudeLongitudeGrid, ConformalCubedSpherePanelGrid, rotate_coordinates,
                                                  rotated_basis_angle
 using Oceananigans.Operators: Δx, Δy, Δz, Δλ, Δφ, Ax, Ay, Az, volume
-using Oceananigans.Operators: Δxᶠᶜᵃ, Δxᶜᶠᵃ, Δxᶠᶠᵃ, Δxᶜᶜᵃ, Δyᶠᶜᵃ, Δyᶜᶠᵃ, Azᶠᶜᵃ, Azᶜᶠᵃ, Azᶠᶠᵃ, Azᶜᶜᵃ
+using Oceananigans.Operators: Δxᶠᶜᵃ, Δxᶜᶠᵃ, Δxᶠᶠᵃ, Δxᶜᶜᵃ, Δyᶠᶜᵃ, Δyᶜᶠᵃ, Azᶠᶜᵃ, Azᶜᶠᵃ, Azᶠᶠᵃ, Azᶜᶜᵃ,
+                             Δx⁻¹ᶠᶜᶜ, Az⁻¹ᶜᶜᶜ, rotation_angle, intrinsic_vector, extrinsic_vector
+using Oceananigans.Grids: LatitudeLongitudeRotation, RotatedLLG, node, ξnode, ηnode, λnodes, φnodes, constructor_arguments
+using Oceananigans.Coriolis: fᶠᶠᵃ, fᶜᶜᵃ
+using Adapt: Adapt
 
 #####
 ##### Regular rectilinear grids
@@ -1298,6 +1302,91 @@ end
 
             @test_throws ArgumentError RotatedLatitudeLongitudeGrid(north_pole=(0, 91); test_kw...)
             @test_throws ArgumentError RotatedLatitudeLongitudeGrid(north_pole=(0, -1); test_kw...)
+        end
+
+        @testset "LatitudeLongitudeGrid with a rotation [$(summary(arch)), $FT]" for arch in archs, FT in float_types
+            Nx, Ny, H = 12, 8, 3
+            kw = (size = (Nx, Ny, 2), longitude = (-150, 150), latitude = (-60, 60), z = (-100, 0), halo = (H, H, H),
+                  topology = (Bounded, Bounded, Bounded))
+            north_pole = (70, 55)
+            rotation = LatitudeLongitudeRotation(north_pole)
+
+            grid = LatitudeLongitudeGrid(arch, FT; rotation, kw...)
+            @test grid isa RotatedLLG
+            @test LatitudeLongitudeGrid(arch, FT; rotation, precompute_metrics = false, kw...) isa RotatedLLG
+            @test grid.orientation.north_pole == north_pole
+            @test constructor_arguments(grid)[2][:rotation].north_pole == north_pole
+            @test contains(sprint(show, grid), "rotated: north pole at (λ, φ) = (70.0, 55.0)")
+            @test with_halo((4, 4, 4), grid).orientation.north_pole == north_pole
+            @test on_architecture(CPU(), grid).orientation.north_pole == north_pole
+            @test Adapt.adapt(Array, grid).orientation === grid.orientation
+            @test isbits(grid.orientation)
+            @test_throws ArgumentError LatitudeLongitudeGrid(arch, FT; rotation = LatitudeLongitudeRotation((0, 91)), kw...)
+
+            # interpolation finds indices from the grid's own coordinates, which are not geographic
+            unrotated_field = CenterField(LatitudeLongitudeGrid(arch, FT; kw...))
+            @test_throws ArgumentError interpolate!(unrotated_field, CenterField(grid))
+            @test_throws ArgumentError interpolate!(CenterField(grid), unrotated_field)
+            immersed_grid = ImmersedBoundaryGrid(grid, GridFittedBottom(-50))
+            @test_throws ArgumentError interpolate!(unrotated_field, CenterField(immersed_grid))
+
+            cpu_grid = on_architecture(CPU(), grid)
+            unrotated = LatitudeLongitudeGrid(CPU(), FT; kw...)
+            shell = RotatedLatitudeLongitudeGrid(CPU(), FT; north_pole, kw...) # the rotation built as an OrthogonalSphericalShellGrid
+            points = [(i, j) for i in 1-H:Nx+H, j in 1-H:Ny+H]
+            C, F = Center(), Face()
+
+            # the rotation holds the sine and cosine of the pole's latitude
+            @test (cpu_grid.orientation.sinφ₀, cpu_grid.orientation.cosφ₀) == sincospi(FT(55) / 180)
+
+            # the shell grid rotates coordinates through Cartesian rotation matrices, so they agree to a few ulps
+            node_tolerance = 16 * eps(FT(180))
+            angle_tolerance = 32 * eps(FT)
+            close_nodes(a, b) = size(a) == size(b) && all(abs(x - y) ≤ node_tolerance for (x, y) in zip(a, b))
+
+            for (ℓx, ℓy) in ((C, C), (F, C), (C, F), (F, F))
+                # metrics and the grid's own coordinates are those of the unrotated grid
+                @test all(λnode(i, cpu_grid, ℓx) == λnode(i, unrotated, ℓx) for (i, j) in points)
+                @test all(φnode(j, cpu_grid, ℓy) == φnode(j, unrotated, ℓy) for (i, j) in points)
+
+                # the nodes indexed by `i` and `j` are geographic, as on the shell grid, also where functions are evaluated
+                λ_shell = [λnode(i, j, 1, shell, ℓx, ℓy, C) for (i, j) in points]
+                φ_shell = [φnode(i, j, 1, shell, ℓx, ℓy, C) for (i, j) in points]
+                @test close_nodes([λnode(i, j, 1, cpu_grid, ℓx, ℓy, C) for (i, j) in points], λ_shell)
+                @test close_nodes([φnode(i, j, 1, cpu_grid, ℓx, ℓy, C) for (i, j) in points], φ_shell)
+                @test close_nodes([ξnode(i, j, 1, cpu_grid, ℓx, ℓy, C) for (i, j) in points], λ_shell)
+                @test close_nodes([ηnode(i, j, 1, cpu_grid, ℓx, ℓy, C) for (i, j) in points], φ_shell)
+                @test [node(i, j, 1, cpu_grid, ℓx, ℓy, C) for (i, j) in points] ==
+                      [(λnode(i, j, 1, cpu_grid, ℓx, ℓy, C), φnode(i, j, 1, cpu_grid, ℓx, ℓy, C), znode(1, cpu_grid, C)) for (i, j) in points]
+                @test close_nodes(λnodes(cpu_grid, ℓx, ℓy), λnodes(shell, ℓx, ℓy))
+                @test close_nodes(φnodes(cpu_grid, ℓx, ℓy), φnodes(shell, ℓx, ℓy))
+
+                # the basis angle is undefined at the poles of the grid's own frame
+                off_pole = [(i, j) for (i, j) in points if abs(φnode(j, cpu_grid, ℓy)) < 90]
+                @test all(abs(rotation_angle(i, j, cpu_grid, ℓx, ℓy) - rotation_angle(i, j, shell, ℓx, ℓy)) ≤ angle_tolerance for (i, j) in off_pole)
+            end
+
+            interior_points = [(i, j) for i in 1:Nx, j in 1:Ny]
+            # the metrics are computed in all the halos, also in a rebuilt grid
+            for g in (cpu_grid, on_architecture(CPU(), with_halo((H, H, H), grid)))
+                @test all(Δxᶠᶜᵃ(i, j, 1, g) == Δxᶠᶜᵃ(i, j, 1, shell) for (i, j) in points)
+                @test all(Azᶜᶜᵃ(i, j, 1, g) == Azᶜᶜᵃ(i, j, 1, shell) for (i, j) in points)
+                @test all(Δx⁻¹ᶠᶜᶜ(i, j, 1, g) == Δx⁻¹ᶠᶜᶜ(i, j, 1, shell) for (i, j) in points)
+                @test all(Az⁻¹ᶜᶜᶜ(i, j, 1, g) == Az⁻¹ᶜᶜᶜ(i, j, 1, shell) for (i, j) in points)
+            end
+
+            # velocities convert between the grid's and the geographic basis as on the shell grid
+            u, v = FT(0.3), FT(-0.2)
+            vector_tolerance = 32 * eps(u)
+            @test all(maximum(abs, intrinsic_vector(i, j, 1, cpu_grid, u, v) .- intrinsic_vector(i, j, 1, shell, u, v)) ≤ vector_tolerance for (i, j) in interior_points)
+            @test all(maximum(abs, extrinsic_vector(i, j, 1, cpu_grid, u, v) .- extrinsic_vector(i, j, 1, shell, u, v)) ≤ vector_tolerance for (i, j) in interior_points)
+
+            # the Coriolis parameter is that of the geographic latitude, from a closed form of its sine
+            coriolis = HydrostaticSphericalCoriolis(FT)
+            tolerance = 8 * eps(FT) * 2 * coriolis.rotation_rate
+            @test all(abs(fᶠᶠᵃ(i, j, 1, cpu_grid, coriolis) - fᶠᶠᵃ(i, j, 1, shell, coriolis)) ≤ tolerance for (i, j) in points)
+            @test all(abs(fᶜᶜᵃ(i, j, 1, cpu_grid, coriolis) - fᶜᶜᵃ(i, j, 1, shell, coriolis)) ≤ tolerance for (i, j) in points)
+            @test any(fᶜᶜᵃ(i, j, 1, cpu_grid, coriolis) != fᶜᶜᵃ(i, j, 1, unrotated, coriolis) for (i, j) in interior_points)
         end
 
         @testset "Angular spacings on an OrthogonalSphericalShellGrid" begin
