@@ -18,7 +18,8 @@ using Oceananigans.Forcings: surface_radiative_buoyancy_flux, transmitted_fracti
                              transmitted_thickness
 using Oceananigans.Grids: Center, Face, immersed_inactive_node, immersed_peripheral_node,
                           inactive_cell, inactive_node, peripheral_node,
-                          static_column_depthᶜᶜᵃ
+                          static_column_depthᶜᶜᵃ, znode
+using Oceananigans.StokesDrifts: ∂z_uˢ_ccf, ∂z_vˢ_ccf
 using Oceananigans.Operators: Δzᶜᶜᶜ, Δzᶜᶠᶠ, Δzᶠᶜᶠ, Δz⁻¹ᶜᶜᶜ, Δz⁻¹ᶜᶠᶜ, Δz⁻¹ᶠᶜᶜ, ℑxᶜᵃᵃ, ℑxᶠᵃᵃ, ℑyᵃᶜᵃ, ℑyᵃᶠᵃ, ℑzᵃᵃᶜ, ℑzᵃᵃᶠ,
                               ∂zᶜᶠᶠ, ∂zᶠᶜᶠ
 using Oceananigans.TimeSteppers: TimeSteppers, time_discretization
@@ -159,18 +160,23 @@ include("penetrative_radiation.jl")
 include("tke_top_boundary_condition.jl")
 include("catke_vertical_diffusivity.jl")
 include("catke_mixing_length.jl")
+include("wave_dependent_mixing_length.jl")
 include("catke_equation.jl")
 include("time_step_catke_equation.jl")
 
 include("tke_dissipation_vertical_diffusivity.jl")
 include("tke_dissipation_stability_functions.jl")
+include("tke_dissipation_simple_stability_functions.jl")
+include("tke_dissipation_full_stability_functions.jl")
 include("tke_dissipation_equations.jl")
 
 for S in (:CATKEMixingLength,
+          :WaveDependentMixingLength,
           :CATKEEquation,
           :StratifiedDisplacementScale,
           :ConstantStabilityFunctions,
-          :VariableStabilityFunctions)
+          :VariableStabilityFunctions,
+          :SimpleStabilityFunctions)
 
     @eval @inline convert_eltype(::Type{FT}, s::$S) where FT =
         $S{FT}(; Dict(p => getproperty(s, p) for p in propertynames(s))...)

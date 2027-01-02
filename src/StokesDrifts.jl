@@ -195,6 +195,12 @@ const f = Face()
 @inline ∂t_U(i, j, k, grid, sd::USDnoP, ::Nothing, time)            = zero(grid)
 
 # Kernel functions
+# Stokes shear at cell interfaces, for closures that depend on the Stokes drift
+@inline ∂z_uˢ_ccf(i, j, k, grid, ::Nothing, time) = zero(grid)
+@inline ∂z_vˢ_ccf(i, j, k, grid, ::Nothing, time) = zero(grid)
+@inline ∂z_uˢ_ccf(i, j, k, grid, sd::USD, time) = ∂z_Uᵃᵃᶠ(i, j, k, grid, sd, sd.∂z_uˢ, time)
+@inline ∂z_vˢ_ccf(i, j, k, grid, sd::USD, time) = ∂z_Uᵃᵃᶠ(i, j, k, grid, sd, sd.∂z_vˢ, time)
+
 @inline ∂t_uˢ(i, j, k, grid, sd::USD, time) = ∂t_U(i, j, k, grid, sd, sd.∂t_uˢ, time)
 @inline ∂t_vˢ(i, j, k, grid, sd::USD, time) = ∂t_U(i, j, k, grid, sd, sd.∂t_vˢ, time)
 @inline ∂t_wˢ(i, j, k, grid, sd::USD, time) = zero(grid)

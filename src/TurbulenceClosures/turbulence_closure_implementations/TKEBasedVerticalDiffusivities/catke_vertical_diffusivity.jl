@@ -187,7 +187,7 @@ catke_first(catke1::FlavorOfCATKE, catke2::FlavorOfCATKE) = error("Can't have tw
 ##### Diffusivities and diffusivity fields utilities
 #####
 
-struct CATKEClosureFields{K, L, J, U, KC, LC}
+struct CATKEClosureFields{K, L, J, U, KC, LC, W}
     κu :: K
     κc :: K
     κe :: K
@@ -197,6 +197,7 @@ struct CATKEClosureFields{K, L, J, U, KC, LC}
     previous_velocities :: U
     _tupled_tracer_diffusivities :: KC
     _tupled_implicit_linear_coefficients :: LC
+    langmuir_parameter :: W
 end
 
 Adapt.@adapt_structure CATKEClosureFields
@@ -243,8 +244,12 @@ Base.@constprop :aggressive function TurbulenceClosures.build_closure_fields(gri
     return CATKEClosureFields(κu, κc, κe, Le, Jᵇ, Jʳ,
                                   previous_velocities,
                                   _tupled_tracer_diffusivities,
-                                  _tupled_implicit_linear_coefficients)
+                                  _tupled_implicit_linear_coefficients,
+                                  langmuir_parameter_field(grid, closure))
 end
+
+# Column Langmuir parameter χ = |uˢ| / u★, computed from the model's Stokes drift for WaveDependentMixingLength
+langmuir_parameter_field(grid, closure) = nothing
 
 @inline TurbulenceClosures.viscosity_location(::FlavorOfCATKE) = (c, c, f)
 @inline TurbulenceClosures.diffusivity_location(::FlavorOfCATKE) = (c, c, f)
@@ -292,6 +297,8 @@ function TurbulenceClosures.compute_closure_fields!(closure_fields, closure::Fla
     velocities = model.velocities
     tracers = buoyancy_tracers(model)
     buoyancy = buoyancy_force(model)
+
+    compute_langmuir_parameter!(closure_fields.langmuir_parameter, closure, model)
 
     launch!(arch, grid, parameters,
             compute_CATKE_closure_fields!,

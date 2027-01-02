@@ -108,7 +108,7 @@ end
 @inline three_halves_tkeᶜᶜᶜ(i, j, k, grid, closure, e) = turbulent_velocityᶜᶜᶜ(i, j, k, grid, closure, e)^3
 
 @inline function convective_length_scaleᶜᶜᶠ(i, j, k, grid, closure, Cᶜ::Number, Cᵉ::Number, Cˢᵖ::Number,
-                                            velocities, tracers, buoyancy, closure_fields)
+                                            velocities, tracers, buoyancy, closure_fields, Cᶜᵃᵖ = zero(grid))
 
     u = velocities.u
     v = velocities.v
@@ -138,7 +138,9 @@ end
 
     # "Entrainment length"
     # Ensures that w′b′ ~ Jᵇ at entrainment depth
-    ℓᵉ = Cᵉ * Jᵉ / (w★ * N² + Jᵇᵋ)
+    # bounded by h / Cᶜᵃᵖ when Cᶜᵃᵖ > 0, using the convective depth before shear clipping
+    cap = ifelse(h > 0, Cᶜᵃᵖ * Cᵉ * Jᵉ / h, zero(grid))
+    ℓᵉ = Cᵉ * Jᵉ / (w★ * N² + Jᵇᵋ + cap)
 
     # Figure out which mixing length applies
     convecting = (Jᵇ > Jᵇᵋ) & (N² < 0)
@@ -151,7 +153,7 @@ end
 end
 
 @inline function convective_length_scaleᶜᶜᶜ(i, j, k, grid, closure, Cᶜ::Number, Cᵉ::Number, Cˢᵖ::Number,
-                                            velocities, tracers, buoyancy, closure_fields)
+                                            velocities, tracers, buoyancy, closure_fields, Cᶜᵃᵖ = zero(grid))
 
     u = velocities.u
     v = velocities.v
@@ -184,7 +186,9 @@ end
 
     # "Entrainment length"
     # Ensures that w′b′ ~ Jᵇ at entrainment depth
-    ℓᵉ = Cᵉ * Jᵉ / (w★ * N² + Jᵇᵋ)
+    # bounded by h / Cᶜᵃᵖ when Cᶜᵃᵖ > 0, using the convective depth before shear clipping
+    cap = ifelse(h > 0, Cᶜᵃᵖ * Cᵉ * Jᵉ / h, zero(grid))
+    ℓᵉ = Cᵉ * Jᵉ / (w★ * N² + Jᵇᵋ + cap)
 
     entraining = (Jᵇ > Jᵇᵋ) & (N² > 0) & (N²_above < 0)
 
