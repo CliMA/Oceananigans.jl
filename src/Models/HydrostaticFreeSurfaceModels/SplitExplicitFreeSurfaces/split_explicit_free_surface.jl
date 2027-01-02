@@ -153,8 +153,10 @@ Keyword Arguments
                       of [Shchepetkin and McWilliams (2005)](@cite Shchepetkin2005). The alternatives are
                       `ConstantAveragingKernel()`, `CosineAveragingKernel()` and `OptimizedAsymmetricAveragingKernel()`.
 
-- `timestepper`: Time stepping scheme used for the barotropic advancement. Only one supported:
+- `timestepper`: Time stepping scheme used for the barotropic advancement:
   * `ForwardBackwardScheme()` (default): `η = f(U)` then `U = f(η)`,
+  * `CoriolisForwardBackwardScheme()`: as above, and also advances the barotropic Coriolis force inside
+    the substeps (see [`CoriolisForwardBackwardScheme`](@ref)).
 
 References
 ==========
@@ -467,7 +469,7 @@ on_architecture_properties(to, a) = map(name -> on_architecture(to, getproperty(
 Grids.on_architecture(to, fs::SplitExplicitFreeSurface{E}) where E =
     SplitExplicitFreeSurface{E}(on_architecture_properties(to, fs)...)
 
-for Type in (FixedTimeStepSize, FixedSubstepNumber, RungeKutta3Scheme, ProgressiveSlowForcing)
+for Type in (CoriolisForwardBackwardScheme, FixedTimeStepSize, FixedSubstepNumber, RungeKutta3Scheme, ProgressiveSlowForcing)
     @eval Grids.on_architecture(to, a::$Type) = $Type(on_architecture_properties(to, a)...)
 end
 

@@ -431,7 +431,7 @@ end
 
 # `Δt` is the step of the current baroclinic stage and `Δτᴮ` the barotropic substep.
 function iterate_split_explicit!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, Δt, F::Fη, clock, weights, transport_weights,
-                                 baroclinic_timestepper, Nsubsteps::Int, start_time = clock.time) where Fη
+                                 baroclinic_timestepper, Nsubsteps::Int, start_time = clock.time, coriolis = nothing) where Fη
 
     # Note: `free_surface.displacement.grid` carries the extended halos, where `grid` may not.
     grid        = free_surface.displacement.grid
@@ -443,7 +443,7 @@ function iterate_split_explicit!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, Δt,
     Gᵁᶜ, Gⱽᶜ, w = stage_reconstruction(free_surface.slow_forcing, baroclinic_timestepper, clock.stage, Δt)
 
     target_time = barotropic_target_time(clock, baroclinic_timestepper, Δt)
-    substep_arguments = (; Δτᴮ, clock, target_time, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w)
+    substep_arguments = (; Δτᴮ, clock, target_time, F, g, GUⁿ, GVⁿ, Gᵁᶜ, Gⱽᶜ, w, coriolis)
     substepper = barotropic_substepper(timestepper, free_surface, arch, grid, parameters, substep_arguments)
 
     exchange_interval = halo_exchange_interval(free_surface, grid, Nsubsteps)
@@ -543,7 +543,7 @@ function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExpl
     # Solve for the free surface at tⁿ⁺¹.
     # Substep times start from `t`; the η forcing `F` reads `model.clock`, the time of the stage.
     iterate_split_explicit!(free_surface, free_surface_grid, GUⁿ, GVⁿ, Δτᴮ, Δt, F, model.clock, weights,
-                            transport_weights, baroclinic_timestepper, Nsubsteps, t)
+                            transport_weights, baroclinic_timestepper, Nsubsteps, t, model.coriolis)
 
     # Update eta and velocities for the next timestep. The halos are updated in the `update_state!` function.
     @apply_regionally launch!(architecture(free_surface_grid), free_surface_grid, :xy, _update_split_explicit_state!, η, U, V, free_surface_grid, filtered_state)
