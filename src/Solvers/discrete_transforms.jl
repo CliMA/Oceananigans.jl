@@ -104,7 +104,9 @@ function DiscreteTransform(plan, direction, grid, dims)
     # Always transpose for dim-2 GPU transforms: reshape to (Ny, Nx, Nz) so the
     # FFT operates along contiguous dim 1. cuFFT decomposes strided dim-2 FFTs
     # into many small kernels (one per z-level); permutedims + dim-1 is 3.4× faster.
-    transpose = arch isa FFTBasedDCTArchitecture && dims == [2] ? (2, 1, 3) : nothing
+    # The GPU cosine transform's permutation kernels transpose as they permute.
+    transposed_in_kernels = arch isa GPU && topo[2] <: BoundaryTopology
+    transpose = arch isa FFTBasedDCTArchitecture && dims == [2] && !transposed_in_kernels ? (2, 1, 3) : nothing
 
     topos = [topology(grid)[d]() for d in dims]
     topos = length(topos) == 1 ? topos[1] : topos
@@ -129,32 +131,45 @@ function apply_transforms!(transforms::Tuple, A, buffer)
 end
 
 function (transform::DiscreteTransform{P, <:Forward})(A, buffer) where P
-    maybe_permute_indices!(A, buffer, architecture(transform), transform.grid, transform.dims, transform.topology)
-    apply_transform!(A, buffer, transform.plan, transform.transpose_dims)
-    maybe_twiddle_forward!(A, transform.twiddle_factors)
+    arch = architecture(transform)
+    B = maybe_permute_indices!(buffer, A, arch, transform.grid, transform.dims, transform.topology)
+    apply_transform!(B, buffer, transform.plan, transform.transpose_dims)
+    maybe_twiddle_forward!(A, B, transform.twiddle_factors, arch, transform.grid, transform.dims)
     return nothing
 end
 
 function (transform::DiscreteTransform{P, <:Backward})(A, buffer) where P
-    maybe_twiddle_backward!(A, transform.twiddle_factors)
-    apply_transform!(A, buffer, transform.plan, transform.transpose_dims)
-    maybe_unpermute_indices!(A, buffer, architecture(transform), transform.grid, transform.dims, transform.topology)
+    arch = architecture(transform)
+    B = maybe_twiddle_backward!(buffer, A, transform.twiddle_factors, arch, transform.grid, transform.dims)
+    apply_transform!(B, buffer, transform.plan, transform.transpose_dims)
+    maybe_unpermute_indices!(A, B, buffer, arch, transform.grid, transform.dims, transform.topology)
     return nothing
 end
 
-maybe_permute_indices!(A, B, arch, grid, dim, dim_topo) = nothing
+maybe_permute_indices!(buffer, A, arch, grid, dim, dim_topo) = A
 
-function maybe_permute_indices!(A, B, arch::FFTBasedDCTArchitecture, grid, dim, ::BoundaryTopology)
-    permute_indices!(B, A, arch, grid, dim)
-    copyto!(A, B)
+function maybe_permute_indices!(buffer, A, arch::GPU, grid, dim, ::BoundaryTopology)
+    B = transform_buffer(buffer, grid, dim)
+    launch!(arch, grid, :xyz, _permute_indices!, B, A, Val(dim), size(grid, dim))
+    return B
+end
+
+function maybe_permute_indices!(buffer, A, arch::ReactantState, grid, dim, ::BoundaryTopology)
+    permute_indices!(buffer, A, arch, grid, dim)
+    copyto!(A, buffer)
+    return A
+end
+
+maybe_unpermute_indices!(A, B, buffer, arch, grid, dim, dim_topo) = nothing
+
+function maybe_unpermute_indices!(A, B, buffer, arch::GPU, grid, dim, ::BoundaryTopology)
+    launch!(arch, grid, :xyz, _unpermute_indices!, A, B, Val(dim), size(grid, dim))
     return nothing
 end
 
-maybe_unpermute_indices!(A, B, arch, grid, dim, dim_topo) = nothing
-
-function maybe_unpermute_indices!(A, B, arch::FFTBasedDCTArchitecture, grid, dim, ::BoundaryTopology)
-    unpermute_indices!(B, A, arch, grid, dim)
-    copyto!(A, B)
+function maybe_unpermute_indices!(A, B, buffer, arch::ReactantState, grid, dim, ::BoundaryTopology)
+    unpermute_indices!(buffer, A, arch, grid, dim)
+    copyto!(A, buffer)
     @. A = real(A)
     return nothing
 end
@@ -182,18 +197,29 @@ function apply_transform!(A, B, plan, transpose_dims)
     return nothing
 end
 
-maybe_twiddle_forward!(A, ::Nothing) = nothing
+maybe_twiddle_forward!(A, B, ::Nothing, arch, grid, dim) = nothing
 
-function maybe_twiddle_forward!(A, twiddle)
+function maybe_twiddle_forward!(A, B, twiddle::NamedTuple, arch::GPU, grid, dim)
+    launch!(arch, grid, :xyz, _twiddle_forward!, A, B, twiddle.forward, Val(dim))
+    return nothing
+end
+
+function maybe_twiddle_forward!(A, B, twiddle::NamedTuple, arch::ReactantState, grid, dim)
     @. A = 2 * real(twiddle.forward * A)
     return nothing
 end
 
-maybe_twiddle_backward!(A, ::Nothing) = nothing
+maybe_twiddle_backward!(buffer, A, ::Nothing, arch, grid, dim) = A
 
-function maybe_twiddle_backward!(A, twiddle)
+function maybe_twiddle_backward!(buffer, A, twiddle::NamedTuple, arch::GPU, grid, dim)
+    B = transform_buffer(buffer, grid, dim)
+    launch!(arch, grid, :xyz, _twiddle_backward!, B, A, twiddle.backward, Val(dim))
+    return B
+end
+
+function maybe_twiddle_backward!(buffer, A, twiddle::NamedTuple, arch::ReactantState, grid, dim)
     @. A *= twiddle.backward
-    return nothing
+    return A
 end
 
 # The product is taken over a tuple of numbers: Reactant would trace a reduction over the transforms
