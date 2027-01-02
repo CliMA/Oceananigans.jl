@@ -1,4 +1,5 @@
-using Oceananigans.BoundaryConditions: BoundaryCondition, FieldBoundaryConditions, NormalFlow, has_target_transport
+using Oceananigans.BoundaryConditions: BoundaryCondition, FieldBoundaryConditions, NormalFlow, has_target_transport,
+                                       West, East, South, North, Bottom, Top
 using Oceananigans.Fields: Field
 
 using ..Models: apply_targeted_left_boundary_correction!, apply_targeted_right_boundary_correction!, bottom_transport,
@@ -108,12 +109,12 @@ function enforce_targeted_open_boundary_transport!(model, bt)
     update_open_boundary_transport!(bt)
 
     # Apply per-boundary corrections (shared helpers — non-OBC / non-targeted return nothing).
-    apply_targeted_left_boundary_correction!(u, _get_bc(u, :west),   Val(:west),   bt)
-    apply_targeted_left_boundary_correction!(v, _get_bc(v, :south),  Val(:south),  bt)
-    apply_targeted_left_boundary_correction!(w, _get_bc(w, :bottom), Val(:bottom), bt)
-    apply_targeted_right_boundary_correction!(u, _get_bc(u, :east),  Val(:east),   bt)
-    apply_targeted_right_boundary_correction!(v, _get_bc(v, :north), Val(:north),  bt)
-    apply_targeted_right_boundary_correction!(w, _get_bc(w, :top),   Val(:top),    bt)
+    apply_targeted_left_boundary_correction!(u, _get_bc(u, :west),   West(),   bt)
+    apply_targeted_left_boundary_correction!(v, _get_bc(v, :south),  South(),  bt)
+    apply_targeted_left_boundary_correction!(w, _get_bc(w, :bottom), Bottom(), bt)
+    apply_targeted_right_boundary_correction!(u, _get_bc(u, :east),  East(),   bt)
+    apply_targeted_right_boundary_correction!(v, _get_bc(v, :north), North(),  bt)
+    apply_targeted_right_boundary_correction!(w, _get_bc(w, :top),   Top(),    bt)
 
     return nothing
 end

@@ -186,12 +186,12 @@ BoundaryConditions.regularize_field_boundary_conditions(bcs::MultiRegionObject, 
     construct_regionally(regularize_field_boundary_conditions, bcs, mrg, field_name, prognostic_field_name)
 
 function inject_regional_bcs(grid, connectivity, loc, indices;
-                             west = default_auxiliary_bc(grid, Val(:west), loc),
-                             east = default_auxiliary_bc(grid, Val(:east), loc),
-                             south = default_auxiliary_bc(grid, Val(:south), loc),
-                             north = default_auxiliary_bc(grid, Val(:north), loc),
-                             bottom = default_auxiliary_bc(grid, Val(:bottom),loc),
-                             top = default_auxiliary_bc(grid, Val(:top), loc),
+                             west = default_auxiliary_bc(grid, West(), loc),
+                             east = default_auxiliary_bc(grid, East(), loc),
+                             south = default_auxiliary_bc(grid, South(), loc),
+                             north = default_auxiliary_bc(grid, North(), loc),
+                             bottom = default_auxiliary_bc(grid, Bottom(),loc),
+                             top = default_auxiliary_bc(grid, Top(), loc),
                              immersed = NoFluxBoundaryCondition())
 
     west  =  inject_west_boundary(connectivity, west)

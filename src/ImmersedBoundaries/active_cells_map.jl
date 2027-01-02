@@ -72,10 +72,6 @@ const SplitActiveCellsMapIBG = ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, 
 @inline Utils.get_active_cells_map(grid::ActiveZColumnsIBG,      ::Val{:xy})    = grid.active_z_columns
 @inline Utils.get_active_cells_map(grid::WholeActiveCellsMapIBG, ::Val{:core})  = grid.interior_active_cells
 @inline Utils.get_active_cells_map(grid::SplitActiveCellsMapIBG, ::Val{:core})  = grid.interior_active_cells.halo_independent_cells
-@inline Utils.get_active_cells_map(grid::SplitActiveCellsMapIBG, ::Val{:west})  = grid.interior_active_cells.west_halo_dependent_cells
-@inline Utils.get_active_cells_map(grid::SplitActiveCellsMapIBG, ::Val{:east})  = grid.interior_active_cells.east_halo_dependent_cells
-@inline Utils.get_active_cells_map(grid::SplitActiveCellsMapIBG, ::Val{:south}) = grid.interior_active_cells.south_halo_dependent_cells
-@inline Utils.get_active_cells_map(grid::SplitActiveCellsMapIBG, ::Val{:north}) = grid.interior_active_cells.north_halo_dependent_cells
 
 Grids.surface_kernel_parameters(grid::ActiveZColumnsIBG) = parent(grid.active_z_columns)
 Grids.volume_kernel_parameters(grid::ActiveInteriorIBG) = parent(Utils.get_active_cells_map(grid, Val(:xyz)))

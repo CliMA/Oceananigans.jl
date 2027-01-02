@@ -28,12 +28,12 @@ _default_auxiliary_bc(topo, loc) = default_prognostic_bc(topo, loc, DefaultBound
 _default_auxiliary_bc(::TwoSided,                       ::Face) = nothing
 _default_auxiliary_bc(::TwoSided{Connected, Connected}, ::Face) = MultiRegionCommunicationBoundaryCondition()
 
-default_auxiliary_bc(grid, ::Val{:east},   loc) = _default_auxiliary_bc(topology(grid, 1)(), loc[1])
-default_auxiliary_bc(grid, ::Val{:west},   loc) = _default_auxiliary_bc(topology(grid, 1)(), loc[1])
-default_auxiliary_bc(grid, ::Val{:south},  loc) = _default_auxiliary_bc(topology(grid, 2)(), loc[2])
-default_auxiliary_bc(grid, ::Val{:north},  loc) = _default_auxiliary_bc(topology(grid, 2)(), loc[2])
-default_auxiliary_bc(grid, ::Val{:bottom}, loc) = _default_auxiliary_bc(topology(grid, 3)(), loc[3])
-default_auxiliary_bc(grid, ::Val{:top},    loc) = _default_auxiliary_bc(topology(grid, 3)(), loc[3])
+default_auxiliary_bc(grid, ::East,   loc) = _default_auxiliary_bc(topology(grid, 1)(), loc[1])
+default_auxiliary_bc(grid, ::West,   loc) = _default_auxiliary_bc(topology(grid, 1)(), loc[1])
+default_auxiliary_bc(grid, ::South,  loc) = _default_auxiliary_bc(topology(grid, 2)(), loc[2])
+default_auxiliary_bc(grid, ::North,  loc) = _default_auxiliary_bc(topology(grid, 2)(), loc[2])
+default_auxiliary_bc(grid, ::Bottom, loc) = _default_auxiliary_bc(topology(grid, 3)(), loc[3])
+default_auxiliary_bc(grid, ::Top,    loc) = _default_auxiliary_bc(topology(grid, 3)(), loc[3])
 
 #####
 ##### Field boundary conditions
@@ -131,12 +131,12 @@ FieldBoundaryConditions(default_bounded_bc::BoundaryCondition = NoFluxBoundaryCo
 
 """
     FieldBoundaryConditions(grid, location, indices=(:, :, :);
-                            west     = default_auxiliary_bc(grid, Val(:west), location),
-                            east     = default_auxiliary_bc(grid, Val(:east), location),
-                            south    = default_auxiliary_bc(grid, Val(:south), location),
-                            north    = default_auxiliary_bc(grid, Val(:north), location),
-                            bottom   = default_auxiliary_bc(grid, Val(:bottom), location),
-                            top      = default_auxiliary_bc(grid, Val(:top), location),
+                            west     = default_auxiliary_bc(grid, West(), location),
+                            east     = default_auxiliary_bc(grid, East(), location),
+                            south    = default_auxiliary_bc(grid, South(), location),
+                            north    = default_auxiliary_bc(grid, North(), location),
+                            bottom   = default_auxiliary_bc(grid, Bottom(), location),
+                            top      = default_auxiliary_bc(grid, Top(), location),
                             immersed = DefaultBoundaryCondition())
 
 Return boundary conditions for auxiliary fields (fields whose values are
@@ -174,12 +174,12 @@ function FieldBoundaryConditions(grid::AbstractGrid, loc::Tuple, indices=(:, :, 
     end
 
     # Build defaults _after_ validating the location
-    west     = get(kwargs, :west,     default_auxiliary_bc(grid, Val(:west),   loc))
-    east     = get(kwargs, :east,     default_auxiliary_bc(grid, Val(:east),   loc))
-    south    = get(kwargs, :south,    default_auxiliary_bc(grid, Val(:south),  loc))
-    north    = get(kwargs, :north,    default_auxiliary_bc(grid, Val(:north),  loc))
-    bottom   = get(kwargs, :bottom,   default_auxiliary_bc(grid, Val(:bottom), loc))
-    top      = get(kwargs, :top,      default_auxiliary_bc(grid, Val(:top),    loc))
+    west     = get(kwargs, :west,     default_auxiliary_bc(grid, West(),   loc))
+    east     = get(kwargs, :east,     default_auxiliary_bc(grid, East(),   loc))
+    south    = get(kwargs, :south,    default_auxiliary_bc(grid, South(),  loc))
+    north    = get(kwargs, :north,    default_auxiliary_bc(grid, North(),  loc))
+    bottom   = get(kwargs, :bottom,   default_auxiliary_bc(grid, Bottom(), loc))
+    top      = get(kwargs, :top,      default_auxiliary_bc(grid, Top(),    loc))
     immersed = get(kwargs, :immersed, DefaultBoundaryCondition())
 
     bcs = FieldBoundaryConditions(indices, west, east, south, north, bottom, top, immersed)
@@ -310,27 +310,26 @@ regularize_field_boundary_conditions(boundary_conditions::NamedTuple, grid::Abst
 # TODO: these may be incorrect because we have not defined behavior for prognostic fields (which are
 # treated by `regularize`).
 @inline regularize_north_boundary_condition(bc::DefaultBoundaryCondition, grid::LatitudeLongitudeGrid, loc, args...) =
-    regularize_boundary_condition(default_prognostic_bc(grid, Val(:north), loc, bc), grid, loc, args...)
+    regularize_boundary_condition(default_prognostic_bc(grid, North(), loc, bc), grid, loc, args...)
 
 @inline regularize_south_boundary_condition(bc::DefaultBoundaryCondition, grid::LatitudeLongitudeGrid, loc, args...) =
-    regularize_boundary_condition(default_prognostic_bc(grid, Val(:south), loc, bc), grid, loc, args...)
+    regularize_boundary_condition(default_prognostic_bc(grid, South(), loc, bc), grid, loc, args...)
 
 # `pole` is the grid's `south_pole` or `north_pole`: `Pole()` or `nothing`
 polar_or(default_bc, ::Nothing, grid, side, ℓy, ℓz) = default_bc
 polar_or(default_bc, ::Pole, grid, side, ℓy, ℓz) = maybe_polar_boundary_condition(grid, side, ℓy, ℓz)
 
-for side in (:south, :north)
-    S = Val{side}
+for (side, Side) in ((:south, :South), (:north, :North))
     pole = Symbol(side, :_pole)
     @eval begin
-        default_prognostic_bc(grid::LatitudeLongitudeGrid, ::$S, (ℓx, ℓy, ℓz), default) =
-            polar_or(default_prognostic_bc(topology(grid, 2)(), ℓy, default), grid.$pole, grid, $S(), ℓy, ℓz)
+        default_prognostic_bc(grid::LatitudeLongitudeGrid, ::$Side, (ℓx, ℓy, ℓz), default) =
+            polar_or(default_prognostic_bc(topology(grid, 2)(), ℓy, default), grid.$pole, grid, $Side(), ℓy, ℓz)
 
-        default_auxiliary_bc(grid::LatitudeLongitudeGrid, ::$S, (ℓx, ℓy, ℓz)) =
-            polar_or(_default_auxiliary_bc(topology(grid, 2)(), ℓy), grid.$pole, grid, $S(), ℓy, ℓz)
+        default_auxiliary_bc(grid::LatitudeLongitudeGrid, ::$Side, (ℓx, ℓy, ℓz)) =
+            polar_or(_default_auxiliary_bc(topology(grid, 2)(), ℓy), grid.$pole, grid, $Side(), ℓy, ℓz)
 
-        default_prognostic_bc(::LatitudeLongitudeGrid{<:Any, <:Any, Flat}, ::$S, loc, default) = default
-        default_auxiliary_bc(::LatitudeLongitudeGrid{<:Any, <:Any, Flat}, ::$S, loc) = nothing
+        default_prognostic_bc(::LatitudeLongitudeGrid{<:Any, <:Any, Flat}, ::$Side, loc, default) = default
+        default_auxiliary_bc(::LatitudeLongitudeGrid{<:Any, <:Any, Flat}, ::$Side, loc) = nothing
     end
 end
 

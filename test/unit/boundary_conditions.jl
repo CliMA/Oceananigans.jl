@@ -3,7 +3,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 using Oceananigans.BoundaryConditions: PBC, ZFBC, VBC, NFBC, Zipper, ImpenetrableBoundaryCondition
 using Oceananigans.BoundaryConditions: Mixed, MixedBoundaryCondition
 using Oceananigans.BoundaryConditions: Zipper, ContinuousBoundaryFunction, DiscreteBoundaryFunction, regularize_field_boundary_conditions
-using Oceananigans.BoundaryConditions: compute_x_bcs!, compute_y_bcs!, compute_z_bcs!
+using Oceananigans.BoundaryConditions: compute_x_bcs!, compute_y_bcs!, compute_z_bcs!, PolarValue
 using Oceananigans.Fields: Face, Center, KernelField
 using Oceananigans.Grids: Pole, with_halo
 
@@ -445,19 +445,8 @@ end
         c = CenterField(polar_grid)
         @test c.boundary_conditions.north isa Oceananigans.BoundaryConditions.PolarValueBoundaryCondition
         @test c.boundary_conditions.south isa Oceananigans.BoundaryConditions.PolarValueBoundaryCondition
-
-        set!(c, (x, y, z) -> x + y)
-        fill_halo_regions!(c)
-
-        # Output files of older versions hold the side of the pole as a `Symbol`
-        symbol_side(bc, side) = ValueBoundaryCondition(Oceananigans.BoundaryConditions.PolarValue(bc.condition.data, side))
-        south = symbol_side(c.boundary_conditions.south, :south)
-        north = symbol_side(c.boundary_conditions.north, :north)
-        old_bcs = FieldBoundaryConditions(polar_grid, (Center(), Center(), Center()); south, north)
-        old_c = CenterField(polar_grid; boundary_conditions=old_bcs)
-        set!(old_c, (x, y, z) -> x + y)
-        fill_halo_regions!(old_c)
-        @test parent(old_c) == parent(c)
+        @test c.boundary_conditions.south.condition.side isa Oceananigans.BoundaryConditions.South
+        @test c.boundary_conditions.north.condition.side isa Oceananigans.BoundaryConditions.North
 
         # A polar boundary paired with an impenetrable one on the other side
         one_pole_grid = LatitudeLongitudeGrid(size=(10, 10, 4), latitude=(-80, 90), longitude=(0, 360), z=(0, 1))
@@ -493,6 +482,30 @@ end
         v_data = on_architecture(CPU(), v.data)
         @test all(v_data[1:10, 1,  1:10] .≈ mean(v_data[1:10, 2,  1:10]))
         @test all(v_data[1:10, 11, 1:10] .≈ mean(v_data[1:10, 10, 1:10]))
+    end
+
+    # Output files of older versions hold the side of a pole as a `Symbol` or a `Val`
+    @testset "Poles with the sides of older versions [$(typeof(arch)), $(typeof(south))]" for arch in archs,
+        (south, north) in ((:south, :north), (Val(:south), Val(:north)))
+
+        polar_grid = LatitudeLongitudeGrid(arch; size=(10, 10, 4), latitude=(-90, 90), longitude=(0, 360), z=(0, 1))
+
+        for (FieldType, Condition, loc) in ((CenterField, ValueBoundaryCondition,      (Center(), Center(), Center())),
+                                            (YFaceField,  NormalFlowBoundaryCondition, (Center(), Face(),   Center())))
+            current = FieldType(polar_grid)
+            bcs = current.boundary_conditions
+            older_bcs = FieldBoundaryConditions(polar_grid, loc;
+                                                south = Condition(PolarValue(bcs.south.condition.data, south)),
+                                                north = Condition(PolarValue(bcs.north.condition.data, north)))
+            older = FieldType(polar_grid; boundary_conditions=older_bcs)
+
+            for field in (current, older)
+                set!(field, (x, y, z) -> x + y)
+                fill_halo_regions!(field)
+            end
+
+            @test Array(parent(older)) == Array(parent(current))
+        end
     end
 
     @testset "Windowed Field boundary conditions [$(typeof(arch))]" for arch in archs
