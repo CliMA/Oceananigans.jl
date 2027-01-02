@@ -632,26 +632,12 @@ end
 ##### the cells of each column (i, j), including the full diagonal of V∇².
 #####
 
-struct ColumnwiseTridiagonalPreconditioner{S}
-    batched_tridiagonal_solver :: S
+struct ColumnwiseTridiagonalPreconditioner{D, L}
+    inverse_pivots :: D
+    elimination_ratios :: L
 end
 
 Base.summary(::ColumnwiseTridiagonalPreconditioner) = "ColumnwiseTridiagonalPreconditioner"
-
-struct ColumnwiseTridiagonalLowerDiagonal end
-struct ColumnwiseTridiagonalDiagonal end
-struct ColumnwiseTridiagonalUpperDiagonal end
-
-@inline columnwise_tridiagonal_offdiagonal(i, j, k, grid) =
-    ifelse(inactive_cell(i, j, k, grid), zero(grid), Az⁺(i, j, k, grid))
-
-# A column segment without horizontal neighbors is singular; the shift keeps its pivots nonzero
-@inline columnwise_tridiagonal_diagonal(i, j, k, grid) =
-    laplacian_diagonal(i, j, k, grid) * (1 + sqrt(eps(eltype(grid))))
-
-@inline get_coefficient(i, j, k, grid, ::ColumnwiseTridiagonalLowerDiagonal, p, ::ZDirection, args...) = columnwise_tridiagonal_offdiagonal(i, j, k, grid)
-@inline get_coefficient(i, j, k, grid, ::ColumnwiseTridiagonalUpperDiagonal, p, ::ZDirection, args...) = columnwise_tridiagonal_offdiagonal(i, j, k, grid)
-@inline get_coefficient(i, j, k, grid, ::ColumnwiseTridiagonalDiagonal, p, ::ZDirection,      args...) = columnwise_tridiagonal_diagonal(i, j, k, grid)
 
 """
     ColumnwiseTridiagonalPreconditioner(grid)
@@ -668,8 +654,8 @@ A_z^- \\, p_{k-1} + A^c_k \\, p_k + A_z^+ \\, p_{k+1} = r_k ,
 
 where `Ac = -(Ax⁻ + Ax⁺ + Ay⁻ + Ay⁺ + Az⁻ + Az⁺)` is the full diagonal of `V∇²`, with, for example,
 `Az⁻ = Azᶜᶜᶠ(i, j, k) / Δzᶜᶜᶠ(i, j, k)`. Coefficients of faces on domain and immersed boundaries are zero.
-The couplings to neighboring columns are discarded, so the preconditioner is applied as one batched
-Thomas sweep per column.
+The couplings to neighboring columns are discarded. Each column is factorized as `L D Lᵀ` once, when the
+preconditioner is constructed, and applying the preconditioner sweeps up and down the column with the stored factors.
 
 This preconditioner is best suited for thin cells (`Δz ≪ Δx`), where the vertical coefficients dominate.
 
@@ -687,16 +673,59 @@ References
   Journal of Geophysical Research: Oceans, 102(C3), 5753-5766.
 """
 function ColumnwiseTridiagonalPreconditioner(grid::AbstractGrid)
-    solver = BatchedTridiagonalSolver(grid; lower_diagonal = ColumnwiseTridiagonalLowerDiagonal(),
-                                            diagonal = ColumnwiseTridiagonalDiagonal(),
-                                            upper_diagonal = ColumnwiseTridiagonalUpperDiagonal(),
-                                            tridiagonal_direction = ZDirection())
+    inverse_pivots = zeros(grid, size(grid)...)
+    elimination_ratios = zeros(grid, size(grid)...)
+    launch!(architecture(grid), grid, :xy, _factorize_columns!, inverse_pivots, elimination_ratios, grid)
 
-    return ColumnwiseTridiagonalPreconditioner(solver)
+    return ColumnwiseTridiagonalPreconditioner(inverse_pivots, elimination_ratios)
 end
 
 @inline function precondition!(p, preconditioner::ColumnwiseTridiagonalPreconditioner, r, args...)
-    fill_halo_regions!(r)
-    solve!(p, preconditioner.batched_tridiagonal_solver, r)
+    grid = r.grid
+    launch!(architecture(p), grid, :xy, _solve_columns!, p, r,
+            preconditioner.inverse_pivots, preconditioner.elimination_ratios, grid.Nz)
+
     return p
+end
+
+@kernel function _factorize_columns!(D⁻¹, L, grid)
+    i, j = @index(Global, NTuple)
+
+    # A column segment without horizontal neighbors is singular; the shift keeps its pivots nonzero
+    shift = 1 + sqrt(eps(eltype(grid)))
+
+    @inbounds begin
+        d⁻¹ = 1 / (shift * laplacian_diagonal(i, j, 1, grid))
+        D⁻¹[i, j, 1] = d⁻¹
+
+        for k in 2:grid.Nz
+            a = ifelse(inactive_cell(i, j, k, grid), zero(grid), Az⁻(i, j, k, grid))
+            ℓ = a * d⁻¹
+            d⁻¹ = 1 / (shift * laplacian_diagonal(i, j, k, grid) - a * ℓ)
+            L[i, j, k] = ℓ
+            D⁻¹[i, j, k] = d⁻¹
+        end
+    end
+end
+
+@kernel function _solve_columns!(p, r, D⁻¹, L, Nz)
+    i, j = @index(Global, NTuple)
+
+    @inbounds begin
+        y = r[i, j, 1]
+        p[i, j, 1] = y
+
+        for k in 2:Nz
+            y = r[i, j, k] - L[i, j, k] * y
+            p[i, j, k] = y
+        end
+
+        pᵏ = y * D⁻¹[i, j, Nz]
+        p[i, j, Nz] = pᵏ
+
+        for k in Nz-1:-1:1
+            pᵏ = p[i, j, k] * D⁻¹[i, j, k] - L[i, j, k+1] * pᵏ
+            p[i, j, k] = pᵏ
+        end
+    end
 end
