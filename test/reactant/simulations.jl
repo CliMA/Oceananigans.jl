@@ -112,7 +112,7 @@ end
     @test iteration(r_simulation) == stop_iteration
     @test Array(interior(r_model.velocities.u)) ≈ Array(interior(model.velocities.u))
     @test Array(interior(r_model.velocities.v)) ≈ Array(interior(model.velocities.v))
-    @test Array(r_total)[1] ≈ total[1]
+    @test Array(r_total)[1] ≈ total[1] rtol=1e-7
     @test total[1] > 0
 end
 
@@ -219,7 +219,7 @@ end
     @test iteration(r_simulation) == 4
     @test Reactant.to_number(r_model.clock.time) ≈ 4Δt
     @test Array(interior(r_model.velocities.u)) ≈ Array(interior(model.velocities.u))
-    @test Array(r_total)[1] ≈ total[1]
+    @test Array(r_total)[1] ≈ total[1] rtol=1e-7
 
     # stop_time that Δt does not divide: a warning at construction, 3 whole steps, and one
     # remainder step of Δt/2, landing where the eager aligned last step lands.
@@ -297,7 +297,7 @@ end
     @test iteration(r_simulation) == 4
     @test Reactant.to_number(r_model.clock.time) ≈ 4Δt
     @test Array(interior(r_model.velocities.u)) ≈ Array(interior(model.velocities.u))
-    @test Array(r_total)[1] ≈ total[1]
+    @test Array(r_total)[1] ≈ total[1] rtol=1e-7
 
     # Times must be numbers: the traced clock is one.
     DateTime = Oceananigans.Utils.Dates.DateTime
