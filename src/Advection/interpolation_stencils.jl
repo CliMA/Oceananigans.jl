@@ -58,10 +58,10 @@ Base.summary(::BottomExtrapolation)    = "BottomExtrapolation()"
 @inline limited_slope(::ContinuedExtrapolation, a, b) = zero(a)
 @inline limited_slope(::BottomExtrapolation,    a, b) = zero(a)
 
-@inline extrapolated_value(boundary_extrapolation,                               E, d, s, i, j, k, grid, ℓ, ψ, args...) = E + d * s
-@inline extrapolated_value(::Union{ContinuedExtrapolation, BottomExtrapolation}, E, d, s, i, j, k, grid, ℓ, ψ, args...) = E
+@inline extrapolated_value(boundary_extrapolation,                               E, d, s, i, j, k, grid, dir, ℓ, ψ, args...) = E + d * s
+@inline extrapolated_value(::Union{ContinuedExtrapolation, BottomExtrapolation}, E, d, s, i, j, k, grid, dir, ℓ, ψ, args...) = E
 
-@inline function extrapolated_value(::BottomExtrapolation, E, d, s, i, j, k, grid::AGFBIBG, ::Tuple{Center, Center, Center}, ψ, args...)
+@inline function extrapolated_value(::BottomExtrapolation, E, d, s, i, j, k, grid::AGFBIBG, dir, ::Tuple{Center, Center, Center}, ψ, args...)
     kᵇ = bottom_cell(i, j, grid.underlying_grid, grid.immersed_boundary)
     Nz = size(grid, 3)
     ψᵇ = getvalue(ψ, i, j, min(kᵇ, Nz), grid, args...)
@@ -122,7 +122,7 @@ end
     return ntuple(Val(2B)) do n
         @inline
         s = ifelse(n ≤ B, s⁻, s⁺)
-        extrapolated_value(extrapolation, ψc[n], d[n], s, shifted_indices(i, j, k, dir, n - B - 1)..., grid, ℓ, ψ, args...)
+        extrapolated_value(extrapolation, ψc[n], d[n], s, shifted_indices(i, j, k, dir, n - B - 1)..., grid, dir, ℓ, ψ, args...)
     end
 end
 
