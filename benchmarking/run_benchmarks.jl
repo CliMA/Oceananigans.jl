@@ -458,6 +458,7 @@ function run_benchmarks(args)
         closure = make_closure(cls_name, FT)
 
         # Create model
+        construction_start = time()
         if case == "earth_ocean"
             model = earth_ocean(arch;
                 Nx, Ny, Nz,
@@ -476,6 +477,7 @@ function run_benchmarks(args)
         else
             error("Unknown case: $case. Use earth_ocean or nonhydrostatic.")
         end
+        @root println("Model construction: ", round(time() - construction_start, digits=1), " s")
 
         # Verbose only for root/rank 0
         is_rank_0 = false

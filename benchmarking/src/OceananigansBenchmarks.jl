@@ -26,6 +26,7 @@ using Statistics
 using Oceananigans
 using Oceananigans.Architectures: architecture, child_architecture
 using Oceananigans.Diagnostics: hasnan
+using Oceananigans.OrthogonalSphericalShellGrids: RotatedLatitudeLongitudeGrid
 using Oceananigans.OutputWriters: write_output!
 using Oceananigans.Solvers: ConjugateGradientPoissonSolver, iteration
 using Oceananigans.Units
