@@ -506,18 +506,33 @@ end
     @inbounds preconditioner_rhs[i, j, k] = rhs[i, j, k] * V⁻¹ᶜᶜᶜ(i, j, k, grid)
 end
 
-const FFTBasedPreconditioner = Union{FFTBasedPoissonSolver, FourierTridiagonalPoissonSolver}
+# The source term of the tridiagonal solve is the right-hand side times the spacing in the tridiagonal direction
+@kernel function fourier_tridiagonal_preconditioner_rhs!(source_term, tridiagonal_direction, grid, rhs)
+    i, j, k = @index(Global, NTuple)
+    @inbounds source_term[i, j, k] = rhs[i, j, k] * V⁻¹ᶜᶜᶜ(i, j, k, grid) * Δξᶜᶜᶜ(i, j, k, grid, tridiagonal_direction)
+end
 
-function compute_preconditioner_rhs!(solver::FFTBasedPreconditioner, rhs)
+function compute_preconditioner_rhs!(solver::FFTBasedPoissonSolver, rhs)
     grid = solver.grid
     arch = architecture(grid)
     launch!(arch, grid, :xyz, fft_preconditioner_rhs!, solver.storage, rhs, grid)
     return nothing
 end
 
+function compute_preconditioner_rhs!(solver::FourierTridiagonalPoissonSolver, rhs)
+    grid = solver.grid
+    arch = architecture(grid)
+    tridiagonal_dir = solver.batched_tridiagonal_solver.tridiagonal_direction
+    launch!(arch, grid, :xyz, fourier_tridiagonal_preconditioner_rhs!,
+            solver.source_term, tridiagonal_dir, grid, rhs)
+    return nothing
+end
+
+const FFTBasedPreconditioner = Union{FFTBasedPoissonSolver, FourierTridiagonalPoissonSolver}
+
 @inline function precondition!(p, preconditioner::FFTBasedPreconditioner, r, args...)
     compute_preconditioner_rhs!(preconditioner, r)
-    solve!(p, preconditioner, preconditioner.storage)
+    solve!(p, preconditioner)
     return p
 end
 
