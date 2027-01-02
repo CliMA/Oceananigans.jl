@@ -35,6 +35,7 @@ using Oceananigans.ImmersedBoundaries:
     ImmersedBoundaryGrid, GridFittedBottom, GridFittedBoundary, PartialCellBottom,
     GridFittedVerticalBoundaries, PartialCellVerticalBoundaries,
     CenterImmersedCondition, InterfaceImmersedCondition, bottom_height_field
+using Oceananigans.DistributedComputations: DistributedGrid
 using Oceananigans.Models: LagrangianParticles
 using Oceananigans.OutputReaders:
     OutputReaders,

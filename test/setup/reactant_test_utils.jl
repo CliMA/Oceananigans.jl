@@ -72,7 +72,6 @@ function test_reactant_model_correctness(GridType, ModelType, grid_kw, model_kw;
     @jit compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.TimeSteppers.update_state!(r_model)
 
     # Test that fields were set correctly
-    @info "  After setting an initial condition:"
     rui = Array(interior(ru))
     rvi = Array(interior(rv))
     rwi = Array(interior(rw))
@@ -80,10 +79,6 @@ function test_reactant_model_correctness(GridType, ModelType, grid_kw, model_kw;
     ui = Array(interior(u))
     vi = Array(interior(v))
     wi = Array(interior(w))
-
-    @show maximum(abs.(ui .- rui))
-    @show maximum(abs.(vi .- rvi))
-    @show maximum(abs.(wi .- rwi))
 
     @test ui ≈ rui
     @test vi ≈ rvi
@@ -102,15 +97,11 @@ function test_reactant_model_correctness(GridType, ModelType, grid_kw, model_kw;
     rGv = r_model.timestepper.Gⁿ.v
 
     # Test whether there are NaN in the tendencies
-    @info "  Momentum tendencies after calling compute_hydrostatic_momentum_tendencies:"
     rGui = Array(interior(rGu))
     rGvi = Array(interior(rGv))
 
     Gui = Array(interior(Gu))
     Gvi = Array(interior(Gv))
-
-    @show maximum(abs.(Gui .- rGui))
-    @show maximum(abs.(Gvi .- rGvi))
 
     @test Gui ≈ rGui
     @test Gvi ≈ rGvi
@@ -126,7 +117,6 @@ function test_reactant_model_correctness(GridType, ModelType, grid_kw, model_kw;
     simulation = Simulation(model; Δt, stop_iteration, verbose=false)
     run!(simulation)
 
-    @info "  After running 3 time steps, the non-reactant model:"
     @test iteration(simulation) == stop_iteration
     @test time(simulation) == 3Δt
 
@@ -134,17 +124,12 @@ function test_reactant_model_correctness(GridType, ModelType, grid_kw, model_kw;
     r_simulation = Simulation(r_model; Δt, stop_iteration, verbose=false)
 
     Nsteps = ConcreteRNumber(3)
-    @time "  Compiling r_run!" begin
-        r_first_time_step! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.TimeSteppers.first_time_step!(r_model, Δt)
-        r_time_step! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.TimeSteppers.time_step!(r_model, Δt)
-        r_time_step_sim! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.TimeSteppers.time_step!(r_simulation)
-    end
+    r_first_time_step! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.TimeSteppers.first_time_step!(r_model, Δt)
+    r_time_step! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.TimeSteppers.time_step!(r_model, Δt)
+    r_time_step_sim! = @compile compile_options=reactant_compile_options(raise=false, raise_first=false) Oceananigans.TimeSteppers.time_step!(r_simulation)
 
-    @time "  Executing r_run!" begin
-        r_run!(r_simulation, r_time_step!, r_first_time_step!)
-    end
+    r_run!(r_simulation, r_time_step!, r_first_time_step!)
 
-    @info "  After running 3 time steps, the reactant model:"
     @test iteration(r_simulation) == stop_iteration
     @test time(r_simulation) == 3Δt
 
@@ -160,14 +145,6 @@ function test_reactant_model_correctness(GridType, ModelType, grid_kw, model_kw;
     ui = Array(interior(u))
     vi = Array(interior(v))
     wi = Array(interior(w))
-
-    @show maximum(abs, ui)
-    @show maximum(abs, vi)
-    @show maximum(abs, wi)
-
-    @show maximum(abs.(ui .- rui))
-    @show maximum(abs.(vi .- rvi))
-    @show maximum(abs.(wi .- rwi))
 
     @test ui ≈ rui
     @test vi ≈ rvi

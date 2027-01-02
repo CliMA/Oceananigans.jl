@@ -91,6 +91,16 @@ function reduced_field_halos_are_correct(partition; N = 16, Nz = 4)
            y_values == mod1.(oy - Hy .+ eachindex(y_values), N)
 end
 
+# Without boundary conditions there is nothing to communicate
+function field_without_boundary_conditions_is_local(partition; N = 16, Nz = 4)
+    arch = Distributed(child_arch; partition)
+    grid = RectilinearGrid(arch; size = (N, N, Nz), extent = (1, 1, 1), topology = (Periodic, Bounded, Bounded))
+    c = CenterField(grid; boundary_conditions = nothing)
+    set!(c, arch.local_rank)
+    return isnothing(c.boundary_conditions) && isnothing(c.communication_buffers) &&
+           all(Array(interior(c)) .== arch.local_rank)
+end
+
 staging_options = child_arch isa GPU ? (true, false) : (false,)
 staging_options = MPI.has_cuda() || !(child_arch isa GPU) ? staging_options : (true,)
 
@@ -101,6 +111,7 @@ staging_options = MPI.has_cuda() || !(child_arch isa GPU) ? staging_options : (t
         @test reduction_is_global(partition)
         @test windowed_computed_fields_are_correct(partition)
         @test reduced_field_halos_are_correct(partition)
+        @test field_without_boundary_conditions_is_local(partition)
     end
     delete!(ENV, "OCEANANIGANS_HOST_STAGED_COMMUNICATION")
 end

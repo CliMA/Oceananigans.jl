@@ -190,8 +190,6 @@ end
 
 function test_regular_rectilinear_xnode_ynode_znode_and_spacings(arch, FT)
 
-    @info "    Testing with ($FT) on ($arch)..."
-
     N = 3
 
     size=(N, N, N)
@@ -212,8 +210,7 @@ function test_regular_rectilinear_xnode_ynode_znode_and_spacings(arch, FT)
     grids_types = ["regularly spaced", "variably spaced", "IBG regularly spaced", "IBG variably spaced"]
     grids       = [regular_spaced_grid, variably_spaced_grid, ibg_regular_spaced_grid, ibg_variably_spaced_grid]
 
-    for (grid_type, grid) in zip(grids_types, grids)
-        @info "        Testing grid utils on $grid_type grid...."
+    @testset "Grid utils on $grid_type grid [$FT, $(summary(arch))]" for (grid_type, grid) in zip(grids_types, grids)
 
         @test xnode(2, grid, Center()) ≈ FT(π/2)
         @test ynode(2, grid, Center()) ≈ FT(π/2)
@@ -700,8 +697,6 @@ end
 
 function test_lat_lon_xyzλφ_node_nodes(FT, arch)
 
-    @info "    Testing with $FT on $(typeof(arch))..."
-
     (Nλ, Nφ, Nz) = grid_size = (12, 4, 2)
     (Hλ, Hφ, Hz) = halo      = (1, 1, 1)
 
@@ -711,8 +706,6 @@ function test_lat_lon_xyzλφ_node_nodes(FT, arch)
 
     grid = LatitudeLongitudeGrid(CPU(), FT, size=grid_size, halo=halo, latitude=lat, longitude=lon, z=zᵣ)
     ibg  = ImmersedBoundaryGrid(grid, GridFittedBottom((x, y) -> y < 20 && y > -20 ? -50 : -0))
-
-    @info "        Testing grid utils on LatitudeLongitude grid...."
 
     @test λnode(3, 1, 2, grid, Face(), Face(), Face()) ≈ -120
     @test φnode(3, 2, 2, grid, Face(), Face(), Face()) ≈ -30
@@ -835,10 +828,8 @@ end
 #####
 
 @testset "Grids" begin
-    @info "Testing AbstractGrids..."
 
     @testset "Grid utils" begin
-        @info "  Testing grid utilities..."
         @test total_extent(Periodic(), 1, 0.2, 1.0) == 1.2
         @test total_extent(Bounded(), 1, 0.2, 1.0) == 1.4
     end
@@ -856,7 +847,6 @@ end
     end
 
     @testset "Coordinate utils" begin
-        @info "  Testing ExponentialDiscretization..."
 
         for arch in archs
             Nx = 10
@@ -892,7 +882,6 @@ end
             @test !(z isa Oceananigans.Grids.MutableVerticalDiscretization)
             @test z_mutable isa Oceananigans.Grids.MutableVerticalDiscretization
 
-            @info "  Testing ReferenceToStretchedDiscretization..."
             extent = 200
             constant_spacing = 25
             constant_spacing_extent = 90
@@ -963,10 +952,8 @@ end
     end
 
     @testset "Regular rectilinear grid" begin
-        @info "  Testing regular rectilinear grid..."
 
         @testset "Grid initialization" begin
-            @info "    Testing grid initialization..."
 
             for FT in float_types
                 test_regular_rectilinear_correct_size(FT)
@@ -986,14 +973,12 @@ end
         end
 
         @testset "Grid dimensions" begin
-            @info "    Testing grid constructor errors..."
             for FT in float_types
                 test_regular_rectilinear_constructor_errors(FT)
             end
         end
 
         @testset "Grids with flat dimensions" begin
-            @info "    Testing construction of grids with Flat dimensions..."
             for FT in float_types
                 test_flat_size_regular_rectilinear_grid(FT)
             end
@@ -1020,7 +1005,6 @@ end
         end
 
         @testset "Grid equality" begin
-            @info "    Testing grid equality operator (==)..."
 
             for arch in archs
                 test_grid_equality(arch)
@@ -1037,24 +1021,19 @@ end
 
         grid = RectilinearGrid(CPU(), topology=topo, size=(3, 7, 9), x=(0, 1), y=(-π, π), z=(0, 2π))
 
-        @test try
-            show(grid); println()
-            true
-        catch err
-            println("error in show(::RectilinearGrid)")
-            println(sprint(showerror, err))
-            false
-        end
+        @test sprint(show, grid) == """
+            3×7×9 RectilinearGrid{Float64, Periodic, Periodic, Periodic} on CPU with 3×3×3 halo
+            ├── Periodic x ∈ [0.0, 1.0)          regularly spaced with Δx=0.333333
+            ├── Periodic y ∈ [-3.14159, 3.14159) regularly spaced with Δy=0.897598
+            └── Periodic z ∈ [0.0, 6.28319)      regularly spaced with Δz=0.698132"""
 
         @test grid isa RectilinearGrid
     end
 
     @testset "Vertically stretched rectilinear grid" begin
-        @info "  Testing vertically stretched rectilinear grid..."
 
         for arch in archs, FT in float_types
-            @testset "Vertically stretched rectilinear grid construction [$(typeof(arch)), $FT]" begin
-                @info "    Testing vertically stretched rectilinear grid construction [$(typeof(arch)), $FT]..."
+            @testset "Vertically stretched rectilinear grid construction [$(summary(arch)), $FT]" begin
 
                 test_vertically_stretched_grid_properties_are_same_type(FT, arch)
 
@@ -1065,8 +1044,7 @@ end
                 end
             end
 
-            @testset "Vertically stretched rectilinear grid spacings [$(typeof(arch)), $FT]" begin
-                @info "    Testing vertically stretched rectilinear grid spacings [$(typeof(arch)), $FT]..."
+            @testset "Vertically stretched rectilinear grid spacings [$(summary(arch)), $FT]" begin
                 for N in [16, 17]
                     test_rectilinear_grid_correct_spacings(FT, N)
                 end
@@ -1076,20 +1054,16 @@ end
             Nz = 20
             grid = RectilinearGrid(arch, size=(1, 1, Nz), x=(0, 1), y=(0, 1), z=collect(0:Nz).^2)
 
-            @test try
-                show(grid); println()
-                true
-            catch err
-                println("error in show(::RectilinearGrid)")
-                println(sprint(showerror, err))
-                false
-            end
+            @test sprint(show, grid) == """
+                1×1×20 RectilinearGrid{Float64, Periodic, Periodic, Bounded} on $(summary(arch)) with 1×1×3 halo
+                ├── Periodic x ∈ [0.0, 1.0)   regularly spaced with Δx=1.0
+                ├── Periodic y ∈ [0.0, 1.0)   regularly spaced with Δy=1.0
+                └── Bounded  z ∈ [0.0, 400.0] variably spaced with min(Δz)=1.0, max(Δz)=39.0"""
 
             @test grid isa RectilinearGrid
         end
 
         for arch in archs
-            @info "  Testing on_architecture for RectilinearGrid..."
             cpu_grid = RectilinearGrid(CPU(), size=(1, 1, 4), x=(0, 1), y=(0, 1), z=collect(0:4).^2)
             grid = on_architecture(arch, cpu_grid)
             @test grid isa RectilinearGrid
@@ -1100,14 +1074,11 @@ end
     end
 
     @testset "Latitude-longitude grid" begin
-        @info "  Testing latitude-longitude grid construction errors..."
 
         for FT in float_types
             @test_throws ArgumentError LatitudeLongitudeGrid(CPU(), FT, size=(10, 10, 4), longitude=(-180, 180), latitude=(-80, 80), z=[-50.0, -30.0, -20.0, 0.0]) # too few z-faces
             @test_throws ArgumentError LatitudeLongitudeGrid(CPU(), FT, size=(10, 10, 4), longitude=(-180, 180), latitude=(-80, 80), z=[-2000.0, -1000.0, -50.0, -30.0, -20.0, 0.0]) # too many z-faces
         end
-
-        @info "  Testing general latitude-longitude grid..."
 
         for FT in float_types
             test_basic_lat_lon_bounded_domain(FT)
@@ -1116,7 +1087,6 @@ end
             test_lat_lon_areas(FT)
         end
 
-        @info "  Testing precomputed metrics on LatitudeLongitudeGrid..."
         for arch in archs, FT in float_types
             test_lat_lon_precomputed_metrics(FT, arch)
             test_lat_lon_xyzλφ_node_nodes(FT, arch)
@@ -1125,39 +1095,31 @@ end
         # Testing show function for regular grid
         grid = LatitudeLongitudeGrid(CPU(), size=(36, 32, 1), longitude=(-180, 180), latitude=(-80, 80), z=(0, 1))
 
-        @test try
-            show(grid); println()
-            true
-        catch err
-            println("error in show(::LatitudeLongitudeGrid)")
-            println(sprint(showerror, err))
-            false
-        end
+        @test sprint(show, grid) == """
+            36×32×1 LatitudeLongitudeGrid{Float64, Periodic, Bounded, Bounded} on CPU with 3×3×1 halo
+            ├── longitude: Periodic λ ∈ [-180.0, 180.0) regularly spaced with Δλ=10.0
+            ├── latitude:  Bounded  φ ∈ [-80.0, 80.0]   regularly spaced with Δφ=5.0
+            └── z:         Bounded  z ∈ [0.0, 1.0]      regularly spaced with Δz=1.0"""
 
         @test grid isa LatitudeLongitudeGrid
 
         for arch in archs
-            @info "  Testing show for vertically-stretched LatitudeLongitudeGrid..."
             grid = LatitudeLongitudeGrid(arch,
                                          size = (36, 32, 10),
                                          longitude = (-180, 180),
                                          latitude = (-80, 80),
                                          z = collect(0:10))
 
-            @test try
-                show(grid); println()
-                true
-            catch err
-                println("error in show(::LatitudeLongitudeGrid)")
-                println(sprint(showerror, err))
-                false
-            end
+            @test sprint(show, grid) == """
+                36×32×10 LatitudeLongitudeGrid{Float64, Periodic, Bounded, Bounded} on $(summary(arch)) with 3×3×3 halo
+                ├── longitude: Periodic λ ∈ [-180.0, 180.0) regularly spaced with Δλ=10.0
+                ├── latitude:  Bounded  φ ∈ [-80.0, 80.0]   regularly spaced with Δφ=5.0
+                └── z:         Bounded  z ∈ [0.0, 10.0]     variably spaced with min(Δz)=1.0, max(Δz)=1.0"""
 
             @test grid isa LatitudeLongitudeGrid
         end
 
         for arch in archs
-            @info "  Testing on_architecture for LatitudeLongitudeGrid..."
             cpu_grid = LatitudeLongitudeGrid(CPU(),
                                              size = (36, 32, 10),
                                              longitude = (-180, 180),
@@ -1173,7 +1135,6 @@ end
 
         for arch in archs
             for FT in float_types
-                @info " Testing construction of LatitudeLongitudeGrid from RectilinearGrid..."
                 Nx = 4
                 Ny = 5
                 Nz = 6
@@ -1216,7 +1177,6 @@ end
             end
         end
 
-        @info "  Testing that the nodes of a latitude-longitude grid do not depend on its halo..."
         longitude = (-76 + 2/12, -64 - 2/12)
         grid = LatitudeLongitudeGrid(size = (140, 92, 2); longitude, latitude = (34 + 2/12, 42 - 2/12), z = (-10, 0), halo = (7, 7, 7))
         wide = with_halo((27, 27, 7), grid)
@@ -1226,7 +1186,6 @@ end
     end
 
     @testset "Single column grids" begin
-        @info "  Testing single column grid construction..."
 
         for arch in archs
             for FT in float_types
@@ -1283,7 +1242,6 @@ end
     end
 
     @testset "Conformal cubed sphere face grid" begin
-        @info "  Testing OrthogonalSphericalShellGrid grid..."
 
         for FT in float_types
             test_orthogonal_shell_grid_array_sizes_and_spacings(FT)
@@ -1292,14 +1250,12 @@ end
         # Testing show function
         grid = ConformalCubedSpherePanelGrid(CPU(), size=(10, 10, 1), z=(0, 1))
 
-        @test try
-            show(grid); println()
-            true
-        catch err
-            println("error in show(::OrthogonalSphericalShellGrid)")
-            println(sprint(showerror, err))
-            false
-        end
+        @test sprint(show, grid) == """
+            10×10×1 OrthogonalSphericalShellGrid{Float64, Bounded, Bounded, Bounded} on CPU with 1×1×1 halo
+            ├── centered at: North Pole, (λ, φ) = (0, 90.0)
+            ├── longitude: Bounded  extent 90.0 degrees variably spaced with min(Δλ)=3.3994, max(Δλ)=9.31538
+            ├── latitude:  Bounded  extent 90.0 degrees variably spaced with min(Δφ)=3.3994, max(Δφ)=9.31538
+            └── z:         Bounded  z ∈ [0.0, 1.0]      regularly spaced with Δz=1.0"""
 
         @test grid isa OrthogonalSphericalShellGrid
 
@@ -1484,7 +1440,6 @@ end
 end
 
 @testset "Grid slicing [slice]" begin
-    @info "  Testing slice(grid, ...)"
     for arch in archs, FT in float_types
         # Surface slice of a 3D grid: the sliced (z) dimension collapses to Flat,
         # horizontal dimensions are retained with their size, halo and spacing.
@@ -1562,7 +1517,6 @@ end
 end
 
 @testset "Grid slicing [slice] — LatitudeLongitudeGrid" begin
-    @info "  Testing slice(::LatitudeLongitudeGrid, ...)"
     for arch in archs, FT in float_types
         llg = LatitudeLongitudeGrid(arch, FT, size=(36, 18, 5), halo=(3, 3, 2),
                                     longitude=(-180, 180), latitude=(-80, 80), z=(-1000, 0),

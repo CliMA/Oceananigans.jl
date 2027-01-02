@@ -24,7 +24,15 @@ generate_coordinate(FT, topology, size, halo, nodes, coordinate_name, dim::Int, 
 
 # generate a variably-spaced coordinate passing the explicit coord faces as vector or function
 function generate_coordinate(FT, topo::AT, N, H, node_generator, coordinate_name, arch)
+    L, F, C, Δᶠ, Δᶜ = generate_stretched_coordinate(FT, topo, N, H, node_generator, coordinate_name, arch)
+    if coordinate_name == :z
+        return L, StaticVerticalDiscretization(F, C, Δᶠ, Δᶜ)
+    else
+        return L, F, C, Δᶠ, Δᶜ
+    end
+end
 
+function generate_stretched_coordinate(FT, topo, N, H, node_generator, coordinate_name, arch)
     # Ensure correct type for F and derived quantities
     interior_face_nodes = zeros(FT, N+1)
 
@@ -79,11 +87,7 @@ function generate_coordinate(FT, topo::AT, N, H, node_generator, coordinate_name
     OF = StaticStridesOffsetArray(on_architecture(arch, parent(OF)), OffsetArrays.offsets(OF)...)
     OC = StaticStridesOffsetArray(on_architecture(arch, parent(OC)), OffsetArrays.offsets(OC)...)
 
-    if coordinate_name == :z
-        return L, StaticVerticalDiscretization(OF, OC, Δᶠ, Δᶜ)
-    else
-        return L, OF, OC, Δᶠ, Δᶜ
-    end
+    return L, OF, OC, Δᶠ, Δᶜ
 end
 
 # Special case for tripolar grids.

@@ -6,9 +6,9 @@ using Oceananigans.Models: BulkDrag, BulkDragFunction, BulkDragBoundaryCondition
 using Oceananigans.BoundaryConditions: FluxBoundaryCondition, FieldBoundaryConditions
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, GridFittedBottom, ImmersedBoundaryCondition
 
-@testset "BulkDrag" begin
-    @info "Testing BulkDrag..."
+fft_solver_warning = (:warn, r"^The FFT-based pressure_solver for NonhydrostaticModels on ImmersedBoundaryGrid")
 
+@testset "BulkDrag" begin
     #####
     ##### Test BulkDragFunction construction
     #####
@@ -241,7 +241,7 @@ using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, GridFittedBottom, I
             u_bcs = FieldBoundaryConditions(bottom=drag_bc, immersed=ImmersedBoundaryCondition(bottom=drag_bc))
             v_bcs = FieldBoundaryConditions(bottom=drag_bc, immersed=ImmersedBoundaryCondition(bottom=drag_bc))
 
-            model = NonhydrostaticModel(grid; boundary_conditions=(u=u_bcs, v=v_bcs))
+            model = @test_logs fft_solver_warning NonhydrostaticModel(grid; boundary_conditions=(u=u_bcs, v=v_bcs))
 
             set!(model, u=0.1, v=0.1)
 
@@ -273,7 +273,7 @@ using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, GridFittedBottom, I
             u_bcs = FieldBoundaryConditions(immersed=u_ibc)
             v_bcs = FieldBoundaryConditions(immersed=v_ibc)
 
-            model = NonhydrostaticModel(grid; boundary_conditions=(u=u_bcs, v=v_bcs))
+            model = @test_logs fft_solver_warning NonhydrostaticModel(grid; boundary_conditions=(u=u_bcs, v=v_bcs))
 
             set!(model, u=0.1, v=0.1)
 
@@ -434,7 +434,7 @@ using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, GridFittedBottom, I
             Δt = 10.0
             drag = BulkDrag(LinearFormulation(), coefficient=Cᴰ, time_discretization=imex)
             u_bcs = FieldBoundaryConditions(immersed=ImmersedBoundaryCondition(bottom=drag))
-            model = NonhydrostaticModel(grid; boundary_conditions=(u=u_bcs,), kw...)
+            model = @test_logs fft_solver_warning NonhydrostaticModel(grid; boundary_conditions=(u=u_bcs,), kw...)
             @test model.velocities.u.boundary_conditions.immersed.bottom isa BulkDragBoundaryCondition
             set!(model, u=U₀)
             time_step!(model, Δt)
