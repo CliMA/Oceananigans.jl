@@ -320,17 +320,16 @@ polar_or(default_bc, ::Nothing, grid, side, ℓy, ℓz) = default_bc
 polar_or(default_bc, ::Pole, grid, side, ℓy, ℓz) = maybe_polar_boundary_condition(grid, side, ℓy, ℓz)
 
 for (side, Side) in ((:south, :South), (:north, :North))
-    S = Side
     pole = Symbol(side, :_pole)
     @eval begin
-        default_prognostic_bc(grid::LatitudeLongitudeGrid, ::$S, (ℓx, ℓy, ℓz), default) =
+        default_prognostic_bc(grid::LatitudeLongitudeGrid, ::$Side, (ℓx, ℓy, ℓz), default) =
             polar_or(default_prognostic_bc(topology(grid, 2)(), ℓy, default), grid.$pole, grid, $Side(), ℓy, ℓz)
 
-        default_auxiliary_bc(grid::LatitudeLongitudeGrid, ::$S, (ℓx, ℓy, ℓz)) =
+        default_auxiliary_bc(grid::LatitudeLongitudeGrid, ::$Side, (ℓx, ℓy, ℓz)) =
             polar_or(_default_auxiliary_bc(topology(grid, 2)(), ℓy), grid.$pole, grid, $Side(), ℓy, ℓz)
 
-        default_prognostic_bc(::LatitudeLongitudeGrid{<:Any, <:Any, Flat}, ::$S, loc, default) = default
-        default_auxiliary_bc(::LatitudeLongitudeGrid{<:Any, <:Any, Flat}, ::$S, loc) = nothing
+        default_prognostic_bc(::LatitudeLongitudeGrid{<:Any, <:Any, Flat}, ::$Side, loc, default) = default
+        default_auxiliary_bc(::LatitudeLongitudeGrid{<:Any, <:Any, Flat}, ::$Side, loc) = nothing
     end
 end
 

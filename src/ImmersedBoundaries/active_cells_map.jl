@@ -1,4 +1,3 @@
-using Oceananigans.BoundaryConditions: East, North, South, West
 using Oceananigans.Architectures: CPU
 using Oceananigans.Fields: Field
 using Oceananigans.Grids: Grids, AbstractGrid,
@@ -73,10 +72,6 @@ const SplitActiveCellsMapIBG = ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, 
 @inline Utils.get_active_cells_map(grid::ActiveZColumnsIBG,      ::Val{:xy})    = grid.active_z_columns
 @inline Utils.get_active_cells_map(grid::WholeActiveCellsMapIBG, ::Val{:core})  = grid.interior_active_cells
 @inline Utils.get_active_cells_map(grid::SplitActiveCellsMapIBG, ::Val{:core})  = grid.interior_active_cells.halo_independent_cells
-@inline Utils.get_active_cells_map(grid::SplitActiveCellsMapIBG, ::West)  = grid.interior_active_cells.west_halo_dependent_cells
-@inline Utils.get_active_cells_map(grid::SplitActiveCellsMapIBG, ::East)  = grid.interior_active_cells.east_halo_dependent_cells
-@inline Utils.get_active_cells_map(grid::SplitActiveCellsMapIBG, ::South) = grid.interior_active_cells.south_halo_dependent_cells
-@inline Utils.get_active_cells_map(grid::SplitActiveCellsMapIBG, ::North) = grid.interior_active_cells.north_halo_dependent_cells
 
 Grids.surface_kernel_parameters(grid::ActiveZColumnsIBG) = parent(grid.active_z_columns)
 Grids.volume_kernel_parameters(grid::ActiveInteriorIBG) = parent(Utils.get_active_cells_map(grid, Val(:xyz)))

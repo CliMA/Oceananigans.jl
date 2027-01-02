@@ -5,7 +5,11 @@ struct PolarValue{D, S}
     side :: S
 end
 
-Adapt.adapt_structure(to, pv::PolarValue) = PolarValue(Adapt.adapt(to, pv.data), pv.side)
+# Output files of older versions hold the side as a `Symbol` (up to v0.121.0) or a `Val` (v0.121.1)
+polar_side(side::Union{South, North}) = side
+polar_side(side) = side in (:north, Val(:north)) ? North() : South()
+
+Adapt.adapt_structure(to, pv::PolarValue) = PolarValue(Adapt.adapt(to, pv.data), polar_side(pv.side))
 
 const PolarValueBoundaryCondition{V} = BoundaryCondition{<:Value, <:PolarValue}
 const PolarNormalFlowBoundaryCondition{V}  = BoundaryCondition{<:NormalFlow, <:PolarValue}
@@ -52,7 +56,7 @@ pole_row(::South, grid, ::Center) = 1
 pole_row(::South, grid, ::Face) = 2
 
 function update_pole_value!(bc::PolarValue, c, grid, loc)
-    j = pole_row(bc.side, grid, loc[2])
+    j = pole_row(polar_side(bc.side), grid, loc[2])
     Nz = size(c, 3)
     Oz = OffsetArrays.offsets(c)[3]
     params = KernelParameters(1:1, 1:1, 1+Oz:Nz+Oz)
