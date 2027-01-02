@@ -22,21 +22,19 @@
 #
 # ## Install dependencies
 #
-# Besides Oceananigans, this example needs NCDatasets to read the bathymetry, CairoMakie
-# to make the plots, and ConservativeRegridding to regrid between the tripolar and
-# latitude-longitude grids. To run on a GPU you also need the Julia package for your GPU:
+# Besides Oceananigans, this example needs NCDatasets to read the bathymetry and CairoMakie
+# to make the plots. To run on a GPU you also need the Julia package for your GPU:
 # CUDA for NVIDIA, Metal for Apple silicon, or AMDGPU for AMD. On a machine without a GPU,
 # skip that package and the example runs on the CPU.
 #
 # ```julia
 # using Pkg
-# pkg"add Oceananigans, NCDatasets, CairoMakie, ConservativeRegridding"
+# pkg"add Oceananigans, NCDatasets, CairoMakie"
 # pkg"add CUDA" # or Metal, or AMDGPU
 # ```
 
 using Oceananigans
 using Oceananigans.Units
-using Oceananigans.Architectures: on_architecture
 using Oceananigans.Coriolis: DualGridScheme
 using Oceananigans.Grids: φnode
 using Oceananigans.ImmersedBoundaries: InterfaceImmersedCondition
@@ -44,7 +42,6 @@ using NCDatasets
 using Downloads
 using Printf
 using CairoMakie
-using ConservativeRegridding
 
 # We run on the GPU if there is one: Metal on Apple silicon, CUDA if an NVIDIA driver is
 # installed, AMDGPU if a ROCm driver is installed, and the CPU otherwise.
@@ -391,9 +388,6 @@ save("western_boundary_current_transports.png", fig, px_per_unit=2) #hide
 # else, so we set ``ψ = 0`` on North America. Note the ten times larger color range of
 # the ``f``-plane map.
 
-height_cpu = on_architecture(CPU(), height)
-land = interior(height_cpu, :, :, 1) .≥ 0
-
 distance_to_north_america = Field{Center, Center, Nothing}(underlying_grid)
 set!(distance_to_north_america, (λ, φ) -> (mod(λ, 360) - 260)^2 + (φ - 40)^2)
 north_america = argmin(distance_to_north_america)
@@ -448,30 +442,18 @@ save("global_wind_driven_gyres.png", fig, px_per_unit=2) #hide
 gulf_stream_view = (limits = ((260, 320), (15, 55)), xticks = (270:15:315, ["90°W", "75°W", "60°W", "45°W"]))
 kuroshio_view = (limits = ((115, 175), (15, 55)), xticks = (120:15:165, ["120°E", "135°E", "150°E", "165°E"]))
 
-tripolar_grid = TripolarGrid(CPU(), Float64; size=(Nx, Ny, 1), z=(0, 1)) ## the regridder needs Float64 coordinates
-restoring_profile = Field{Center, Center, Nothing}(tripolar_grid)
-set!(restoring_profile, (λ, φ) -> restoring_temperature(φ))
-
-latitude_longitude_grid((longitude, latitude)) =
-    LatitudeLongitudeGrid(CPU(), Float64; longitude, latitude, topology=(Bounded, Bounded, Flat),
-                          size=(2 * (longitude[2] - longitude[1]), 2 * (latitude[2] - latitude[1])))
-
 regions = ("Gulf Stream" => gulf_stream_view, "Kuroshio" => kuroshio_view)
-regional_grids = [latitude_longitude_grid(zoom.limits) for (_, zoom) in regions]
-regridders = [ConservativeRegridding.Regridder(grid, tripolar_grid) for grid in regional_grids]
 
-function regrid_temperature_anomaly(temperatures)
-    anomaly = Field{Center, Center, Nothing}(tripolar_grid)
-    regional_anomalies = [FieldTimeSeries{Center, Center, Nothing}(grid, temperatures.times) for grid in regional_grids]
+function temperature_anomaly(temperatures, n)
+    grid = temperatures.grid
+    restoring_profile = Field{Center, Center, Nothing}(grid)
+    set!(restoring_profile, (λ, φ) -> restoring_temperature(φ))
+    anomaly = Field{Center, Center, Nothing}(grid)
 
-    for n in eachindex(temperatures.times)
-        set!(anomaly, ifelse.(land, NaN, interior(temperatures[n], :, :, 1) .- interior(restoring_profile, :, :, 1)))
-        for (anomalies, regridder) in zip(regional_anomalies, regridders)
-            ConservativeRegridding.regrid!(anomalies[n], regridder, anomaly)
-        end
+    return @lift begin
+        set!(anomaly, interior(temperatures[$n], :, :, 1) .- interior(restoring_profile, :, :, 1))
+        anomaly
     end
-
-    return regional_anomalies
 end
 
 n = Observable(1)
@@ -487,11 +469,11 @@ for (row, (filename, title, _)) in enumerate(experiments)
     qm = quadmesh!(ax, speed; colormap=:magma, colorrange=(0, 0.3), nan_color=:gray)
     row == 1 && Colorbar(fig[2:4, 2], qm, label="Speed [m s⁻¹]")
 
-    regional_anomalies = regrid_temperature_anomaly(FieldTimeSeries(filename, "surface_temperature"))
+    anomaly = temperature_anomaly(FieldTimeSeries(filename, "surface_temperature"), n)
 
-    for (column, ((region, zoom), anomalies)) in enumerate(zip(regions, regional_anomalies))
+    for (column, (region, zoom)) in enumerate(regions)
         ax = map_axis(fig[row + 1, column + 2]; title="T − T*, $region, " * title, zoom...)
-        hm = heatmap!(ax, @lift(anomalies[$n]); colormap=:balance, colorrange=(-2, 2), nan_color=:gray)
+        hm = quadmesh!(ax, anomaly; colormap=:balance, colorrange=(-2, 2), nan_color=:gray)
         row == 1 && column == 2 && Colorbar(fig[2:4, 5], hm, label="T − T* [°C]")
     end
 end
