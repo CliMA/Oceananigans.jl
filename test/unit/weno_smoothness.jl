@@ -2,7 +2,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 
 using Oceananigans: fully_supported_float_types
 using Oceananigans.Advection: BFloat16, beta_loop, biased_weno_weights, global_smoothness_indicator, weno_reconstruction,
-                              zweno_regularization, C★, ϵ
+                              zweno_regularization, weight_normalization, unnormalized_weno_weights, C★, ϵ
 using Oceananigans.Utils: NormalDivision, BackendOptimizedDivision, ConvertingDivision
 
 # ZWENO weights evaluated in BigFloat from the smoothness indicators of `scheme`, so that only the α computation
@@ -110,6 +110,20 @@ end
             for A in exp2.((-26, -13, 13))
                 @test biased_weno_weights(FT(A) .* δ, nothing, scheme) == ω
             end
+        end
+    end
+end
+
+@testset "WENO reconstruction from unnormalized weights [$FT]" for FT in fully_supported_float_types
+    for order in (3, 5, 7, 9), weight_computation in (NormalDivision, BackendOptimizedDivision)
+        buffer = (order + 1) ÷ 2
+        scheme = WENO(FT; order, weight_computation)
+        for S in (jump_stencil(FT, buffer, 1, 4), smooth_stencil(FT, buffer))
+            δ = ntuple(i -> S[i+1] - S[i], Val(2buffer - 2))
+            α = unnormalized_weno_weights(δ, scheme)
+            Σα⁻¹ = weight_normalization(scheme, α)
+            ψ̂ = weno_reconstruction(scheme, S[buffer], δ, α, Σα⁻¹)
+            @test ψ̂ ≈ weno_reconstruction(scheme, S[buffer], δ, biased_weno_weights(δ, nothing, scheme)) rtol=10eps(FT)
         end
     end
 end

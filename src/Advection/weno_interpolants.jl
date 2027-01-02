@@ -450,21 +450,22 @@ where
 
 The ``α`` values are normalized before returning
 """
-@inline function biased_weno_weights(δ, grid, scheme::WENO{N, FT}, args...) where {N, FT}
+@inline function biased_weno_weights(δ, grid, scheme::WENO, args...)
+    α = unnormalized_weno_weights(δ, scheme)
+    return α .* weight_normalization(scheme, α)
+end
+
+@inline function unnormalized_weno_weights(δ, scheme::WENO{N}) where N
     β = beta_loop(scheme, δ)
     τ = global_smoothness_indicator(Val(N), β)
-    α = zweno_alpha_loop(scheme, β, τ)
-    Σα⁻¹ = weight_normalization(scheme, α)
-    return α .* Σα⁻¹
+    return zweno_alpha_loop(scheme, β, τ)
 end
 
 # `VelocityStencil`: the smoothness of both u and v
-@inline function biased_weno_weights((δᵤ, δᵥ)::Tuple{Tuple, Tuple}, grid, scheme::WENO{N, FT}, args...) where {N, FT}
+@inline function unnormalized_weno_weights((δᵤ, δᵥ)::Tuple{Tuple, Tuple}, scheme::WENO{N}) where N
     β = beta_sum(scheme, beta_loop(scheme, δᵤ), beta_loop(scheme, δᵥ))
     τ = global_smoothness_indicator(Val(N), β)
-    α = zweno_alpha_loop(scheme, β, τ)
-    Σα⁻¹ = weight_normalization(scheme, α)
-    return α .* Σα⁻¹
+    return zweno_alpha_loop(scheme, β, τ)
 end
 
 @inline      weno_anchor(::WENO{N}, ψₛ) where N = @inbounds ψₛ[N]
@@ -515,12 +516,15 @@ for buffer in advection_buffers[2:end]
     @eval @inline weno_reconstruction(scheme::WENO{$buffer}, ψ₀, δ, ω) = @inbounds @muladd $(metaprogrammed_weno_reconstruction(buffer))
 end
 
+# From the unnormalized weights α and 1 / ∑α: ψ₀ + (∑ᵣ αᵣ v̂ᵣ) / ∑α normalizes once instead of once per weight
+@inline weno_reconstruction(scheme::WENO, ψ₀, δ, α, Σα⁻¹) = muladd(weno_reconstruction(scheme, zero(ψ₀), δ, α), Σα⁻¹, ψ₀)
+
 @inline function weno_interpolate(i, j, k, grid, scheme::WENO, bias, dir, ℓ, stencil, ψ, args...)
     ψₛ = upwind_stencil(i, j, k, grid, scheme, bias, dir, ℓ, ψ, args...)
     δ  = weno_differences(scheme, ψₛ)
     δˢ = smoothness_differences(i, j, k, grid, scheme, bias, dir, ℓ, stencil, args...)
-    ω  = biased_weno_weights(something(δˢ, δ), grid, scheme)
-    return weno_reconstruction(scheme, weno_anchor(scheme, ψₛ), δ, ω)
+    α  = unnormalized_weno_weights(something(δˢ, δ), scheme)
+    return weno_reconstruction(scheme, weno_anchor(scheme, ψₛ), δ, α, weight_normalization(scheme, α))
 end
 
 @inline biased_interpolate(i, j, k, grid, scheme::WENO, bias, dir, ℓ, ψ, args...) = weno_interpolate(i, j, k, grid, scheme, bias, dir, ℓ, DefaultStencil(), ψ, args...)
