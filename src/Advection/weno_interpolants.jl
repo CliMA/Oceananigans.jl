@@ -372,7 +372,7 @@ stencil_differences(buffer, stencil) = Expr(:tuple, (:(δ[$i]) for i in (buffer 
     return :($(elem...),)
 end
 
-# ZWENO α weights C★ᵣ * (1 + (τ₂ᵣ₋₁ / (βᵣ + ϵ★))ᵖ), with the regularization ϵ★ = zweno_regularization(scheme, τ)
+# ZWENO α weights C★ᵣ * (1 + (τ₂ᵣ₋₁ / (βᵣ + ϵ★))ᵖ), with the regularization ϵ★ = zweno_regularization(scheme, β)
 @inline function metaprogrammed_zweno_alpha_loop(buffer)
     elem = Vector(undef, buffer)
     for stencil = 1:buffer
@@ -380,7 +380,7 @@ end
     end
 
     return quote
-        ϵ★ = zweno_regularization(scheme, τ)
+        ϵ★ = zweno_regularization(scheme, β)
         ($(elem...),)
     end
 end
@@ -388,13 +388,22 @@ end
 # 1 + r², fused
 @inline zweno_ratio_term(r) = muladd(r, r, 1)
 
-@inline zweno_regularization(::WENO{N, FT, WCT}, τ) where {N, FT, WCT} = max(oftype(τ, ϵ) * τ, smallest_divisor(WCT, τ))
+# ϵ★ is proportional to ∑β, not to τ: τ is a combination of the β, so its rounding error is O(eps(FT) ∑β). With a factor
+# of at least √eps(FT), that error moves the weights by O(eps(FT)) instead of sending them to a single stencil where the
+# exact τ is 0.
+@inline relative_regularization(FT) = max(ϵ, sqrt(eps(FT)))
+
+@inline zweno_regularization(::WENO{N, FT, WCT}, β) where {N, FT, WCT} = regularization_floor(WCT, relative_regularization(FT) * sum(β))
 
 # At least sqrt(floatmin) in Float64, so that 1 / (β + ϵ★)², which reverse-mode AD takes, is finite too
-@inline zweno_regularization(::WENO{N, Float64, WCT}, τ) where {N, WCT} = max(oftype(τ, ϵ) * τ, smallest_divisor(WCT, τ), sqrt(floatmin(τ)))
+@inline zweno_regularization(::WENO{N, Float64, WCT}, β) where {N, WCT} =
+    max(regularization_floor(WCT, relative_regularization(Float64) * sum(β)), sqrt(floatmin(Float64)))
 
 # Float32 for BFloat16 schemes, so that their weights use the fast approximate reciprocal of Float32
-@inline zweno_regularization(::WENO{N, BFloat16, WCT}, τ) where {N, WCT} = max(ϵ * Float32(τ), smallest_divisor(WCT, Float32(τ)))
+@inline zweno_regularization(::WENO{N, BFloat16, WCT}, β) where {N, WCT} =
+    regularization_floor(WCT, Float32(relative_regularization(BFloat16)) * Float32(sum(β)))
+
+@inline regularization_floor(WCT, ϵ★) = max(ϵ★, smallest_divisor(WCT, ϵ★))
 
 # The smallest β + ϵ★ whose reciprocal is finite in the type that takes it
 @inline smallest_divisor(WCT, τ) = floatmin(τ)
@@ -421,8 +430,8 @@ end
     return one(Σα) / Σα
 end
 
-# In Float32 and BFloat16, the division method of the weight computation is faster. ∑α ≲ 10¹⁶
-# (see `zweno_regularization`), so its approximate reciprocal cannot flush to zero.
+# In Float32 and BFloat16, the division method of the weight computation is faster. τ / (β + ϵ★) ≲ 10⁶, so ∑α ≲ 10¹²
+# (see `zweno_regularization`) and its approximate reciprocal cannot flush to zero.
 for FT in (Float32, BFloat16)
     @eval @inline function weight_normalization(::WENO{N, $FT, WCT}, α) where {N, WCT}
         Σα = sum(α)
@@ -444,9 +453,10 @@ where
 - ``C★`` is the optimal weight that leads to an upwind reconstruction of order `N * 2 - 1`,
 - ``β`` is the smoothness indicator calculated by the `smoothness_indicator` function
 - ``τ`` is a global smoothness indicator, function of the ``β`` values, calculated by the `global_smoothness_indicator` function
-- ``ϵ★ = 10⁻⁸ τ``, at least the `floatmin` of the type the weights are divided in (`sqrt(floatmin)` in Float64), is
-  the regularization computed by `zweno_regularization`, so that the weights depend on the shape of the stencil
-  values, not their amplitude, and ``τ / (β + ϵ★) ≤ 10⁸``
+- ``ϵ★ = max(10⁻⁸, √eps(FT)) ∑β``, at least the `floatmin` of the type the weights are divided in (`sqrt(floatmin)`
+  in Float64), is the regularization computed by `zweno_regularization`. The weights depend on the shape of the stencil
+  values, not their amplitude, and are continuous in the ``β``: the rounding errors of ``τ``, ``O(eps(FT) ∑β)``,
+  change them by ``O(eps(FT))``.
 
 The ``α`` values are normalized before returning
 """
