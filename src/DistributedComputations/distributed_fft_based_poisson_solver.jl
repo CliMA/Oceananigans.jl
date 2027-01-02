@@ -3,7 +3,7 @@ using FFTW: FFTW
 using Oceananigans.Architectures: architecture
 using Oceananigans.Fields: interior
 using Oceananigans.Grids: XYRegularRG, XYZRegularRG, XZRegularRG, YZRegularRG
-using Oceananigans.Solvers: _spectral_poisson_solve!, compute_preconditioner_rhs!, fft_preconditioner_rhs!, poisson_eigenvalues, solve!
+using Oceananigans.Solvers: _spectral_poisson_solve!, backward_normalization, compute_preconditioner_rhs!, fft_preconditioner_rhs!, poisson_eigenvalues, solve!
 
 struct DistributedFFTBasedPoissonSolver{P, F, L, λ, B, S}
     plan :: P
@@ -163,15 +163,16 @@ function Solvers.solve!(x, solver::DistributedFFTBasedPoissonSolver, m=0)
     solver.plan.backward.z!(parent(storage.zfield), buffer.z) # last backwards transform is in z
 
     # Copy the real component of xc to x.
+    normalization = backward_normalization(eltype(solver.local_grid), solver.plan)
     launch!(arch, solver.local_grid, :xyz,
-            _copy_real_component!, x, parent(storage.zfield))
+            _copy_real_component!, x, parent(storage.zfield), normalization)
 
     return x
 end
 
-@kernel function _copy_real_component!(ϕ, ϕc)
+@kernel function _copy_real_component!(ϕ, ϕc, normalization)
     i, j, k = @index(Global, NTuple)
-    @inbounds ϕ[i, j, k] = real(ϕc[i, j, k])
+    @inbounds ϕ[i, j, k] = normalization * real(ϕc[i, j, k])
 end
 
 #####

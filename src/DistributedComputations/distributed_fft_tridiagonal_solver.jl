@@ -7,6 +7,7 @@ using Oceananigans.Solvers: BatchedTridiagonalSolver,
                             XTridiagonalSolver,
                             YTridiagonalSolver,
                             ZTridiagonalSolver,
+                            backward_normalization,
                             compute_lower_diagonal!,
                             compute_main_diagonal!,
                             compute_preconditioner_rhs!,
@@ -265,7 +266,8 @@ end
 
 # The solution of the homogeneous Neumann problem is unique up to a constant; return the zero-mean one.
 function copy_and_zero_mean!(x, solver)
-    launch!(architecture(solver), solver.local_grid, :xyz, _copy_real_component!, x, parent(solver.storage.zfield))
+    normalization = backward_normalization(eltype(solver.local_grid), solver.plan)
+    launch!(architecture(solver), solver.local_grid, :xyz, _copy_real_component!, x, parent(solver.storage.zfield), normalization)
     x .-= mean(x)
     return x
 end

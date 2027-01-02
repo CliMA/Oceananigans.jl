@@ -1,6 +1,6 @@
 module OceananigansMetalExt
 
-using AbstractFFTs: plan_fft!, plan_ifft!
+using AbstractFFTs: plan_bfft!, plan_fft!
 using Adapt: Adapt
 using Base: TwicePrecision
 using KernelAbstractions: KernelAbstractions, __dynamic_checkbounds, __iterspace
@@ -46,7 +46,7 @@ end
 
 function Solvers.plan_backward_transform(A::MtlArray, ::Union{BoundaryTopology, Periodic}, dims, planner_flag)
     length(dims) == 0 && return nothing
-    return plan_ifft!(A, dims)
+    return plan_bfft!(A, dims)
 end
 
 # `Base.cbrt(::Float32)` refines in Float64 and Metal has no `air.cbrt.f32`; `^` lowers to

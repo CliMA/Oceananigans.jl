@@ -4,7 +4,7 @@ using ..Architectures: AnyConcreteReactantArray
 using Oceananigans: Oceananigans
 using Oceananigans.Architectures: ReactantState
 using Oceananigans.Grids: BoundaryTopology, Flat, Periodic
-using Oceananigans.Solvers: permute_index, unpermute_index
+using Oceananigans.Solvers: Backward, permute_index, unpermute_index
 using Reactant: Reactant
 
 const AnyReactantArray = Union{AnyConcreteReactantArray, Reactant.AnyTracedRArray}
@@ -26,6 +26,9 @@ function Oceananigans.Solvers.plan_backward_transform(A::AnyReactantArray, ::Uni
     T = eltype(A)
     return ReactantAbstractFFTsExt.ReactantIFFTInPlacePlan{T}(dims)
 end
+
+# The inverse FFT above is already normalized
+Oceananigans.Solvers.normalization_factor(::ReactantState, topo, ::Backward, N) = 1
 
 Oceananigans.Solvers.plan_forward_transform(A::AnyReactantArray, ::Flat, args...) = nothing
 Oceananigans.Solvers.plan_backward_transform(A::AnyReactantArray, ::Flat, args...) = nothing

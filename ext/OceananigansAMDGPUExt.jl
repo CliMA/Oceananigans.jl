@@ -2,7 +2,7 @@ module OceananigansAMDGPUExt
 
 using AMDGPU: AMDGPU, ROCArray, ROCBackend
 using AMDGPU.rocSPARSE: ROCSparseMatrixCSC
-using AbstractFFTs: plan_fft!, plan_ifft!
+using AbstractFFTs: plan_bfft!, plan_fft!
 using KernelAbstractions: KernelAbstractions, __dynamic_checkbounds, __iterspace
 using SparseArrays: SparseMatrixCSC
 
@@ -85,7 +85,7 @@ FD.set!(v::MR.MultiRegionField, a::ROCArray) = apply_regionally!(FD.set!, v, a)
 
 function SO.plan_backward_transform(A::ROCArray, ::Union{GD.BoundaryTopology, GD.Periodic}, dims, planner_flag)
     length(dims) == 0 && return nothing
-    return plan_ifft!(A, dims)
+    return plan_bfft!(A, dims)
 end
 
 AMDGPU.Device.@device_override @inline function KernelAbstractions.__validindex(ctx::MappedCompilerMetadata)

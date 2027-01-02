@@ -115,20 +115,21 @@ end
 
 # `solve!(ϕ, solver)` (the form used by NonhydrostaticModel, with b = solver.storage) computes
 #
-#     solver.storage ← L⁺ b,    ϕ ← Re(L⁺ b),
+#     solver.storage ← L⁺ b / n,    ϕ ← Re(L⁺ b),
 #
 # where L⁺ = F⁻¹ D F is the pseudo-inverse of the screened Laplacian (∇² + m): F is the FFT/DCT
-# eigenbasis and D = -1 / (λx + λy + λz - m) with the undetermined mode set to zero.
+# eigenbasis, D = -1 / (λx + λy + λz - m) with the undetermined mode set to zero, and n is the
+# normalization of the backward transforms, which the solver applies when it copies ϕ out.
 # L⁺ is a real, symmetric linear operator that acts on the real and imaginary parts separately,
 # and it does not depend on the primal values of ϕ or b. So the solve needs no tape, and its
 # adjoint is the same solve applied to the incoming adjoints:
 #
-#     b̄ ← L⁺ (b̄_out + ϕ̄),    ϕ̄ ← 0,
+#     b̄ ← L⁺ (b̄_out / n + ϕ̄),    ϕ̄ ← 0,
 #
 # where b̄_out is the adjoint of solver.storage after the solve. FFTW has no Enzyme rules, so
 # without this rule the pressure solve cannot be differentiated.
 
-using Oceananigans.Solvers: FFTBasedPoissonSolver, apply_transforms!, spectral_poisson_solve!
+using Oceananigans.Solvers: FFTBasedPoissonSolver, apply_transforms!, backward_normalization, spectral_poisson_solve!
 using Oceananigans.Architectures: architecture
 using Oceananigans.Fields: interior
 
@@ -167,12 +168,13 @@ function EnzymeCore.EnzymeRules.reverse(config,
     s = solver.val
     arch = architecture(s)
     λx, λy, λz = s.eigenvalues
+    normalization = backward_normalization(eltype(s.grid), s.transforms)
     dϕs = shadows(ϕ)
     for (i, ds) in enumerate(shadows(solver))
         b̄ = ds.storage
         b̄ === s.storage && continue        # runtime activity: inactive solver shadows alias the primal
-        isnothing(dϕs) || (b̄ .+= interior(dϕs[i]))
-        # b̄ ← L⁺ b̄, using the primal storage and buffer as scratch (they are dead after the solve)
+        isnothing(dϕs) || (b̄ .+= normalization .* interior(dϕs[i]))
+        # b̄ ← L⁺ b̄ / n, using the primal storage and buffer as scratch (they are dead after the solve)
         apply_transforms!(s.transforms.forward, b̄, s.buffer)
         spectral_poisson_solve!(s.storage, b̄, λx, λy, λz, 0, arch, s.grid)
         apply_transforms!(s.transforms.backward, s.storage, s.buffer)
@@ -182,8 +184,8 @@ function EnzymeCore.EnzymeRules.reverse(config,
     return (nothing, nothing)
 end
 
-# Forward mode: each lane's tangent is the same solve, ḃ ← L⁺ ḃ and ϕ̇ ← Re(L⁺ ḃ), done in place in
-# that lane's shadow storage, so the primal storage still holds L⁺ b on return.
+# Forward mode: each lane's tangent is the same solve, ḃ ← L⁺ ḃ / n and ϕ̇ ← Re(L⁺ ḃ), done in place in
+# that lane's shadow storage, so the primal storage still holds L⁺ b / n on return.
 
 using Oceananigans.Solvers: copy_real_component!
 using Oceananigans.Fields: indices
@@ -198,6 +200,7 @@ function EnzymeCore.EnzymeRules.forward(config,
     func.val(ϕ.val, s)
     arch = architecture(s)
     λx, λy, λz = s.eigenvalues
+    normalization = backward_normalization(eltype(s.grid), s.transforms)
     dϕs = shadows(ϕ)
     for (i, ds) in enumerate(shadows(solver))
         ḃ = ds.storage
@@ -205,7 +208,7 @@ function EnzymeCore.EnzymeRules.forward(config,
         apply_transforms!(s.transforms.forward, ḃ, s.buffer)
         spectral_poisson_solve!(ḃ, ḃ, λx, λy, λz, 0, arch, s.grid)  # pointwise, so in place is safe
         apply_transforms!(s.transforms.backward, ḃ, s.buffer)
-        isnothing(dϕs) || launch!(arch, s.grid, :xyz, copy_real_component!, dϕs[i], ḃ, indices(dϕs[i]))
+        isnothing(dϕs) || launch!(arch, s.grid, :xyz, copy_real_component!, dϕs[i], ḃ, indices(dϕs[i]), normalization)
     end
 
     needs_primal = EnzymeCore.EnzymeRules.needs_primal(config)
