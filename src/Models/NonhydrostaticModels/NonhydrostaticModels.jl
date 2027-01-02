@@ -23,7 +23,7 @@ using Oceananigans.TimeSteppers: TimeSteppers, substep_lagrangian_particles!, up
 using Oceananigans.TurbulenceClosures: TurbulenceClosures
 using Oceananigans.Utils: foreach_name, named_tuple, sum_of_velocities, SIGNATURES, TYPEDSIGNATURES
 
-using ..Models: enforce_net_zero_transport!, initialize_boundary_transport
+using ..Models: enforce_net_zero_transport!, enforce_target_transports!, initialize_boundary_transport
 
 function nonhydrostatic_pressure_solver(::Distributed, local_grid::XYZRegularRG, ::Nothing)
     global_grid = reconstruct_global_grid(local_grid)

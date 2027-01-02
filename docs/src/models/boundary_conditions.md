@@ -488,9 +488,10 @@ NormalFlowBoundaryCondition{NormalRadiation{Float64, Nothing, Float64}}: 1
 
 At each time step the normal velocity on a targeted boundary is shifted uniformly so that its
 net transport equals `target_transport`. Boundaries that carry a `target_transport` are
-corrected independently of one another. In a `NonhydrostaticModel` any remaining net
+corrected independently of one another. In a `NonhydrostaticModel` with a rigid lid any remaining net
 imbalance is then distributed over the open boundaries *without* a target (the "pool"
-boundaries) to satisfy the zero-net-transport solvability condition.
+boundaries) to satisfy the zero-net-transport solvability condition. With a free surface the
+imbalance changes the mean free surface height instead.
 
 `target_transport` holds the net transport `∮u·dA` exactly for a `NonhydrostaticModel`. For a
 `HydrostaticFreeSurfaceModel` it is currently only approximate: the correction is applied
@@ -510,9 +511,9 @@ julia> inflow = NormalFlowBoundaryCondition(1; scheme = BalancedTransport())
 NormalFlowBoundaryCondition{BalancedTransport}: 1
 ```
 
-The correction, `Oceananigans.Models.enforce_net_zero_transport!`, acts only
-on the faces off an immersed boundary, and works on momentum components `(; ρu, ρv, ρw)` as well
-as on velocities: the shift is then uniform in mass flux, and the velocity increment scales as `1/ρ`.
+The correction, `Oceananigans.Models.enforce_net_zero_transport!`, is applied by a `NonhydrostaticModel`
+with a rigid lid, but not with a free surface. It acts only on the faces off an immersed boundary, and
+works on momentum components `(; ρu, ρv, ρw)` as well as on velocities: the shift is then uniform in mass flux, and the velocity increment scales as `1/ρ`.
 
 ## Building boundary conditions on a field
 
