@@ -127,7 +127,7 @@ export
     # MultiRegion, cubed sphere, and Yin-Yang
     MultiRegionGrid, MultiRegionField,
     XPartition, YPartition,
-    CubedSpherePartition, ConformalCubedSphereGrid, CubedSphereField,
+    CubedSpherePartition, OptimizedEllipticSpacing, ConformalCubedSphereGrid, CubedSphereField,
     YinYangGrid, YinYangConservationFixer,
 
     # Utils
