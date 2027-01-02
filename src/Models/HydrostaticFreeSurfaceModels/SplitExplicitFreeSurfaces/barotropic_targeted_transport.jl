@@ -1,5 +1,8 @@
+using Oceananigans.Architectures: CPU
 using Oceananigans.BoundaryConditions: GWNFBC, NetInflow, get_target_transport, has_target_transport, net_inflow_value
 using Oceananigans.DistributedComputations: Distributed, all_reduce, all_reduce!, synchronize_communication!
+using Oceananigans.Grids: column_depthᶜᶜᵃ
+using Oceananigans.Operators: Azᶜᶜᶜ
 
 #####
 ##### Targeted barotropic transports through GravityWaveRadiation boundaries
@@ -33,7 +36,7 @@ end
 Adapt.adapt_structure(to, ::BarotropicTargets) = nothing
 
 # The same targets pin `(U, V)` during the substeps and `(Ũ, Ṽ)` after them.
-function materialize_barotropic_boundary_transport(U, V, grid)
+function materialize_barotropic_boundary_transport(U, V, grid, boundary_transport = nothing)
     targets = (west  = side_transport(side_condition(U.boundary_conditions, :west),  grid),
                east  = side_transport(side_condition(U.boundary_conditions, :east),  grid),
                south = side_transport(side_condition(V.boundary_conditions, :south), grid),
@@ -43,6 +46,12 @@ function materialize_barotropic_boundary_transport(U, V, grid)
                    net_inflow_target(targets.south)..., net_inflow_target(targets.north)...)
     allequal(net_inflows) || throw(ArgumentError("Every side carrying a NetInflow must carry the same one, got $(net_inflows)."))
 
+    return materialize_barotropic_targets(targets, U, grid, boundary_transport)
+end
+
+materialize_barotropic_targets(targets, U, grid, boundary_transport) = materialize_barotropic_boundary_transport(targets, grid)
+
+function materialize_barotropic_boundary_transport(targets, grid)
     # Only the ranks on a physical boundary hold its target, but every rank joins the reductions of a targeted side
     targeted = all_reduce(+, count(!isnothing, targets), architecture(grid))
     targeted == 0 && return nothing
@@ -65,6 +74,140 @@ current_target(FT, ::Nothing, time) = nothing
 current_target(FT, target::Number, time) = convert(FT, target)
 current_target(FT, target::NetInflow, time) = NetInflow(convert(FT, net_inflow_value(target.transport, time)), target.depth_exponent)
 current_target(FT, target, time) = convert(FT, net_inflow_value(target, time)) # any other target varies in time
+
+#####
+##### Exporting the free surface forcing through the targeted sides
+#####
+
+"""
+$(TYPEDEF)
+
+Marks an unmaterialized `SplitExplicitFreeSurface` built with `export_free_surface_forcing = true`.
+"""
+struct ExportFreeSurfaceForcing end
+
+"""
+$(TYPEDEF)
+
+Barotropic targets whose targeted sides also carry the area-integrated free surface forcing `∫Fη dA` out of the
+domain, split in proportion to their wet lengths, so that the forcing leaves the domain volume unchanged.
+
+The domain volume obeys `dV/dt = Q + ∫Fη dA`, with `Q` the net inflow through the open sides. Exporting `∫Fη dA` is
+meant for targets `Q` that exclude the freshwater flux, as from a closed budget or a model without surface freshwater
+fluxes, where `Fη` would otherwise make the volume drift without bound. Targets taken from a parent model or a
+reanalysis usually already carry `Q ≈ -∫Fη dA`, and exporting `Fη` on top of them removes it twice.
+
+Integrating `Fη` copies the sum to the host every time step, and adds an all-reduce on distributed grids.
+
+$(TYPEDFIELDS)
+"""
+struct FreeSurfaceForcingExport{B, F, R}
+    "the barotropic targets, with each targeted side shifted by its share of `exported_volume_flux`"
+    boundary_transport :: B
+    "the free surface forcing times the cell area of each wet column [m³ s⁻¹]"
+    volume_flux :: F
+    "the free surface forcing integrated over the wet surface [m³ s⁻¹], updated every time step"
+    exported_volume_flux :: R
+end
+
+Adapt.adapt_structure(to, ::FreeSurfaceForcingExport) = nothing
+
+const ExportsFreeSurfaceForcing = Union{ExportFreeSurfaceForcing, FreeSurfaceForcingExport}
+
+function materialize_barotropic_targets(targets, U, grid, ::ExportsFreeSurfaceForcing)
+    lengths = targeted_wet_lengths(targets, U, grid)
+    total_length = sum(lengths)
+
+    total_length > 0 ||
+        throw(ArgumentError("export_free_surface_forcing = true needs at least one wet side with a `target_transport`."))
+
+    exported_volume_flux = Ref(zero(eltype(grid)))
+    outward_shares = (west = - lengths.west / total_length, east  = lengths.east  / total_length,
+                      south = - lengths.south / total_length, north = lengths.north / total_length)
+
+    # The sides that share a `NetInflow`, on any rank, export their summed share through that single target
+    shared = all_reduce(+, Int[net_inflow_side(target) for target in targets], architecture(grid)) .> 0
+    net_share = sum(abs(share) for (on, share) in zip(shared, outward_shares) if on; init = zero(total_length))
+    shares = map((target, share) -> export_share(target, share, net_share), targets, outward_shares)
+
+    exporting_targets = map((target, share) -> exporting_target(target, share, exported_volume_flux), targets, shares)
+    boundary_transport = materialize_barotropic_boundary_transport(exporting_targets, grid)
+    volume_flux = Field{Center, Center, Nothing}(grid)
+
+    return FreeSurfaceForcingExport(boundary_transport, volume_flux, exported_volume_flux)
+end
+
+"""
+$(TYPEDEF)
+
+The target of one side plus its `outward_share` of the exported volume flux, positive out of the domain.
+
+$(TYPEDFIELDS)
+"""
+struct ExportingTarget{T, FT, R}
+    "the target transport of the side"
+    target :: T
+    "the side's wet length over the total targeted wet length, signed so that it points out of the domain"
+    outward_share :: FT
+    "the free surface forcing integrated over the wet surface [m³ s⁻¹]"
+    exported_volume_flux :: R
+end
+
+net_inflow_side(target) = false
+net_inflow_side(::NetInflow) = true
+
+export_share(target, share, net_share) = share
+export_share(::NetInflow, share, net_share) = net_share
+
+exporting_target(::Nothing, outward_share, exported_volume_flux) = nothing
+exporting_target(target, outward_share, exported_volume_flux) = ExportingTarget(target, outward_share, exported_volume_flux)
+
+current_target(FT, target::ExportingTarget, time) =
+    current_target(FT, target.target, time) + convert(FT, target.outward_share * target.exported_volume_flux[])
+
+# The exported share leaves through the sides that share the `NetInflow`, so it lowers their summed inflow
+current_target(FT, target::ExportingTarget{<:NetInflow}, time) =
+    NetInflow(convert(FT, net_inflow_value(target.target.transport, time) - target.outward_share * target.exported_volume_flux[]),
+              target.target.depth_exponent)
+
+# The wet length of each targeted side, summed over all ranks
+function targeted_wet_lengths(targets, U, grid)
+    arch = architecture(grid)
+    sums = on_architecture(arch, zeros(eltype(grid), 8))
+    workgroup = StaticSize((256,))
+    integrate! = _integrate_barotropic_face!(device(arch), workgroup, workgroup)
+
+    integrate_wet_length!(integrate!, sums, 1, targets.west,  U, grid, 1,                 Val(:x))
+    integrate_wet_length!(integrate!, sums, 3, targets.east,  U, grid, size(grid, 1) + 1, Val(:x))
+    integrate_wet_length!(integrate!, sums, 5, targets.south, U, grid, 1,                 Val(:y))
+    integrate_wet_length!(integrate!, sums, 7, targets.north, U, grid, size(grid, 2) + 1, Val(:y))
+
+    sums = all_reduce(+, on_architecture(CPU(), sums), arch)
+
+    return (west = sums[2], east = sums[4], south = sums[6], north = sums[8])
+end
+
+# With an exponent of zero the weight integral is the wet length
+integrate_wet_length!(integrate!, sums, n, ::Nothing, U, grid, index, direction) = nothing
+integrate_wet_length!(integrate!, sums, n, target, U, grid, index, direction) =
+    integrate!(sums, n, U, grid, index, direction, one(eltype(grid)), zero(eltype(grid)))
+
+@kernel function _compute_free_surface_volume_flux!(volume_flux, grid, F, clock, model_fields)
+    i, j = @index(Global, NTuple)
+    k_top = grid.Nz + 1
+    wet = column_depthᶜᶜᵃ(i, j, grid) > 0
+    @inbounds volume_flux[i, j, 1] = ifelse(wet, F(i, j, k_top, grid, clock, model_fields) * Azᶜᶜᶜ(i, j, 1, grid), zero(grid))
+end
+
+compute_exported_volume_flux!(boundary_transport, F, clock, model_fields) = nothing
+
+function compute_exported_volume_flux!(forcing_export::FreeSurfaceForcingExport, F, clock, model_fields)
+    volume_flux = forcing_export.volume_flux
+    grid = volume_flux.grid
+    launch!(architecture(grid), grid, :xy, _compute_free_surface_volume_flux!, volume_flux, grid, F, clock, model_fields)
+    forcing_export.exported_volume_flux[] = sum(volume_flux)
+    return nothing
+end
 
 #####
 ##### Pinning a face: the face integral of each targeted side, one sum over the ranks, then a shift of its columns
@@ -171,6 +314,8 @@ function shifted_range(arch::Distributed, grid, ::Val{:y})
 end
 
 configure_face_pins(arch, grid, U, V, ::Nothing, time) = nothing
+configure_face_pins(arch, grid, U, V, forcing_export::FreeSurfaceForcingExport, time) =
+    configure_face_pins(arch, grid, U, V, forcing_export.boundary_transport, time)
 
 # Built once per barotropic step, like the other substep kernels: a single static workgroup of 256 work items, which the
 # kernels read with `@groupsize`, and device-converted arguments

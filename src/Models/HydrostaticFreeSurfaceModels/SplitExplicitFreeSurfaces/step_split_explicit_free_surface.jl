@@ -540,6 +540,9 @@ function HydrostaticFreeSurfaceModels.step_free_surface!(free_surface::SplitExpl
     t = barotropic_start_time(model.clock, baroclinic_timestepper, Δt)
     update_model_field_time_series!(model, Time(t), Time(add_time_interval(t, Δτᴮ, Nsubsteps - 1)))
 
+    # The targets of this step carry the current free surface forcing out of the domain
+    compute_exported_volume_flux!(free_surface.boundary_transport, F, model.clock, (; η, U, V))
+
     # Solve for the free surface at tⁿ⁺¹.
     # Substep times start from `t`; the η forcing `F` reads `model.clock`, the time of the stage.
     iterate_split_explicit!(free_surface, free_surface_grid, GUⁿ, GVⁿ, Δτᴮ, Δt, F, model.clock, weights,
