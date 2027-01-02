@@ -103,7 +103,7 @@ end
 
     @testset "Other orthogonal spherical shell grids" begin
         # Grids without a location-aware rotation angle use the cell-centre one. The two poles of the tripolar
-        # grid lie on u-points of its top row, where the metrics vanish and no Coriolis stencil is finite.
+        # grid lie on u-points of its top row, where the metrics vanish and so do their stored reciprocals.
         grid = TripolarGrid(arch; size = (16, 10, 2), z = (0, 1))
         U = (XFaceField(grid), YFaceField(grid), ZFaceField(grid))
         for (q, component) in zip(U, ((λ, φ, z) -> cosd(φ), (λ, φ, z) -> sind(λ) * cosd(φ), (λ, φ, z) -> cosd(λ)))
@@ -118,7 +118,7 @@ end
         end
 
         ax, ay, az = nonhydrostatic
-        @test count(!isfinite, interior(ax)) == 2 * size(grid, 3)
+        @test all(isfinite, interior(ax))
         @test all(isfinite, interior(ay))
         @test all(isfinite, interior(az))
     end
