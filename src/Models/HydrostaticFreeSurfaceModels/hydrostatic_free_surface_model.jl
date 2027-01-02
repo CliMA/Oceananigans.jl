@@ -59,7 +59,7 @@ function default_vertical_coordinate(grid)
 end
 
 mutable struct HydrostaticFreeSurfaceModel{TS, E, A<:AbstractArchitecture, S,
-                                           G, CL, V, B, R, F, P, BGC, U, W, C, Φ, K, AF, Z, BM} <: AbstractModel{TS, A}
+                                           G, CL, V, B, R, F, P, BGC, U, W, C, Φ, K, AF, Z, BM, SD} <: AbstractModel{TS, A}
 
     architecture :: A          # Computer `Architecture` on which `Model` is run
     grid :: G                  # Grid of physical points on which `Model` is solved
@@ -81,6 +81,7 @@ mutable struct HydrostaticFreeSurfaceModel{TS, E, A<:AbstractArchitecture, S,
     auxiliary_fields :: AF     # User-specified auxiliary fields for forcing functions and boundary conditions
     vertical_coordinate :: Z   # Rulesets that define the time-evolution of the grid
     boundary_transport :: BM # Transport fields for targeted open boundary conditions (or `nothing`)
+    stokes_drift :: SD         # Stokes drift of surface waves, for the Craik-Leibovich vortex force (or `nothing`)
 end
 
 supported_timesteppers = (:QuasiAdamsBashforth2, :SplitRungeKutta2, :SplitRungeKutta3, :SplitRungeKutta4, :SplitRungeKutta5, :SSPRungeKutta3, :ModifiedRungeKutta4)
@@ -110,6 +111,10 @@ Keyword arguments
   - `tracer_advection`: The scheme that advects tracers. See `Oceananigans.Advection`.
   - `buoyancy`: The buoyancy model. See `Oceananigans.BuoyancyFormulations`.
   - `coriolis`: Parameters for the background rotation rate of the model.
+  - `stokes_drift`: Stokes drift of surface waves, such as `UniformStokesDrift`, `StokesDrift` or `FieldStokesDrift`.
+                    The velocities are then the Lagrangian-mean velocities, and the momentum equations gain the
+                    Craik-Leibovich vortex force `(∇ × uˢ) × u` and `∂t uˢ`. The vertical vortex force enters the
+                    hydrostatic pressure. Default: `nothing`.
   - `free_surface`: The free surface model. The default free-surface solver depends on the
                     geometry of the `grid`. If the `grid` is a `RectilinearGrid` that is
                     regularly spaced in the horizontal the default is an `ImplicitFreeSurface`
@@ -144,6 +149,7 @@ function HydrostaticFreeSurfaceModel(grid;
                                      tracer_advection = Centered(),
                                      buoyancy = nothing,
                                      coriolis = nothing,
+                                     stokes_drift = nothing,
                                      free_surface = default_free_surface(grid, gravitational_acceleration=defaults.gravitational_acceleration),
                                      tracers = nothing,
                                      forcing::NamedTuple = NamedTuple(),
@@ -210,12 +216,10 @@ function HydrostaticFreeSurfaceModel(grid;
 
     validate_buoyancy(buoyancy, tracernames(tracers))
 
-    !isnothing(particles) && arch isa Distributed && error("LagrangianParticles are not supported on Distributed architectures.")
-
     # Tracer and timestepper names become type parameters from here on, so that the
     # containers built from them can be inferred. `invokelatest` keeps the compiler from
     # inferring `materialize_hydrostatic_free_surface_model` with the names unknown as well.
-    settings = (; clock, momentum_advection, tracer_advection, buoyancy, coriolis, free_surface, tracers, forcing, closure,
+    settings = (; clock, momentum_advection, tracer_advection, buoyancy, coriolis, stokes_drift, free_surface, tracers, forcing, closure,
                   boundary_conditions, particles, biogeochemistry, velocities, pressure, top_pressure, closure_fields,
                   auxiliary_fields, vertical_coordinate)
 
@@ -293,7 +297,7 @@ end
 function build_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, timestepper,
                                               advection, buoyancy, boundary_conditions, closure, settings) where tracer_names
 
-    (; clock, coriolis, free_surface, tracers, forcing, particles, biogeochemistry, velocities, pressure, top_pressure,
+    (; clock, coriolis, stokes_drift, free_surface, tracers, forcing, particles, biogeochemistry, velocities, pressure, top_pressure,
        closure_fields, auxiliary_fields, vertical_coordinate) = settings
 
     arch = architecture(grid)
@@ -330,7 +334,7 @@ function build_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, timeste
     timestepper = TimeStepper(timestepper, grid, prognostic_fields; implicit_solver, Gⁿ, G⁻, cached_state...)
     validate_timestepper_free_surface(timestepper, free_surface)
     validate_timestepper_closure(timestepper, closure)
-    particles = materialize_lagrangian_particles(particles, timestepper)
+    particles = materialize_lagrangian_particles(particles, timestepper, grid)
     materialize_clock!(clock, timestepper)
 
     # Materialize forcing for model tracer and velocity fields.
@@ -347,7 +351,7 @@ function build_hydrostatic_free_surface_model(grid, ::Val{tracer_names}, timeste
     model = HydrostaticFreeSurfaceModel(arch, grid, clock, advection, buoyancy, coriolis,
                                         free_surface, forcing, closure, particles, biogeochemistry, velocities, transport_velocities,
                                         tracers, pressure, closure_fields, timestepper, auxiliary_fields, vertical_coordinate,
-                                        boundary_transport)
+                                        boundary_transport, stokes_drift)
 
     materialize_clock!(clock, timestepper)
     update_state!(model)
@@ -392,9 +396,9 @@ copy_velocity(c) = c
 # A generic free surface transports with the stashed pre-step velocity, so there is nothing left to do
 compute_transport_velocities!(model, free_surface) = nothing
 
-# Identity is tested on the data: `===` on large immutable Fields miscompiles on Julia ≥ 1.12 and skips the copy
+# Nothing to copy if the transport velocities are the velocities themselves
 function update_transport_velocities!(transport_velocities, velocities, free_surface)
-    parent(transport_velocities.u) === parent(velocities.u) && return nothing
+    transport_velocities.u === velocities.u && return nothing
     update_transport_velocity_data!(transport_velocities.u, velocities.u)
     update_transport_velocity_data!(transport_velocities.v, velocities.v)
     stash_vertical_velocity!(transport_velocities, velocities, free_surface)

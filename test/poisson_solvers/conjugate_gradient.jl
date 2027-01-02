@@ -5,7 +5,6 @@ using Oceananigans.Solvers: fft_poisson_solver, ConjugateGradientPoissonSolver, 
                             ZeroMeanGaugeCondition
 using Oceananigans.Models.NonhydrostaticModels: compute_pressure_correction!, solve_for_pressure!
 using Oceananigans.Operators: V⁻¹ᶜᶜᶜ
-using Oceananigans.Grids: XYZRegularRG
 using LinearAlgebra: norm
 using Random: seed!
 
@@ -48,9 +47,6 @@ function compute_pressure_solution(grid)
 end
 
 function test_conjugate_gradient_basic_functionality(grid, preconditioner)
-    preconditioner_name = nameof(typeof(preconditioner))
-    @info "  Unit testing ConjugateGradientPoissonSolver with $preconditioner_name..."
-
     # Test the preconditioner constructor
     solver = ConjugateGradientPoissonSolver(grid, preconditioner=preconditioner)
     pressure = CenterField(grid)
@@ -64,8 +60,6 @@ function test_conjugate_gradient_partial_cell_bottom(underlying_grid, make_preco
     grid = ImmersedBoundaryGrid(underlying_grid, PartialCellBottom(-underlying_grid.Lz / 2))
     arch = architecture(grid)
     preconditioner = make_preconditioner(underlying_grid, grid)
-    preconditioner_name = nameof(typeof(preconditioner))
-    @info "  Testing CG solver with PartialCellBottom using $preconditioner_name..."
 
     reltol = abstol = eps(eltype(grid))
     maxiter = 10 * prod(size(grid))
@@ -118,8 +112,6 @@ function test_conjugate_gradient_default_constructor(arch)
 end
 
 function test_conjugate_gradient_with_nonhydrostatic_model(grid, preconditioner)
-    preconditioner_name = nameof(typeof(preconditioner))
-    @info "  Testing CG solver integration with NonhydrostaticModel using $preconditioner_name..."
     seed!(198)  # For reproducible results
 
     # Create model with CG pressure solver using specified preconditioner
@@ -171,14 +163,15 @@ function test_conjugate_gradient_with_nonhydrostatic_model(grid, preconditioner)
     @test iterations_second > 0
     @test iterations_second <= 50
 
-    @info "    $preconditioner_name convergence: first solve = $iterations_first iterations, second solve = $iterations_second iterations"
+    # On a grid without immersed boundaries the FFT-based solvers are exact preconditioners
+    if preconditioner isa Union{FFTBasedPoissonSolver, FourierTridiagonalPoissonSolver}
+        @test iterations_first == 1
+        @test iterations_second == 1
+    end
 end
 
 function test_conjugate_gradient_with_immersed_boundary_grid_and_flux_boundary_condition(underlying_grid, preconditioner)
     # See https://github.com/CliMA/Oceananigans.jl/issues/4603
-    preconditioner_name = nameof(typeof(preconditioner))
-    @info "  Testing CGSolver with ImmersedBoundaryGrid with a flux boundary condition using $preconditioner_name..."
-
     grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(-0.5))
     model = NonhydrostaticModel(grid;
                                 pressure_solver = ConjugateGradientPoissonSolver(grid),
@@ -192,10 +185,6 @@ function test_conjugate_gradient_with_immersed_boundary_grid_and_flux_boundary_c
 end
 
 function test_cgsolver_with_immersed_boundary_and_open_boundaries(underlying_grid, preconditioner, immersed_bottom)
-    preconditioner_name = nameof(typeof(preconditioner))
-    immersed_bottom_name = nameof(typeof(immersed_bottom))
-    underlying_grid_name = underlying_grid isa XYZRegularRG ? "regular grid" : "stretched grid"
-    @info "  Testing ConjugateGradientPoissonSolver + $preconditioner_name, on $underlying_grid_name with $immersed_bottom_name"
     seed!(198)  # For reproducible results
 
     grid = ImmersedBoundaryGrid(underlying_grid, immersed_bottom)
@@ -316,8 +305,7 @@ end
 
 
 function test_divergence_free_solution(arch, float_type, topos)
-    for topo in topos
-        @info "    Testing $topo topology on square grids [$(typeof(arch)), $float_type]..."
+    @testset "$(join(nameof.(topo), ", ")) topology" for topo in topos
         for N in [7, 16]
             grid = make_random_immersed_grid(RectilinearGrid(arch, float_type, topology=topo; size_and_extent_from_topo(N, topo)...))
             ϕ, ∇²ϕ, R = compute_pressure_solution(grid)
@@ -329,8 +317,7 @@ end
 
 function test_divergence_free_solution_on_rectangular_grids(arch, topos)
     Ns = [11, 16]
-    for topo in topos
-        @info "    Testing $topo topology on rectangular grids with even and prime sizes [$(typeof(arch))]..."
+    @testset "$(join(nameof.(topo), ", ")) topology" for topo in topos
         for Nx in Ns, Ny in Ns, Nz in Ns
             grid = make_random_immersed_grid(RectilinearGrid(arch, topology=topo, size=(Nx, Ny, Nz), extent=(1, 1, 1)))
             ϕ, ∇²ϕ, R = compute_pressure_solution(grid)
@@ -342,22 +329,16 @@ end
 
 
 @testset "Conjugate gradient Poisson solver" begin
-    @info "Testing ConjugateGradientPoissonSolver..."
     for arch in archs
-        @testset "Conjugate gradient solver default constructor behavior on [$arch]" begin
-            @info "  Testing CG solver default constructor and hybrid behavior..."
+        @testset "Conjugate gradient solver default constructor behavior [$(summary(arch))]" begin
             test_conjugate_gradient_default_constructor(arch)
         end
 
-        for float_type in float_types
-            @testset "Divergence-free solution on [$(typeof(arch)), $float_type]" begin
-                @info "  Testing divergence-free solution [$(typeof(arch)), $float_type]..."
-                test_divergence_free_solution(arch, float_type, topos)
-            end
+        @testset "Divergence-free solution on square grids [$(summary(arch)), $float_type]" for float_type in float_types
+            test_divergence_free_solution(arch, float_type, topos)
         end
 
-        @testset "Divergence-free solution on rectangular grids [$(typeof(arch))]" begin
-            @info "  Testing divergence-free solution on rectangular grids [$(typeof(arch))]..."
+        @testset "Divergence-free solution on rectangular grids with even and prime sizes [$(summary(arch))]" begin
             test_divergence_free_solution_on_rectangular_grids(arch, topos_3d)
         end
 
@@ -367,19 +348,18 @@ end
                                                                     x = (0, 1), y = (0, 1), z = -1:0.125:0))
 
         for (underlying_grid_name, underlying_grid) in underlying_grids
-            @testset "Conjugate gradient Poisson solver unit tests on a $underlying_grid_name [$(typeof(arch))]" begin
-                test_conjugate_gradient_basic_functionality(underlying_grid, DiagonallyDominantPreconditioner())
-                test_conjugate_gradient_basic_functionality(underlying_grid, fft_poisson_solver(underlying_grid))
+            preconditioners = (DiagonallyDominantPreconditioner(), fft_poisson_solver(underlying_grid))
+
+            @testset "Conjugate gradient Poisson solver unit tests on a $underlying_grid_name with $(nameof(typeof(preconditioner))) [$(summary(arch))]" for preconditioner in preconditioners
+                test_conjugate_gradient_basic_functionality(underlying_grid, preconditioner)
             end
 
-            @testset "Conjugate gradient solver with NonhydrostaticModel on a $underlying_grid_name [$(typeof(arch))]" begin
-                test_conjugate_gradient_with_nonhydrostatic_model(underlying_grid, DiagonallyDominantPreconditioner())
-                test_conjugate_gradient_with_nonhydrostatic_model(underlying_grid, fft_poisson_solver(underlying_grid))
+            @testset "Conjugate gradient solver with NonhydrostaticModel on a $underlying_grid_name with $(nameof(typeof(preconditioner))) [$(summary(arch))]" for preconditioner in preconditioners
+                test_conjugate_gradient_with_nonhydrostatic_model(underlying_grid, preconditioner)
             end
 
-            @testset "Conjugate gradient solver with ImmersedBoundaryGrid on a $underlying_grid_name and flux boundary condition [$(typeof(arch))]" begin
-                test_conjugate_gradient_with_immersed_boundary_grid_and_flux_boundary_condition(underlying_grid, DiagonallyDominantPreconditioner())
-                test_conjugate_gradient_with_immersed_boundary_grid_and_flux_boundary_condition(underlying_grid, fft_poisson_solver(underlying_grid))
+            @testset "Conjugate gradient solver with ImmersedBoundaryGrid on a $underlying_grid_name and flux boundary condition with $(nameof(typeof(preconditioner))) [$(summary(arch))]" for preconditioner in preconditioners
+                test_conjugate_gradient_with_immersed_boundary_grid_and_flux_boundary_condition(underlying_grid, preconditioner)
             end
         end
 
@@ -387,16 +367,15 @@ end
                                      "stretched grid" => RectilinearGrid(arch, topology = (Open, Bounded, Bounded), size=(8, 4, 8), halo=(4, 4, 4),
                                                                          x = (0, 1), y = (0, 1), z = -1:0.125:0))
 
-        @testset "Conjugate gradient solver with ImmersedBoundaryGrid, a GridFittedBottom and open boundary conditions [$(typeof(arch))]" begin
+        @testset "Conjugate gradient solver with ImmersedBoundaryGrid, a GridFittedBottom and open boundary conditions [$(summary(arch))]" begin
             bottom = GridFittedBottom(-0.6)
             for (underlying_grid_name, underlying_grid) in open_underlying_grids
-                @info "  Testing $underlying_grid_name with different bottom types and open boundary conditions [$(typeof(arch))]..."
                 @test test_cgsolver_with_immersed_boundary_and_open_boundaries(underlying_grid, DiagonallyDominantPreconditioner(), bottom)
                 @test test_cgsolver_with_immersed_boundary_and_open_boundaries(underlying_grid, fft_poisson_solver(underlying_grid), bottom)
             end
         end
 
-        @testset "Conjugate gradient solver with ImmersedBoundaryGrid, a PartialCellBottom and open boundary conditions [$(typeof(arch))]" begin
+        @testset "Conjugate gradient solver with ImmersedBoundaryGrid, a PartialCellBottom and open boundary conditions [$(summary(arch))]" begin
             bottom = PartialCellBottom(-0.5)
             for (underlying_grid_name, underlying_grid) in open_underlying_grids
                 @test test_cgsolver_with_immersed_boundary_and_open_boundaries(underlying_grid, DiagonallyDominantPreconditioner(), bottom)
@@ -404,7 +383,7 @@ end
             end
         end
 
-        @testset "Conjugate gradient solver with ImmersedBoundaryGrid, a sinusoidal GridFittedBottom and open boundary conditions [$(typeof(arch))]" begin
+        @testset "Conjugate gradient solver with ImmersedBoundaryGrid, a sinusoidal GridFittedBottom and open boundary conditions [$(summary(arch))]" begin
             sinusoidal_bottom(x, y) = -0.8 + 0.1 * sin(2π * x) * cos(2π * y)
             bottom = GridFittedBottom(sinusoidal_bottom)
             for (underlying_grid_name, underlying_grid) in open_underlying_grids
@@ -427,21 +406,20 @@ end
                                    (ug, g) -> fft_poisson_solver(ug),
                                    (ug, g) -> ColumnwiseTridiagonalPreconditioner(g)]
 
-        @testset "Conjugate gradient solver on anisotropic grids [$(typeof(arch))]" begin
+        @testset "Conjugate gradient solver on anisotropic grids [$(summary(arch))]" begin
             for (underlying_grid_name, grid) in anisotropic_grids, make_preconditioner in preconditioner_builders
-                @info "  Testing CG solver on anisotropic $underlying_grid_name [$(typeof(arch))]..."
                 test_conjugate_gradient_basic_functionality(grid, make_preconditioner(grid, grid))
                 test_conjugate_gradient_with_nonhydrostatic_model(grid, make_preconditioner(grid, grid))
             end
         end
 
-        @testset "Conjugate gradient solver with a PartialCellBottom [$(typeof(arch))]" begin
+        @testset "Conjugate gradient solver with a PartialCellBottom [$(summary(arch))]" begin
             for (underlying_grid_name, underlying_grid) in anisotropic_grids, make_preconditioner in preconditioner_builders
                 test_conjugate_gradient_partial_cell_bottom(underlying_grid, make_preconditioner)
             end
         end
 
-        @testset "VolumeInverseNorm correctness [$(typeof(arch))]" begin
+        @testset "VolumeInverseNorm correctness [$(summary(arch))]" begin
             grid = RectilinearGrid(arch; topology=(Periodic, Periodic, Bounded), size=(4, 4, 4), extent=(2, 3, 5))
             r = CenterField(grid)
             set!(r, (x, y, z) -> sin(x) * cos(y) * z)
@@ -461,15 +439,15 @@ end
             @test computed ≈ sqrt(expected) rtol=1e-10
         end
 
-        @testset "Zero-mean gauge condition [$(typeof(arch))]" begin
+        @testset "Zero-mean gauge condition [$(summary(arch))]" begin
             test_zero_mean_gauge_condition(arch)
         end
 
-        @testset "Conjugate gradient solver with an implicit free surface [$(typeof(arch))]" begin
+        @testset "Conjugate gradient solver with an implicit free surface [$(summary(arch))]" begin
             test_free_surface_solution(arch)
         end
 
-        @testset "PCG volume-independent convergence [$(typeof(arch))]" begin
+        @testset "PCG volume-independent convergence [$(summary(arch))]" begin
             N = 8
             topo = (Periodic, Periodic, Bounded)
             z_stretched(L) = L .* [-1 + (tanh(2(k/N - 1)) + tanh(2)) / (2tanh(2)) for k in 0:N]
@@ -499,8 +477,6 @@ end
                     initial_weighted_residual = vin(solver.right_hand_side)
                     final_weighted_residual = vin(cgs.residual)
                     tolerance = max(cgs.reltol * initial_weighted_residual, cgs.abstol)
-
-                    @info "  PCG $grid_type convergence on $(typeof(arch))" L iteration=iteration(solver) initial_weighted_residual final_weighted_residual tolerance
                     @test final_weighted_residual ≤ tolerance
                 end
             end

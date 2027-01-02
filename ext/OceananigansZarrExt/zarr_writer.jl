@@ -191,10 +191,14 @@ function Oceananigans.initialize!(writer::ZarrWriter, model)
         writer.store = Zarr.DirectoryStore(writer.filepath)
     end
 
+    # Only the root rank looks for the group: on a network filesystem, a node that looks for a file
+    # before it exists may not see it for a while after another node creates it.
+    store_has_group = all_reduce(max, Int(is_root && zarr_store_has_group(writer.store)), architecture(model)) == 1
+
     # `initialize_zarr_store!` may call MPI collectives (concatenate_local_sizes) when
     # the model is distributed, so *all* ranks must enter it together. The Zarr write
     # primitives inside are root-gated.
-    if zarr_store_has_group(writer.store)
+    if store_has_group
         if is_root
             validate_existing_zarr_store(writer)
         end

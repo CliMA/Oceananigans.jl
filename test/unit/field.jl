@@ -9,6 +9,7 @@ using Oceananigans.Fields: FractionalIndices, interpolator, instantiate
 using Oceananigans.Fields: convert_to_0_360, convert_to_λ₀_λ₀_plus360
 using Oceananigans.Fields: ZeroField, OneField, ConstantField, prognostic_state, restore_prognostic_state!
 using Oceananigans.Fields: dot!
+using Oceananigans.BoundaryConditions: getbc
 using Oceananigans.Grids: ξnode, ηnode, rnode
 using Oceananigans.Grids: total_length
 using Oceananigans.Grids: λnode
@@ -112,8 +113,6 @@ function run_field_reduction_tests(grid)
 
     for (ϕ, ϕ_vals) in zip(ϕs, ϕs_vals)
         ε = eps(eltype(grid)) * 10 * maximum(maximum.(ϕs_vals))
-        @info "      Testing field reductions with tolerance $ε..."
-
         @test @allowscalar all(isapprox.(ϕ, ϕ_vals, atol=ε)) # if this isn't true, reduction tests can't pass
 
         # Important to make sure no scalar operations occur on GPU!
@@ -276,7 +275,6 @@ function run_field_interpolation_tests(grid)
 end
 
 function run_longitude_interpolation_tests(arch)
-    @info "    Testing the convert functions"
     for n in 1:30
         @test convert_to_0_360(- 10.e0^(-n)) > 359
         @test convert_to_0_360(- 10.f0^(-n)) > 359
@@ -419,8 +417,6 @@ end
 #####
 
 @testset "Fields" begin
-    @info "Testing Fields..."
-
     @testset "StaticStridesOffsetArray constructor" begin
         underlying_data = reshape(collect(1.0:12.0), 4, 3)
         array = StaticStridesOffsetArray(underlying_data, Int32(-1), -2)
@@ -455,8 +451,6 @@ end
     end
 
     @testset "Field initialization" begin
-        @info "  Testing Field initialization..."
-
         N = (4, 6, 8)
         L = (2π, 3π, 5π)
         H = (1, 1, 1)
@@ -561,8 +555,6 @@ end
     end
 
     @testset "Setting fields" begin
-        @info "  Testing field setting..."
-
         FieldTypes = (CenterField, XFaceField, YFaceField, ZFaceField)
 
         N = (4, 6, 8)
@@ -605,8 +597,6 @@ end
             topo = (Bounded, Bounded, Bounded)
             grid = RectilinearGrid(arch, FT, topology=topo, size=(Nx, Nx, Nx), x=(-1, 1), y=(0, 2π), z=(-1, 1))
 
-            @info "  Testing field construction with `field` function..."
-
             array_data = ones(FT, Nx, Nx, Nx)
             f = field((Center, Center, Center), array_data, grid)
             @test @allowscalar all(isone, interior(f))
@@ -631,8 +621,6 @@ end
             function_data = (x, y, z) -> 1
             f = field((Center, Center, Center), function_data, grid)
             @test @allowscalar all(isone, interior(f))
-
-            @info "  Testing Field constructors..."
 
             u = XFaceField(grid)
             v = YFaceField(grid)
@@ -693,7 +681,6 @@ end
             end
 
             # set!(::Field, ::Field) should auto-interpolate when sizes or locations differ.
-            @info "  Testing field-to-field set! with differing sizes/locations..."
 
             interp_domain = (; x=(0, 1), y=(0, 1), z=(0, 1))
             f_linear = (x, y, z) -> x + 2y + 3z
@@ -877,8 +864,7 @@ end
             mountain(x, y) = H * exp(-(x^2 + y^2) / 2W^2)
             imm_grid = ImmersedBoundaryGrid(rect_grid, GridFittedBottom(mountain))
 
-            for grid in (rect_grid, imm_grid)
-                @info "  Testing isapprox on fields [$(typeof(arch)), $FT, $(nameof(typeof(grid)))]..."
+            @testset "isapprox on fields [$(summary(arch)), $FT, $(nameof(typeof(grid)))]" for grid in (rect_grid, imm_grid)
                 u = CenterField(grid)
                 v = CenterField(grid)
                 set!(u, 1)
@@ -901,8 +887,7 @@ end
     end
 
     @testset "Field reductions" begin
-        for arch in archs, FT in float_types
-            @info "  Testing field reductions [$(typeof(arch)), $FT]..."
+        @testset "Field reductions [$(summary(arch)), $FT]" for arch in archs, FT in float_types
             N = 8
             topo = (Bounded, Bounded, Bounded)
             size = (N, N, N)
@@ -917,11 +902,10 @@ end
 
             for (name, grid) in [(:regular_grid => regular_grid),
                                  (:variably_spaced_grid => variably_spaced_grid)]
-                @info "    Testing field reductions on $name..."
                 run_field_reduction_tests(grid)
             end
 
-            @testset "Index reductions on an immersed grid [$(typeof(arch)), $FT]" begin
+            @testset "Index reductions on an immersed grid [$(summary(arch)), $FT]" begin
                 immersed_grid = ImmersedBoundaryGrid(regular_grid, GridFittedBottom(0))
                 c = CenterField(immersed_grid)
                 set!(c, (x, y, z) -> -z) # the raw extremum hides in the immersed region
@@ -932,7 +916,7 @@ end
                 @test findmax(c) == (maximum(c), argmax(c))
             end
 
-            @testset "Conditional index reductions of reduced fields [$(typeof(arch)), $FT]" begin
+            @testset "Conditional index reductions of reduced fields [$(summary(arch)), $FT]" begin
                 r = Field{Center, Center, Nothing}(regular_grid)
                 set!(r, (x, y) -> (x - 1/3)^2 + (y - 2)^2)
                 reduced_values = Array(interior(r))
@@ -946,7 +930,7 @@ end
                 @test Base.size(Adapt.adapt(Array, conditioned_r)) == Base.size(r)
             end
 
-            @testset "Coordinates at extrema [$(typeof(arch)), $FT]" begin
+            @testset "Coordinates at extrema [$(summary(arch)), $FT]" begin
                 c = CenterField(regular_grid)
                 set!(c, (x, y, z) -> - (x - 1/3)^2 - (y - 2)^2 - (z + 1/2)^2)
                 i, j, k = Tuple(argmax(c))
@@ -968,8 +952,7 @@ end
             end
         end
 
-        @testset "Boolean reductions [$(typeof(arch))]" for arch in archs
-            @info "  Testing Boolean field reductions [$(typeof(arch))]..."
+        @testset "Boolean reductions [$(summary(arch))]" for arch in archs
             grid = RectilinearGrid(arch; size=(4, 5, 3), extent=(1, 1, 1))
             pattern = [(i + j + k) % 3 == 0 for i in 1:4, j in 1:5, k in 1:3]
             b = CenterField(grid, Bool)
@@ -1015,9 +998,7 @@ end
             end
         end
 
-        for arch in archs, FT in float_types
-            @info "    Test reductions on WindowedFields [$(typeof(arch)), $FT]..."
-
+        @testset "Reductions on WindowedFields [$(summary(arch)), $FT]" for arch in archs, FT in float_types
             grid = RectilinearGrid(arch, FT, size=(2, 3, 4), x=(0, 1), y=(0, 1), z=(0, 1))
             c = CenterField(grid)
             Random.seed!(42)
@@ -1064,9 +1045,7 @@ end
             for latitude in (hu, hs), longitude in (hu, hs), z in (zu, zs)
                 grid = LatitudeLongitudeGrid(arch; size = (20, 20, 32), longitude, latitude, z, halo = (5, 5, 5))
 
-                for loc in (Center(), Face())
-                    @info "    Testing interpolation for $(latitude) latitude and longitude, $(z) z on $(typeof(loc))s..."
-
+                @testset "Interpolation for $latitude latitude and longitude, $z z on $(nameof(typeof(loc)))s [$(summary(arch))]" for loc in (Center(), Face())
                     # Test random positions,
                     # set seed for reproducibility
                     Random.seed!(1234)
@@ -1102,8 +1081,7 @@ end
             run_longitude_interpolation_tests(arch)
         end
 
-        for arch in archs, FT in float_types
-            @info "  Testing field interpolation [$(typeof(arch)), $FT]..."
+        @testset "Field interpolation [$(summary(arch)), $FT]" for arch in archs, FT in float_types
             reg_grid = RectilinearGrid(arch, FT, size=(4, 5, 7), x=(0, 1), y=(-π, π), z=(-5.3, 2.7), halo=(1, 1, 1))
 
             # Choose points z points to be rounded values of `reg_grid` z nodes so that interpolation matches tolerance
@@ -1213,8 +1191,6 @@ end
     end
 
     @testset "Fractional longitude index on regional grids" begin
-        @info "  Testing fractional longitude indices on regional grids..."
-
         # A `Bounded` grid covers only part of the globe, so a longitude just west of its
         # western edge must index just west of the grid rather than folding to λ ≈ 360.
         regional = LatitudeLongitudeGrid(size = (2, 1, 1), longitude = (0, 20),
@@ -1239,15 +1215,39 @@ end
         end
     end
 
-    @testset "Field utils" begin
-        @info "  Testing field utils..."
+    @testset "Interpolation across periodic boundaries of stretched grids" begin
+        @info "  Testing interpolation across periodic boundaries of stretched grids..."
 
+        # Points in the outer half of the first or last cell lie between an interior node and a halo node.
+        rectilinear = RectilinearGrid(size=(4, 1, 1), x=[0, 1, 3, 6, 10], y=(0, 1), z=(0, 1),
+                                      topology=(Periodic, Periodic, Bounded))
+
+        spherical = LatitudeLongitudeGrid(size=(4, 1, 1), longitude=[0, 60, 180, 300, 360],
+                                          latitude=(-10, 10), z=(0, 1), topology=(Periodic, Bounded, Bounded))
+
+        for (grid, points) in ((rectilinear, ((9.0, 4 + 1/2.5), (0.2, 2.2/2.5))),
+                               (spherical, ((350.0, 4 + 20/60), (10.0, 40/60))))
+
+            c = CenterField(grid)
+            set!(c, reshape([1, 2, 3, 4], 4, 1, 1))
+            fill_halo_regions!(c)
+
+            for (ξ, expected_index) in points
+                fi = FractionalIndices((ξ, 0.5, 0.5), grid, Center(), Center(), Center())
+                @test fi.i ≈ expected_index
+
+                # Linear interpolation between c[4] (at index 0 or 4) and c[1] (at index 1 or 5).
+                expected = expected_index > 1 ? 4 + (expected_index - 4) * (1 - 4) : 4 + expected_index * (1 - 4)
+                @test @allowscalar interpolate((ξ, 0.5, 0.5), c) ≈ expected
+            end
+        end
+    end
+
+    @testset "Field utils" begin
         @test has_velocities(()) == false
         @test has_velocities((:u,)) == false
         @test has_velocities((:u, :v)) == false
         @test has_velocities((:u, :v, :w)) == true
-
-        @info "    Testing similar(f) for f::Union(Field, ReducedField)..."
 
         grid = RectilinearGrid(CPU(), size=(1, 1, 1), extent=(1, 1, 1))
 
@@ -1264,8 +1264,6 @@ end
     end
 
     @testset "Views of field views" begin
-        @info "  Testing views of field views..."
-
         Nx, Ny, Nz = 1, 1, 7
 
         FieldTypes = (CenterField, XFaceField, YFaceField, ZFaceField)
@@ -1314,8 +1312,6 @@ end
     end
 
     @testset "Field nodes and view consistency" begin
-        @info "  Testing that nodes() returns indices consistent with view()..."
-
         for arch in archs, FT in float_types
             # Test RectilinearGrid
             rectilinear_grid = RectilinearGrid(arch, FT, size=(8, 6, 4), extent=(2, 3, 1))
@@ -1336,7 +1332,6 @@ end
             @test nodes(c_flat) == (nothing, nothing, nothing)
 
             # Test that xnodes/ynodes/znodes respect windowed indices
-            @info "    Testing xnodes/ynodes/znodes on windowed fields [$(typeof(arch)), $FT]..."
             Nx, Ny, Nz = 8, 6, 4
             wgrid = RectilinearGrid(arch, FT, size=(Nx, Ny, Nz), extent=(2, 3, 1))
 
@@ -1381,9 +1376,7 @@ end
     end
 
     @testset "mask_immersed_field! on windowed fields" begin
-        for arch in archs
-            @info "  Testing mask_immersed_field! on windowed fields [$(typeof(arch))]..."
-
+        @testset "mask_immersed_field! on windowed fields [$(summary(arch))]" for arch in archs
             Nx, Ny, Nz = 4, 4, 8
             underlying_grid = RectilinearGrid(arch, size=(Nx, Ny, Nz), extent=(1, 1, 2))
             bottom(x, y) = -1.0  # bottom half (k=1:4) is immersed
@@ -1417,9 +1410,7 @@ end
     end
 
     @testset "mask_immersed_field_xy! with an active cells map" begin
-        for arch in archs
-            @info "  Testing mask_immersed_field_xy! with an active cells map [$(typeof(arch))]..."
-
+        @testset "mask_immersed_field_xy! with an active cells map [$(summary(arch))]" for arch in archs
             Nx, Ny, Nz = 4, 4, 4
             underlying_grid = RectilinearGrid(arch, size=(Nx, Ny, Nz), extent=(1, 1, 1))
 
@@ -1437,7 +1428,6 @@ end
     end
 
     @testset "Constant field prognostic state" begin
-        @info "  Testing prognostic_state for constant fields..."
         zf = ZeroField()
         of = OneField()
         cf = ConstantField(42)
@@ -1452,8 +1442,6 @@ end
     end
 
     @testset "NamedFieldTuple operations" begin
-        @info "  Testing similar/set!/norm/dot on NamedFieldTuples..."
-
         for arch in archs, FT in float_types
             grid = RectilinearGrid(arch, FT, size=(4, 4, 4), extent=(1, 1, 1))
             Φ = (u=CenterField(grid), v=CenterField(grid))
@@ -1513,7 +1501,6 @@ end
     end
 
     @testset "Dot products and norms on (immersed, windowed) fields" begin
-        @info "  Testing dot!, dot and norm against explicit sums..."
         for arch in archs, FT in float_types
             underlying_grid = LatitudeLongitudeGrid(arch, FT, size=(12, 8, 4), longitude=(0, 360), latitude=(-60, 60), z=(-1, 0))
 
@@ -1568,4 +1555,45 @@ end
         end
     end
 
+end
+
+# Stands in for the array type of a GPU: arrays are adapted to plain data, as the arguments of a GPU kernel must be
+struct PlainDataArray{T, N} <: AbstractArray{T, N}
+    pointer :: Ptr{T}
+    size :: NTuple{N, Int}
+end
+
+Base.size(a::PlainDataArray) = a.size
+Base.IndexStyle(::Type{<:PlainDataArray}) = IndexLinear()
+Base.getindex(a::PlainDataArray, i::Int) = unsafe_load(a.pointer, i)
+Base.setindex!(a::PlainDataArray, v, i::Int) = unsafe_store!(a.pointer, v, i)
+
+struct PlainDataAdaptor end
+Adapt.adapt_storage(::PlainDataAdaptor, a::Array) = PlainDataArray(pointer(a), size(a))
+
+@testset "Fields are adapted to plain data for kernels" begin
+    grid = RectilinearGrid(CPU(), size=(4, 5, 6), extent=(1, 1, 1))
+
+    for LX in (Center, Nothing), LY in (Center, Nothing), LZ in (Center, Nothing)
+        field = Field{LX, LY, LZ}(grid)
+        interior(field) .= reshape(1:length(field), size(field))
+        adapted = Adapt.adapt(PlainDataAdaptor(), field)
+        @test isbits(adapted)
+
+        GC.@preserve field begin
+            @test all(adapted[i, j, k] == field[i, j, k] for i in 1:4, j in 1:5, k in 1:6)
+            @test checkbounds(adapted, 1, 1, 1) === nothing
+            @test lastindex(adapted, 1) == lastindex(field.data, 1)
+            adapted[2, 3, 4] = -1
+            @test field[2, 3, 4] == -1
+        end
+    end
+
+    # Boundary conditions windowed to a plane keep their window
+    c = CenterField(grid)
+    set!(c, (x, y, z) -> z)
+    bcs = FieldBoundaryConditions(grid, (Center(), Center(), Center()); top=ValueBoundaryCondition(c))
+    adapted = Adapt.adapt(PlainDataAdaptor(), bcs.top)
+    @test isbits(adapted)
+    @test GC.@preserve c getbc(adapted, 1, 1, grid) == c[1, 1, 6]
 end

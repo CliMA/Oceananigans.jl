@@ -330,10 +330,11 @@ function compute_tuples_and_namedtuples(model)
     return all(interior(one_c) .== 1) & all(interior(two_c[1]) .== 2) & all(interior(six_c.field) .== 6) & all(interior(ten_c.field) .== 10)
 end
 
+fft_solver_warning = (:warn, r"^The FFT-based pressure_solver for NonhydrostaticModels on ImmersedBoundaryGrid")
+
 for arch in archs
-    A = typeof(arch)
+    A = summary(arch)
     @testset "Computed Fields [$A]" begin
-        @info "  Testing computed Fields [$A]..."
 
         gravitational_acceleration = 1
         equation_of_state = LinearEquationOfState(thermal_expansion=1, haline_contraction=1)
@@ -346,10 +347,9 @@ for arch in archs
 
         for grid in (underlying_grid, immersed_grid, immersed_active_grid)
             G = nameof(typeof(grid))
-            model = NonhydrostaticModel(grid; buoyancy, tracers = (:T, :S))
+            model = @test_logs (grid isa ImmersedBoundaryGrid ? (fft_solver_warning,) : ())... NonhydrostaticModel(grid; buoyancy, tracers = (:T, :S))
 
             @testset "Instantiating and computing computed fields [$A, $G]" begin
-                @info "  Testing computed Field instantiation and computation [$A, $G]..."
                 c = CenterField(grid)
                 c² = compute!(Field(c^2))
                 @test c² isa Field
@@ -364,14 +364,12 @@ for arch in archs
             end
 
             @testset "Derivative computations [$A, $G]" begin
-                @info "      Testing correctness of compute! derivatives..."
                 @test compute_derivative(model, ∂x)
                 @test compute_derivative(model, ∂y)
                 @test compute_derivative(model, ∂z)
             end
 
             @testset "Unary computations [$A, $G]" begin
-                @info "      Testing correctness of compute! unary operations..."
                 dont_test = tuple(:interpolate_identity)
                 operators_to_test = filter(op -> !(op ∈ dont_test), Oceananigans.AbstractOperations.unary_operators)
                 for unary_symbol in operators_to_test
@@ -381,7 +379,6 @@ for arch in archs
             end
 
             @testset "Binary computations [$A, $G]" begin
-                @info "      Testing correctness of compute! binary operations..."
                 @test compute_plus(model)
                 @test compute_minus(model)
                 @test compute_times(model)
@@ -395,10 +392,8 @@ for arch in archs
             end
 
             @testset "Multiary computations [$A, $G]" begin
-                @info "      Testing correctness of compute! multiary operations..."
                 @test compute_many_plus(model)
 
-                @info "      Testing correctness of compute! kinetic energy..."
                 @test compute_kinetic_energy(model)
             end
 
@@ -451,12 +446,10 @@ for arch in archs
             end
 
             @testset "Operations with computed Fields [$A, $G]" begin
-                @info "      Testing operations with computed Fields..."
                 @test operations_with_computed_field(model)
             end
 
             @testset "Horizontal averages of operations [$A, $G]" begin
-                @info "      Testing horizontal averages..."
                 @test horizontal_average_of_plus(model)
                 @test horizontal_average_of_minus(model)
                 @test horizontal_average_of_times(model)
@@ -466,17 +459,14 @@ for arch in archs
             end
 
             @testset "Zonal averages of operations [$A, $G]" begin
-                @info "      Testing zonal averages..."
                 @test zonal_average_of_plus(model)
             end
 
             @testset "Volume averages of operations [$A, $G]" begin
-                @info "      Testing volume averages..."
                 @test volume_average_of_times(model)
             end
 
             @testset "Field boundary conditions [$A, $G]" begin
-                @info "      Testing boundary conditions for Field..."
 
                 set!(model; S=π, T=42)
                 T, S = model.tracers
@@ -505,7 +495,6 @@ for arch in archs
             end
 
             @testset "Operations with Averaged Field [$A, $G]" begin
-                @info "      Testing operations with Averaged Field..."
 
                 T, S = model.tracers
                 TS = Field(Average(T * S, dims=(1, 2)))
@@ -513,7 +502,6 @@ for arch in archs
             end
 
             @testset "Computations with Averaged Fields [$A, $G]" begin
-                @info "      Testing computations with Averaged Field [$A, $G]..."
 
                 @test computations_with_averaged_field_derivative(model)
 
@@ -576,16 +564,12 @@ for arch in archs
             end
 
             @testset "Computations with Fields [$A, $G]" begin
-                @info "      Testing computations with Field [$A, $G]..."
                 @test computations_with_computed_fields(model)
 
-                @info "      Testing computations of Tuples and NamedTuples"
                 @test compute_tuples_and_namedtuples(model)
             end
 
             @testset "Conditional computation of Field and buoyancy_field [$A, $G]" begin
-                @info "      Testing conditional computation of Field and buoyancy_field " *
-                      "[$A, $G]..."
 
                 set!(model, u=2, v=0, w=0, T=3, S=0)
                 u, v, w, T, S = fields(model)
@@ -615,7 +599,6 @@ for arch in archs
         end
 
         @testset "Compute! on faces along bounded dimensions [$A]" begin
-            @info "      Testing compute! on faces along bounded dimensions [$A]..."
             @test computation_including_boundaries(arch)
         end
 

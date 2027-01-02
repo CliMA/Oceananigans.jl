@@ -82,11 +82,13 @@ end
 """
 $(TYPEDSIGNATURES)
 
-complete the halo passing of `field` among processors.
+Complete the halo passing of `field` among processors. The received halos of an asynchronous fill are unpacked
+once: for any distributed field, completing the same fill again leaves its halos as they are, so halos modified in
+between are kept rather than overwritten with the stale received values.
 """
 function synchronize_communication!(field::DistributedField)
     wait_for_messages!(field)
-    recv_from_buffers!(field.data, field.communication_buffers, field.grid)
+    take_unpack_pending!(field.communication_buffers) && recv_from_buffers!(field.data, field.communication_buffers, field.grid)
     return nothing
 end
 

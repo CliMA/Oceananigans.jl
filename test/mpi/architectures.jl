@@ -3,7 +3,7 @@ include(joinpath(@__DIR__, "..", "setup", "dependencies_for_runtests.jl"))
 using MPI
 using Oceananigans.DistributedComputations
 using Oceananigans.Architectures: cpu_architecture
-using Oceananigans.DistributedComputations: child_architecture, partition, reconstruct_global_grid
+using Oceananigans.DistributedComputations: child_architecture, concatenate_local_sizes, partition, reconstruct_global_grid
 using Oceananigans.Grids: λnode, φnode
 using Oceananigans.Operators: Azᶜᶜᶜ, Δxᶠᶜᶜ
 using CUDA
@@ -89,6 +89,55 @@ end
         local_φ = [φ for i in 1:Nx, φ in φnodes(local_grid, Center()), k in 1:1]
         @test local_λ == partition([λ for λ in λnodes(grid, Center()), j in 1:grid.Ny, k in 1:1], cpu_architecture(arch), size(local_λ))
         @test local_φ == partition([φ for i in 1:grid.Nx, φ in φnodes(grid, Center()), k in 1:1], cpu_architecture(arch), size(local_φ))
+    end
+end
+
+# Compare a local coordinate with the global one wherever the global index exists, halos included
+function test_local_coordinate(local_coordinate, global_coordinate, offset, equal = ==)
+    local_coordinate  = on_architecture(CPU(), local_coordinate)
+    global_coordinate = on_architecture(CPU(), global_coordinate)
+    indices = filter(i -> checkbounds(Bool, global_coordinate, i + offset), axes(local_coordinate, 1))
+    @test equal([local_coordinate[i] for i in indices], [global_coordinate[i + offset] for i in indices])
+    return nothing
+end
+
+@testset "Distributed stretched grids have the coordinates of the global grid, including halos" begin
+    N, H = 40, 3
+    x = [10(i - 1) + 0.3(i - 1)^2 for i in 1:N+1]
+    y(j) = -40 + 1.5(j - 1) + 0.01(j - 1)^2
+
+    for arch in archs, topology in ((Periodic, Bounded, Bounded), (Bounded, Bounded, Bounded))
+        child_arch = child_architecture(arch)
+        ri, rj, _ = arch.local_index
+
+        kw = (size = (N, N, 2), halo = (H, H, H), x, y, z = (0, 1), topology)
+        local_grid = RectilinearGrid(arch; kw...)
+        global_grid = RectilinearGrid(child_arch; kw...)
+
+        nx, ny, _ = size(local_grid)
+        ox = sum(concatenate_local_sizes(nx, arch, 1)[1:ri-1])
+        oy = sum(concatenate_local_sizes(ny, arch, 2)[1:rj-1])
+
+        for name in (:xᶠᵃᵃ, :xᶜᵃᵃ, :Δxᶠᵃᵃ, :Δxᶜᵃᵃ)
+            test_local_coordinate(getproperty(local_grid, name), getproperty(global_grid, name), ox)
+        end
+
+        for name in (:yᵃᶠᵃ, :yᵃᶜᵃ, :Δyᵃᶠᵃ, :Δyᵃᶜᵃ)
+            test_local_coordinate(getproperty(local_grid, name), getproperty(global_grid, name), oy)
+        end
+
+        kw = (size = (N, N, 2), halo = (H, H, H), longitude = x ./ 10, latitude = y, z = (-1, 0), topology)
+        local_grid = LatitudeLongitudeGrid(arch; kw...)
+        global_grid = LatitudeLongitudeGrid(child_arch; kw...)
+
+        for name in (:λᶠᵃᵃ, :λᶜᵃᵃ, :Δλᶠᵃᵃ, :Δλᶜᵃᵃ)
+            test_local_coordinate(getproperty(local_grid, name), getproperty(global_grid, name), ox)
+        end
+
+        # Distributed latitudes have one more halo point, which changes round-off in the outer halo
+        for name in (:φᵃᶠᵃ, :φᵃᶜᵃ, :Δφᵃᶠᵃ, :Δφᵃᶜᵃ)
+            test_local_coordinate(getproperty(local_grid, name), getproperty(global_grid, name), oy, ≈)
+        end
     end
 end
 

@@ -1,4 +1,4 @@
-using Oceananigans.Grids: topology, _node, φnode, φnodes, λnode, λnodes,
+using Oceananigans.Grids: topology, _node, φnode, φnodes, λnode, λnodes, Connected, TwoSided,
                           XFlatGrid, YFlatGrid, ZFlatGrid,
                           XYFlatGrid, YZFlatGrid, XZFlatGrid, XYZFlatGrid,
                           XRegularRG, YRegularRG, ZRegularRG,
@@ -7,8 +7,8 @@ using Oceananigans.Grids: topology, _node, φnode, φnodes, λnode, λnodes,
 using Oceananigans.Operators: Δx, Δy, Δz
 using Oceananigans.Utils: interpolator, _interpolate
 
-# GPU-compatile middle point calculation
-@inline middle_point(l, h) = Base.unsafe_trunc(Int, (l + h) / 2)
+# Keep the search in integer arithmetic on devices without double precision.
+@inline middle_point(l, h) = l + (h - l) ÷ 2
 
 """
 $(TYPEDSIGNATURES)
@@ -43,18 +43,33 @@ Code credit: https://gist.github.com/cuongld2/8e4fed9ba44ea2b4598f90e7d5b6c612/1
     return ifelse(hit == 0, (low + 1, high + 1), (hit, hit))
 end
 
-@inline function fractional_index(val, vec, N)
+@inline function fractional_index(val, vec, N, offset=0)
     i₁, i₂ = index_binary_search(vec, val, N)
 
     @inbounds x₁ = vec[i₁]
     @inbounds x₂ = vec[i₂]
 
-    ii = (i₂ - i₁) / (x₂ - x₁) * (val - x₁) + i₁
+    ii = (i₂ - i₁) / (x₂ - x₁) * (val - x₁) + (i₁ + offset)
     ii = oftype(val, ii)
-    i₁ft = oftype(val, i₁)
+    i₁ft = oftype(val, i₁ + offset)
     ii = ifelse(i₁ == i₂, i₁ft, ii)
 
     return ii
+end
+
+# A point inside the last cell can lie between an interior node and a neighbor's halo node.
+@inline interpolation_indices(topo, N, H) = 1:N
+@inline interpolation_indices(::Periodic, N, H) = 1-min(H, 1):N+min(H, 1)
+@inline function interpolation_indices(::TwoSided{L, R}, N, H) where {L, R}
+    left = ifelse(L === Connected, min(H, 1), 0)
+    right = ifelse(R === Connected, min(H, 1), 0)
+    return 1-left:N+right
+end
+
+@inline function stretched_fractional_index(val, grid, loc, topo, N, H, nodes)
+    indices = interpolation_indices(topo, length(loc, topo, N), H)
+    coordinates = nodes(grid, loc; with_halos=true, indices)
+    return convert(eltype(grid), fractional_index(val, coordinates, length(indices), first(indices) - 1))
 end
 
 #####
@@ -74,11 +89,7 @@ end
 
 @inline function fractional_x_index(x, locs, grid::RectilinearGrid)
     loc = @inbounds locs[1]
-     Tx = topology(grid, 1)()
-     Nx = length(loc, Tx, grid.Nx)
-     xn = xnodes(grid, locs...)
-     FT = eltype(grid)
-    return convert(FT, fractional_index(x, xn, Nx))
+    return stretched_fractional_index(x, grid, loc, topology(grid, 1)(), grid.Nx, grid.Hx, xnodes)
 end
 
 # Because of precision errors with numbers close to 0,
@@ -135,16 +146,10 @@ end
 # of the interpolating grid.
 @inline function fractional_x_index(λ, locs, grid::LatitudeLongitudeGrid)
     loc = @inbounds locs[1]
-     Tλ = topology(grid, 1)()
-     Nλ = length(loc, Tλ, grid.Nx)
-     λn = λnodes(grid, locs...)
-     λ₀ = @inbounds λn[1]
-     λ₁ = @inbounds λn[2]
-     Δλ = λ₁ - λ₀
-     λᴺ = @inbounds λn[Nλ]
-     λc = convert_to_λ₀_λ₀_plus360(λ, longitude_window_start(Tλ, λ₀ - Δλ/2, λᴺ + Δλ/2))
-     FT = eltype(grid)
-    return convert(FT, fractional_index(λc, λn, Nλ))
+    Tλ = topology(grid, 1)()
+    λᵂ = @inbounds grid.λᶠᵃᵃ[1]
+    λc = convert_to_λ₀_λ₀_plus360(λ, longitude_window_start(Tλ, λᵂ, λᵂ + grid.Lx))
+    return stretched_fractional_index(λc, grid, loc, Tλ, grid.Nx, grid.Hx, λnodes)
 end
 
 @inline fractional_y_index(y, locs, grid::YFlatGrid) = zero(grid)
@@ -165,20 +170,12 @@ end
 
 @inline function fractional_y_index(y, locs, grid::RectilinearGrid)
     loc = @inbounds locs[2]
-     Ty = topology(grid, 2)()
-     Ny = length(loc, Ty, grid.Ny)
-     yn = ynodes(grid, locs...)
-     FT = eltype(grid)
-    return convert(FT, fractional_index(y, yn, Ny))
+    return stretched_fractional_index(y, grid, loc, topology(grid, 2)(), grid.Ny, grid.Hy, ynodes)
 end
 
 @inline function fractional_y_index(y, locs, grid::LatitudeLongitudeGrid)
     loc = @inbounds locs[2]
-    Ty = topology(grid, 2)()
-    Ny = length(loc, Ty, grid.Ny)
-    yn = φnodes(grid, locs...)
-    FT = eltype(grid)
-    return convert(FT, fractional_index(y, yn, Ny))
+    return stretched_fractional_index(y, grid, loc, topology(grid, 2)(), grid.Ny, grid.Hy, φnodes)
 end
 
 @inline fractional_z_index(z, locs, grid::ZFlatGrid) = zero(grid)

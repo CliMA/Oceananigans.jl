@@ -1,7 +1,7 @@
 using Oceananigans.Grids: Grids, AbstractGrid, AbstractTopology, LatitudeLongitudeGrid, RectilinearGrid,
                           StaticVerticalDiscretization, architecture, constructor_arguments, cpu_face_constructor_x,
-                          cpu_face_constructor_y, cpu_face_constructor_z, generate_coordinate, halo_size,
-                          metrics_precomputed, pop_flat_elements, regular_nodes, size, size_summary, topology,
+                          cpu_face_constructor_y, cpu_face_constructor_z, generate_coordinate, generate_stretched_coordinate,
+                          get_face_node, halo_size, metrics_precomputed, pop_flat_elements, regular_nodes, size, size_summary, topology,
                           total_length, validate_lat_lon_grid_args, validate_rectilinear_grid_args, with_halo,
                           with_precomputed_metrics
 
@@ -25,6 +25,44 @@ function Grids.generate_coordinate(FT, topo::AbstractTopology, n, H, p::Partitio
     else
         return FT(n * Δ), F, C, FT(Δ), FT(Δ)
     end
+end
+
+"""
+    PartitionedCoordinate(faces, topology, N, offset)
+
+The part of a variably-spaced coordinate that starts `offset` cells into the whole coordinate, which has `N` cells,
+global `topology`, and interfaces given by `faces`.
+"""
+struct PartitionedCoordinate{C, T}
+    faces :: C
+    topology :: T
+    N :: Int
+    offset :: Int
+end
+
+partition_grid_coordinate(c::Tuple, n, arch, dim, topology) = partition_coordinate(c, n, arch, dim)
+
+function partition_grid_coordinate(c, n, arch, dim, topology)
+    sizes = concatenate_local_sizes(n, arch, dim)
+    r = arch.local_index[dim]
+    return PartitionedCoordinate(c, topology[dim](), sum(sizes), sum(sizes[1:r-1]))
+end
+
+function Grids.generate_stretched_coordinate(FT, topo, n, H, p::PartitionedCoordinate, coordinate_name, arch)
+    # Only global boundaries extrapolate or wrap. Internal halos need the neighbor's actual nodes and spacings.
+    # Every rank therefore builds the whole one-dimensional coordinate on the CPU (cheap) and keeps its own slice.
+    _, F, C, Δᶠ, Δᶜ = generate_stretched_coordinate(FT, p.topology, p.N, H, p.faces, coordinate_name, CPU())
+    L = FT(get_face_node(p.faces, p.offset + n + 1)) - FT(get_face_node(p.faces, p.offset + 1))
+    TF = total_length(Face(), topo, n, H)
+    TC = total_length(Center(), topo, n, H)
+
+    function local_slice(a, count, halo)
+        values = parent(a)[p.offset+1:p.offset+count]
+        return StaticStridesOffsetArray(on_architecture(arch, values), -halo)
+    end
+
+    return (L, local_slice(F, TF, H), local_slice(C, TC, H),
+            local_slice(Δᶠ, TC + 1, H + 1), local_slice(Δᶜ, TF - 1, H))
 end
 
 const DistributedGrid{FT, TX, TY, TZ} = Union{
@@ -116,9 +154,9 @@ function Grids.RectilinearGrid(arch::Distributed,
 
     local_topo = (TX, TY, TZ)
 
-    xl = Rx == 1 ? x : partition_coordinate(x, nx, arch, 1)
-    yl = Ry == 1 ? y : partition_coordinate(y, ny, arch, 2)
-    zl = Rz == 1 ? z : partition_coordinate(z, nz, arch, 3)
+    xl = Rx == 1 ? x : partition_grid_coordinate(x, nx, arch, 1, topology)
+    yl = Ry == 1 ? y : partition_grid_coordinate(y, ny, arch, 2, topology)
+    zl = Rz == 1 ? z : partition_grid_coordinate(z, nz, arch, 3, topology)
 
     Lx, xᶠᵃᵃ, xᶜᵃᵃ, Δxᶠᵃᵃ, Δxᶜᵃᵃ = generate_coordinate(FT, local_topo, local_sz, halo, xl, :x, 1, child_architecture(arch))
     Ly, yᵃᶠᵃ, yᵃᶜᵃ, Δyᵃᶠᵃ, Δyᵃᶜᵃ = generate_coordinate(FT, local_topo, local_sz, halo, yl, :y, 2, child_architecture(arch))
@@ -165,9 +203,9 @@ function Grids.LatitudeLongitudeGrid(arch::Distributed,
 
     local_topo = (TX, TY, TZ)
 
-    λl = Rx == 1 ? longitude : partition_coordinate(longitude, nλ, arch, 1)
-    φl = Ry == 1 ? latitude  : partition_coordinate(latitude,  nφ, arch, 2)
-    zl = Rz == 1 ? z         : partition_coordinate(z,         nz, arch, 3)
+    λl = Rx == 1 ? longitude : partition_grid_coordinate(longitude, nλ, arch, 1, topology)
+    φl = Ry == 1 ? latitude  : partition_grid_coordinate(latitude,  nφ, arch, 2, topology)
+    zl = Rz == 1 ? z         : partition_grid_coordinate(z,         nz, arch, 3, topology)
 
     # Calculate all direction (which might be stretched)
     # A direction is regular if the domain passed is a Tuple{<:Real, <:Real},
