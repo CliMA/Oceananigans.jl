@@ -208,6 +208,12 @@ struct DiagonallyDominantInversePreconditioner end
 @inline Solvers.precondition!(P_r, ::DiagonallyDominantInversePreconditioner, r, ∫ᶻ_Axᶠᶜᶜ, ∫ᶻ_Ayᶜᶠᶜ, g, Δt) =
     diagonally_dominant_inverse_precondition!(P_r, r, ∫ᶻ_Axᶠᶜᶜ, ∫ᶻ_Ayᶜᶠᶜ, g, Δt)
 
+@inline function Solvers.perform_precondition!(P_r, preconditioner::DiagonallyDominantInversePreconditioner, r, args...)
+    fill_halo_regions!(r)
+    @apply_regionally P_r = Solvers.precondition!(P_r, preconditioner, r, args...)
+    return P_r
+end
+
 """
     _diagonally_dominant_inverse_precondition!(P_r, grid, r, ∫ᶻ_Axᶠᶜᶜ, ∫ᶻ_Ayᶜᶠᶜ, g, Δt)
 
@@ -231,8 +237,6 @@ and `ηᵢⱼ₊₁` in `_implicit_free_surface_linear_operation!`
 function diagonally_dominant_inverse_precondition!(P_r, r, ∫ᶻ_Axᶠᶜᶜ, ∫ᶻ_Ayᶜᶠᶜ, g, Δt)
     grid = ∫ᶻ_Axᶠᶜᶜ.grid
     arch = architecture(P_r)
-
-    fill_halo_regions!(r)
 
     launch!(arch, grid, :xy, _diagonally_dominant_inverse_precondition!,
             P_r, grid, r, ∫ᶻ_Axᶠᶜᶜ, ∫ᶻ_Ayᶜᶠᶜ, g, Δt)

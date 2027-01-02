@@ -11,7 +11,7 @@ using Oceananigans.Models.HydrostaticFreeSurfaceModels:
     step_free_surface!,
     implicit_free_surface_linear_operation!
 
-using Oceananigans.Solvers: precondition!
+using Oceananigans.Solvers: perform_precondition!
 
 
 function set_simple_divergent_velocity!(model)
@@ -232,8 +232,8 @@ end
         interior(x) .= on_architecture(arch, rand(Nx, Ny, 1))
         interior(y) .= on_architecture(arch, rand(Nx, Ny, 1))
 
-        precondition!(Px, P, x, ∫ᶻA.xᶠᶜᶜ, ∫ᶻA.yᶜᶠᶜ, g, Δt)
-        precondition!(Py, P, y, ∫ᶻA.xᶠᶜᶜ, ∫ᶻA.yᶜᶠᶜ, g, Δt)
+        perform_precondition!(Px, P, x, ∫ᶻA.xᶠᶜᶜ, ∫ᶻA.yᶜᶠᶜ, g, Δt)
+        perform_precondition!(Py, P, y, ∫ᶻA.xᶠᶜᶜ, ∫ᶻA.yᶜᶠᶜ, g, Δt)
 
         x_Py = sum(Array(interior(x)) .* Array(interior(Py)))
         Px_y = sum(Array(interior(Px)) .* Array(interior(y)))
